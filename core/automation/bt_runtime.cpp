@@ -399,6 +399,15 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
         return outcome;  // previous active definition preserved
     }
 
+    // From here the factory's registered trees are this load's: clear the last
+    // load's, so their parsed XML is freed, and a new AUTO run instantiates
+    // from them only once this load is the active definition (#811).
+    {
+        std::lock_guard<std::mutex> lock(def_mutex_);
+        registered_is_active_ = false;
+    }
+    factory_->clearRegisteredBehaviorTrees();
+
     std::shared_ptr<BT::Tree> candidate;
     try {
         // Parse from the file (so <include> subtrees resolve), or from the
@@ -444,6 +453,8 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
     // --- Atomic swap: take the lock only to publish the new active definition. ---
     {
         std::lock_guard<std::mutex> lock(def_mutex_);
+        main_tree_id_ = candidate->subtrees.front()->tree_ID;
+        registered_is_active_ = true;
         tree_ = std::move(candidate);
         tree_path_ = path;
         loaded_def_bytes_ = std::move(bytes);
@@ -464,6 +475,30 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
 }
 
 bool BTRuntime::load_tree(const std::string &path) { return load(AutomationDefinitionRef{path}).ok; }
+
+std::shared_ptr<BT::Tree> BTRuntime::fresh_tree(std::shared_ptr<BT::Tree> &replaces, std::string &error) {
+    std::string main_tree_id;
+    {
+        std::lock_guard<std::mutex> lock(def_mutex_);
+        replaces = tree_;
+        if (!registered_is_active_) {
+            error = "the factory's registered trees are those of a refused load, not the active definition";
+            return nullptr;
+        }
+        main_tree_id = main_tree_id_;
+    }
+    // Instantiated from the trees the active definition registered when it was
+    // loaded and checked: no file, include or not, is read again, and nothing
+    // is parsed or kept.
+    try {
+        auto tree = std::make_shared<BT::Tree>(factory_->createTree(main_tree_id));
+        populate_blackboard(*tree);
+        return tree;
+    } catch (const std::exception &e) {
+        error = e.what();
+        return nullptr;
+    }
+}
 
 bool BTRuntime::start(int tick_rate_hz) {
     if (running_) {
@@ -582,8 +617,28 @@ void BTRuntime::tick_loop() {
         }
 
         if (!was_auto) {
-            // Entering AUTO starts a new run, so a failure of the previous run
-            // no longer describes this one.
+            // Entering AUTO starts a new run from a tree built afresh from the
+            // loaded definition (#811): no node is RUNNING, timers and RunOnce
+            // start over, change gates emit on their first tick, and entries
+            // the last run wrote to the blackboard are gone. The old tree is
+            // halted, so a node that was RUNNING when AUTO was left ends.
+            std::shared_ptr<BT::Tree> previous;
+            std::string error;
+            if (auto fresh = fresh_tree(previous, error)) {
+                // A load() since fresh_tree() read the definition published a
+                // tree that has never been ticked: keep that one.
+                std::lock_guard<std::mutex> lock(def_mutex_);
+                if (tree_ == previous) {
+                    tree_ = std::move(fresh);
+                }
+            } else {
+                LOG_ERROR("[BTRuntime] Could not rebuild the tree for a new AUTO run (" << error
+                                                                                        << "); halting the last one");
+            }
+            if (previous) {
+                previous->haltTree();
+            }
+            // A failure of the previous run no longer describes this one.
             std::lock_guard<std::mutex> lock(health_mutex_);
             reset_run_status_locked();
             was_auto = true;

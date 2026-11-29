@@ -51,6 +51,16 @@ Transition rules:
 
 Startup is always `IDLE`.
 
+Each entry to `AUTO` starts a new run of the tree, built afresh from the
+definition as it was loaded and checked (#811): no file, included or not, is
+read again, so editing one changes nothing until it is loaded again. No node is left `RUNNING` from the last run, and the
+node that was is halted when the new run starts. Timers such as `Sleep` start
+over, `RunOnce` runs again, `EmitOnChangeOrInterval` emits on its first tick,
+pulse windows wait out their startup delay again, and blackboard entries the
+last run wrote are gone. So every entry to `AUTO` re-sends the tree's gated
+commands and restarts its schedules. A run ended by a tick exception already
+restarted from the root (#387); leaving `AUTO` any other way now does too.
+
 ## Manual Gating Policy in AUTO
 
 `automation.manual_gating_policy` controls manual calls while mode is `AUTO`.

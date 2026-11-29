@@ -261,6 +261,16 @@ private:
     void populate_blackboard(BT::Tree& tree);
 
     /**
+     * @brief A new tree built from the loaded definition, for a new AUTO run (#811).
+     *
+     * Instantiated from the trees the active definition registered at load,
+     * so no file is read again; null with `error` set if it cannot be, as
+     * after a load refused after parsing. `replaces` is the tree that was
+     * active when it was called.
+     */
+    std::shared_ptr<BT::Tree> fresh_tree(std::shared_ptr<BT::Tree>& replaces, std::string& error);
+
+    /**
      * Clear the tick status, error count, stall count and last error that
      * make status() report `failed` or `blocked`, so they belong to the run
      * they happened in. Called on load() and on entering AUTO. Caller holds
@@ -285,7 +295,11 @@ private:
     std::string tree_path_;
     bool tree_loaded_ = false;
     std::string loaded_def_bytes_;  ///< Exact bytes that produced tree_ (truthful snapshot).
-    AutomationVersion version_;     ///< Version of the active definition.
+    std::string main_tree_id_;      ///< The active definition's main tree, for a new AUTO run (#811).
+    /// Whether the factory's registered trees are the active definition's; a
+    /// load refused after parsing leaves its own registered instead.
+    bool registered_is_active_ = false;
+    AutomationVersion version_;  ///< Version of the active definition.
 
     // Threading
     std::atomic<bool> running_{false};

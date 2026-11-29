@@ -13,6 +13,18 @@ commit messages only.
 
 ## [Unreleased]
 
+### Changed
+
+- Each entry to AUTO starts a new run of the behaviour tree, built afresh
+  from the loaded definition (#811). Before, the tree resumed where the last
+  run left it: a `Sleep` ran out in MANUAL and the step after it fired on
+  re-entry, `RunOnce` did not run again, and a change gate did not emit
+  again until its keepalive, or never with none. Now no node is left
+  `RUNNING`, timers and `RunOnce` start over, change gates emit on their
+  first tick, pulse windows restart their startup delay, and entries the
+  last run wrote to the blackboard are gone. Upgrade note: every entry to
+  AUTO now re-sends the tree's gated commands and restarts its schedules.
+
 ## [0.17.0] - 2026-11-29
 
 0.17.0 is a minor release because a config or tree that loaded on 0.16.0 can
