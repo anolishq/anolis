@@ -347,9 +347,6 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         // Another exchange still holds the session. Nothing was sent, and
         // error_/last_status_code_ describe that exchange, so leave them.
         status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
-        if (failure_message != nullptr) {
-            *failure_message = "Provider session busy: another exchange still holds it";
-        }
         return false;
     }
 
