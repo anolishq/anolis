@@ -434,6 +434,49 @@ TEST_F(SafeStateTest, ZeroRungZeroesActuatorsWhenDeclaredSafe) {
     EXPECT_TRUE(result.actions[0].success);
 }
 
+// #679: a device the probe reports lost is not called. Each call to it would
+// wait out its timeout; seven of them held a stop out of FAULT for 33 s. It
+// is recorded as not driven, so the stop is still not achieved.
+TEST_F(SafeStateTest, AnUnreachableDeviceIsNotCalledAndTheStopIsNotAchieved) {
+    RegisterActuator();
+    safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    controller->set_unreachable_probe([](const std::string& handle) { return handle == "sim0/heater"; });
+
+    // StrictMock: no call() expected.
+    const auto result = controller->trigger("test");
+    ASSERT_EQ(result.actions.size(), 1u);
+    EXPECT_FALSE(result.actions[0].success);
+    EXPECT_FALSE(result.actions[0].sent);
+    EXPECT_NE(result.actions[0].error.find("is unreachable"), std::string::npos) << result.actions[0].error;
+    EXPECT_FALSE(result.safe_state_achieved);
+    EXPECT_TRUE(controller->is_engaged());
+}
+
+TEST_F(SafeStateTest, AReachableDeviceIsStillCalled) {
+    RegisterActuator();
+    safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    controller->set_unreachable_probe([](const std::string&) { return false; });
+
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+
+    EXPECT_TRUE(controller->trigger("test").safe_state_achieved);
+}
+
+TEST_F(SafeStateTest, TheZeroRungSkipsAnUnreachableDeviceToo) {
+    RegisterActuator();
+    safety.safe_state.zero_is_safe = true;
+    auto controller = make_controller();
+    controller->set_unreachable_probe([](const std::string& handle) { return handle == "sim0/heater"; });
+
+    const auto result = controller->trigger("test");
+    EXPECT_EQ(result.kind, control::SafeStateKind::Zero);
+    ASSERT_EQ(result.actions.size(), 1u);
+    EXPECT_FALSE(result.actions[0].sent);
+    EXPECT_FALSE(result.safe_state_achieved);
+}
+
 TEST_F(SafeStateTest, ZeroRungRefusesNonNumericRequiredArg) {
     RegisterActuator(anolis::deviceprovider::v1::VALUE_TYPE_STRING);
     safety.safe_state.zero_is_safe = true;

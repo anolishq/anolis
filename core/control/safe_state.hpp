@@ -272,6 +272,18 @@ public:
     /** @brief Consulted by clear(): a reason to refuse it, or nullopt. Set once at startup. */
     void set_clear_guard(std::function<std::optional<std::string>()> guard);
 
+    /**
+     * @brief Consulted by the ladder: true for a device to leave out.
+     *
+     * The runtime sets it to the device-loss latch's transport loss: a device
+     * that could not answer and has not come back, whose return re-asserts its
+     * safe state. Such a device is not called. It is recorded as not driven,
+     * so the verdict stays not achieved, and a stop does not wait out a
+     * timeout per call on a bus that is down (#679). The startup run calls
+     * every device. Set once at startup.
+     */
+    void set_unreachable_probe(std::function<bool(const std::string &device_handle)> probe);
+
     /** @brief Current latch + planned-safe-state snapshot for the status surface. */
     EstopCapability capability() const;
 
@@ -315,7 +327,9 @@ private:
     // Works out the plan now and runs it. With `only_device` set, only entries
     // whose target is that handle are run. With `absent` set, entries whose
     // target is in it are skipped instead.
-    EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr);
+    // `skip_lost`: consult the unreachable probe. The startup run does not.
+    EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr,
+                           bool skip_lost = true);
     CallOutcome run_call(const runtime::ModeTransitionCallConfig &call);
     CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec);
 
@@ -334,6 +348,7 @@ private:
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_
     std::function<std::optional<std::string>()> clear_guard_;  // set once at startup
+    std::function<bool(const std::string &)> unreachable_;     // set once at startup
     StartupSafeStateReport startup_report_;                    // guarded by mutex_
 };
 

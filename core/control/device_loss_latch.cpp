@@ -68,6 +68,15 @@ bool DeviceLossLatch::is_latched(const std::string &device_handle) const {
     return latched_.count(device_handle) != 0;
 }
 
+bool DeviceLossLatch::is_transport_lost(const std::string &device_handle) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (latched_.count(device_handle) == 0) {
+        return false;
+    }
+    const auto edge = last_edge_.find(device_handle);
+    return edge != last_edge_.end() && edge->second.transport_loss;
+}
+
 void DeviceLossLatch::set_expected_loss(std::function<std::optional<std::string>(const std::string &)> expected_loss) {
     expected_loss_ = std::move(expected_loss);
 }

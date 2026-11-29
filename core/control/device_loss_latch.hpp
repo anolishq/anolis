@@ -71,6 +71,16 @@ public:
     bool is_latched(const std::string &device_handle) const override;
 
     /**
+     * @brief True while the device is latched and its newest applied edge is a
+     * transport loss: it could not answer, and has not come back (#679).
+     *
+     * Such a device's return re-asserts its safe state, so a caller may leave
+     * it out until then. A loss the device answered (INTERNAL) does not
+     * latch, and a return ends it.
+     */
+    bool is_transport_lost(const std::string &device_handle) const;
+
+    /**
      * @brief Release the latch of every device not known to be unreachable, and
      * return what was released.
      *

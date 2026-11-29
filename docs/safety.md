@@ -445,7 +445,16 @@ is the thing that has failed.
    software stop: it runs the declared safe-state ladder and
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
-   It requires the runtime, the providers, and the bus to be working.
+   It requires the runtime, the providers, and the bus to be working. A device
+   the device-loss latch holds for a transport loss (it could not answer and
+   has not come back) is not called: its entry is reported not driven
+   ("is unreachable; its return re-asserts the safe state"), so
+   `safe_state_achieved` is `false`, and the stop does not wait out a timeout
+   per call on a bus that is down (#679). When a read of the device succeeds
+   again, its safe state is re-asserted; until then a reply that does not
+   decode leaves it skipped. Every other device is called, including one
+   whose last read failed with an answer (a reply that did not decode). The
+   startup run (`safety.on_startup: safe_state`) calls every device.
 3. **Runtime misbehaving and unresponsive →** terminate the runtime process. On
    machines with a firmware command watchdog this also causes devices to self-safe
    once bus traffic stops; on machines without one it leaves outputs latched, so

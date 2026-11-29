@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
@@ -465,6 +466,87 @@ anolis::runtime::RuntimeConfig config_with_slow_restarting_provider(const Rig &r
 }
 
 }  // namespace
+
+// #679: a software stop does not call a device the device-loss latch holds for
+// a transport loss. It is recorded as not driven, so the stop is not achieved,
+// and the device's return re-asserts its safe state.
+TEST(RuntimeStopChainExpectTest, AStopSkipsADeviceLostOnTransportAndItsReturnDrivesIt) {
+    const auto rig = fresh_rig("anolis-679-transport-loss");
+    set_chain(rig, "0");
+    set_file(rig, "estop", "0");
+    anolis::runtime::Runtime runtime(config_for(rig, "[bread0/motor0]", kEstopArgs));
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    MainLoop loop(runtime);
+    const auto answered = [&] {
+        const auto s = runtime.get_state_cache().get_device_state("bread0/motor0");
+        return s != nullptr && s->signals.count("estop") == 1;
+    };
+    ASSERT_TRUE(eventually(answered)) << "motor0 never answered a poll";
+
+    set_file(rig, "motor0_off", "1");  // UNAVAILABLE: a transport loss
+    ASSERT_TRUE(eventually([&] { return runtime.get_device_loss_latch().is_transport_lost("bread0/motor0"); }));
+    const auto result = runtime.get_safe_state().trigger("operator");
+
+    EXPECT_EQ(calls_made(rig).find("motor0/"), std::string::npos) << calls_made(rig);
+    const auto motor0 = std::find_if(result.actions.begin(), result.actions.end(),
+                                     [](const auto &action) { return action.device_handle == "bread0/motor0"; });
+    ASSERT_NE(motor0, result.actions.end());
+    EXPECT_FALSE(motor0->sent);
+    EXPECT_NE(motor0->error.find("is unreachable"), std::string::npos) << motor0->error;
+    EXPECT_FALSE(result.safe_state_achieved);
+
+    set_file(rig, "motor0_off", "");
+    EXPECT_TRUE(eventually([&] { return calls_made(rig).find("motor0/") != std::string::npos; }))
+        << "motor0's return did not re-assert its safe state";
+}
+
+// A read the device answered with an error (CODE_INTERNAL, a reply that does
+// not decode) does not engage the latch, and nothing would re-drive the device
+// afterwards, so a stop still calls it.
+TEST(RuntimeStopChainExpectTest, AStopStillCallsADeviceThatAnsweredWithAnError) {
+    const auto rig = fresh_rig("anolis-679-internal");
+    set_chain(rig, "0");
+    set_file(rig, "estop", "0");
+    anolis::runtime::Runtime runtime(config_for(rig, "[bread0/motor0]", kEstopArgs));
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    MainLoop loop(runtime);
+    const auto state = [&] { return runtime.get_state_cache().get_device_state("bread0/motor0"); };
+    ASSERT_TRUE(eventually([&] {
+        const auto s = state();
+        return s != nullptr && s->signals.count("estop") == 1;
+    })) << "motor0 never answered a poll";
+
+    set_file(rig, "motor0_off", "internal");
+    ASSERT_TRUE(eventually([&] {
+        const auto s = state();
+        return s != nullptr && !s->provider_available;
+    })) << "motor0's read did not fail";
+    ASSERT_FALSE(runtime.get_device_loss_latch().is_latched("bread0/motor0"));
+    runtime.get_safe_state().trigger("operator");
+
+    EXPECT_NE(calls_made(rig).find("motor0/"), std::string::npos) << "the stop did not call motor0";
+}
+
+// The startup run calls every device, a dark one included: nothing else may
+// drive its outputs to a safe state after a restart.
+TEST(RuntimeStopChainExpectTest, TheStartupRunCallsADeviceWhoseFirstReadFailed) {
+    const auto rig = fresh_rig("anolis-679-startup");
+    set_chain(rig, "0");
+    set_file(rig, "estop", "0");
+    set_file(rig, "motor0_off", "1");
+    anolis::runtime::Runtime runtime(config_for(rig, "[bread0/motor0]", kEstopArgs, "safe_state"));
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+
+    EXPECT_NE(calls_made(rig).find("motor0/"), std::string::npos) << "startup did not call motor0\n" << log;
+    runtime.shutdown();
+}
 
 TEST(RuntimeStopChainExpectTest, APowerLossDeviceThatStillAnswersRaisesStopNotReaching) {
     const auto rig = fresh_rig("anolis-484-power-loss-answers");
