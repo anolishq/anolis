@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -217,5 +218,57 @@ TEST(ProviderHandleTest, AFailedExchangeKeepsItsOwnErrorAfterAnotherExchange) {
     // The shared field is the later exchange's, which is what a caller that
     // looked after the call would have reported.
     EXPECT_NE(handle.last_error().find("dcmt1"), std::string::npos) << handle.last_error();
+    handle.stop();
+}
+
+// #950 as it happened: a call and a poll's read share one session on two
+// threads. Each failure names its own request; read from the shared
+// last_error() after the exchange, most runs report the other's.
+TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
+    anolis::provider::ProviderHandle handle("fails", kEmptyInventoryProviderPath, {"--fail-calls"}, 1000, 1000, 1000,
+                                            1000);
+    ASSERT_TRUE(handle.start()) << handle.last_error();
+    constexpr int kRounds = 20000;
+    std::atomic<int> call_wrong{0};
+    std::atomic<int> read_wrong{0};
+
+    std::thread caller([&] {
+        for (int i = 0; i < kRounds; ++i) {
+            adpp::CallResponse response;
+            anolis::provider::ExchangeError error;
+            handle.call("rlht0", 2, "set_mode", {}, response, error);
+            if (error.message.find("rlht0/set_mode refused") == std::string::npos) {
+                ++call_wrong;
+            }
+        }
+    });
+    std::thread reader([&] {
+        for (int i = 0; i < kRounds; ++i) {
+            adpp::ReadSignalsResponse response;
+            anolis::provider::ExchangeError error;
+            handle.read_signals("dcmt1", {"pwm"}, response, error);
+            if (error.message.find("dcmt1 did not answer") == std::string::npos) {
+                ++read_wrong;
+            }
+        }
+    });
+    caller.join();
+    reader.join();
+
+    EXPECT_EQ(0, call_wrong.load()) << "calls reporting another exchange's error, of " << kRounds;
+    EXPECT_EQ(0, read_wrong.load()) << "reads reporting another exchange's error, of " << kRounds;
+    handle.stop();
+}
+
+// A reply with no call in it fails the call as INTERNAL, not as the envelope's OK.
+TEST(ProviderHandleTest, AReplyWithNoCallFailsAsInternal) {
+    anolis::provider::ProviderHandle handle("bare", kEmptyInventoryProviderPath, {"--bare-calls"}, 1000, 1000, 1000,
+                                            1000);
+    ASSERT_TRUE(handle.start()) << handle.last_error();
+    adpp::CallResponse response;
+    anolis::provider::ExchangeError error;
+    EXPECT_FALSE(handle.call("dev0", 1, "f", {}, response, error));
+    EXPECT_EQ(adpp::Status_Code_CODE_INTERNAL, error.code);
+    EXPECT_EQ("Response missing call field", error.message);
     handle.stop();
 }

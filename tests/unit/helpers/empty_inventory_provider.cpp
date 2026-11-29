@@ -39,7 +39,8 @@
 // whose polled bool `ok` reads true, unless that file exists when it starts, so
 // a restart can drop a device the runtime was polling (#801). With
 // `--fail-calls`, every Call fails FAILED_PRECONDITION "<device>/<function>
-// refused" and every ReadSignals UNAVAILABLE "<device> did not answer" (#950).
+// refused" and every ReadSignals UNAVAILABLE "<device> did not answer" (#950);
+// with `--bare-calls`, every Call gets an OK reply with no call field.
 
 #include <array>
 #include <chrono>
@@ -201,6 +202,7 @@ int main(int argc, char **argv) {
     std::string sigpipe_to;
     bool sensor = false;
     bool fail_calls = false;
+    bool bare_calls = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
             exit_when = argv[i + 1];
@@ -243,6 +245,8 @@ int main(int argc, char **argv) {
             sigpipe_to = argv[i + 1];
         } else if (std::string(argv[i]) == "--fail-calls") {
             fail_calls = true;
+        } else if (std::string(argv[i]) == "--bare-calls") {
+            bare_calls = true;
         } else if (std::string(argv[i]) == "--sensor-unless" && i + 1 < argc) {
             sensor = !marker_present(argv[i + 1]);
         }
@@ -295,7 +299,9 @@ int main(int argc, char **argv) {
         adpp::Response response;
         response.set_request_id(request.request_id());
         response.mutable_status()->set_code(adpp::Status_Code_CODE_OK);
-        if (fail_calls && (request.has_call() || request.has_read_signals())) {
+        if (bare_calls && request.has_call()) {
+            // An OK envelope with no call in it.
+        } else if (fail_calls && (request.has_call() || request.has_read_signals())) {
             // Each failure names its own request, so a test can tell whose
             // error a caller reports (#950).
             if (request.has_call()) {
