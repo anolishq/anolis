@@ -247,10 +247,15 @@ Conditions; the rest are Actions.
     fails is sent again, `min_spacing_ms` after the last emit (1000 ms when
     that is 0), with `reason` `resend`, until one succeeds (#812). A call
     that keeps failing then reaches FAULT after
-    `automation.max_consecutive_call_failures`, as an ungated call does. A
-    `sent` that cannot be read on the tick after an emit counts as a failed
-    call, logged at ERROR. Without `sent`, the gate cannot tell a failed
-    call from a sent one, and holds until the key changes or the keepalive:
+    `automation.max_consecutive_call_failures`, as an ungated call does.
+    Only a write to `sent` since the emit counts: if the call did not run,
+    `sent` still holds an earlier call's result, and the gate sends again,
+    as it does when `sent` cannot be read, logging either at ERROR. So an
+    emit that drives several calls in a `Sequence`, which stops at the first
+    that fails, wires `sent` to the last one. A `sent` that is not an entry
+    some node's output writes, a literal or a misspelt name, refuses the
+    tree when it loads. Without `sent`, the gate cannot tell a failed call
+    from a sent one, and holds until the key changes or the keepalive:
 
     ```xml
     <EmitOnChangeOrInterval key="{pump_args}" keepalive_s="0" sent="{pump_ok}"

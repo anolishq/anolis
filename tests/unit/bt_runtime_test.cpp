@@ -1995,3 +1995,26 @@ TEST(BTRuntimeTest, AGatedCallWithoutSentIsSentOnce) {
     std::error_code ec;
     std::filesystem::remove(tree_path, ec);
 }
+
+// anolis#812: a `sent` no node's output writes, misspelt or literal, would
+// send the command again every second for ever, and the load refuses it,
+// naming the gate. A `sent` wired to a call's success loads.
+TEST(BTRuntimeTest, ASentNothingWritesIsRefused) {
+    const auto tree = [](const std::string& sent) {
+        return std::string(R"(<root BTCPP_format="4"><BehaviorTree ID="MainTree"><Sequence>)"
+                           R"(<Script code="key := 'pump off'"/>)"
+                           R"(<EmitOnChangeOrInterval name="pump_gate" key="{key}" keepalive_s="0" sent=")") +
+               sent +
+               R"(" emit="{emit}" reason="{reason}"/>)"
+               R"(<CallDevice device_handle="ghost0/pump0" function_name="set" success="{write_ok}"/>)"
+               R"(</Sequence></BehaviorTree></root>)";
+    };
+    for (const std::string sent : {"{write_okk}", "true"}) {
+        SCOPED_TRACE(sent);
+        const auto outcome = load_tree_xml("anolis-812-sent-unwritten", tree(sent));
+        EXPECT_FALSE(outcome.ok);
+        EXPECT_NE(outcome.error.find("pump_gate"), std::string::npos) << outcome.error;
+        EXPECT_NE(outcome.error.find("no node's output writes"), std::string::npos) << outcome.error;
+    }
+    EXPECT_TRUE(load_tree_xml("anolis-812-sent-wired", tree("{write_ok}")).ok);
+}

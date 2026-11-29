@@ -186,6 +186,48 @@ std::string drop_empty_ports(const std::string &bytes, const std::filesystem::pa
 // same assignment that sets it (`x := x + 1`). Every script here built with the tree,
 // so it parses: Script, ScriptCondition and Precondition parse theirs when
 // the node is built, and BehaviorTree.CPP parses the conditions then too.
+// An EmitOnChangeOrInterval `sent` that is not a blackboard entry some node's
+// output port writes, such as a CallDevice's `success` (#812). The gate would
+// never see its call's result, so it would send the command again every
+// min_spacing_ms, for ever: a misspelt entry does that and still succeeds.
+std::string sent_nothing_writes(const BT::Tree &tree) {
+    std::set<const BT::Blackboard::Entry *> written;
+    for (const auto &subtree : tree.subtrees) {
+        for (const auto &node : subtree->nodes) {
+            const BT::TreeNode &visited = *node;
+            const auto &config = visited.config();
+            for (const auto &[port, value] : config.output_ports) {
+                if (const auto key = BT::TreeNode::getRemappedKey(port, value)) {
+                    if (const auto entry = config.blackboard->getEntry(std::string(key.value()))) {
+                        written.insert(entry.get());
+                    }
+                }
+            }
+        }
+    }
+    for (const auto &subtree : tree.subtrees) {
+        for (const auto &node : subtree->nodes) {
+            const BT::TreeNode &visited = *node;
+            if (visited.registrationName() != "EmitOnChangeOrInterval") {
+                continue;
+            }
+            const auto &config = visited.config();
+            const auto sent = config.input_ports.find("sent");
+            if (sent == config.input_ports.end()) {
+                continue;
+            }
+            const auto key = BT::TreeNode::getRemappedKey("sent", sent->second);
+            const auto entry = key ? config.blackboard->getEntry(std::string(key.value())) : nullptr;
+            if (!entry || !written.contains(entry.get())) {
+                return "node '" + visited.fullPath() + "' (EmitOnChangeOrInterval) has sent=\"" + sent->second +
+                       "\", which no node's output writes: wire it to the success output of the call the gate "
+                       "drives, such as success=\"{write_ok}\" on its CallDevice";
+            }
+        }
+    }
+    return {};
+}
+
 std::string script_reading_an_unset_name(const BT::Tree &tree) {
     using BT::Scripting::TokenType;
     struct Read {
@@ -429,6 +471,11 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
     }
     if (const std::string unset = script_reading_an_unset_name(*candidate); !unset.empty()) {
         outcome.error = "automation definition refused: " + unset;
+        LOG_ERROR("[BTRuntime] " << outcome.error);
+        return outcome;  // previous active definition preserved
+    }
+    if (const std::string unwritten = sent_nothing_writes(*candidate); !unwritten.empty()) {
+        outcome.error = "automation definition refused: " + unwritten;
         LOG_ERROR("[BTRuntime] " << outcome.error);
         return outcome;  // previous active definition preserved
     }

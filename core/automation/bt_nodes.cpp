@@ -904,17 +904,25 @@ BT::NodeStatus EmitOnChangeOrIntervalNode::tick() {
         LOG_ERROR("[EmitOnChangeOrIntervalNode] " << input_error);
         return refuse();
     }
-    // `sent` is read only on the tick after an emit, when it holds the result
-    // of the call the emit drove (#812). A result that cannot be read is not a
+    // `sent` is read on the tick after an emit (#812). Only a write since the
+    // emit is the result of the call it drove: one from before means that
+    // call did not run. Neither that nor a `sent` that cannot be read is a
     // confirmation, so the command is sent again rather than taken as sent.
-    if (awaiting_sent_) {
+    const bool has_sent = config().input_ports.contains("sent");
+    if (awaiting_sent_ && has_sent) {
         awaiting_sent_ = false;
-        std::string sent_error;
-        const auto sent = optional_input<bool>(*this, "sent", sent_error);
-        if (!sent_error.empty()) {
-            LOG_ERROR("[EmitOnChangeOrIntervalNode] " << sent_error << "; sending again");
+        const auto sent = getInputStamped<bool>("sent");
+        if (!sent) {
+            LOG_ERROR("[EmitOnChangeOrIntervalNode] input 'sent': " << sent.error() << "; sending again");
+            resend_ = true;
+        } else if (sent->stamp.seq <= sent_seq_at_emit_) {
+            LOG_ERROR(
+                "[EmitOnChangeOrIntervalNode] input 'sent' was not written since the last emit, so the call "
+                "it reports did not run; sending again");
+            resend_ = true;
+        } else {
+            resend_ = !sent->value;
         }
-        resend_ = !sent_error.empty() || (sent.has_value() && !sent.value());
     }
 
     if (keepalive_s < 0 || min_spacing_ms < 0) {
@@ -953,6 +961,10 @@ BT::NodeStatus EmitOnChangeOrIntervalNode::tick() {
         last_key_ = key.value();
         awaiting_sent_ = true;
         resend_ = false;
+        if (has_sent) {
+            const auto sent = getInputStamped<bool>("sent");
+            sent_seq_at_emit_ = sent ? sent->stamp.seq : 0;
+        }
     }
 
     setOutput("emit", emit);

@@ -279,8 +279,9 @@ private:
     bool has_last_emit_ = false;
     int64_t last_emit_ms_ = 0;
     std::string last_key_;
-    bool awaiting_sent_ = false;  ///< The last tick emitted; `sent` will say whether its call succeeded.
-    bool resend_ = false;         ///< The last emitted call failed: emit again (#812).
+    bool awaiting_sent_ = false;     ///< The last tick emitted; `sent` will say whether its call succeeded.
+    uint64_t sent_seq_at_emit_ = 0;  ///< `sent`'s write count at that emit: a later one is that call's.
+    bool resend_ = false;            ///< The last emitted call failed: emit again (#812).
 };
 
 /**
