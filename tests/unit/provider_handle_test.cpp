@@ -222,8 +222,9 @@ TEST(ProviderHandleTest, AFailedExchangeKeepsItsOwnErrorAfterAnotherExchange) {
 }
 
 // #950 as it happened: a call and a poll's read share one session on two
-// threads. Each failure names its own request; read from the shared
-// last_error() after the exchange, most runs report the other's.
+// threads. Each failure carries its own code and names its own request;
+// read from the shared fields after the exchange, most runs report the
+// other's.
 TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
     anolis::provider::ProviderHandle handle("fails", kEmptyInventoryProviderPath, {"--fail-calls"}, 1000, 1000, 1000,
                                             1000);
@@ -237,7 +238,8 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
             adpp::CallResponse response;
             anolis::provider::ExchangeError error;
             handle.call("rlht0", 2, "set_mode", {}, response, error);
-            if (error.message.find("rlht0/set_mode refused") == std::string::npos) {
+            if (error.code != adpp::Status_Code_CODE_FAILED_PRECONDITION ||
+                error.message.find("rlht0/set_mode refused") == std::string::npos) {
                 ++call_wrong;
             }
         }
@@ -247,7 +249,8 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
             adpp::ReadSignalsResponse response;
             anolis::provider::ExchangeError error;
             handle.read_signals("dcmt1", {"pwm"}, response, error);
-            if (error.message.find("dcmt1 did not answer") == std::string::npos) {
+            if (error.code != adpp::Status_Code_CODE_UNAVAILABLE ||
+                error.message.find("dcmt1 did not answer") == std::string::npos) {
                 ++read_wrong;
             }
         }
