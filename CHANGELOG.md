@@ -163,6 +163,11 @@ Upgrade notes:
 
 ### Fixed
 
+- A failed device call or signal read reports its own error and status code
+  (#950). Both were read from the provider's last exchange after the call had
+  released the session, so a poll in between could replace them: a DCMT read
+  logged an RLHT `set_mode` error, and a failed call was reported with
+  `CODE_OK`. Outcomes were right; the messages and codes were not.
 - `PeriodicPulseWindow` writes `active=false`, `pulse_index=-1` and
   `elapsed_ms=0` before it fails on a schedule it refuses (`interval_s` 0 or
   less, `pulse_s` longer than `interval_s`, and the like). It left `active`

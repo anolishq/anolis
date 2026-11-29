@@ -233,6 +233,14 @@ bool ProviderHandle::describe_device(const std::string &device_id,
 bool ProviderHandle::read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
                                   anolis::deviceprovider::v1::ReadSignalsResponse &response,
                                   anolis::deviceprovider::v1::Status_Code &status) {
+    ExchangeError error;
+    const bool ok = read_signals(device_id, signal_ids, response, error);
+    status = error.code;
+    return ok;
+}
+
+bool ProviderHandle::read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
+                                  anolis::deviceprovider::v1::ReadSignalsResponse &response, ExchangeError &error) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
@@ -243,13 +251,14 @@ bool ProviderHandle::read_signals(const std::string &device_id, const std::vecto
     }
 
     anolis::deviceprovider::v1::Response resp;
-    if (!send_request(request, resp, request_id, status)) {
+    if (!send_request(request, resp, request_id, error.code, std::nullopt, std::nullopt, &error.message)) {
         return false;
     }
 
     if (!resp.has_read_signals()) {
-        set_error("Response missing read_signals field");
-        status = anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
+        error.code = anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
+        error.message = "Response missing read_signals field";
+        set_error(error.message);
         return false;
     }
 
@@ -260,6 +269,13 @@ bool ProviderHandle::read_signals(const std::string &device_id, const std::vecto
 bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
                           const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
                           anolis::deviceprovider::v1::CallResponse &response) {
+    ExchangeError error;
+    return call(device_id, function_id, function_name, args, response, error);
+}
+
+bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
+                          const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
+                          anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
@@ -272,13 +288,15 @@ bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, co
     }
 
     anolis::deviceprovider::v1::Response resp;
-    anolis::deviceprovider::v1::Status_Code status;
-    if (!send_request(request, resp, request_id, status)) {
+    if (!send_request(request, resp, request_id, error.code, std::nullopt, std::nullopt, &error.message)) {
         return false;
     }
 
     if (!resp.has_call()) {
-        set_error("Response missing call field");
+        // A reply with no call in it is not a provider-declared OK.
+        error.code = anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
+        error.message = "Response missing call field";
+        set_error(error.message);
         return false;
     }
 
@@ -320,20 +338,33 @@ bool ProviderHandle::get_health_impl(anolis::deviceprovider::v1::GetHealthRespon
 bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &request,
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
-                                  std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms) {
-    using anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
-    using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
-    using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
-
+                                  std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms,
+                                  std::string *failure_message) {
     std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
     if (!lock_wait) {
         lock.lock();
     } else if (!lock.try_lock_for(*lock_wait)) {
         // Another exchange still holds the session. Nothing was sent, and
         // error_/last_status_code_ describe that exchange, so leave them.
-        status = Status_Code_CODE_DEADLINE_EXCEEDED;
+        status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+        if (failure_message != nullptr) {
+            *failure_message = "Provider session busy: another exchange still holds it";
+        }
         return false;
     }
+
+    const bool ok = exchange_locked(request, response, request_id, status, timeout_ms);
+    if (!ok && failure_message != nullptr) {
+        *failure_message = error_;  // still under mutex_, so this exchange's own
+    }
+    return ok;
+}
+
+bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &request,
+                                     anolis::deviceprovider::v1::Response &response, uint64_t request_id,
+                                     anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms) {
+    using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
+    using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
     // Every exit below assigns `status` and mirrors it into last_status_code_
     // while still holding the lock, so the shared view and the per-call value

@@ -194,3 +194,28 @@ TEST(ProviderHandleTest, WaitReadyHintIsWhatHelloLeftOfTheBudget) {
     EXPECT_GT(hint, 0);
     EXPECT_LE(hint, 3700) << "Hello took 300 ms of the 4000 ms budget";
 }
+
+// #950: a failed exchange reports its own code and message, though the
+// provider's shared last error has since moved on to another exchange.
+TEST(ProviderHandleTest, AFailedExchangeKeepsItsOwnErrorAfterAnotherExchange) {
+    anolis::provider::ProviderHandle handle("fails", kEmptyInventoryProviderPath, {"--fail-calls"}, 1000, 1000, 1000,
+                                            1000);
+    ASSERT_TRUE(handle.start()) << handle.last_error();
+
+    adpp::CallResponse call_response;
+    anolis::provider::ExchangeError call_error;
+    EXPECT_FALSE(handle.call("rlht0", 2, "set_mode", {}, call_response, call_error));
+
+    adpp::ReadSignalsResponse read_response;
+    anolis::provider::ExchangeError read_error;
+    EXPECT_FALSE(handle.read_signals("dcmt1", {"pwm"}, read_response, read_error));
+
+    EXPECT_EQ(adpp::Status_Code_CODE_FAILED_PRECONDITION, call_error.code);
+    EXPECT_NE(call_error.message.find("rlht0/set_mode refused"), std::string::npos) << call_error.message;
+    EXPECT_EQ(adpp::Status_Code_CODE_UNAVAILABLE, read_error.code);
+    EXPECT_NE(read_error.message.find("dcmt1 did not answer"), std::string::npos) << read_error.message;
+    // The shared field is the later exchange's, which is what a caller that
+    // looked after the call would have reported.
+    EXPECT_NE(handle.last_error().find("dcmt1"), std::string::npos) << handle.last_error();
+    handle.stop();
+}

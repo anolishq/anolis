@@ -349,9 +349,12 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // Forward call to provider
     anolis::deviceprovider::v1::CallResponse call_response;
     result.dispatched = true;
-    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, args, call_response)) {
-        result.error_message = "Provider call failed: " + provider->last_error();
-        result.status_code = provider->last_status_code();
+    // This call's own failure, not the provider's last one: a poll can run its
+    // exchange between this one releasing the session and us looking (#950).
+    provider::ExchangeError failure;
+    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, args, call_response, failure)) {
+        result.error_message = "Provider call failed: " + failure.message;
+        result.status_code = failure.code;
         log_call_record(request, resolved_function_name, args,
                         anolis::deviceprovider::v1::Status_Code_Name(result.status_code));
         LOG_ERROR("[CallRouter] Call failed: " << result.error_message << " (Code: " << result.status_code << ")");

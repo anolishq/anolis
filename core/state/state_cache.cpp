@@ -530,25 +530,25 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
                              const std::vector<std::string> &signal_ids, provider::IProviderHandle &provider) {
     std::string device_handle = provider_id + "/" + device_id;
 
-    // Call ReadSignals. `failure_status` is the code for THIS read, not the
-    // provider's shared last-value field: the sink below classifies the loss
-    // by it, and a concurrent RPC on another thread (a health probe, a tree
-    // call) could overwrite the shared field between the read returning and
-    // us looking. That is the difference between the latch engaging and the
-    // impeller restarting on its own.
+    // Call ReadSignals. `failure` is THIS read's code and message, not the
+    // provider's shared last-value fields: the sink below classifies the loss
+    // by the code, and a concurrent RPC on another thread (a health probe, a
+    // tree call) could overwrite the shared fields between the read returning
+    // and us looking. That is the difference between the latch engaging and
+    // the impeller restarting on its own, and between logging this read's
+    // error and another exchange's (#950).
     anolis::deviceprovider::v1::ReadSignalsResponse response;
-    anolis::deviceprovider::v1::Status_Code failure_status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
-    if (!provider.read_signals(device_id, signal_ids, response, failure_status)) {
+    provider::ExchangeError failure;
+    if (!provider.read_signals(device_id, signal_ids, response, failure)) {
         // On a stop, the providers are signalled together with the runtime
         // (systemd's default KillMode=control-group) and exit under this loop.
         // A failed read then is the shutdown, not a device fault: it is not
         // an ERROR and not a device loss (#350).
         const bool shutting_down = runtime::SignalHandler::is_shutdown_requested();
         if (shutting_down) {
-            LOG_DEBUG("[StateCache] ReadSignals failed for " << device_id
-                                                             << " during shutdown: " << provider.last_error());
+            LOG_DEBUG("[StateCache] ReadSignals failed for " << device_id << " during shutdown: " << failure.message);
         } else {
-            LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << provider.last_error());
+            LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << failure.message);
         }
 
         // In-band or out-of-band? An in-band failure means the PROVIDER
@@ -589,7 +589,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
                 // One edge per outage, plus one more if the outage worsens to a
                 // transport failure: the latch ignores a non-transport loss, so
                 // an outage that began with one must still reach it (#764).
-                const bool transport = is_transport_failure(failure_status);
+                const bool transport = is_transport_failure(failure.code);
                 if (!shutting_down && !provider_lost && device_reachability_sink_ &&
                     (!it->second.loss_reported || (transport && !it->second.loss_was_transport))) {
                     it->second.loss_reported = true;
@@ -605,7 +605,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         // poll. Notifying under `mutex_` would self-deadlock. `loss_seq` lets
         // the consumer drop this edge if a newer one reached it first (#403).
         if (report_loss) {
-            device_reachability_sink_(device_handle, false, failure_status, loss_seq);
+            device_reachability_sink_(device_handle, false, failure.code, loss_seq);
         }
 
         return false;
