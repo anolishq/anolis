@@ -167,9 +167,9 @@ Upgrade notes:
   transport loss (#679). On a bus that was down, each safe-state call waited
   out its timeout: seven of them held `POST /v0/estop` out of `FAULT` for
   33 s, and the request for as long. Such a device is reported not driven, so
-  `safe_state_achieved` stays `false`, and its return re-asserts the safe
-  state. Every other device is still called, and the startup run calls every
-  device.
+  `safe_state_achieved` stays `false`, and its next successful read
+  re-asserts the safe state. Every other device is still called, and the
+  startup run calls every device.
 - A failed device call or signal read reports its own error and status code
   (#950). Both were read from the provider's last exchange after the call had
   released the session, so a poll in between could replace them: a DCMT read

@@ -450,8 +450,9 @@ is the thing that has failed.
    has not come back) is not called: its entry is reported not driven
    ("is unreachable; its return re-asserts the safe state"), so
    `safe_state_achieved` is `false`, and the stop does not wait out a timeout
-   per call on a bus that is down (#679). When the device answers again, its
-   safe state is re-asserted. Every other device is called, including one
+   per call on a bus that is down (#679). When a read of the device succeeds
+   again, its safe state is re-asserted; until then a reply that does not
+   decode leaves it skipped. Every other device is called, including one
    whose last read failed with an answer (a reply that did not decode). The
    startup run (`safety.on_startup: safe_state`) calls every device.
 3. **Runtime misbehaving and unresponsive →** terminate the runtime process. On
