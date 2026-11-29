@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
@@ -465,6 +466,44 @@ anolis::runtime::RuntimeConfig config_with_slow_restarting_provider(const Rig &r
 }
 
 }  // namespace
+
+// #679: a software stop does not call a device whose last poll failed. It is
+// recorded as not driven, so the stop is not achieved.
+TEST(RuntimeStopChainExpectTest, ASoftwareStopSkipsADeviceThatStoppedAnswering) {
+    const auto rig = fresh_rig("anolis-679-skip-unreachable");
+    set_chain(rig, "0");
+    set_file(rig, "estop", "0");
+    anolis::runtime::Runtime runtime(config_for(rig, "[bread0/motor0]", kEstopArgs));
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    const auto state = [&] { return runtime.get_state_cache().get_device_state("bread0/motor0"); };
+    anolis::control::EstopResult result;
+    {
+        MainLoop loop(runtime);
+        // A read has landed: provider_available starts true before any poll.
+        ASSERT_TRUE(eventually([&] {
+            const auto s = state();
+            return s != nullptr && s->signals.count("estop") == 1;
+        })) << "motor0 never answered a poll";
+
+        set_file(rig, "motor0_off", "1");
+        ASSERT_TRUE(eventually([&] {
+            const auto s = state();
+            return s != nullptr && !s->provider_available;
+        })) << "motor0 still answers";
+        result = runtime.get_safe_state().trigger("operator");
+    }
+
+    EXPECT_EQ(calls_made(rig).find("motor0/"), std::string::npos) << calls_made(rig);
+    const auto motor0 = std::find_if(result.actions.begin(), result.actions.end(),
+                                     [](const auto &action) { return action.device_handle == "bread0/motor0"; });
+    ASSERT_NE(motor0, result.actions.end());
+    EXPECT_FALSE(motor0->sent);
+    EXPECT_NE(motor0->error.find("did not answer its last poll"), std::string::npos) << motor0->error;
+    EXPECT_FALSE(result.safe_state_achieved);
+    runtime.shutdown();
+}
 
 TEST(RuntimeStopChainExpectTest, APowerLossDeviceThatStillAnswersRaisesStopNotReaching) {
     const auto rig = fresh_rig("anolis-484-power-loss-answers");

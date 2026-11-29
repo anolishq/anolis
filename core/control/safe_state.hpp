@@ -272,6 +272,16 @@ public:
     /** @brief Consulted by clear(): a reason to refuse it, or nullopt. Set once at startup. */
     void set_clear_guard(std::function<std::optional<std::string>()> guard);
 
+    /**
+     * @brief Consulted by the ladder: true for a device whose last poll failed.
+     *
+     * Such a device is not called. It is recorded as not driven, so the verdict
+     * stays not achieved, and the stop does not wait out a timeout per call on
+     * a bus that is down (#679). A device that answered its last poll, or was
+     * never polled, is called. Set once at startup.
+     */
+    void set_unreachable_probe(std::function<bool(const std::string &device_handle)> probe);
+
     /** @brief Current latch + planned-safe-state snapshot for the status surface. */
     EstopCapability capability() const;
 
@@ -334,6 +344,7 @@ private:
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_
     std::function<std::optional<std::string>()> clear_guard_;  // set once at startup
+    std::function<bool(const std::string &)> unreachable_;     // set once at startup
     StartupSafeStateReport startup_report_;                    // guarded by mutex_
 };
 

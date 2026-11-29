@@ -163,6 +163,11 @@ Upgrade notes:
 
 ### Fixed
 
+- A software stop does not call a device whose last poll failed (#679). On a
+  bus that was down, each safe-state call waited out its timeout: seven of
+  them held `POST /v0/estop` out of `FAULT` for 33 s, and the request for as
+  long. Such a device is reported not driven, so `safe_state_achieved` stays
+  `false`; a device that answered its last poll is still called.
 - A failed device call or signal read reports its own error and status code
   (#950). Both were read from the provider's last exchange after the call had
   released the session, so a poll in between could replace them: a DCMT read
