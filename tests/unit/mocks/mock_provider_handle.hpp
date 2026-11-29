@@ -50,6 +50,38 @@ public:
     bool session_busy = false;
     std::optional<std::chrono::milliseconds> last_try_wait;
 
+    // Not mock methods either: each calls the mocked overload and, when it
+    // fails, reports `own_failure` if a test set one, or else the shared
+    // last_status_code()/last_error(), as the interface's default does. A test
+    // that sets the shared fields to another exchange's failure and
+    // `own_failure` to this one's sees which the caller reports (#950).
+    std::optional<provider::ExchangeError> own_failure;
+    bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
+                      ReadSignalsResponse &response, provider::ExchangeError &error) override {
+        const bool ok = read_signals(device_id, signal_ids, response, error.code);
+        if (!ok) {
+            if (own_failure) {
+                error = *own_failure;
+            } else {
+                error.message = last_error();
+            }
+        }
+        return ok;
+    }
+    bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
+              const ValueMap &args, CallResponse &response, provider::ExchangeError &error) override {
+        const bool ok = call(device_id, function_id, function_name, args, response);
+        if (!ok) {
+            if (own_failure) {
+                error = *own_failure;
+            } else {
+                error.code = last_status_code();
+                error.message = last_error();
+            }
+        }
+        return ok;
+    }
+
     MOCK_METHOD(std::string, last_error, (), (const, override));
     MOCK_METHOD(anolis::deviceprovider::v1::Status_Code, last_status_code, (), (const, override));
     MOCK_METHOD(const std::string &, provider_id, (), (const, override));

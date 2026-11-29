@@ -84,10 +84,17 @@ public:
     bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
                       anolis::deviceprovider::v1::ReadSignalsResponse &response,
                       anolis::deviceprovider::v1::Status_Code &status) override;
+    /** @brief read_signals() with this read's own failure message (#950). */
+    bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
+                      anolis::deviceprovider::v1::ReadSignalsResponse &response, ExchangeError &error) override;
     /** @brief Issue `Call` for one device/function selector and argument map. */
     bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
               const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
               anolis::deviceprovider::v1::CallResponse &response) override;
+    /** @brief call() with this call's own failure code and message (#950). */
+    bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
+              const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
+              anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error) override;
 
     /** @brief Fetch provider-reported health via ADPP GetHealth. */
     bool get_health(anolis::deviceprovider::v1::GetHealthResponse &response) override;
@@ -169,12 +176,21 @@ private:
      *
      * With `timeout_ms`, the exchange waits that long instead of the timeout
      * its request type selects.
+     *
+     * With `failure_message`, a failed exchange copies its own message there
+     * while it still holds `mutex_`, so no other exchange can replace it
+     * first (#950).
      */
     bool send_request(const anolis::deviceprovider::v1::Request &request,
                       anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                       anolis::deviceprovider::v1::Status_Code &status,
                       std::optional<std::chrono::milliseconds> lock_wait = std::nullopt,
-                      std::optional<int> timeout_ms = std::nullopt);
+                      std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr);
+
+    /** @brief The body of send_request(), run with `mutex_` held. */
+    bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
+                         anolis::deviceprovider::v1::Response &response, uint64_t request_id,
+                         anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms);
 
     /** @brief GetHealth, with an optional bound on the wait for the session. */
     bool get_health_impl(anolis::deviceprovider::v1::GetHealthResponse &response,

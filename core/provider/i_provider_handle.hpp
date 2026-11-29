@@ -16,6 +16,19 @@ namespace anolis {
 namespace provider {
 
 /**
+ * @brief Why one exchange failed: its own status and message (#950).
+ *
+ * `last_error()` and `last_status_code()` are provider-wide and are read after
+ * the exchange has released the session, so another thread's exchange can
+ * overwrite them first. An exchange that fills this in never reports another
+ * one's failure.
+ */
+struct ExchangeError {
+    anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    std::string message;
+};
+
+/**
  * @brief Abstract handle for a connected provider session.
  *
  * Runtime subsystems depend on this interface rather than `ProviderHandle`
@@ -92,6 +105,21 @@ public:
                               anolis::deviceprovider::v1::Status_Code &status) = 0;
 
     /**
+     * @brief read_signals() that also gives this read's own failure message.
+     *
+     * The default takes the message from last_error(), so it is only as good
+     * as that; ProviderHandle fills it in before releasing the session.
+     */
+    virtual bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
+                              anolis::deviceprovider::v1::ReadSignalsResponse &response, ExchangeError &error) {
+        const bool ok = read_signals(device_id, signal_ids, response, error.code);
+        if (!ok) {
+            error.message = last_error();
+        }
+        return ok;
+    }
+
+    /**
      * @brief Execute a device function call.
      *
      * `function_id` and `function_name` are both provided so callers can route
@@ -101,6 +129,24 @@ public:
     virtual bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
                       const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
                       anolis::deviceprovider::v1::CallResponse &response) = 0;
+
+    /**
+     * @brief call() that also gives this call's own failure code and message.
+     *
+     * The default takes them from last_status_code() and last_error(), so it
+     * is only as good as those; ProviderHandle fills them in before releasing
+     * the session.
+     */
+    virtual bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
+                      const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
+                      anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error) {
+        const bool ok = call(device_id, function_id, function_name, args, response);
+        if (!ok) {
+            error.code = last_status_code();
+            error.message = last_error();
+        }
+        return ok;
+    }
 
     /**
      * @brief Fetch provider-reported health via the ADPP GetHealth RPC.

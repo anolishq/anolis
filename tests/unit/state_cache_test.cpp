@@ -611,6 +611,21 @@ TEST_F(StateCacheShutdownTest, ReadFailureBeforeShutdownLogsErrorAndReportsLoss)
     EXPECT_FALSE(events[0].reachable);
 }
 
+// #950: the failure logged is this read's own, though the provider's shared
+// last error already describes another exchange.
+TEST_F(StateCacheShutdownTest, AFailedReadLogsItsOwnErrorNotTheLastExchanges) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
+    mock_provider->own_failure =
+        provider::ExchangeError{anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE, "dev1 did not answer"};
+    ON_CALL(*mock_provider, last_error()).WillByDefault(Return("rlht0/set_mode refused"));
+
+    const std::string log = poll_once_capturing_log(*state_cache, *provider_registry);
+
+    EXPECT_NE(log.find("ReadSignals failed for dev1: dev1 did not answer"), std::string::npos) << log;
+    EXPECT_EQ(log.find("rlht0"), std::string::npos) << log;
+}
+
 TEST_F(StateCacheShutdownTest, ReadFailureAfterShutdownIsNotAnErrorOrALoss) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));

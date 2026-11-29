@@ -520,6 +520,30 @@ TEST_F(CallRouterTest, PreconditionFailure) {
     EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
 }
 
+// #950: the provider's shared last error and code can already describe
+// another exchange (a poll's read) by the time a failed call looks; the
+// router reports the call's own.
+TEST_F(CallRouterTest, AFailedCallReportsItsOwnErrorNotTheLastExchanges) {
+    RegisterMockDevice();
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "reset";
+
+    EXPECT_CALL(*mock_provider, call("dev1", _, "reset", _, _)).WillOnce(Return(false));
+    mock_provider->own_failure =
+        provider::ExchangeError{anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION, "reset refused"};
+    EXPECT_CALL(*mock_provider, last_status_code())
+        .WillRepeatedly(Return(anolis::deviceprovider::v1::Status_Code_CODE_OK));
+    EXPECT_CALL(*mock_provider, last_error()).WillRepeatedly(Return("dev2 read timed out"));
+
+    auto result = router->execute_call(req, *provider_registry);
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_THAT(result.error_message, HasSubstr("reset refused"));
+    EXPECT_THAT(result.error_message, Not(HasSubstr("dev2")));
+}
+
 TEST_F(CallRouterTest, PolicyBlockInAuto) {
     RegisterMockDevice();
 
