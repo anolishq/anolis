@@ -550,6 +550,9 @@ jobs:
     with:
       configure-preset: ci-linux-release
       blocking: true
+      # On a cold vcpkg cache (a new runner image, before main has saved
+      # one) configure alone takes about 29 minutes here, past the default 30.
+      timeout-minutes: 60
 
   tla:
     name: TLA+ model
