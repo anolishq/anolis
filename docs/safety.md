@@ -107,7 +107,9 @@ can hurt someone or destroy a batch.
   back able to be started, not started. Today the runtime does this per device
   (anolishq/anolis#285, #299). A device that went unreachable stays
   latched, and the behaviour tree may not actuate it until a read has succeeded
-  and an operator then re-enters AUTO. Re-entering AUTO while it is still
+  and an operator then re-enters AUTO. Each entry to AUTO starts the tree
+  from the root, so it re-sends the tree's gated commands rather than
+  resuming the step it left (#811). Re-entering AUTO while it is still
   unreachable leaves it latched, and one that never reads successfully again, including one
   removed from the inventory, stays latched until the runtime restarts. When it
   answers again, the software safe state's

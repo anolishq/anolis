@@ -261,6 +261,15 @@ private:
     void populate_blackboard(BT::Tree& tree);
 
     /**
+     * @brief A new tree built from the loaded definition, for a new AUTO run (#811).
+     *
+     * Built from the bytes that were loaded, not the file as it is now; null
+     * with `error` set if it cannot be built. `replaces` is the tree that was
+     * active when the bytes were read.
+     */
+    std::shared_ptr<BT::Tree> fresh_tree(std::shared_ptr<BT::Tree>& replaces, std::string& error);
+
+    /**
      * Clear the tick status, error count, stall count and last error that
      * make status() report `failed` or `blocked`, so they belong to the run
      * they happened in. Called on load() and on entering AUTO. Caller holds

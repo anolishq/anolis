@@ -112,7 +112,7 @@ constexpr std::array<std::string_view, 7> kRequiredPorts = {"device_handle", "fu
 // absolute against `dir`, which is where BehaviorTree.CPP would resolve it
 // reading the file.
 std::string drop_empty_ports(const std::string &bytes, const std::filesystem::path &dir,
-                             const BT::BehaviorTreeFactory &factory, std::string &rewritten) {
+                             const BT::BehaviorTreeFactory &factory, std::string &rewritten, bool always = false) {
     tinyxml2::XMLDocument doc;
     if (doc.Parse(bytes.c_str(), bytes.size()) != tinyxml2::XML_SUCCESS || doc.RootElement() == nullptr) {
         return "";  // BehaviorTree.CPP reports why when it parses the file
@@ -162,7 +162,7 @@ std::string drop_empty_ports(const std::string &bytes, const std::filesystem::pa
          tree = tree->NextSiblingElement("BehaviorTree")) {
         visit(*tree);
     }
-    if (!refusal.empty() || !dropped) {
+    if (!refusal.empty() || (!dropped && !always)) {
         return refusal;
     }
     for (auto *include = doc.RootElement()->FirstChildElement("include"); include != nullptr;
@@ -465,6 +465,35 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
 
 bool BTRuntime::load_tree(const std::string &path) { return load(AutomationDefinitionRef{path}).ok; }
 
+std::shared_ptr<BT::Tree> BTRuntime::fresh_tree(std::shared_ptr<BT::Tree> &replaces, std::string &error) {
+    std::string bytes;
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lock(def_mutex_);
+        bytes = loaded_def_bytes_;
+        path = tree_path_;
+        replaces = tree_;
+    }
+    // The definition that was loaded and checked, not the file as it is now:
+    // the text with Groot2's empty ports dropped and <include> paths made
+    // absolute, so it resolves as the file did.
+    std::string text;
+    if (std::string refused =
+            drop_empty_ports(bytes, std::filesystem::absolute(path).parent_path(), *factory_, text, true);
+        !refused.empty()) {
+        error = std::move(refused);
+        return nullptr;
+    }
+    try {
+        auto tree = std::make_shared<BT::Tree>(factory_->createTreeFromText(text.empty() ? bytes : text));
+        populate_blackboard(*tree);
+        return tree;
+    } catch (const std::exception &e) {
+        error = e.what();
+        return nullptr;
+    }
+}
+
 bool BTRuntime::start(int tick_rate_hz) {
     if (running_) {
         LOG_ERROR("[BTRuntime] Already running");
@@ -582,8 +611,28 @@ void BTRuntime::tick_loop() {
         }
 
         if (!was_auto) {
-            // Entering AUTO starts a new run, so a failure of the previous run
-            // no longer describes this one.
+            // Entering AUTO starts a new run from a tree built afresh from the
+            // loaded definition (#811): no node is RUNNING, timers and RunOnce
+            // start over, change gates emit on their first tick, and entries
+            // the last run wrote to the blackboard are gone. The old tree is
+            // halted, so a node that was RUNNING when AUTO was left ends.
+            std::shared_ptr<BT::Tree> last;
+            std::string error;
+            if (auto fresh = fresh_tree(last, error)) {
+                // A load() since fresh_tree() read the definition published a
+                // tree that has never been ticked: keep that one.
+                std::lock_guard<std::mutex> lock(def_mutex_);
+                if (tree_ == last) {
+                    tree_ = std::move(fresh);
+                }
+            } else {
+                LOG_ERROR("[BTRuntime] Could not rebuild the tree for a new AUTO run (" << error
+                                                                                        << "); halting the last one");
+            }
+            if (last) {
+                last->haltTree();
+            }
+            // A failure of the previous run no longer describes this one.
             std::lock_guard<std::mutex> lock(health_mutex_);
             reset_run_status_locked();
             was_auto = true;

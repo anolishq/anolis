@@ -1650,3 +1650,151 @@ TEST(BTRuntimeGroot2SaveTest, AnEmptyOutputNamedValueIsDropped) {
         EXPECT_TRUE(outcome.ok) << node << ": " << outcome.error;
     }
 }
+
+namespace {
+
+// Each call is to a provider that does not exist, so it fails at once and the
+// failure event names the device: the order of the events is the order of the
+// calls. ForceSuccess keeps the sequence going.
+constexpr char kTimedSequenceTreeXml[] = R"(<?xml version="1.0"?>
+<root BTCPP_format="4">
+  <BehaviorTree ID="MainTree">
+    <Sequence>
+      <ForceSuccess><CallDevice device_handle="ghost0/one" function_name="step"/></ForceSuccess>
+      <Sleep msec="1500"/>
+      <ForceSuccess><CallDevice device_handle="ghost0/two" function_name="step"/></ForceSuccess>
+    </Sequence>
+  </BehaviorTree>
+</root>
+)";
+
+// A change gate with no keepalive: the call goes out once per change of key.
+constexpr char kGatedCallTreeXml[] = R"(<?xml version="1.0"?>
+<root BTCPP_format="4">
+  <BehaviorTree ID="MainTree">
+    <Sequence>
+      <Script code="key := 'heater on'"/>
+      <EmitOnChangeOrInterval key="{key}" keepalive_s="0" emit="{emit}" reason="{reason}"/>
+      <Fallback>
+        <Sequence>
+          <ScriptCondition code="emit"/>
+          <ForceSuccess><CallDevice device_handle="ghost0/heater" function_name="set"/></ForceSuccess>
+        </Sequence>
+        <AlwaysSuccess/>
+      </Fallback>
+    </Sequence>
+  </BehaviorTree>
+</root>
+)";
+
+std::vector<std::string> failed_calls(const std::unique_ptr<anolis::events::Subscription>& sub) {
+    std::vector<std::string> handles;
+    while (auto event = sub->try_pop()) {
+        if (const auto* failed = std::get_if<anolis::events::AutomationCallFailedEvent>(&*event)) {
+            handles.push_back(failed->device_handle);
+        }
+    }
+    return handles;
+}
+
+}  // namespace
+
+// anolis#811: leaving AUTO mid-sequence and entering it again starts the tree
+// from the root. Before, the Sleep ran out in MANUAL and step two ran on the
+// first tick after re-entry, step one not until the next cycle.
+TEST(BTRuntimeTest, ANewAutoRunStartsTheTreeFromTheRoot) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    auto sub = emitter->subscribe(anolis::events::EventFilter::all(), 0, "test");
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    runtime.set_event_emitter(emitter);
+    runtime.set_max_consecutive_call_failures(1000);
+    const auto tree_path = write_tree_file("anolis-811-sequence", kTimedSequenceTreeXml);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+    std::string err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(runtime.start(err)) << err;
+
+    std::vector<std::string> calls;
+    ASSERT_TRUE(wait_for([&] {
+        auto more = failed_calls(sub);
+        calls.insert(calls.end(), more.begin(), more.end());
+        return !calls.empty();
+    }));
+    EXPECT_EQ((std::vector<std::string>{"ghost0/one"}), calls);
+
+    // Leave AUTO inside the Sleep, and stay out past its end.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1800));
+    EXPECT_TRUE(failed_calls(sub).empty()) << "a call went out outside AUTO";
+
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    calls.clear();
+    ASSERT_TRUE(wait_for([&] {
+        auto more = failed_calls(sub);
+        calls.insert(calls.end(), more.begin(), more.end());
+        return !calls.empty();
+    }));
+    EXPECT_EQ((std::vector<std::string>{"ghost0/one"}), calls)
+        << "the new run did not start from the root: it resumed the last one";
+
+    // Step two comes a full Sleep after step one, not at once.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    auto more = failed_calls(sub);
+    EXPECT_TRUE(more.empty()) << "a call ran before the Sleep ended: " << (more.empty() ? "" : more.front());
+    ASSERT_TRUE(wait_for([&] {
+        auto later = failed_calls(sub);
+        more.insert(more.end(), later.begin(), later.end());
+        return !more.empty();
+    }));
+    EXPECT_EQ("ghost0/two", more.front());
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+}
+
+// anolis#811: a change gate emits on the first tick of every AUTO run, so a
+// command is re-sent on each entry to AUTO. Before, the gate kept its last key
+// across runs, and with no keepalive the call never went out again.
+TEST(BTRuntimeTest, AGatedCallIsSentOnTheFirstTickOfEachAutoRun) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    auto sub = emitter->subscribe(anolis::events::EventFilter::all(), 0, "test");
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    runtime.set_event_emitter(emitter);
+    runtime.set_max_consecutive_call_failures(1000);
+    const auto tree_path = write_tree_file("anolis-811-gate", kGatedCallTreeXml);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+    std::string err;
+    ASSERT_TRUE(runtime.start(err)) << err;
+
+    for (int run = 1; run <= 3; ++run) {
+        ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+        const auto ticks_before = runtime.get_health().total_ticks;
+        ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks >= ticks_before + 10; }));
+        ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        EXPECT_EQ((std::vector<std::string>{"ghost0/heater"}), failed_calls(sub))
+            << "run " << run << " did not send the gated call exactly once";
+    }
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+}
