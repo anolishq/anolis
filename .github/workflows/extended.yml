@@ -47,7 +47,9 @@ jobs:
   sanitizer-linux:
     name: ${{ matrix.lane }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # AddressSanitizer took 37m14s on a cold vcpkg cache (configure 28m23s,
+    # main run on 11ecb7a), close to the 45 it had.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
