@@ -214,10 +214,10 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     safe_state_controller_ =
         std::make_unique<control::SafeStateController>(*registry_, *call_router_, provider_registry_, config_.safety);
     call_router_->set_actuation_latch(safe_state_controller_.get());
-    // The ladder leaves out a device whose last poll failed (#679).
-    safe_state_controller_->set_unreachable_probe([cache = state_cache_.get()](const std::string &handle) {
-        const auto state = cache->get_device_state(handle);
-        return state != nullptr && !state->provider_available;
+    // The ladder leaves out a device the device-loss latch holds for a
+    // transport loss: its return re-asserts the safe state (#679).
+    safe_state_controller_->set_unreachable_probe([this](const std::string &handle) {
+        return device_loss_latch_ != nullptr && device_loss_latch_->is_transport_lost(handle);
     });
     // The latch survives a restart: one file per machine under data_dir, keyed
     // by the config file's directory (#482). Restored here, before providers

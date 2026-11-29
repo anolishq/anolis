@@ -18,7 +18,9 @@
 // With `--stop-chain-estop`, motor0 also publishes a polled bool `estop` that
 // reads <dir>/estop like chain_open, and while <dir>/motor0_off exists its
 // reads fail UNAVAILABLE, as a device behind a cut supply does (#484). If
-// motor0_off holds "stale", motor0 is reported instead, with stale quality.
+// motor0_off holds "stale", motor0 is reported instead, with stale quality, and
+// while it holds "internal" its read fails CODE_INTERNAL, as a reply that does
+// not decode.
 // With `--slow-ready-when <path>`, while that file exists it waits 6 s before
 // answering WaitReady, so a test can hold a restart in flight (#557);
 // `--ready-delay-ms <n>` makes that wait n ms instead, and without
@@ -449,6 +451,11 @@ int main(int argc, char **argv) {
                 const bool off = marker_present(dir / "motor0_off");
                 if (off && read_word(dir / "motor0_off") == "stale") {
                     set_bool_reading(read->add_values(), "estop", "stale");
+                } else if (off && read_word(dir / "motor0_off") == "internal") {
+                    // Answered, but with a reply that does not decode (#679).
+                    response.mutable_status()->set_code(adpp::Status_Code_CODE_INTERNAL);
+                    response.mutable_status()->set_message("motor0 frame decode error");
+                    response.clear_read_signals();
                 } else if (off) {
                     response.mutable_status()->set_code(adpp::Status_Code_CODE_UNAVAILABLE);
                     response.mutable_status()->set_message("motor0 did not answer");

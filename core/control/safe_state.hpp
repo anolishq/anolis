@@ -273,12 +273,14 @@ public:
     void set_clear_guard(std::function<std::optional<std::string>()> guard);
 
     /**
-     * @brief Consulted by the ladder: true for a device whose last poll failed.
+     * @brief Consulted by the ladder: true for a device to leave out.
      *
-     * Such a device is not called. It is recorded as not driven, so the verdict
-     * stays not achieved, and the stop does not wait out a timeout per call on
-     * a bus that is down (#679). A device that answered its last poll, or was
-     * never polled, is called. Set once at startup.
+     * The runtime sets it to the device-loss latch's transport loss: a device
+     * that could not answer and has not come back, whose return re-asserts its
+     * safe state. Such a device is not called. It is recorded as not driven,
+     * so the verdict stays not achieved, and a stop does not wait out a
+     * timeout per call on a bus that is down (#679). The startup run calls
+     * every device. Set once at startup.
      */
     void set_unreachable_probe(std::function<bool(const std::string &device_handle)> probe);
 
@@ -325,7 +327,9 @@ private:
     // Works out the plan now and runs it. With `only_device` set, only entries
     // whose target is that handle are run. With `absent` set, entries whose
     // target is in it are skipped instead.
-    EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr);
+    // `skip_lost`: consult the unreachable probe. The startup run does not.
+    EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr,
+                           bool skip_lost = true);
     CallOutcome run_call(const runtime::ModeTransitionCallConfig &call);
     CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec);
 

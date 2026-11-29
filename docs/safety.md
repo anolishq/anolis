@@ -446,10 +446,14 @@ is the thing that has failed.
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
    It requires the runtime, the providers, and the bus to be working. A device
-   whose last poll failed is not called: its entry is reported not driven
-   ("did not answer its last poll"), so `safe_state_achieved` is `false`, and
-   the stop does not wait out a timeout per call on a bus that is down (#679).
-   A device that answered its last poll, or is not polled, is called.
+   the device-loss latch holds for a transport loss (it could not answer and
+   has not come back) is not called: its entry is reported not driven
+   ("is unreachable; its return re-asserts the safe state"), so
+   `safe_state_achieved` is `false`, and the stop does not wait out a timeout
+   per call on a bus that is down (#679). When the device answers again, its
+   safe state is re-asserted. Every other device is called, including one
+   whose last read failed with an answer (a reply that did not decode). The
+   startup run (`safety.on_startup: safe_state`) calls every device.
 3. **Runtime misbehaving and unresponsive →** terminate the runtime process. On
    machines with a firmware command watchdog this also causes devices to self-safe
    once bus traffic stops; on machines without one it leaves outputs latched, so

@@ -398,7 +398,8 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
     return outcome;
 }
 
-EstopResult SafeStateController::run_ladder(const std::string *only_device, const AbsentDevices *absent) {
+EstopResult SafeStateController::run_ladder(const std::string *only_device, const AbsentDevices *absent,
+                                            bool skip_lost) {
     const auto wanted = [only_device](const std::string &handle) {
         return only_device == nullptr || handle == *only_device;
     };
@@ -426,13 +427,14 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
                 continue;
             }
         }
-        // A device whose last poll failed is not called: each call to it would
-        // wait out its timeout, and a stop with seven of them took 33 s to
-        // reach FAULT (#679). Recorded as not driven, so not achieved.
-        if (step.kind != PlanStep::Kind::NotDriven && unreachable_ && unreachable_(handle)) {
+        // A device held for a transport loss is not called: each call to it
+        // would wait out its timeout, and a stop with seven of them took 33 s
+        // to reach FAULT (#679). Its return re-asserts the safe state.
+        // Recorded as not driven, so not achieved.
+        if (skip_lost && step.kind != PlanStep::Kind::NotDriven && unreachable_ && unreachable_(handle)) {
             result.actions.push_back({handle, function, false,
-                                      "not called: " + handle + " did not answer its last poll", FailureCause::Run,
-                                      false});
+                                      "not called: " + handle + " is unreachable; its return re-asserts the safe state",
+                                      FailureCause::Run, false});
             continue;
         }
         switch (step.kind) {
@@ -459,7 +461,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
 EstopResult SafeStateController::reassert_for(const std::string &device_handle) { return run_ladder(&device_handle); }
 
 EstopResult SafeStateController::drive_safe_state(const AbsentDevices &absent) {
-    EstopResult result = run_ladder(nullptr, &absent);
+    EstopResult result = run_ladder(nullptr, &absent, false);
 
     StartupSafeStateReport report;
     report.ran = result.kind != SafeStateKind::None;

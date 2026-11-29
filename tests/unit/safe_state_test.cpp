@@ -434,7 +434,7 @@ TEST_F(SafeStateTest, ZeroRungZeroesActuatorsWhenDeclaredSafe) {
     EXPECT_TRUE(result.actions[0].success);
 }
 
-// #679: a device whose last poll failed is not called. Each call to it would
+// #679: a device the probe reports lost is not called. Each call to it would
 // wait out its timeout; seven of them held a stop out of FAULT for 33 s. It
 // is recorded as not driven, so the stop is still not achieved.
 TEST_F(SafeStateTest, AnUnreachableDeviceIsNotCalledAndTheStopIsNotAchieved) {
@@ -448,8 +448,7 @@ TEST_F(SafeStateTest, AnUnreachableDeviceIsNotCalledAndTheStopIsNotAchieved) {
     ASSERT_EQ(result.actions.size(), 1u);
     EXPECT_FALSE(result.actions[0].success);
     EXPECT_FALSE(result.actions[0].sent);
-    EXPECT_NE(result.actions[0].error.find("did not answer its last poll"), std::string::npos)
-        << result.actions[0].error;
+    EXPECT_NE(result.actions[0].error.find("is unreachable"), std::string::npos) << result.actions[0].error;
     EXPECT_FALSE(result.safe_state_achieved);
     EXPECT_TRUE(controller->is_engaged());
 }
