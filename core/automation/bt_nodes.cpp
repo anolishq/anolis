@@ -874,6 +874,9 @@ EmitOnChangeOrIntervalNode::EmitOnChangeOrIntervalNode(const std::string &name, 
             BT::InputPort<int64_t>("min_spacing_ms", 0, "Minimum spacing between emissions"),
             BT::InputPort<bool>("force", false, "Force immediate emission"),
             BT::InputPort<int64_t>("now_ms", "Optional time override for deterministic testing"),
+            BT::InputPort<bool>("sent",
+                                "Optional: the success output of the call an emit drives. When the call "
+                                "fails, emit again, min_spacing_ms (1000 ms if 0) after the last emit"),
             BT::OutputPort<bool>("emit", "True if command should be emitted this tick"),
             BT::OutputPort<std::string>("reason", "Emission decision reason")};
 }
@@ -901,6 +904,18 @@ BT::NodeStatus EmitOnChangeOrIntervalNode::tick() {
         LOG_ERROR("[EmitOnChangeOrIntervalNode] " << input_error);
         return refuse();
     }
+    // `sent` is read only on the tick after an emit, when it holds the result
+    // of the call the emit drove (#812). A result that cannot be read is not a
+    // confirmation, so the command is sent again rather than taken as sent.
+    if (awaiting_sent_) {
+        awaiting_sent_ = false;
+        std::string sent_error;
+        const auto sent = optional_input<bool>(*this, "sent", sent_error);
+        if (!sent_error.empty()) {
+            LOG_ERROR("[EmitOnChangeOrIntervalNode] " << sent_error << "; sending again");
+        }
+        resend_ = !sent_error.empty() || (sent.has_value() && !sent.value());
+    }
 
     if (keepalive_s < 0 || min_spacing_ms < 0) {
         LOG_ERROR("[EmitOnChangeOrIntervalNode] keepalive_s and min_spacing_ms must be >= 0");
@@ -919,9 +934,13 @@ BT::NodeStatus EmitOnChangeOrIntervalNode::tick() {
     } else {
         const int64_t since_last_ms = now_ms - last_emit_ms_;
         const bool changed = key.value() != last_key_;
+        const int64_t resend_spacing_ms = min_spacing_ms > 0 ? min_spacing_ms : 1000;
         if (changed && since_last_ms >= min_spacing_ms) {
             emit = true;
             reason = "changed";
+        } else if (resend_ && since_last_ms >= resend_spacing_ms) {
+            emit = true;
+            reason = "resend";
         } else if ((keepalive_s > 0) && since_last_ms >= (keepalive_s * 1000)) {
             emit = true;
             reason = "keepalive";
@@ -932,6 +951,8 @@ BT::NodeStatus EmitOnChangeOrIntervalNode::tick() {
         has_last_emit_ = true;
         last_emit_ms_ = now_ms;
         last_key_ = key.value();
+        awaiting_sent_ = true;
+        resend_ = false;
     }
 
     setOutput("emit", emit);

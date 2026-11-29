@@ -1911,3 +1911,87 @@ TEST(BTRuntimeTest, AfterARefusedLoadANewAutoRunHaltsTheLastTree) {
     std::filesystem::remove(tree_path, ec);
     std::filesystem::remove(refused_path, ec);
 }
+
+namespace {
+
+// bioreactor-v1's shape: a gate, CheckBool on its emit, and the call under a
+// Fallback, with the call's success wired back to the gate.
+std::string gated_failing_call_tree(int64_t keepalive_s, bool wire_sent) {
+    return std::string(R"(<root BTCPP_format="4"><BehaviorTree ID="MainTree"><Sequence>)"
+                       R"(<Script code="key := 'pump off'"/>)"
+                       R"(<EmitOnChangeOrInterval key="{key}" keepalive_s=")") +
+           std::to_string(keepalive_s) + R"(" )" + (wire_sent ? R"(sent="{write_ok}" )" : "") +
+           R"(emit="{emit}" reason="{reason}"/>)"
+           R"(<Fallback><Sequence><CheckBool value="{emit}" expected="true"/>)"
+           R"(<CallDevice device_handle="ghost0/pump0" function_name="set" success="{write_ok}"/>)"
+           R"(</Sequence><AlwaysSuccess/></Fallback></Sequence></BehaviorTree></root>)";
+}
+
+}  // namespace
+
+// anolis#812: a gated call that keeps failing is sent again until three fail
+// in a row, and the run faults (#678), with and without a keepalive. Before,
+// with keepalive_s 0 it was sent once and the run stayed in AUTO.
+TEST(BTRuntimeTest, AGatedCallThatKeepsFailingFaultsTheRun) {
+    using namespace anolis::automation;
+    for (const int64_t keepalive_s : {int64_t{0}, int64_t{1}}) {
+        SCOPED_TRACE("keepalive_s " + std::to_string(keepalive_s));
+        anolis::registry::DeviceRegistry registry;
+        anolis::state::StateCache state_cache(registry, 100);
+        anolis::control::CallRouter call_router(registry, state_cache);
+        anolis::provider::ProviderRegistry provider_registry;
+        ModeManager mode_manager(RuntimeMode::MANUAL);
+        ParameterManager parameter_manager;
+        auto emitter = std::make_shared<anolis::events::EventEmitter>();
+        auto sub = emitter->subscribe(anolis::events::EventFilter::all(), 0, "test");
+
+        BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+        runtime.set_event_emitter(emitter);
+        const auto tree_path = write_tree_file("anolis-812-fault", gated_failing_call_tree(keepalive_s, true));
+        ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+        std::string err;
+        ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+        const auto started = std::chrono::steady_clock::now();
+        ASSERT_TRUE(runtime.start(err)) << err;
+        EXPECT_TRUE(wait_for([&] { return mode_manager.current_mode() == RuntimeMode::FAULT; }))
+            << "the run did not fault on a gated call that kept failing";
+        const auto took =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+        EXPECT_EQ(3u, failed_calls(sub).size());
+        // Sent at 0, 1 and 2 s: the resend spacing, not every tick.
+        EXPECT_GE(took.count(), 1900);
+
+        runtime.stop();
+        std::error_code ec;
+        std::filesystem::remove(tree_path, ec);
+    }
+}
+
+// anolis#812: without `sent` the gate cannot tell, and a failed call with no
+// keepalive is sent once, as before: the port is what turns resending on.
+TEST(BTRuntimeTest, AGatedCallWithoutSentIsSentOnce) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    auto sub = emitter->subscribe(anolis::events::EventFilter::all(), 0, "test");
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    runtime.set_event_emitter(emitter);
+    const auto tree_path = write_tree_file("anolis-812-unwired", gated_failing_call_tree(0, false));
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+    std::string err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(runtime.start(err)) << err;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+    EXPECT_EQ(RuntimeMode::AUTO, mode_manager.current_mode());
+    EXPECT_EQ(1u, failed_calls(sub).size());
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+}
