@@ -1996,7 +1996,7 @@ TEST(BTRuntimeTest, AGatedCallWithoutSentIsSentOnce) {
     std::filesystem::remove(tree_path, ec);
 }
 
-// anolis#812: a `sent` no node's output writes, misspelt or literal, would
+// anolis#812: a `sent` nothing in the tree writes, misspelt or literal, would
 // send the command again every second for ever, and the load refuses it,
 // naming the gate. A `sent` wired to a call's success loads.
 TEST(BTRuntimeTest, ASentNothingWritesIsRefused) {
@@ -2014,7 +2014,53 @@ TEST(BTRuntimeTest, ASentNothingWritesIsRefused) {
         const auto outcome = load_tree_xml("anolis-812-sent-unwritten", tree(sent));
         EXPECT_FALSE(outcome.ok);
         EXPECT_NE(outcome.error.find("pump_gate"), std::string::npos) << outcome.error;
-        EXPECT_NE(outcome.error.find("no node's output writes"), std::string::npos) << outcome.error;
+        EXPECT_NE(outcome.error.find("nothing in the tree writes"), std::string::npos) << outcome.error;
     }
     EXPECT_TRUE(load_tree_xml("anolis-812-sent-wired", tree("{write_ok}")).ok);
+}
+
+// anolis#812: the load check follows SubTree remapping, so it accepts a gate
+// and a call that share an entry across SubTrees and refuses one whose `sent`
+// is only a same-named entry of its own. A Script, or SetBlackboard's literal
+// output_key, writing `sent` counts too, so calls under ForceSuccess can be
+// combined into one result.
+TEST(BTRuntimeTest, TheSentCheckFollowsSubTreesAndCountsScripts) {
+    const std::string gate = R"(<EmitOnChangeOrInterval name="gate" key="{key}" keepalive_s="0" sent="{write_ok}" )"
+                             R"(emit="{emit}" reason="{reason}"/>)";
+    const std::string call = R"(<CallDevice device_handle="ghost0/pump0" function_name="set" success="{write_ok}"/>)";
+    const auto with_subtree = [](const std::string& main, const std::string& inner) {
+        return R"(<root BTCPP_format="4" main_tree_to_execute="Main"><BehaviorTree ID="Main"><Sequence>)"
+               R"(<Script code="key := 'pump off'"/>)" +
+               main + R"(</Sequence></BehaviorTree><BehaviorTree ID="Inner"><Sequence>)" + inner +
+               R"(</Sequence></BehaviorTree></root>)";
+    };
+    struct Case {
+        const char* name;
+        std::string xml;
+        bool loads;
+    };
+    const std::vector<Case> cases = {
+        {"the gate in a SubTree, sent remapped to the parent's entry",
+         with_subtree(R"(<SubTree ID="Inner" key="{key}" write_ok="{write_ok}"/>)" + call, gate), true},
+        {"the call in a SubTree, success remapped up",
+         with_subtree(gate + R"(<SubTree ID="Inner" write_ok="{write_ok}"/>)", call), true},
+        {"the gate in a SubTree, sent a same-named entry of its own",
+         with_subtree(R"(<SubTree ID="Inner" key="{key}"/>)" + call, gate), false},
+        {"calls under ForceSuccess, combined by a Script",
+         with_subtree(
+             gate +
+                 R"(<ForceSuccess><CallDevice device_handle="ghost0/ph0" function_name="set" success="{ph_ok}"/></ForceSuccess>)"
+                 R"(<ForceSuccess><CallDevice device_handle="ghost0/do0" function_name="set" success="{do_ok}"/></ForceSuccess>)"
+                 R"(<Script code="write_ok := ph_ok &amp;&amp; do_ok"/>)",
+             "<AlwaysSuccess/>"),
+         true},
+    };
+    for (const auto& c : cases) {
+        SCOPED_TRACE(c.name);
+        const auto outcome = load_tree_xml("anolis-812-sent-subtree", c.xml);
+        EXPECT_EQ(c.loads, outcome.ok) << outcome.error;
+        if (!c.loads) {
+            EXPECT_NE(outcome.error.find("nothing in the tree writes"), std::string::npos) << outcome.error;
+        }
+    }
 }

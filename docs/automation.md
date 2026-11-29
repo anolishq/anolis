@@ -252,9 +252,13 @@ Conditions; the rest are Actions.
     `sent` still holds an earlier call's result, and the gate sends again,
     as it does when `sent` cannot be read, logging either at ERROR. So an
     emit that drives several calls in a `Sequence`, which stops at the first
-    that fails, wires `sent` to the last one. A `sent` that is not an entry
-    some node's output writes, a literal or a misspelt name, refuses the
-    tree when it loads. Without `sent`, the gate cannot tell a failed call
+    that fails, wires `sent` to the last one. Calls that each run under
+    `ForceSuccess` run after a failure, so combine their results into the
+    entry `sent` names, for instance with
+    `<Script code="write_ok := ph_ok &amp;&amp; do_ok"/>` after them. A
+    `sent` that nothing in the tree writes (no node's output, no script
+    assignment and no literal `SetBlackboard` `output_key`), such as a
+    literal or a misspelt name, refuses the tree when it loads. Without `sent`, the gate cannot tell a failed call
     from a sent one, and holds until the key changes or the keepalive:
 
     ```xml
