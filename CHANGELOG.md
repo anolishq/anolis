@@ -13,6 +13,18 @@ commit messages only.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-29
+
+0.17.0 is a minor release because a config or tree that loaded on 0.16.0 can
+now be refused, and an existing config can behave differently
+(`docs/dependencies.md`: before 1.0, either bumps MINOR). Startup refuses
+safe-state and mode-transition calls whose argument types cannot dispatch,
+and `--check-config` now loads the behaviour tree. A config that leaves out a
+provider its tree calls now fails at start, where it used to fail at tick in
+AUTO (#808). A software stop no longer waits on devices the device-loss latch
+holds for a transport loss (#679), and `ReadSignal` reports quality under the
+names HTTP and events use. Read the upgrade notes below before upgrading.
+
 Upgrade notes:
 
 - A quoted argument in a `safety.safe_state` hook or setpoint, or in
