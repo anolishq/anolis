@@ -240,6 +240,40 @@ Conditions; the rest are Actions.
                          pulse_s="{sample_pulse_s}" active="{sample_active}" queued="{sample_queued}"/>
    ```
 
+10. `EmitOnChangeOrInterval`: writes `emit=true` on its first tick, when
+    `key` changes (no sooner than `min_spacing_ms` after the last emit),
+    every `keepalive_s` (0 is none), and when `force` is true. Wire `sent`
+    to the `success` output of the call an emit drives, and a call that
+    fails is sent again, `min_spacing_ms` after the last emit (1000 ms when
+    that is 0), with `reason` `resend`, until one succeeds (#812). A call
+    that keeps failing then reaches FAULT after
+    `automation.max_consecutive_call_failures`, as an ungated call does.
+    Only a write to `sent` since the emit counts: if the call did not run,
+    `sent` still holds an earlier call's result, and the gate sends again,
+    as it does when `sent` cannot be read, logging either at ERROR. So an
+    emit that drives several calls in a `Sequence`, which stops at the first
+    that fails, wires `sent` to the last one. Calls that each run under
+    `ForceSuccess` run after a failure, so combine their results into the
+    entry `sent` names, for instance with
+    `<Script code="write_ok := ph_ok &amp;&amp; do_ok"/>` after them. A
+    `sent` that nothing in the tree writes (no node's output, no script
+    assignment and no literal `SetBlackboard` `output_key`), such as a
+    literal or a misspelt name, refuses the tree when it loads. Without `sent`, the gate cannot tell a failed call
+    from a sent one, and holds until the key changes or the keepalive:
+
+    ```xml
+    <EmitOnChangeOrInterval key="{pump_args}" keepalive_s="0" sent="{pump_ok}"
+                            emit="{pump_emit}" reason="{pump_reason}"/>
+    <Fallback>
+      <Sequence>
+        <CheckBool value="{pump_emit}" expected="true"/>
+        <CallDevice device_handle="bread0/dcmt0" function_name="set_open_loop"
+                    args="{pump_args}" success="{pump_ok}"/>
+      </Sequence>
+      <AlwaysSuccess/>
+    </Fallback>
+    ```
+
 Use runtime capability metadata and parameter constraints to keep BT logic generic.
 
 ### Underscore attributes

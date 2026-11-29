@@ -530,6 +530,142 @@ TEST_F(BTNodesTest, EmitOnChangeOrIntervalNodeEmitsOnFirstAndChange) {
     EXPECT_TRUE(blackboard->get<bool>("emit"));
 }
 
+std::string make_sent_gate_tree_xml(int64_t keepalive_s, int64_t min_spacing_ms) {
+    std::stringstream xml;
+    xml << R"(<?xml version="1.0"?>
+<root BTCPP_format="4">
+  <BehaviorTree ID="MainTree">
+    <EmitOnChangeOrInterval key="{key}" keepalive_s=")"
+        << keepalive_s << R"(" min_spacing_ms=")" << min_spacing_ms
+        << R"(" now_ms="{now}" sent="{sent}" emit="{emit}" reason="{reason}"/>
+  </BehaviorTree>
+</root>
+)";
+    return xml.str();
+}
+
+// #812: a gated call that fails is sent again, min_spacing_ms after the last
+// emit (1000 ms when that is 0), until it succeeds; then the gate holds.
+TEST_F(BTNodesTest, AFailedGatedCallIsSentAgainUntilItSucceeds) {
+    for (const int64_t min_spacing_ms : {int64_t{0}, int64_t{250}}) {
+        SCOPED_TRACE("min_spacing_ms " + std::to_string(min_spacing_ms));
+        const int64_t spacing = min_spacing_ms > 0 ? min_spacing_ms : 1000;
+        BT::BehaviorTreeFactory factory;
+        register_nodes(factory);
+        auto blackboard = make_blackboard(true);
+        auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(0, min_spacing_ms), blackboard);
+        const auto tick_at = [&](int64_t now, bool sent) {
+            blackboard->set<int64_t>("now", now);
+            EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+            const bool emit = blackboard->get<bool>("emit");
+            if (emit) {
+                blackboard->set<bool>("sent", sent);  // what the call writes
+            }
+            return emit;
+        };
+
+        blackboard->set<std::string>("key", "pump off");
+        EXPECT_TRUE(tick_at(1000, false)) << "first";
+        EXPECT_FALSE(tick_at(1000 + spacing - 1, false)) << "sent again before the spacing";
+        EXPECT_TRUE(tick_at(1000 + spacing, false)) << "a failed call was not sent again";
+        EXPECT_EQ("resend", blackboard->get<std::string>("reason"));
+        EXPECT_TRUE(tick_at(1000 + 2 * spacing, true)) << "a call that failed twice was not sent again";
+        EXPECT_FALSE(tick_at(1000 + 3 * spacing, true)) << "sent again after it succeeded";
+        EXPECT_FALSE(tick_at(1000 + 100 * spacing, true)) << "sent again after it succeeded";
+    }
+}
+
+// #812: without `sent`, a failed call is not known, and the gate holds until
+// the key changes or the keepalive, as before.
+TEST_F(BTNodesTest, WithoutSentTheGateHoldsAfterAnEmit) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    auto tree = factory.createTreeFromText(make_emit_gate_tree_xml(0), blackboard);
+    blackboard->set<std::string>("key", "pump off");
+    blackboard->set<int64_t>("now", 1000);
+    ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+    EXPECT_TRUE(blackboard->get<bool>("emit"));
+    for (int64_t now = 2000; now <= 60000; now += 1000) {
+        blackboard->set<int64_t>("now", now);
+        ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+        EXPECT_FALSE(blackboard->get<bool>("emit")) << "at " << now;
+    }
+}
+
+// #812: a `sent` that names an entry nothing wrote is not a confirmation: the
+// gate sends again rather than taking the command as sent.
+TEST_F(BTNodesTest, AnUnwrittenSentIsSentAgain) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(0, 0), blackboard);
+    blackboard->set<std::string>("key", "pump off");
+    blackboard->set<int64_t>("now", 1000);
+    ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+    EXPECT_TRUE(blackboard->get<bool>("emit"));
+    blackboard->set<int64_t>("now", 2000);
+    ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+    EXPECT_TRUE(blackboard->get<bool>("emit"));
+    EXPECT_EQ("resend", blackboard->get<std::string>("reason"));
+}
+
+// #812: `sent` counts only when written since the emit. An emit whose call
+// did not run leaves the last call's `true` there, and the command is sent
+// again rather than taken as sent.
+TEST_F(BTNodesTest, ASentFromBeforeTheEmitIsNotTakenAsSent) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(0, 0), blackboard);
+    const auto tick_at = [&](int64_t now) {
+        blackboard->set<int64_t>("now", now);
+        EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+        return blackboard->get<bool>("emit");
+    };
+
+    blackboard->set<std::string>("key", "heater on");
+    EXPECT_TRUE(tick_at(1000));
+    blackboard->set<bool>("sent", true);  // the call ran and succeeded
+    EXPECT_FALSE(tick_at(2000));
+
+    blackboard->set<std::string>("key", "heater off");
+    EXPECT_TRUE(tick_at(3000));  // and this call does not run: `sent` is left as it was
+    EXPECT_TRUE(tick_at(4000)) << "a command whose call did not run was taken as sent";
+    EXPECT_EQ("resend", blackboard->get<std::string>("reason"));
+    blackboard->set<bool>("sent", true);  // now it runs
+    EXPECT_FALSE(tick_at(5000));
+    EXPECT_FALSE(tick_at(60000));
+}
+
+// #812: a keepalive emit whose call fails is sent again too, at the resend
+// spacing, not at the next keepalive.
+TEST_F(BTNodesTest, AFailedKeepaliveIsSentAgain) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(30, 0), blackboard);
+    const auto tick_at = [&](int64_t now, bool sent) {
+        blackboard->set<int64_t>("now", now);
+        EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+        const bool emit = blackboard->get<bool>("emit");
+        if (emit) {
+            blackboard->set<bool>("sent", sent);
+        }
+        return emit;
+    };
+
+    blackboard->set<std::string>("key", "pump off");
+    EXPECT_TRUE(tick_at(0, true));
+    EXPECT_FALSE(tick_at(29000, true));
+    EXPECT_TRUE(tick_at(30000, false));
+    EXPECT_EQ("keepalive", blackboard->get<std::string>("reason"));
+    EXPECT_FALSE(tick_at(30500, true));
+    EXPECT_TRUE(tick_at(31000, true)) << "a failed keepalive was not sent again";
+    EXPECT_EQ("resend", blackboard->get<std::string>("reason"));
+    EXPECT_FALSE(tick_at(32000, true));
+}
+
 TEST_F(BTNodesTest, BuildArgsJsonNodeBuildsInt64Args) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);

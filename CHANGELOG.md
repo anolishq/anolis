@@ -13,6 +13,19 @@ commit messages only.
 
 ## [Unreleased]
 
+### Added
+
+- `EmitOnChangeOrInterval` takes `sent`, the `success` output of the call
+  an emit drives. A call that fails is sent again, `min_spacing_ms` after
+  the last emit (1000 ms when that is 0), until one succeeds, so a call
+  that keeps failing reaches FAULT under
+  `automation.max_consecutive_call_failures` (#812). Only a write since
+  the emit counts, so a call that did not run is sent again too, and a
+  `sent` no node's output writes refuses the tree. Before, the gate took
+  a key as sent when it emitted: a failed call waited for the keepalive, or
+  with `keepalive_s` 0 was never sent again and never reached FAULT. A gate
+  without `sent` behaves as before; wire it to get the resend.
+
 ### Changed
 
 - Each entry to AUTO starts a new run of the behaviour tree, built afresh

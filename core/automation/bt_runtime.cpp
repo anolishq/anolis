@@ -288,6 +288,81 @@ std::string script_reading_an_unset_name(const BT::Tree &tree) {
     return "";
 }
 
+// An EmitOnChangeOrInterval `sent` that nothing in the tree writes: not an
+// entry some node's output port writes, such as a CallDevice's `success`, nor
+// one a script assigns or SetBlackboard's literal output_key names (#812). The
+// gate would never see its call's result, so it would send the command again
+// every min_spacing_ms, for ever: a misspelt or literal `sent` does that. A
+// script or SetBlackboard counts so that a gate whose calls run under
+// ForceSuccess can combine their results into one entry.
+std::string sent_nothing_writes(const BT::Tree &tree) {
+    using BT::Scripting::TokenType;
+    std::set<const BT::Blackboard::Entry *> written;
+    std::set<std::string> named;  // a name a script or SetBlackboard writes, entry or not yet
+    const auto bare = [](std::string_view name) { return std::string(name.starts_with('@') ? name.substr(1) : name); };
+    const auto write = [&](const BT::NodeConfig &config, const std::string &name) {
+        named.insert(bare(name));
+        if (const auto entry = config.blackboard->getEntry(name)) {
+            written.insert(entry.get());
+        }
+    };
+    for (const auto &subtree : tree.subtrees) {
+        for (const auto &node : subtree->nodes) {
+            const BT::TreeNode &visited = *node;
+            const auto &config = visited.config();
+            const std::string &type = visited.registrationName();
+            for (const auto &[port, value] : config.output_ports) {
+                if (type == "SetBlackboard" && port == "output_key") {
+                    if (!BT::TreeNode::isBlackboardPointer(value)) {
+                        write(config, value);
+                    }
+                } else if (const auto key = BT::TreeNode::getRemappedKey(port, value)) {
+                    if (const auto entry = config.blackboard->getEntry(std::string(key.value()))) {
+                        written.insert(entry.get());
+                    }
+                }
+            }
+            if (type == "Script") {
+                const auto code = config.input_ports.find("code");
+                if (code != config.input_ports.end() && !BT::TreeNode::isBlackboardPointer(code->second)) {
+                    const auto tokens = BT::Scripting::tokenize(code->second);
+                    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+                        const TokenType next = tokens[i + 1].type;
+                        const bool assigns = next == TokenType::ColonEqual || next == TokenType::Equal ||
+                                             next == TokenType::PlusEqual || next == TokenType::MinusEqual ||
+                                             next == TokenType::StarEqual || next == TokenType::SlashEqual;
+                        if (tokens[i].type == TokenType::Identifier && assigns) {
+                            write(config, std::string(tokens[i].text));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (const auto &subtree : tree.subtrees) {
+        for (const auto &node : subtree->nodes) {
+            const BT::TreeNode &visited = *node;
+            if (visited.registrationName() != "EmitOnChangeOrInterval") {
+                continue;
+            }
+            const auto &config = visited.config();
+            const auto sent = config.input_ports.find("sent");
+            if (sent == config.input_ports.end()) {
+                continue;
+            }
+            const auto key = BT::TreeNode::getRemappedKey("sent", sent->second);
+            const auto entry = key ? config.blackboard->getEntry(std::string(key.value())) : nullptr;
+            const bool is_written = entry ? written.contains(entry.get()) : key && named.contains(bare(key.value()));
+            if (!is_written) {
+                return "node '" + visited.fullPath() + "' (EmitOnChangeOrInterval) has sent=\"" + sent->second +
+                       "\", which nothing in the tree writes: wire it to the success output of the call the gate "
+                       "drives, such as success=\"{write_ok}\" on its CallDevice";
+            }
+        }
+    }
+    return {};
+}
+
 }  // namespace
 
 BTRuntime::BTRuntime(state::StateCache &state_cache, control::CallRouter &call_router,
@@ -429,6 +504,11 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
     }
     if (const std::string unset = script_reading_an_unset_name(*candidate); !unset.empty()) {
         outcome.error = "automation definition refused: " + unset;
+        LOG_ERROR("[BTRuntime] " << outcome.error);
+        return outcome;  // previous active definition preserved
+    }
+    if (const std::string unwritten = sent_nothing_writes(*candidate); !unwritten.empty()) {
+        outcome.error = "automation definition refused: " + unwritten;
         LOG_ERROR("[BTRuntime] " << outcome.error);
         return outcome;  // previous active definition preserved
     }
