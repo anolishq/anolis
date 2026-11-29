@@ -1798,3 +1798,116 @@ TEST(BTRuntimeTest, AGatedCallIsSentOnTheFirstTickOfEachAutoRun) {
     std::error_code ec;
     std::filesystem::remove(tree_path, ec);
 }
+
+// anolis#811: a new AUTO run instantiates the trees the active definition
+// registered at load, so an included file edited, or removed, on disk after
+// the load does not change what runs. Its edit would skip the load's checks.
+TEST(BTRuntimeTest, ANewAutoRunDoesNotReadAnIncludedFileAgain) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    auto sub = emitter->subscribe(anolis::events::EventFilter::all(), 0, "test");
+
+    const auto nonce = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto dir = std::filesystem::temp_directory_path() / ("anolis-811-include-" + nonce);
+    std::filesystem::create_directories(dir);
+    const auto included = dir / "inner.xml";
+    const auto write_inner = [&](const std::string& device) {
+        std::ofstream(included, std::ios::binary)
+            << R"(<root BTCPP_format="4"><BehaviorTree ID="Inner"><ForceSuccess><CallDevice device_handle=")" << device
+            << R"(" function_name="step"/></ForceSuccess></BehaviorTree></root>)";
+    };
+    write_inner("ghost0/as_loaded");
+    const auto tree_path = dir / "main.xml";
+    std::ofstream(tree_path, std::ios::binary)
+        << R"(<root BTCPP_format="4" main_tree_to_execute="Main"><include path="inner.xml"/>)"
+           R"(<BehaviorTree ID="Main"><SubTree ID="Inner"/></BehaviorTree></root>)";
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    runtime.set_event_emitter(emitter);
+    runtime.set_max_consecutive_call_failures(1000);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+    std::string err;
+    ASSERT_TRUE(runtime.start(err)) << err;
+
+    for (const std::string edit : {"ghost0/edited", ""}) {
+        if (edit.empty()) {
+            std::filesystem::remove(included);
+        } else {
+            write_inner(edit);
+        }
+        ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+        const auto ticks_before = runtime.get_health().total_ticks;
+        ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks >= ticks_before + 3; }));
+        ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const auto calls = failed_calls(sub);
+        ASSERT_FALSE(calls.empty());
+        for (const auto& call : calls) {
+            EXPECT_EQ("ghost0/as_loaded", call) << "after the include was " << (edit.empty() ? "removed" : "edited");
+        }
+    }
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
+// anolis#811: a load refused after parsing leaves its trees registered, not
+// the active definition's. A new AUTO run then keeps the last tree and halts
+// it, so it still starts from the root.
+TEST(BTRuntimeTest, AfterARefusedLoadANewAutoRunHaltsTheLastTree) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    auto sub = emitter->subscribe(anolis::events::EventFilter::all(), 0, "test");
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    runtime.set_event_emitter(emitter);
+    runtime.set_max_consecutive_call_failures(1000);
+    const auto tree_path = write_tree_file("anolis-811-kept", kTimedSequenceTreeXml);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+    const auto refused_path = write_tree_file(
+        "anolis-811-refused",
+        R"(<root BTCPP_format="4"><BehaviorTree ID="MainTree"><AlwaysSuccess _skipif="true"/></BehaviorTree></root>)");
+    std::string err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(runtime.start(err)) << err;
+    std::vector<std::string> first_run;
+    ASSERT_TRUE(wait_for([&] {
+        auto more = failed_calls(sub);
+        first_run.insert(first_run.end(), more.begin(), more.end());
+        return !first_run.empty();
+    }));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
+    ASSERT_FALSE(runtime.load(AutomationDefinitionRef{refused_path.string()}).ok);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1800));
+    failed_calls(sub);
+
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    std::vector<std::string> calls;
+    ASSERT_TRUE(wait_for([&] {
+        auto more = failed_calls(sub);
+        calls.insert(calls.end(), more.begin(), more.end());
+        return !calls.empty();
+    }));
+    EXPECT_EQ((std::vector<std::string>{"ghost0/one"}), calls)
+        << "the kept tree was not halted: it resumed the last run";
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+    std::filesystem::remove(refused_path, ec);
+}

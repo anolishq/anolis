@@ -52,7 +52,8 @@ Transition rules:
 Startup is always `IDLE`.
 
 Each entry to `AUTO` starts a new run of the tree, built afresh from the
-loaded definition (#811). No node is left `RUNNING` from the last run, and the
+definition as it was loaded and checked (#811): no file, included or not, is
+read again, so editing one changes nothing until it is loaded again. No node is left `RUNNING` from the last run, and the
 node that was is halted when the new run starts. Timers such as `Sleep` start
 over, `RunOnce` runs again, `EmitOnChangeOrInterval` emits on its first tick,
 pulse windows wait out their startup delay again, and blackboard entries the
