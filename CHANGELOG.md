@@ -13,6 +13,14 @@ commit messages only.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-01
+
+0.18.0 is a minor release because an existing tree behaves differently
+(`docs/dependencies.md`: before 1.0, that bumps MINOR). Each entry to AUTO now
+starts a fresh run of the behaviour tree (#811): read the upgrade note under
+Changed. `EmitOnChangeOrInterval` gains `sent`, which sends a failed gated call
+again (#812); a gate without it behaves as before.
+
 ### Added
 
 - `EmitOnChangeOrInterval` takes `sent`, the `success` output of the call

@@ -1,6 +1,6 @@
 # Anolis Runtime - CMake Build Configuration
 cmake_minimum_required(VERSION 3.20)
-project(anolis VERSION 0.17.0 LANGUAGES CXX)
+project(anolis VERSION 0.18.0 LANGUAGES CXX)
 
 # Set C++20 standard
 set(CMAKE_CXX_STANDARD 20)
