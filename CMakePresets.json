@@ -69,6 +69,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "VCPKG_TARGET_TRIPLET": "x64-linux-static",
+        "VCPKG_HOST_TRIPLET": "x64-linux-static",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets"
       }
     },
