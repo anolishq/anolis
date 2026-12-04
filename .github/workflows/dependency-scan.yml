@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   scan:
-    uses: anolishq/.github/.github/workflows/dependency-scan.yml@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3.1
+    uses: anolishq/.github/.github/workflows/dependency-scan.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
     secrets: inherit
     with:
       triplet: x64-linux-static

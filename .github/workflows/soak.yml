@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install -y ninja-build g++
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3.1
+        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}

@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   collect:
-    uses: anolishq/.github/.github/workflows/metrics.yml@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3
+    uses: anolishq/.github/.github/workflows/metrics.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
