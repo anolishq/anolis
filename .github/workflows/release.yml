@@ -11,7 +11,7 @@ permissions:
 jobs:
   metrics:
     name: Collect metrics
-    uses: anolishq/.github/.github/workflows/metrics.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
+    uses: anolishq/.github/.github/workflows/metrics.yml@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3
     with:
       tag: ${{ github.ref_name }}
 
@@ -46,7 +46,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
+        uses: anolishq/.github/.github/actions/setup-vcpkg@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3.3
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -147,7 +147,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
+        uses: anolishq/.github/.github/actions/setup-vcpkg@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3.3
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}

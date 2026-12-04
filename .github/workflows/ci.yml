@@ -116,7 +116,7 @@ jobs:
     name: Docs
     needs: [changes]
     if: needs.changes.outputs.docs == 'true'
-    uses: anolishq/.github/.github/workflows/docs-check.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
+    uses: anolishq/.github/.github/workflows/docs-check.yml@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3
 
   format-check:
     name: C++ Formatting (clang-format)
@@ -355,7 +355,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
+        uses: anolishq/.github/.github/actions/setup-vcpkg@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3.3
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -475,7 +475,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
+        uses: anolishq/.github/.github/actions/setup-vcpkg@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3.3
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -534,7 +534,7 @@ jobs:
   version-sync:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
-    uses: anolishq/.github/.github/workflows/version-sync.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
+    uses: anolishq/.github/.github/workflows/version-sync.yml@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3
     with:
       python-version: '3.12'
       working-directory: '.'
@@ -545,7 +545,7 @@ jobs:
     if: needs.changes.outputs.cpp == 'true'
     permissions:
       contents: read
-    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
+    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3.3
     secrets: inherit
     with:
       configure-preset: ci-linux-release
@@ -601,7 +601,7 @@ jobs:
       - name: Evaluate job results
         run: |
           echo "Job results: ${{ toJSON(needs.*.result) }}"
-      - uses: anolishq/.github/.github/actions/require-needs-passed@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
+      - uses: anolishq/.github/.github/actions/require-needs-passed@85a2efd745c03c7b7d4bc18ae6da7896f06ae9d8 # v3
         with:
           results: ${{ join(needs.*.result, ' ') }}
 
