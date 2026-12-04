@@ -116,7 +116,7 @@ jobs:
     name: Docs
     needs: [changes]
     if: needs.changes.outputs.docs == 'true'
-    uses: anolishq/.github/.github/workflows/docs-check.yml@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3
+    uses: anolishq/.github/.github/workflows/docs-check.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
 
   format-check:
     name: C++ Formatting (clang-format)
@@ -132,7 +132,7 @@ jobs:
         # SHA-verified static LLVM 18.1.8 clang-format on PATH — the org source of
         # truth; install the same pinned binary on dev boxes to match CI. See
         # anolishq/.github#69.
-        uses: anolishq/.github/.github/actions/setup-clang-tools@9869a5f4bee7da9c7c1dc9bae033cd0137c4801d # setup-clang-tools
+        uses: anolishq/.github/.github/actions/setup-clang-tools@eaf8f0fba954b701412486869dee2f2c66f806a2 # setup-clang-tools
       - name: Check formatting
         run: git ls-files '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' | xargs clang-format --dry-run --Werror
 
@@ -355,7 +355,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3.1
+        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -475,7 +475,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3.1
+        uses: anolishq/.github/.github/actions/setup-vcpkg@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -534,7 +534,7 @@ jobs:
   version-sync:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
-    uses: anolishq/.github/.github/workflows/version-sync.yml@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3
+    uses: anolishq/.github/.github/workflows/version-sync.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
     with:
       python-version: '3.12'
       working-directory: '.'
@@ -545,7 +545,7 @@ jobs:
     if: needs.changes.outputs.cpp == 'true'
     permissions:
       contents: read
-    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3.1
+    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3.2
     secrets: inherit
     with:
       configure-preset: ci-linux-release
@@ -601,7 +601,7 @@ jobs:
       - name: Evaluate job results
         run: |
           echo "Job results: ${{ toJSON(needs.*.result) }}"
-      - uses: anolishq/.github/.github/actions/require-needs-passed@b11cc3033d90ce17a35fdcffae9bff6388542f6a # v3
+      - uses: anolishq/.github/.github/actions/require-needs-passed@eaf8f0fba954b701412486869dee2f2c66f806a2 # v3
         with:
           results: ${{ join(needs.*.result, ' ') }}
 
