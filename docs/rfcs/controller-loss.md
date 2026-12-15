@@ -357,8 +357,9 @@ deletes its own actuation (Providers, below).
   tick period whether or not it runs a tick, as it does after a run ends or
   while AUTO is being left. It calls providers itself, so a tick that is in
   a provider call counts as progress until that call's `timeout_ms` has
-  passed. Waiting for the call router or the session lock, for example
-  behind a software stop's ladder, counts as being in the call.
+  passed, counted from when the exchange starts. Waiting for the call router
+  or the session lock before that, for example behind a software stop's
+  ladder, counts as being in the call.
   The runtime serializes every exchange with a provider on one session lock
   (a `std::timed_mutex`, which has no priority), so the heartbeat needs a
   mechanism of its own to go ahead of waiting reads and calls; busy polling
@@ -383,24 +384,35 @@ deletes its own actuation (Providers, below).
   report, identified by `lost_at`, and is handled once.
 - **Shutdown.** An orderly stop runs in this order: stop the behaviour tree;
   run `safety.on_shutdown` (position 20); send ReleaseRequest to every
-  provider; then stop the heartbeat and the providers one by one. From the
-  start of shutdown until the release, the sender feeds the heartbeat without
-  the progress gate, since `Runtime::run` has already left its loop. Under
+  provider; then stop the heartbeat and the providers one by one. Once the
+  tree has stopped, and until the release, the sender feeds the heartbeat
+  without the progress gate, since `Runtime::run` has already left its loop.
+  Before the tree has stopped the gate still applies: stopping the tree joins
+  the tick thread with no time limit, so a hung tick hangs the shutdown too,
+  the heartbeat stays silent, and the wills run as they would without the
+  stop. The shutdown never resumes the heartbeat to a provider whose sender
+  has been silent for its timeout, since that provider may be in a loss; it
+  sends that provider its release instead. Under
   `leave` the safe state is skipped. This replaces the providers' own exit
   stops, and it is the only stop an orderly end makes: the adafruit Motor
-  HAT, for one, has no watchdog of its own. A provider that is in a loss
-  refuses the safe state's calls (position 14), and its release runs the
-  calls left instead; the shutdown reports both. Under systemd the whole
-  sequence, up to the release, must fit inside the heartbeat timeout, which
-  the providers' SIGTERM wait is measured against.
+  HAT, for one, has no watchdog of its own. A provider in a loss, once one
+  of its will's calls has run, refuses the safe state's calls (position 14),
+  and its release runs the calls left instead; the shutdown reports both.
+  Under systemd the providers' SIGTERM wait runs from the signal, so the
+  sequence up to the release should fit inside the heartbeat timeout. If it
+  does not, a provider runs its calls left and exits before its release
+  arrives: under `safe_state` that is the same safe state, and under `leave`
+  it drives the outputs safe after all.
 - **Restart of one provider.** The runtime sends ReleaseRequest before it
   stops the provider and reads the reply with a timeout of its own,
   `runtime.shutdown_timeout_ms`, even on a session it has already marked
   unhealthy. A provider restarted after an exchange timed out therefore runs
   no will, and the restart behaves as it does today. If the provider was in a
   loss, the release runs its calls left and the reply is a report, handled as
-  above. If no reply arrives and the provider's heartbeats had stopped being
-  answered, the runtime handles it as a report whose outcomes are unknown.
+  above. If no reply arrives, and the runtime's heartbeats to that provider
+  had not been sent or not been answered within its timeout, the runtime
+  handles it as a report whose outcomes are unknown; the stop that follows
+  can cut the calls left short.
 - **No support.** A provider whose Hello lacks `supports_will="true"`, or
   declares a level below 3, runs as today. The runtime logs it at startup and
   reports a health key, `controller_loss: unsupported`.
