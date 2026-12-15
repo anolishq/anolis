@@ -359,7 +359,8 @@ deletes its own actuation (Providers, below).
   a provider call counts as progress until that call's `timeout_ms` has
   passed, counted from when the exchange starts. Waiting for the call router
   or the session lock before that, for example behind a software stop's
-  ladder, counts as being in the call.
+  ladder, counts as being in the call for at most the heartbeat timeout, so a
+  tick stuck on a lock still lets the heartbeat lapse.
   The runtime serializes every exchange with a provider on one session lock
   (a `std::timed_mutex`, which has no priority), so the heartbeat needs a
   mechanism of its own to go ahead of waiting reads and calls; busy polling
@@ -387,12 +388,12 @@ deletes its own actuation (Providers, below).
   provider; then stop the heartbeat and the providers one by one. Once the
   tree has stopped, and until the release, the sender feeds the heartbeat
   without the progress gate, since `Runtime::run` has already left its loop.
-  Before the tree has stopped the gate still applies: stopping the tree joins
-  the tick thread with no time limit, so a hung tick hangs the shutdown too,
-  the heartbeat stays silent, and the wills run as they would without the
-  stop. The shutdown never resumes the heartbeat to a provider whose sender
+  Before the tree has stopped the gate applies to the tick loop alone, since
+  the main loop no longer turns: stopping the tree joins the tick thread with
+  no time limit, so a hung tick hangs the shutdown too, the heartbeat stays
+  silent, and the wills run as they would without the stop. The shutdown never resumes the heartbeat to a provider whose sender
   has been silent for its timeout, since that provider may be in a loss; it
-  sends that provider its release instead. Under
+  sends that provider its release at the release step, with the others. Under
   `leave` the safe state is skipped. This replaces the providers' own exit
   stops, and it is the only stop an orderly end makes: the adafruit Motor
   HAT, for one, has no watchdog of its own. A provider in a loss, once one
@@ -401,8 +402,9 @@ deletes its own actuation (Providers, below).
   Under systemd the providers' SIGTERM wait runs from the signal, so the
   sequence up to the release should fit inside the heartbeat timeout. If it
   does not, a provider runs its calls left and exits before its release
-  arrives: under `safe_state` that is the same safe state, and under `leave`
-  it drives the outputs safe after all.
+  arrives. Under `safe_state` a default will is that same safe state, while
+  a project's own calls run at once instead; under `leave` it drives the
+  outputs after all.
 - **Restart of one provider.** The runtime sends ReleaseRequest before it
   stops the provider and reads the reply with a timeout of its own,
   `runtime.shutdown_timeout_ms`, even on a session it has already marked
