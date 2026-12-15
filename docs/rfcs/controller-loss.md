@@ -59,8 +59,8 @@ nothing acts.
 The sources are EtherCAT and PROFINET I/O, WAGO, Beckhoff, Rockwell (CIP),
 CODESYS, and the OPC UA, MQTT and ROS 2 specifications. The points below are
 where the fieldbus and industrial I/O sources agree; not every source covers
-every point. The primary fieldbus specifications were paywalled, so the
-fieldbus points come from vendor manuals.
+every point. The fieldbus points come from vendor manuals; the primary
+fieldbus specifications are not freely available.
 
 - The action on loss of communication is **declared data, set per output**.
   It is chosen from a small set: hold, zero or off, a set value, or a set
@@ -134,7 +134,8 @@ alternatives to the larger ones are under Questions for reviewers.
 10. Providers stop acting on their own. bread's startup and recovery safe
     outputs go; so do the exit stops in sparkfun, adafruit and modulino, their
     stops when a board connects, the sparkfun and adafruit stops when a lost
-    board answers again, and the re-brake after a chip restart. This reverses the Safe Initialization Contract in
+    board answers again, and the re-brake after a chip restart. This
+    reverses the Safe Initialization Contract in
     [providers.md](../providers.md#safe-initialization-contract).
 11. A provider that does not support wills still runs. The runtime reports the
     gap.
@@ -153,7 +154,8 @@ alternatives to the larger ones are under Questions for reviewers.
     session as today. EOF with no release (the runtime crashed) runs the
     calls left, at once, ignoring delays. SIGTERM defers to stdin: the
     provider waits for a release or EOF, and if neither comes within the
-    heartbeat timeout it runs the calls left at once.
+    heartbeat timeout it runs the calls left at once. With no heartbeat
+    (timeout 0) it waits with no limit.
 17. Each actuating function of a device must be covered by a call in its will,
     planned or declared; otherwise startup fails after discovery. Where the
     safe state is declared as `hooks`, a device's calls are its hook calls.
@@ -162,9 +164,12 @@ alternatives to the larger ones are under Questions for reviewers.
 19. The wire name is *will* (`SetWill`). User-facing docs call it the
     *controller-loss action*, and the config key is `controller_loss`.
 20. An orderly stop of the whole runtime runs `safety.on_shutdown`, a new key
-    that mirrors `safety.on_startup`: `safe_state`, the default, runs the
-    safe-state ladder before the providers are released; `leave` runs
-    nothing. A provider restart mid-run runs neither.
+    that mirrors `safety.on_startup`: `safe_state` runs the safe-state ladder
+    before the providers are released; `leave` runs nothing. Its default
+    follows `safety.on_startup`, so a project that set `on_startup: leave` to
+    keep a process running across a restart keeps it across the stop too. A
+    provider restart mid-run runs neither the shutdown safe state nor a
+    will.
 
 ### Protocol (anolis-protocol)
 
@@ -261,11 +266,11 @@ L2, so the runtime sends a will only to a provider that declares
   disarmed until the next SetWill. Until then, Call is refused with
   `CODE_FAILED_PRECONDITION` ("will ran; not re-armed"), and reads are still
   served.
-- **Release.** ReleaseRequest disarms the will and is answered at once. It
-  tells the provider that the end of the session that follows is orderly. A
-  release that arrives during a loss first runs the calls left, at once, and
-  the reply carries the report. The provider must not fail if the reply
-  cannot be written.
+- **Release.** ReleaseRequest disarms the will. It tells the provider that
+  the end of the session that follows is orderly. Outside a loss it is
+  answered at once. During a loss the provider first runs the calls left, at
+  once, and the reply carries the report, so the reply can take as long as
+  those calls. The provider must not fail if the reply cannot be written.
 - **EOF.** After a release, the provider exits `0`, as today. Without one,
   the controller crashed: the provider runs the calls left, at once and
   ignoring delays, then exits `0`. A call that already ran does not run
@@ -278,7 +283,12 @@ L2, so the runtime sends a will only to a provider that declares
   release then EOF is an orderly end, and EOF without a release is a crash,
   as above. If neither arrives within `heartbeat_timeout_ms` (the runtime is
   hung), or the will is already running, the provider runs the calls left at
-  once and exits `0`.
+  once and exits `0`; those outcomes go to stderr. A SIGTERM sent to one
+  provider alone, outside systemd, is handled the same way: it exits once
+  the timeout has passed, and the runtime sees a provider crash and restarts
+  it. With `heartbeat_timeout_ms` 0 the wait has no limit, so under systemd a
+  hung runtime and its providers are killed together at the unit's stop
+  timeout and no will runs: a timeout of 0 gives up the hang case.
 - **SIGKILL, a provider crash, the host.** Nothing runs. That is the device's
   own protection, below this layer.
 
@@ -345,8 +355,10 @@ deletes its own actuation (Providers, below).
   main loop (`Runtime::run`, every 100 ms in every mode) has turned recently,
   and in AUTO its tick loop has turned recently. The tick loop turns once per
   tick period whether or not it runs a tick, as it does after a run ends or
-  while AUTO is being left. It calls providers itself, so a tick blocked in a
-  provider call counts as progress until that call's `timeout_ms` has passed.
+  while AUTO is being left. It calls providers itself, so a tick that is in
+  a provider call counts as progress until that call's `timeout_ms` has
+  passed. Waiting for the call router or the session lock, for example
+  behind a software stop's ladder, counts as being in the call.
   The runtime serializes every exchange with a provider on one session lock
   (a `std::timed_mutex`, which has no priority), so the heartbeat needs a
   mechanism of its own to go ahead of waiting reads and calls; busy polling
@@ -356,7 +368,8 @@ deletes its own actuation (Providers, below).
   runtime reports a timeout it can see is too short. The existing
   `ProviderSupervisor::record_heartbeat` names a different thing, the
   provider's liveness as the runtime sees it; one of the two is renamed in
-  the implementation.
+  the implementation. The sender, not the main loop, sends SetWill and
+  ReleaseRequest, so the main loop never blocks on provider I/O.
 - **On a report.** A report with no outcomes means the controller was lost
   and came back before any call ran: the runtime publishes an event and
   carries on. Otherwise the runtime first begins the transition out of AUTO,
@@ -364,20 +377,30 @@ deletes its own actuation (Providers, below).
   tree reaches the provider. It then re-arms the will, since until then the
   provider refuses calls, the FAULT hooks' calls included. Then it enters
   FAULT, runs the FAULT hooks, and publishes an event naming the provider and
-  listing the outcomes. Without automation it engages the software-stop latch
-  in place of FAULT. A report repeated on later heartbeats is the same
+  listing the outcomes. In MANUAL it holds operator calls to that provider
+  until FAULT is entered. Without automation it engages the software-stop
+  latch in place of FAULT. A report repeated on later heartbeats is the same
   report, identified by `lost_at`, and is handled once.
-- **Shutdown.** An orderly stop of the runtime runs `safety.on_shutdown`
-  (position 20) while the providers are still armed and fed, then sends
-  ReleaseRequest to every provider, and only then stops the heartbeat and the
-  providers one by one. Under `leave` it skips the safe state. This replaces
-  the providers' own exit stops, and it is the only stop an orderly end
-  makes: the adafruit Motor HAT, for one, has no watchdog of its own.
+- **Shutdown.** An orderly stop runs in this order: stop the behaviour tree;
+  run `safety.on_shutdown` (position 20); send ReleaseRequest to every
+  provider; then stop the heartbeat and the providers one by one. From the
+  start of shutdown until the release, the sender feeds the heartbeat without
+  the progress gate, since `Runtime::run` has already left its loop. Under
+  `leave` the safe state is skipped. This replaces the providers' own exit
+  stops, and it is the only stop an orderly end makes: the adafruit Motor
+  HAT, for one, has no watchdog of its own. A provider that is in a loss
+  refuses the safe state's calls (position 14), and its release runs the
+  calls left instead; the shutdown reports both. Under systemd the whole
+  sequence, up to the release, must fit inside the heartbeat timeout, which
+  the providers' SIGTERM wait is measured against.
 - **Restart of one provider.** The runtime sends ReleaseRequest before it
-  stops the provider. On a session it has already marked unhealthy it writes
-  the request without waiting for the reply. A provider restarted after an
-  exchange timed out therefore runs no will, and the restart behaves as it
-  does today. If the provider was in a loss, the release runs its calls left.
+  stops the provider and reads the reply with a timeout of its own,
+  `runtime.shutdown_timeout_ms`, even on a session it has already marked
+  unhealthy. A provider restarted after an exchange timed out therefore runs
+  no will, and the restart behaves as it does today. If the provider was in a
+  loss, the release runs its calls left and the reply is a report, handled as
+  above. If no reply arrives and the provider's heartbeats had stopped being
+  answered, the runtime handles it as a report whose outcomes are unknown.
 - **No support.** A provider whose Hello lacks `supports_will="true"`, or
   declares a level below 3, runs as today. The runtime logs it at startup and
   reports a health key, `controller_loss: unsupported`.
@@ -430,8 +453,10 @@ does.
 - **It cannot report a crash trigger to anyone.** The controller is gone by
   then. The outcomes go to stderr, and the next runtime starts from its own
   startup safe state.
-- **`leave` holds across an orderly stop and restart only.** A runtime crash
-  or hang runs the will, which drives the outputs safe.
+- **`leave` holds across an orderly stop and restart only.** With
+  `safety.on_startup` and `safety.on_shutdown` both `leave`, an orderly
+  restart drives nothing. A runtime crash or hang runs the will, which drives
+  the outputs safe.
 
 ## Relation to other work
 
