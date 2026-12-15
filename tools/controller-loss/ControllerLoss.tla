@@ -129,6 +129,13 @@ RequestFault ==
     /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
                    stopped, lossWriters, everArmed, suppressed>>
 
+\* The operator enters AUTO, which no latch may hold.
+EnterAuto ==
+    /\ Live /\ rt = "Running" /\ mode = "MANUAL" /\ ~latch /\ ~estop /\ ~failed
+    /\ mode' = "AUTO"
+    /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
+                   stopped, lossWriters, everArmed, suppressed>>
+
 \* The operator leaves a FAULT that no latch holds.
 LeaveFault ==
     /\ Live /\ rt = "Running" /\ mode = "FAULT" /\ ~latch /\ ~estop
@@ -159,7 +166,9 @@ Estop ==
 \* The operator clears the software stop; this is a recovery, and the runtime
 \* sends SetWill again, which restores the devices the stop took out.
 ClearEstop ==
-    /\ Live /\ rt = "Running" /\ estop /\ ~latch
+    /\ \/ shut = "none"
+       \/ ~ApiClosedAtShutdown /\ shut \in {"tree", "onshutdown"}
+    /\ rt = "Running" /\ estop /\ ~latch
     /\ estop' = FALSE
     /\ stopped' = [d \in Dev |-> FALSE]
     /\ suppressed' = IF ps = "Armed" THEN {} ELSE suppressed
@@ -311,7 +320,7 @@ Terminated ==
 
 Next ==
     \/ Terminated
-    \/ RequestFault \/ LeaveFault
+    \/ RequestFault \/ LeaveFault \/ EnterAuto
     \/ Arm \/ Estop \/ ClearEstop \/ Hang \/ Unhang \/ SessionFails \/ Crash
     \/ Silence \/ RunCall \/ LostWithNothingLeft \/ Heartbeat \/ Recover
     \/ RecoverFailed \/ RestartAfterFailure \/ EofWithoutRelease
@@ -338,6 +347,12 @@ StopHolds == \A d \in Dev : stopped[d] => out[d] = "Safe"
 \* A provider that never accepted a will keeps its own exit stop.
 LegacyKeepsExitStop ==
     (ps = "Exited" /\ ~everArmed /\ LegacyStopsOnExit) => \A d \in Dev : out[d] = "Safe"
+
+\* Once on_shutdown: safe_state has run, every output stays safe, unless the
+\* session had failed.
+AfterOnShutdownSafe ==
+    (shut \in {"onshutdown", "released", "done"} /\ OnShutdownSafe /\ ~failed)
+        => \A d \in Dev : out[d] = "Safe"
 
 \* An orderly shutdown under on_shutdown: safe_state ends with every output
 \* safe, unless the session had failed.

@@ -3,64 +3,65 @@ Command per configuration: java -cp .tla-tools/tla2tools.jar tlc2.TLC -workers 1
 
 == MC.cfg
 Model checking completed. No error has been found.
-13535 states generated, 4335 distinct states found, 0 states left on queue.
+15578 states generated, 4901 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 21.
 == regressions/no-cancel.cfg
 Error: Invariant StopHolds is violated.
-1464 states generated, 539 distinct states found, 184 states left on queue.
+1490 states generated, 546 distinct states found, 190 states left on queue.
 The depth of the complete state graph search is 7.
 == regressions/no-suppress.cfg
 Error: Invariant StopHolds is violated.
-552 states generated, 199 distinct states found, 85 states left on queue.
+560 states generated, 199 distinct states found, 85 states left on queue.
 The depth of the complete state graph search is 5.
 == regressions/hooks-marked-safe.cfg
 Error: Invariant OnlyWillActsAfterLoss is violated.
-1359 states generated, 504 distinct states found, 179 states left on queue.
+1385 states generated, 511 distinct states found, 185 states left on queue.
 The depth of the complete state graph search is 7.
 == regressions/release-legacy.cfg
 Error: Invariant LegacyKeepsExitStop is violated.
-737 states generated, 308 distinct states found, 146 states left on queue.
+746 states generated, 309 distinct states found, 147 states left on queue.
 The depth of the complete state graph search is 5.
 == regressions/provider-keeps-authority.cfg
 Error: Invariant OnlyWillActsAfterLoss is violated.
-576 states generated, 215 distinct states found, 97 states left on queue.
+584 states generated, 215 distinct states found, 97 states left on queue.
 The depth of the complete state graph search is 5.
 == regressions/on-shutdown-unmarked.cfg
-Error: Invariant ShutdownLeavesSafe is violated.
-2951 states generated, 1041 distinct states found, 273 states left on queue.
-The depth of the complete state graph search is 9.
+Error: Invariant AfterOnShutdownSafe is violated.
+1808 states generated, 655 distinct states found, 220 states left on queue.
+The depth of the complete state graph search is 7.
 == regressions/arm-during-estop.cfg
 Error: Invariant StopHolds is violated.
-650 states generated, 248 distinct states found, 117 states left on queue.
+658 states generated, 248 distinct states found, 117 states left on queue.
 The depth of the complete state graph search is 5.
 == regressions/api-open-at-shutdown.cfg
 Error: Invariant StopHolds is violated.
-400 states generated, 140 distinct states found, 78 states left on queue.
+409 states generated, 140 distinct states found, 78 states left on queue.
 The depth of the complete state graph search is 4.
 == MC.cfg coverage (-coverage 1): action, distinct new states, states generated
-Arm 12 84
+Arm 12 120
 ClearEstop 27 47
-CloseStdin 155 175
-Crash 1219 2053
-EofWithoutRelease 477 1475
-Estop 22 688
-Hang 330 578
-Heartbeat 35 321
+CloseStdin 158 182
+Crash 1365 2353
+EnterAuto 22 112
+EofWithoutRelease 530 1678
+Estop 22 882
+Hang 399 675
+Heartbeat 36 390
 Hook 0 820
 Init 8 8
 LeaveFault 11 182
-LostWithNothingLeft 12 14
-OnShutdown 306 578
+LostWithNothingLeft 14 16
+OnShutdown 313 675
 Operator 192 1792
 Recover 8 26
 RecoverFailed 76 78
-Release 175 319
-RequestFault 86 217
+Release 182 328
+RequestFault 86 314
 RestartAfterFailure 30 234
-RunCall 93 750
-SessionFails 36 96
-Silence 360 1152
-StopTree 578 578
-Terminated 0 632
-Tree 0 60
-Unhang 87 578
+RunCall 105 820
+SessionFails 36 124
+Silence 435 1236
+StopTree 675 675
+Terminated 0 688
+Tree 48 448
+Unhang 111 675

@@ -15,7 +15,7 @@ safe and keeps the second on (`MC.tla`). Around it:
 - the session states Legacy, Armed, Lost, Executing, Done, Released and Exited;
 - arming, heartbeat silence, a heartbeat that returns before or after the first
   will call, and Resume after an operator's recovery;
-- the tree, an operator and FAULT hooks as callers, the runtime's
+- the tree (AUTO entered and left), an operator and FAULT hooks as callers, the runtime's
   controller-loss latch, the software stop with its `safe_state` calls (it
   enters FAULT, and its latch refuses FAULT hooks), and FAULT for reasons
   outside this provider;
@@ -31,6 +31,7 @@ safe and keeps the second on (`MC.tla`). Around it:
 | `OnlyWillActsAfterLoss` | From a loss until recovery, only the will and `safe_state` calls change an output. |
 | `StopHolds` | An output a `safe_state` call made safe stays safe until a recovery. |
 | `LegacyKeepsExitStop` | A provider that never accepted a will keeps its own exit stop. |
+| `AfterOnShutdownSafe` | Once `on_shutdown: safe_state` has run, every output stays safe. |
 | `ShutdownLeavesSafe` | An orderly shutdown under `on_shutdown: safe_state` ends with every output safe. |
 
 Each rule of the RFC under test is a constant. `MC.cfg` sets each as the RFC
@@ -46,19 +47,21 @@ outputs safe first.
 | `hooks-marked-safe.cfg` | FAULT hooks do not carry the `safe_state` mark | `OnlyWillActsAfterLoss` |
 | `release-legacy.cfg` | Release is refused by a never-armed session | `LegacyKeepsExitStop` |
 | `provider-keeps-authority.cfg` | the provider refuses ordinary calls from the moment of loss | `OnlyWillActsAfterLoss` |
-| `on-shutdown-unmarked.cfg` | `on_shutdown`'s calls carry the `safe_state` mark | `ShutdownLeavesSafe` |
+| `on-shutdown-unmarked.cfg` | `on_shutdown`'s calls carry the `safe_state` mark | `AfterOnShutdownSafe` (and `ShutdownLeavesSafe` alone) |
 | `arm-during-estop.cfg` | no provider is armed while the software stop is latched, a replacement included | `StopHolds` |
-| `api-open-at-shutdown.cfg` | the operator's calls close before `on_shutdown` runs | `StopHolds` |
+| `api-open-at-shutdown.cfg` | the operator's API, clearing the software stop included, closes before `on_shutdown` runs | `StopHolds` |
 
-Three of these rules came from the model, not the RFC's first text:
+Three of these rules came from the model, or from probing it in review, not
+the RFC's first text:
 `no-suppress.cfg` (without it, a software stop followed by a runtime crash makes
 the provider run its whole will on EOF, and the will turns the kept-on device
 back on), `arm-during-estop.cfg` and `api-open-at-shutdown.cfg`.
 
 `results.txt` also lists, for `MC.cfg`, how often each action fires
-(`-coverage 1`). Every action generates states. `Hook` and `Tree` add no new
-distinct states: an operator in FAULT or MANUAL reaches the same outputs, and
-the initial states already hold every output combination.
+(`-coverage 1`). Every action generates states. `Hook` adds no new distinct
+states: every step of it that changes an output is also an enabled `Operator`
+step with the same result. Nothing checks these counts: unlike `tla/check.py`,
+there are no pinned counts and no witnesses, so a reader compares by hand.
 
 ## What it does not cover
 
