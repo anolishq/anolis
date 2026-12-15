@@ -16,7 +16,9 @@ safe and keeps the second on (`MC.tla`). Around it:
 - arming, heartbeat silence, a heartbeat that returns before or after the first
   will call, and Resume after an operator's recovery;
 - the tree, an operator and FAULT hooks as callers, the runtime's
-  controller-loss latch, and the software stop with its `safe_state` calls;
+  controller-loss latch, the software stop with its `safe_state` calls (it
+  enters FAULT, and its latch refuses FAULT hooks), and FAULT for reasons
+  outside this provider;
 - a runtime that stalls (tick thread stuck, rest alive), recovers, crashes, or
   fails the session, and a restart after a failed session;
 - orderly shutdown: stopping the tree, `safety.on_shutdown`, Release, and
@@ -32,20 +34,31 @@ safe and keeps the second on (`MC.tla`). Around it:
 | `ShutdownLeavesSafe` | An orderly shutdown under `on_shutdown: safe_state` ends with every output safe. |
 
 Each rule of the RFC under test is a constant. `MC.cfg` sets each as the RFC
-does. Each file in `regressions/` flips one, and the check should then fail:
+does. Each file in `regressions/` drops one rule, and the check should then
+fail. `release-legacy.cfg` also sets `on_shutdown: leave`, the setting under
+which the rule matters: under `safe_state` the shutdown's own calls make the
+outputs safe first.
 
 | Configuration | Rule dropped | Fails |
 | --- | --- | --- |
 | `no-cancel.cfg` | a `safe_state` call cancels the will's pending calls for its device | `StopHolds` |
 | `no-suppress.cfg` | a `safe_state` call takes its device out of the armed will | `StopHolds` |
-| `hooks-marked-safe.cfg` | FAULT hooks do not carry the `safe_state` mark | `StopHolds` (and `OnlyWillActsAfterLoss`) |
+| `hooks-marked-safe.cfg` | FAULT hooks do not carry the `safe_state` mark | `OnlyWillActsAfterLoss` |
 | `release-legacy.cfg` | Release is refused by a never-armed session | `LegacyKeepsExitStop` |
 | `provider-keeps-authority.cfg` | the provider refuses ordinary calls from the moment of loss | `OnlyWillActsAfterLoss` |
 | `on-shutdown-unmarked.cfg` | `on_shutdown`'s calls carry the `safe_state` mark | `ShutdownLeavesSafe` |
+| `arm-during-estop.cfg` | no provider is armed while the software stop is latched, a replacement included | `StopHolds` |
+| `api-open-at-shutdown.cfg` | the operator's calls close before `on_shutdown` runs | `StopHolds` |
 
-`no-suppress.cfg` records a rule the model found: without it, a software stop
-followed by a runtime crash makes the provider run its whole will on EOF, and
-the will turns the kept-on device back on.
+Three of these rules came from the model, not the RFC's first text:
+`no-suppress.cfg` (without it, a software stop followed by a runtime crash makes
+the provider run its whole will on EOF, and the will turns the kept-on device
+back on), `arm-during-estop.cfg` and `api-open-at-shutdown.cfg`.
+
+`results.txt` also lists, for `MC.cfg`, how often each action fires
+(`-coverage 1`). Every action generates states. `Hook` and `Tree` add no new
+distinct states: an operator in FAULT or MANUAL reaches the same outputs, and
+the initial states already hold every output combination.
 
 ## What it does not cover
 
@@ -53,8 +66,10 @@ the will turns the kept-on device back on.
   the order of the will's calls, and budgets, timeouts and the SIGTERM wait are
   not modelled. The timing bounds in the RFC are arithmetic, not checked here.
 - More than one provider, and order across providers.
-- SIGTERM, a lost Release reply, quarantine, coverage, report contents and
-  incident numbers, and the session scheduler.
+- SIGTERM, a lost Release reply, `report_only`, quarantine, coverage, report
+  contents and incident numbers, and the session scheduler.
+- Partial ladders: the software stop and `on_shutdown` reach every device.
+- What an operator did before the loss: the will is static (see the RFC).
 - What a FAULT hook or a will call does beyond setting an output to safe or on.
 - Liveness: nothing here says that a loss is ever detected or a will ever runs.
 

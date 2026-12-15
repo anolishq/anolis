@@ -189,8 +189,10 @@ alternatives to the larger ones are under Questions for reviewers.
 8. Loss revokes authority at once (invariant 2). A heartbeat before any call
    has started cancels the pending calls, restores Armed, and is reported and
    logged; the run carries on. Once a call has started, the will runs to its
-   end. A will with no calls (every device declined) goes straight to Done,
-   and counts as a will that ran.
+   end. A will with no calls (every device declined, or every device taken
+   out by a software stop) goes straight to Done, and counts as a will that
+   ran. So does a loss in which a `safe_state` call cancelled the pending
+   calls: the report must not read as the controller coming back.
 9. A will that ran puts the whole run into FAULT, and a controller-loss latch
    withholds authority on that provider until an operator recovers it. FAULT
    alone does not: it allows manual calls.
@@ -269,7 +271,8 @@ message SetWillRequest {
   uint32 heartbeat_timeout_ms = 2;
   // Run in order. Delays do not decrease along the list.
   repeated WillCall calls = 3;
-  // Report a loss, revoke nothing, run nothing; the session stays Armed.
+  // Time silence and report a loss in heartbeat replies, and nothing else:
+  // the session stays Legacy, with every behaviour it has today.
   bool report_only = 4;
 }
 
@@ -346,6 +349,7 @@ message WillCallOutcome {
     RESULT_FAILED = 3;      // the call returned an error; see status
     RESULT_UNKNOWN = 4;     // it outran its budget, or the provider ended
     RESULT_CANCELLED = 5;   // a heartbeat returned before it started
+    RESULT_SUPERSEDED = 6;  // a safe_state call to its device came first
   }
   Result result = 2;
   Status status = 3;
@@ -382,9 +386,10 @@ without the capability, as an unknown field is.
   will's calls itself. The `safe_state` mark is the controller's word that a
   call is an operator's or a shutdown's safe-state path; the provider does
   not check what the call does, as it does not today. A `safe_state` call that
-  arrives during a loss does not change the session's state. It cancels the
-  will's calls still pending for the same device (`RESULT_CANCELLED`), and the
-  rest of the will runs to its end. In any state, it also takes its device out
+  arrives during a loss marks the will's calls still pending for the same
+  device `RESULT_SUPERSEDED`, and the rest of the will runs to its end; once
+  nothing is pending the session is Done, and the incident counts as a will
+  that ran. In any state, it also takes its device out
   of the armed will until the next SetWill: a software stop followed by a
   runtime crash must not run a will call that turns the device back on.
 - **Silence.** With `heartbeat_timeout_ms` above 0, an Armed provider is in
@@ -400,6 +405,10 @@ without the capability, as an unknown field is.
   transfer, so the next call runs when the handler returns, and the outcome is
   updated then. A failed call does not stop the calls after it. Between will
   calls the provider keeps serving requests.
+- **report_only.** A SetWill with `report_only` set leaves the session in
+  Legacy: the provider times silence and reports a loss in its heartbeat
+  replies, and keeps its own fallbacks, its exit stops and its refusal of
+  Release. It revokes nothing and runs nothing.
 - **Heartbeat in Lost.** Before any call has started, a HeartbeatRequest
   cancels the pending calls (`RESULT_CANCELLED`), returns the session to
   Armed, and the reply carries the report once. After a call has started, the
@@ -558,8 +567,9 @@ controllable clock.
   report repeated on later heartbeats carries the same `incident` and is
   handled once.
 - **Shutdown.** An orderly stop runs in this order: stop the behaviour tree;
-  run `safety.on_shutdown`; send ReleaseRequest to every provider; stop the
-  providers one by one. Once the tree has stopped, and until the release, the
+  close the operator's state-changing calls (today `Runtime::shutdown()` stops
+  the HTTP server after the tree); run `safety.on_shutdown`; send
+  ReleaseRequest to every provider; stop the providers one by one. Once the tree has stopped, and until the release, the
   sender feeds the heartbeat without the progress gate, since `Runtime::run`
   has already left its loop. Before then the gate follows the tick loop alone:
   stopping the tree joins the tick thread with no time limit, so a hung tick
@@ -579,8 +589,8 @@ controllable clock.
   addition to `runtime.shutdown_timeout_ms`, before the SIGKILL. A handler that
   outruns its budget is cut by that SIGKILL, and its outcome stays unknown.
   Providers are stopped one by one, so these waits add up; the shipped unit's
-  `TimeoutStopSec` must cover the total, and `install.sh` sets it from the
-  config. Under systemd the providers'
+  `TimeoutStopSec` must cover the total, so `install.sh` will set it from the
+  config (today the unit sets none). Under systemd the providers'
   SIGTERM wait runs from the signal, so the sequence up to the release should
   fit inside `T_h`; if it does not, a provider runs its calls left and exits
   before its release arrives.
@@ -599,8 +609,9 @@ controllable clock.
   up to the sum of their budgets, before the SIGKILL. Its stderr is all that
   records the outcomes. The replacement follows the existing two-phase
   replacement in `restart_provider`, extended: start and discover it,
-  validate its inventory, arm it, and publish it, with its latch still set
-  until an operator recovers. A Legacy provider restarts as it does today.
+  validate its inventory, arm it (only once the software stop is clear; until
+  then it stays Legacy), and publish it, with its latch still set until an
+  operator recovers. A Legacy provider restarts as it does today.
 - **No support.** A provider whose Hello lacks `supports_will="true"` runs as
   today, Legacy. The runtime logs it at startup and reports a health key,
   `controller_loss: unsupported`.
@@ -659,6 +670,10 @@ does.
   can drive several, and a covered function can be called with the wrong
   arguments. Position 3 checks only that each actuating device has a will
   call; the rest is the project's.
+- **A will is static.** It is a list fixed when the runtime arms the provider.
+  It does not know what an operator did with ordinary calls before the loss:
+  a will call that keeps a device on turns it on even if an operator had
+  turned it off. Only a `safe_state` call takes a device out of the will.
 - **It does not reattach.** A runtime that restarts starts new providers, and
   its startup safe state runs as it does today. Keeping a provider alive
   across a runtime restart is the later detach and attach feature.
@@ -693,23 +708,26 @@ does.
 
 [`tools/controller-loss/`](../../tools/controller-loss/README.md) holds a
 bounded TLA+ model of one provider session, its will, the runtime's latch and
-software stop, and the ways the runtime can go away. It checks four
-properties: from a loss until recovery only the will and `safe_state` calls
-change an output; an output a `safe_state` call made safe stays safe until
-recovery; a never-armed provider keeps its own exit stop; and an orderly
-shutdown under `on_shutdown: safe_state` ends with every output safe. Each
-property has a configuration that drops one rule of this RFC and fails it.
-One of those rules, that a `safe_state` call takes its device out of the
-armed will, came from the model: without it, a software stop followed by a
-runtime crash turns a kept-on device back on. The model is non-normative and
-says nothing about any implementation.
+software stop, FAULT from other causes, and the ways the runtime can go away.
+It checks four properties: from a loss until recovery only the will and
+`safe_state` calls change an output; an output a `safe_state` call made safe
+stays safe until recovery; a never-armed provider keeps its own exit stop; and
+an orderly shutdown under `on_shutdown: safe_state` ends with every output
+safe. Eight rules of this RFC each have a configuration that drops the rule
+and fails one of the properties. Three of those rules came from the model:
+a `safe_state` call takes its device out of the armed will; no provider is
+armed while the software stop is latched, a replacement included; and the
+operator's calls close before `on_shutdown` runs. Without the first, a
+software stop followed by a runtime crash turns a kept-on device back on. The
+model is non-normative and says nothing about any implementation.
 
 ## Staging
 
 1. **Detection only.** The progress gate, the heartbeat and its session
    scheduling, the silence timer and the Lost report, in the C++ SDK and the
-   sim provider. SetWill carries `report_only`: the provider reports a loss
-   and revokes nothing, the runtime logs it, and nothing in any provider's
+   sim provider. SetWill carries `report_only`, so every session stays
+   Legacy: the provider reports a loss and revokes nothing, the runtime logs
+   it, and nothing in any provider's
    actuation changes. `report_only` stays afterwards as a way to observe a
    machine before arming it.
 2. **Immediate wills and authority.** Delay-0 calls only, budgets, the

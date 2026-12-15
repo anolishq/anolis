@@ -17,6 +17,8 @@ CONSTANTS
     HooksMarkedSafe,    \* FAULT hooks carry the safe_state mark
     ProviderRevokes,    \* the provider refuses ordinary calls from the moment of loss
     OnShutdownMarked,   \* on_shutdown's calls carry the safe_state mark
+    NoArmDuringEstop,   \* no SetWill while the software stop is latched
+    ApiClosedAtShutdown,\* operator calls end before on_shutdown runs
     ReleaseLegacy       \* Release is accepted by a session that never accepted a will
 
 Values == {"Safe", "On"}
@@ -87,7 +89,7 @@ Live == shut = "none"
 
 \* ---- the runtime arms the provider -------------------------------------------
 Arm ==
-    /\ Live /\ rt = "Running" /\ ~failed /\ ~estop /\ ps = "Legacy"
+    /\ Live /\ rt = "Running" /\ ~failed /\ (~estop \/ ~NoArmDuringEstop) /\ ps = "Legacy"
     /\ ps' = "Armed" /\ everArmed' = TRUE /\ suppressed' = {}
     /\ UNCHANGED <<rt, mode, latch, estop, pending, started, failed, shut, out,
                    stopped, lossWriters>>
@@ -100,7 +102,9 @@ Tree(d, v) ==
                    stopped, everArmed, suppressed>>
 
 Operator(d, v) ==
-    /\ Live /\ rt \in {"Running", "Hung"} /\ mode \in {"MANUAL", "FAULT"}
+    /\ \/ shut = "none"
+       \/ ~ApiClosedAtShutdown /\ shut \in {"tree", "onshutdown"}
+    /\ rt \in {"Running", "Hung"} /\ mode \in {"MANUAL", "FAULT"}
     /\ ~latch /\ ~estop /\ ~failed
     /\ IF Authorised THEN Write(d, v, "Operator") ELSE UNCHANGED <<out, lossWriters>>
     /\ UNCHANGED <<rt, mode, latch, estop, ps, pending, started, failed, shut,
@@ -110,12 +114,27 @@ Operator(d, v) ==
 Hook(d, v) ==
     /\ Live /\ rt = "Running" /\ mode = "FAULT" /\ ~failed
     /\ IF HooksMarkedSafe
-         THEN /\ ps \notin {"Released", "Exited"}
+         THEN /\ ps \notin {"Released", "Exited"} /\ ~estop
               /\ Write(d, v, "Hook")
-         ELSE IF ~latch /\ Authorised THEN Write(d, v, "Hook")
+         ELSE IF ~latch /\ ~estop /\ Authorised THEN Write(d, v, "Hook")
                                       ELSE UNCHANGED <<out, lossWriters>>
     /\ UNCHANGED <<rt, mode, latch, estop, ps, pending, started, failed, shut,
                    stopped, everArmed, suppressed>>
+
+\* FAULT for a reason outside this provider: an operator's request, the stop
+\* chain, another provider. Its hooks then run against this provider too.
+RequestFault ==
+    /\ Live /\ rt = "Running" /\ mode # "FAULT"
+    /\ mode' = "FAULT"
+    /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
+                   stopped, lossWriters, everArmed, suppressed>>
+
+\* The operator leaves a FAULT that no latch holds.
+LeaveFault ==
+    /\ Live /\ rt = "Running" /\ mode = "FAULT" /\ ~latch /\ ~estop
+    /\ mode' = "MANUAL"
+    /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
+                   stopped, lossWriters, everArmed, suppressed>>
 
 \* ---- the software stop: safe_state calls to every device ---------------------
 SafeCalls ==
@@ -129,10 +148,13 @@ SafeCalls ==
 Estop ==
     /\ Live /\ rt \in {"Running", "Hung"} /\ ~failed
     /\ estop' = TRUE
+    /\ mode' = "FAULT"
     /\ SafeCalls
-    /\ ps' = IF ps \in {"Lost", "Executing"} /\ SafeCancelsPending
-               THEN (IF started THEN "Done" ELSE "Lost") ELSE ps
-    /\ UNCHANGED <<rt, mode, latch, started, failed, shut, everArmed>>
+    \* A safe_state call during a loss counts as a call that ran: the report
+    \* must not read as "the controller came back".
+    /\ ps' = IF ps \in {"Lost", "Executing"} /\ SafeCancelsPending THEN "Done" ELSE ps
+    /\ started' = IF ps \in {"Lost", "Executing"} THEN TRUE ELSE started
+    /\ UNCHANGED <<rt, latch, failed, shut, everArmed>>
 
 \* The operator clears the software stop; this is a recovery, and the runtime
 \* sends SetWill again, which restores the devices the stop took out.
@@ -230,8 +252,12 @@ RestartAfterFailure ==
     /\ Live /\ rt = "Running" /\ failed
     /\ IF ps \in {"Armed", "Lost", "Executing"} THEN RunAll
                                               ELSE UNCHANGED <<out, lossWriters, pending>>
-    /\ ps' = "Armed" /\ started' = FALSE /\ failed' = FALSE
-    /\ UNCHANGED <<rt, mode, latch, estop, shut, stopped, everArmed, suppressed>>
+    \* The replacement is a new process with a new session: nothing suppressed.
+    \* It is armed at once unless the software stop is latched.
+    /\ ps' = IF estop /\ NoArmDuringEstop THEN "Legacy" ELSE "Armed"
+    /\ suppressed' = {}
+    /\ started' = FALSE /\ failed' = FALSE
+    /\ UNCHANGED <<rt, mode, latch, estop, shut, stopped, everArmed>>
 
 \* The runtime crashed: EOF without a release.
 EofWithoutRelease ==
@@ -285,6 +311,7 @@ Terminated ==
 
 Next ==
     \/ Terminated
+    \/ RequestFault \/ LeaveFault
     \/ Arm \/ Estop \/ ClearEstop \/ Hang \/ Unhang \/ SessionFails \/ Crash
     \/ Silence \/ RunCall \/ LostWithNothingLeft \/ Heartbeat \/ Recover
     \/ RecoverFailed \/ RestartAfterFailure \/ EofWithoutRelease
@@ -313,8 +340,7 @@ LegacyKeepsExitStop ==
     (ps = "Exited" /\ ~everArmed /\ LegacyStopsOnExit) => \A d \in Dev : out[d] = "Safe"
 
 \* An orderly shutdown under on_shutdown: safe_state ends with every output
-\* safe, unless the provider was Legacy without an exit stop (no will, no
-\* runtime call reaches it after it is gone) or the session had failed.
+\* safe, unless the session had failed.
 ShutdownLeavesSafe ==
     (shut = "done" /\ OnShutdownSafe /\ ~failed)
         => \A d \in Dev : out[d] = "Safe"
