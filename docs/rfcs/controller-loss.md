@@ -177,8 +177,10 @@ alternatives to the larger ones are under Questions for reviewers.
    (`POST /v0/estop`) and `safety.on_shutdown`. The provider accepts those
    whatever its authority, so the operator's stop still reaches a device whose
    provider is in a loss that the runtime has not yet seen. A `safe_state`
-   call cancels the will's calls still pending for its device, so a delayed
-   will call cannot undo the stop. FAULT hooks, the startup safe state and
+   call cancels the will's calls still pending for its device, and takes the
+   device out of the armed will until the next SetWill, so neither a delayed
+   will call nor a later loss can undo the stop. The runtime sends no SetWill
+   while the software stop is latched, and re-arms after it is cleared. FAULT hooks, the startup safe state and
    the device-loss re-assert are not marked: they are automatic, and a
    provider in an incident refuses them.
 6. The heartbeat timeout defaults to three times the provider's `timeout_ms`.
@@ -382,7 +384,9 @@ without the capability, as an unknown field is.
   not check what the call does, as it does not today. A `safe_state` call that
   arrives during a loss does not change the session's state. It cancels the
   will's calls still pending for the same device (`RESULT_CANCELLED`), and the
-  rest of the will runs to its end.
+  rest of the will runs to its end. In any state, it also takes its device out
+  of the armed will until the next SetWill: a software stop followed by a
+  runtime crash must not run a will call that turns the device back on.
 - **Silence.** With `heartbeat_timeout_ms` above 0, an Armed provider is in
   loss when no HeartbeatRequest has arrived for that long, on a monotonic
   clock. Other requests do not count: the poll threads can keep reading while
@@ -525,7 +529,9 @@ controllable clock.
   ordinary actuation only once its will is accepted. SetWill goes again after
   a supervised restart, when a device registers or returns, and when the
   config changes; it is not sent to a provider whose latch is set until the
-  report is complete.
+  report is complete, nor to any provider while the software stop is latched.
+  Clearing the software stop re-arms every provider, which restores the
+  devices the stop took out of their wills.
 - **Feeding.** A sender for each provider sends HeartbeatRequest every
   `T_h / 3`, and only while the runtime is making progress: its main loop
   (`Runtime::run`, every 100 ms in every mode) has turned within `T_p`, and in
@@ -683,6 +689,21 @@ does.
   with the same refusal path in the call router, so that they can later
   converge on one model of authority, machine policy and reconciliation.
 
+## The model
+
+[`tools/controller-loss/`](../../tools/controller-loss/README.md) holds a
+bounded TLA+ model of one provider session, its will, the runtime's latch and
+software stop, and the ways the runtime can go away. It checks four
+properties: from a loss until recovery only the will and `safe_state` calls
+change an output; an output a `safe_state` call made safe stays safe until
+recovery; a never-armed provider keeps its own exit stop; and an orderly
+shutdown under `on_shutdown: safe_state` ends with every output safe. Each
+property has a configuration that drops one rule of this RFC and fails it.
+One of those rules, that a `safe_state` call takes its device out of the
+armed will, came from the model: without it, a software stop followed by a
+runtime crash turns a kept-on device back on. The model is non-normative and
+says nothing about any implementation.
+
 ## Staging
 
 1. **Detection only.** The progress gate, the heartbeat and its session
@@ -719,6 +740,7 @@ A shared corpus, run against every SDK and the runtime, beside the bench tests:
 | Detection | a partial frame; several complete heartbeats buffered | the partial frame does not count; the complete ones count as one |
 | Authority | software stop while the provider is Lost and the runtime does not know | reaches the device (`safe_state`) and cancels that device's pending will calls |
 | Authority | FAULT hook or device-loss re-assert to a provider in an incident | refused |
+| Authority | software stop, then a runtime crash, with a will that keeps a device on | the device stays off |
 | Lifecycle | Release to a Legacy provider | refused; the provider ends as today |
 | Lifecycle | a will longer than `shutdown_timeout_ms` on a failure restart | runs to its end before SIGKILL |
 | Authority | ordinary call in Lost, Executing, Done or Released | refused |

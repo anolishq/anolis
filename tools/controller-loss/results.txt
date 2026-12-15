@@ -1,0 +1,31 @@
+TLC2 2.19 (tla2tools.jar v1.7.4, sha256 936a2620...e050e88), -workers 1, run 2026-12-15.
+Command per configuration: java -cp .tla-tools/tla2tools.jar tlc2.TLC -workers 1 -config tools/controller-loss/<cfg> tools/controller-loss/MC.tla
+
+== MC.cfg
+Model checking completed. No error has been found.
+7640 states generated, 2692 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 18.
+== regressions/no-cancel.cfg
+Error: Invariant StopHolds is violated.
+1120 states generated, 461 distinct states found, 148 states left on queue.
+The depth of the complete state graph search is 7.
+== regressions/no-suppress.cfg
+Error: Invariant StopHolds is violated.
+377 states generated, 164 distinct states found, 71 states left on queue.
+The depth of the complete state graph search is 5.
+== regressions/hooks-marked-safe.cfg
+Error: Invariant StopHolds is violated.
+682 states generated, 307 distinct states found, 130 states left on queue.
+The depth of the complete state graph search is 6.
+== regressions/release-legacy.cfg
+Error: Invariant LegacyKeepsExitStop is violated.
+529 states generated, 262 distinct states found, 126 states left on queue.
+The depth of the complete state graph search is 5.
+== regressions/provider-keeps-authority.cfg
+Error: Invariant OnlyWillActsAfterLoss is violated.
+405 states generated, 185 distinct states found, 87 states left on queue.
+The depth of the complete state graph search is 5.
+== regressions/on-shutdown-unmarked.cfg
+Error: Invariant ShutdownLeavesSafe is violated.
+2111 states generated, 833 distinct states found, 203 states left on queue.
+The depth of the complete state graph search is 9.
