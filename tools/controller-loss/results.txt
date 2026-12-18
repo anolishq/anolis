@@ -1,67 +1,334 @@
-TLC2 2.19 (tla2tools.jar v1.7.4, sha256 936a2620...e050e88), -workers 1, run 2026-12-15.
-Command per configuration: java -cp .tla-tools/tla2tools.jar tlc2.TLC -workers 1 -config tools/controller-loss/<cfg> tools/controller-loss/MC.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802); tla2tools.jar v1.7.4, sha256 936a2620...e050e88; -workers 1; run 2026-12-17.
+Command per configuration, from the repository root (passing configurations add -coverage 1):
+  java -Djava.io.tmpdir="$TMPDIR" -XX:+UseParallelGC -cp .tla-tools/tla2tools.jar tlc2.TLC -workers 1 \
+    -metadir <scratch> -config tools/controller-loss/<cfg> tools/controller-loss/MC.tla
+Exit 0: no error. Exit 12: an invariant is violated. Passing configurations check the
+invariants and, under FairSpec, the temporal properties LossDetected, EpisodeEnds, ReleasedExits.
 
-== MC.cfg
+== MC.cfg (exit 0, 16 s)
 Model checking completed. No error has been found.
-15578 states generated, 4901 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 21.
-== regressions/no-cancel.cfg
-Error: Invariant StopHolds is violated.
-1490 states generated, 546 distinct states found, 190 states left on queue.
-The depth of the complete state graph search is 7.
-== regressions/no-suppress.cfg
-Error: Invariant StopHolds is violated.
-560 states generated, 199 distinct states found, 85 states left on queue.
-The depth of the complete state graph search is 5.
-== regressions/hooks-marked-safe.cfg
-Error: Invariant OnlyWillActsAfterLoss is violated.
-1385 states generated, 511 distinct states found, 185 states left on queue.
-The depth of the complete state graph search is 7.
-== regressions/release-legacy.cfg
-Error: Invariant LegacyKeepsExitStop is violated.
-746 states generated, 309 distinct states found, 147 states left on queue.
-The depth of the complete state graph search is 5.
-== regressions/provider-keeps-authority.cfg
-Error: Invariant OnlyWillActsAfterLoss is violated.
-584 states generated, 215 distinct states found, 97 states left on queue.
-The depth of the complete state graph search is 5.
-== regressions/on-shutdown-unmarked.cfg
-Error: Invariant AfterOnShutdownSafe is violated.
-1808 states generated, 655 distinct states found, 220 states left on queue.
-The depth of the complete state graph search is 7.
-== regressions/arm-during-estop.cfg
-Error: Invariant StopHolds is violated.
-658 states generated, 248 distinct states found, 117 states left on queue.
-The depth of the complete state graph search is 5.
-== regressions/api-open-at-shutdown.cfg
-Error: Invariant StopHolds is violated.
-409 states generated, 140 distinct states found, 78 states left on queue.
+257191 states generated, 64648 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 37.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 128 1120
+  AskRecover 74 127
+  BeginShutdown 7398 9489
+  ChainReset 270 39354
+  ChainTrip 469 21108
+  CloseStdin 1174 1228
+  ConfirmArmed 8 104
+  Crash 20235 35030
+  Dispatch 277 18029
+  EofWithoutRelease 7851 43055
+  Estop 1042 8760
+  Hang 6475 9489
+  Heartbeat 132 1378
+  Init 4 4
+  InitialArm 4 20
+  LadderStep 614 800
+  LegacyRecover 0 0
+  ObserveArm 0 0
+  ObserveChain 472 3522
+  OnShutdownStep 5916 7398
+  RecoveryTimeout 463 1916
+  RecvResumeReply 353 655
+  RecvSetWillReply 423 638
+  Release 1174 2075
+  ReleasedExit 86 86
+  ReloadObserve 0 4601
+  RestartProvider 266 1108
+  RunStopCall 3064 12998
+  RunWillCall 1310 7664
+  SendResume 104 602
+  SessionFails 2682 5299
+  Silence 1576 1982
+  Terminated 0 15005
+  Unhang 604 9970
+== MC_empty_will.cfg (exit 0, 8 s)
+Model checking completed. No error has been found.
+135539 states generated, 37236 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 35.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 64 552
+  AskRecover 69 109
+  BeginShutdown 4170 5158
+  ChainReset 108 21586
+  ChainTrip 282 10700
+  CloseStdin 970 988
+  ConfirmArmed 2 52
+  Crash 11422 19238
+  Dispatch 145 8640
+  EofWithoutRelease 6308 21622
+  Estop 566 4970
+  Hang 3622 5158
+  Heartbeat 164 488
+  Init 4 4
+  InitialArm 4 20
+  LadderStep 326 428
+  LegacyRecover 0 0
+  ObserveArm 0 0
+  ObserveChain 188 1701
+  OnShutdownStep 3292 4170
+  RecoveryTimeout 282 835
+  RecvResumeReply 175 261
+  RecvSetWillReply 264 329
+  Release 970 1312
+  ReleasedExit 30 30
+  ReloadObserve 0 2238
+  RestartProvider 132 948
+  RunStopCall 1024 5074
+  RunWillCall 0 0
+  SendResume 52 313
+  SessionFails 1505 2636
+  Silence 792 998
+  Terminated 0 12518
+  Unhang 304 5274
+== MC_all_safe.cfg (exit 0, 16 s)
+Model checking completed. No error has been found.
+255134 states generated, 64098 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 37.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 128 1112
+  AskRecover 73 125
+  BeginShutdown 7334 9402
+  ChainReset 264 39037
+  ChainTrip 462 20867
+  CloseStdin 1174 1228
+  ConfirmArmed 8 102
+  Crash 20088 34707
+  Dispatch 281 18020
+  EofWithoutRelease 7722 42625
+  Estop 1078 8759
+  Hang 6404 9402
+  Heartbeat 128 1358
+  Init 4 4
+  InitialArm 4 20
+  LadderStep 614 800
+  LegacyRecover 0 0
+  ObserveArm 0 0
+  ObserveChain 466 3481
+  OnShutdownStep 5880 7334
+  RecoveryTimeout 456 1887
+  RecvResumeReply 348 643
+  RecvSetWillReply 418 633
+  Release 1174 2056
+  ReleasedExit 86 86
+  ReloadObserve 0 4546
+  RestartProvider 258 1108
+  RunStopCall 3056 12962
+  RunWillCall 1276 7503
+  SendResume 102 597
+  SessionFails 2654 5244
+  Silence 1560 1959
+  Terminated 0 14924
+  Unhang 598 9871
+== MC_leave.cfg (exit 0, 17 s)
+Model checking completed. No error has been found.
+279157 states generated, 72896 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 37.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 128 1120
+  AskRecover 74 127
+  BeginShutdown 7398 9489
+  ChainReset 270 44103
+  ChainTrip 469 24163
+  CloseStdin 3778 5238
+  ConfirmArmed 8 104
+  Crash 20575 35177
+  Dispatch 95 17007
+  EofWithoutRelease 8529 47391
+  Estop 1042 8760
+  Hang 6475 9489
+  Heartbeat 132 1898
+  Init 4 4
+  InitialArm 4 20
+  LadderStep 174 540
+  LegacyRecover 0 0
+  ObserveArm 0 0
+  ObserveChain 472 3859
+  OnShutdownStep 7398 7398
+  RecoveryTimeout 463 1916
+  RecvResumeReply 353 655
+  RecvSetWillReply 423 638
+  Release 4832 5472
+  ReleasedExit 902 930
+  ReloadObserve 0 4601
+  RestartProvider 266 1108
+  RunStopCall 1836 11203
+  RunWillCall 1462 9592
+  SendResume 104 602
+  SessionFails 2682 5299
+  Silence 1944 2526
+  Terminated 0 17409
+  Unhang 604 9970
+== MC_legacy_no_exit_stop.cfg (exit 0, 2 s)
+Model checking completed. No error has been found.
+11303 states generated, 3308 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 15.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 16 128
+  AskRecover 0 0
+  BeginShutdown 388 388
+  ChainReset 0 1654
+  ChainTrip 49 1169
+  CloseStdin 50 50
+  ConfirmArmed 0 0
+  Crash 1158 1642
+  Dispatch 35 1396
+  EofWithoutRelease 558 1992
+  Estop 60 224
+  Hang 318 388
+  Heartbeat 0 0
+  Init 4 4
+  InitialArm 0 0
+  LadderStep 94 132
+  LegacyRecover 8 98
+  ObserveArm 0 0
+  ObserveChain 0 0
+  OnShutdownStep 340 388
+  RecoveryTimeout 0 0
+  RecvResumeReply 0 0
+  RecvSetWillReply 0 0
+  Release 50 50
+  ReleasedExit 0 0
+  ReloadObserve 0 0
+  RestartProvider 50 70
+  RunStopCall 0 0
+  RunWillCall 0 0
+  SendResume 0 0
+  SessionFails 130 172
+  Silence 0 0
+  Terminated 0 970
+  Unhang 0 388
+== MC_observe.cfg (exit 0, 2 s)
+Model checking completed. No error has been found.
+16288 states generated, 4376 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 16.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 32 256
+  AskRecover 0 0
+  BeginShutdown 536 536
+  ChainReset 0 2188
+  ChainTrip 98 1854
+  CloseStdin 44 44
+  ConfirmArmed 0 0
+  Crash 1688 2288
+  Dispatch 58 2432
+  EofWithoutRelease 412 3320
+  Estop 72 376
+  Hang 492 536
+  Heartbeat 0 0
+  Init 4 4
+  InitialArm 0 0
+  LadderStep 120 168
+  LegacyRecover 16 92
+  ObserveArm 20 122
+  ObserveChain 0 0
+  OnShutdownStep 508 536
+  RecoveryTimeout 0 0
+  RecvResumeReply 0 0
+  RecvSetWillReply 0 0
+  Release 44 44
+  ReleasedExit 0 0
+  ReloadObserve 0 0
+  RestartProvider 16 44
+  RunStopCall 0 0
+  RunWillCall 0 0
+  SendResume 0 0
+  SessionFails 216 244
+  Silence 0 0
+  Terminated 0 668
+  Unhang 0 536
+== MC_required_unsupported.cfg (exit 0, 1 s)
+Model checking completed. No error has been found.
+3462 states generated, 1108 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 15.
+coverage (-coverage 1): action, distinct new states, states generated
+  Accept 0 0
+  AskRecover 0 0
+  BeginShutdown 116 116
+  ChainReset 0 554
+  ChainTrip 17 418
+  CloseStdin 18 18
+  ConfirmArmed 0 0
+  Crash 394 534
+  Dispatch 29 320
+  EofWithoutRelease 182 664
+  Estop 8 40
+  Hang 100 116
+  Heartbeat 0 0
+  Init 4 4
+  InitialArm 0 0
+  LadderStep 60 84
+  LegacyRecover 0 0
+  ObserveArm 0 0
+  ObserveChain 0 0
+  OnShutdownStep 104 116
+  RecoveryTimeout 0 0
+  RecvResumeReply 0 0
+  RecvSetWillReply 0 0
+  Release 18 18
+  ReleasedExit 0 0
+  ReloadObserve 0 0
+  RestartProvider 14 16
+  RunStopCall 0 0
+  RunWillCall 0 0
+  SendResume 0 0
+  SessionFails 44 56
+  Silence 0 0
+  Terminated 0 272
+  Unhang 0 116
+== regressions/api-open-at-shutdown.cfg (exit 12, 1 s)
+Error: Invariant GrantLast is violated.
+544 states generated, 290 distinct states found, 231 states left on queue.
 The depth of the complete state graph search is 4.
-== MC.cfg coverage (-coverage 1): action, distinct new states, states generated
-Arm 12 120
-ClearEstop 27 47
-CloseStdin 158 182
-Crash 1365 2353
-EnterAuto 22 112
-EofWithoutRelease 530 1678
-Estop 22 882
-Hang 399 675
-Heartbeat 36 390
-Hook 0 820
-Init 8 8
-LeaveFault 11 182
-LostWithNothingLeft 14 16
-OnShutdown 313 675
-Operator 192 1792
-Recover 8 26
-RecoverFailed 76 78
-Release 182 328
-RequestFault 86 314
-RestartAfterFailure 30 234
-RunCall 105 820
-SessionFails 36 124
-Silence 435 1236
-StopTree 675 675
-Terminated 0 688
-Tree 48 448
-Unhang 111 675
+== regressions/arm-during-estop.cfg (exit 12, 1 s)
+Error: Invariant StopHolds is violated.
+25099 states generated, 7537 distinct states found, 2253 states left on queue.
+The depth of the complete state graph search is 9.
+== regressions/dispatch-no-recheck.cfg (exit 12, 1 s)
+Error: Invariant NoOrdinaryInEpisode is violated.
+1417 states generated, 743 distinct states found, 495 states left on queue.
+The depth of the complete state graph search is 5.
+== regressions/eof-drops-plan.cfg (exit 12, 1 s)
+Error: Invariant StopHolds is violated.
+2324 states generated, 1069 distinct states found, 661 states left on queue.
+The depth of the complete state graph search is 5.
+== regressions/grant-before-confirm.cfg (exit 12, 1 s)
+Error: Invariant GrantLast is violated.
+8555 states generated, 2896 distinct states found, 1153 states left on queue.
+The depth of the complete state graph search is 7.
+== regressions/inhibit-no-disarm.cfg (exit 12, 1 s)
+Error: Invariant NoWillInStop is violated.
+4395 states generated, 1756 distinct states found, 920 states left on queue.
+The depth of the complete state graph search is 6.
+== regressions/later-stop-replaces-plan.cfg (exit 12, 1 s)
+Error: Invariant StopHolds is violated.
+2312 states generated, 1062 distinct states found, 656 states left on queue.
+The depth of the complete state graph search is 5.
+== regressions/on-shutdown-ordinary.cfg (exit 12, 1 s)
+Error: Invariant StopHolds is violated.
+28020 states generated, 8051 distinct states found, 2002 states left on queue.
+The depth of the complete state graph search is 10.
+== regressions/provider-keeps-authority.cfg (exit 12, 1 s)
+Error: Invariant NoOrdinaryInEpisode is violated.
+3977 states generated, 1597 distinct states found, 842 states left on queue.
+The depth of the complete state graph search is 6.
+== regressions/regime-lowered.cfg (exit 12, 1 s)
+Error: Invariant StopHolds is violated.
+766 states generated, 430 distinct states found, 323 states left on queue.
+The depth of the complete state graph search is 4.
+== regressions/release-legacy.cfg (exit 12, 1 s)
+Error: Invariant LegacyKeepsExitStop is violated.
+5920 states generated, 2199 distinct states found, 1007 states left on queue.
+The depth of the complete state graph search is 6.
+== regressions/required-not-gated.cfg (exit 12, 1 s)
+Error: Invariant RequiredMeansArmed is violated by the initial state:
+== regressions/resume-any-episode.cfg (exit 12, 1 s)
+Error: Invariant NoSilentResume is violated.
+47665 states generated, 13584 distinct states found, 2874 states left on queue.
+The depth of the complete state graph search is 12.
+== regressions/stop-no-supersede.cfg (exit 12, 1 s)
+Error: Invariant NoWillInStop is violated.
+1694 states generated, 823 distinct states found, 549 states left on queue.
+The depth of the complete state graph search is 5.

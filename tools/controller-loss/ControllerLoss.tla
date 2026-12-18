@@ -1,362 +1,560 @@
 ---------------------------- MODULE ControllerLoss ----------------------------
-(* A bounded model of the controller-loss design in                          *)
-(* docs/rfcs/controller-loss.md: one provider session, its will, the         *)
-(* runtime's controller-loss latch and software stop, and the ways the       *)
-(* runtime can go away. Non-normative; see README.md for what it leaves out. *)
+(* A bounded model of revision 3 of the controller-loss design in            *)
+(* docs/rfcs/controller-loss.md: one provider session at a time, its regime, *)
+(* will and stop plan, the runtime's controller-loss latch, software stop,   *)
+(* stop-chain hold and fail-closed recovery, crashes, stalls, failed and     *)
+(* replaced sessions, and orderly shutdown. Non-normative; README.md says    *)
+(* what it leaves out.                                                       *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
-    Dev,                \* devices on the one provider
-    Will,               \* the will: a sequence of [d |-> device, v |-> "Safe" or "On"]
+    Out,                \* the outputs: functions of one device on the one provider
+    Will,               \* the will: a sequence of [o |-> output, v |-> "Safe" or "On"]
+    Ladder,             \* the software stop's and on_shutdown's ladder: outputs, each set "Safe"
     LegacyStopsOnExit,  \* the provider's own exit stop, as sparkfun and adafruit have today
-    OnShutdownSafe,     \* safety.on_shutdown is safe_state (TRUE) or leave (FALSE)
-    \* Guards under test. The passing configuration sets each to the RFC's rule;
-    \* a regression configuration flips one.
-    SafeCancelsPending, \* a safe_state call cancels the will's pending calls for its device
-    SafeSuppressesWill, \* a safe_state call takes its device out of the armed will until re-armed
-    HooksMarkedSafe,    \* FAULT hooks carry the safe_state mark
+    OnShutdown,         \* safety.on_shutdown: "safe_state" or "leave"
+    Policy,             \* controller_loss.policy: "disabled", "observe", "preferred", "required"
+    Supported,          \* the provider advertises supports_will
+    \* Rules under test. The passing configurations set each to TRUE; a
+    \* regression configuration sets one to FALSE.
     ProviderRevokes,    \* the provider refuses ordinary calls from the moment of loss
-    OnShutdownMarked,   \* on_shutdown's calls carry the safe_state mark
-    NoArmDuringEstop,   \* no SetWill while the software stop is latched
-    ApiClosedAtShutdown,\* operator calls end before on_shutdown runs
-    ReleaseLegacy       \* Release is accepted by a session that never accepted a will
+    DispatchRechecks,   \* authority is checked when a queued call is dispatched, not on receipt
+    StopSupersedes,     \* EnterStop with calls supersedes the will (pending calls and the armed will)
+    InhibitDisarms,     \* EnterStop with no calls (the stop-chain hold) disarms the will too
+    EofRunsPlan,        \* on EOF in Stopped, the plan's calls left run at once
+    StopPlansMerge,     \* a later EnterStop keeps the calls left of an earlier one (rev3 text: replaces them)
+    NoArmDuringStop,    \* no SetWill outside recovery while a stop, latch or chain hold is active
+    GrantAfterConfirm,  \* the runtime clears its latch only after it has seen ARMED
+    RegimeOnlyRises,    \* a SetWill that would lower the regime is refused
+    ReleaseRefusedInLegacy, \* Release is refused by a legacy or observe session
+    ShutdownUsesStop,   \* on_shutdown reaches an enforce session as EnterStop, not as ordinary calls
+    ApiClosedAtShutdown,\* the shutdown gate refuses every ordinary source from the start of an orderly stop
+    RequiredGates,      \* under policy required, no ordinary actuation unless the runtime saw the session armed
+    ResumeNamesEpisode  \* Resume is refused if an episode began after the recovery's SetWill
 
 Values == {"Safe", "On"}
-Writers == {"Tree", "Operator", "Hook", "Will", "Safe"}
-ProviderStates == {"Legacy", "Armed", "Lost", "Executing", "Done", "Released", "Exited"}
+Kinds == {"Ordinary", "Ladder", "Will", "Stop"}
+Calls == [o : Out, v : Values, k : Kinds]
+Tags == {"Ordinary", "Will", "Stop", "WillInStop"}
+PStates == {"Legacy", "Armed", "Lost", "Executing", "Stopped", "Done", "Released", "Exited"}
+StopAccepting == {"Armed", "Lost", "Executing", "Done", "Stopped"}
 
 VARIABLES
-    rt,          \* runtime: "Running", "Hung" (tick thread stuck, rest alive), "Gone" (crashed)
-    mode,        \* "MANUAL", "AUTO", "FAULT"
+    \* the runtime
+    rt,          \* "Running", "Hung" (heartbeats stall, the API still takes calls), "Gone" (crashed)
+    shut,        \* orderly stop: "none", "gate", "stopping", "released", "done"
     latch,       \* the runtime's controller-loss latch on this provider
     estop,       \* the runtime's software-stop latch
-    ps,          \* the provider session's state
-    pending,     \* the will's calls not yet run
-    started,     \* a will call has started in this incident
-    failed,      \* the runtime has marked the session failed
-    shut,        \* orderly shutdown step: "none", "tree", "onshutdown", "released", "done"
-    out,         \* each device's output
-    stopped,     \* a safe_state call has made this device safe, and no recovery since
-    lossWriters, \* who changed an output while the session was in Lost, Executing, Done or Released
-    everArmed,   \* the session has accepted a will
-    suppressed   \* devices a safe_state call has taken out of the will until it is re-armed
+    quarantined, \* the provider is blocked after a failed recovery or an unmet policy
+    known,       \* the regime the runtime has seen acknowledged: "legacy" or "enforce"
+    rec,         \* recovery step: "none", "setwill", "willok", "resume", "confirm"
+    chain,       \* the physical stop chain is holding
+    held,        \* the runtime has sent the empty EnterStop for this hold
+    ladder,      \* the runtime's ladder calls not yet queued, for a legacy session
+    \* the provider session; a replacement process starts them afresh
+    ps,          \* the session's state
+    regime,      \* "legacy", "observe", "enforce": set once and only raised
+    willSet,     \* a will is installed
+    armedWill,   \* the will runs on the next loss
+    pending,     \* will or stop calls not yet run, in order
+    started,     \* a will call has started in this episode
+    episode,     \* an episode (a loss or a stop) is open and not yet resumed or cancelled
+    unseen,      \* the provider declared a loss the runtime has not yet seen
+    newEp,       \* an episode began after the current recovery's SetWill
+    stdin,       \* "open" or "closed"
+    q,           \* the provider's execution queue for ordinary calls (at most one)
+    \* the device
+    out,         \* each output's value
+    \* history, for the properties only
+    stopPlan,    \* outputs a stop or a ladder has covered, until a recovery re-arms
+    writers,     \* who changed an output while an episode was open
+    exitOK,      \* every legacy or observe session so far exited through its exit stop
+    shutReached, \* on_shutdown found a live session
+    silentResume \* a Resume closed an episode the runtime had not seen
 
-vars == <<rt, mode, latch, estop, ps, pending, started, failed, shut, out,
-          stopped, lossWriters, everArmed, suppressed>>
+rtVars == <<rt, shut, latch, estop, quarantined, known, rec, chain, held, ladder>>
+sessVars == <<ps, regime, willSet, armedWill, pending, started, episode, unseen, newEp, stdin, q>>
+ghostVars == <<stopPlan, writers, exitOK, shutReached, silentResume>>
+vars == <<rtVars, sessVars, out, ghostVars>>
 
-LossStates == {"Lost", "Executing", "Done", "Released"}
-Authorised == ps \in {"Legacy", "Armed"} \/ (~ProviderRevokes /\ ps \in {"Lost", "Executing", "Done"})
+\* ---- helpers --------------------------------------------------------------
+WillCalls == [i \in 1..Len(Will) |-> [o |-> Will[i].o, v |-> Will[i].v, k |-> "Will"]]
+PlanCalls(p) == [i \in 1..Len(p) |-> [o |-> p[i], v |-> "Safe", k |-> "Stop"]]
+Outs(s) == {s[i].o : i \in DOMAIN s}
+PlanOuts(p) == {p[i] : i \in DOMAIN p}
+ArmedWillCalls == IF armedWill THEN WillCalls ELSE <<>>
+AllSafe(o) == \A x \in Out : o[x] = "Safe"
 
-\* An ordinary call reaches the device only if the provider still grants authority.
-Write(d, v, who) ==
-    /\ out' = [out EXCEPT ![d] = v]
-    /\ lossWriters' = IF ps \in LossStates THEN lossWriters \cup {who} ELSE lossWriters
+\* A will call that runs while the session is Stopped is tagged apart.
+Tag(k) == CASE k = "Will" /\ ps = "Stopped" -> "WillInStop"
+            [] k = "Ladder" -> "Ordinary"
+            [] OTHER -> k
 
-Cancel(s, d) == SelectSeq(s, LAMBDA c : c.d # d)
+Write(c) ==
+    /\ out' = [out EXCEPT ![c.o] = c.v]
+    /\ writers' = IF episode THEN writers \cup {Tag(c.k)} ELSE writers
 
-\* Run a list of will calls at once, as EOF without a release and Release do.
+\* Run a list of calls at once, as EOF without a release and Release do.
 RunList(list) ==
-    /\ out' = [d \in Dev |->
-                 LET mine == SelectSeq(list, LAMBDA c : c.d = d)
-                 IN IF Len(mine) = 0 THEN out[d] ELSE mine[Len(mine)].v]
-    /\ lossWriters' = IF Len(list) > 0 THEN lossWriters \cup {"Will"} ELSE lossWriters
-    /\ pending' = <<>>
+    /\ out' = [o \in Out |->
+                 LET mine == SelectSeq(list, LAMBDA c : c.o = o)
+                 IN IF mine = <<>> THEN out[o] ELSE mine[Len(mine)].v]
+    /\ writers' = IF episode THEN writers \cup {Tag(list[i].k) : i \in DOMAIN list}
+                             ELSE writers
 
-\* The will as armed now: without the devices a safe_state call took out.
-ArmedWill == SelectSeq(Will, LAMBDA c : c.d \notin suppressed)
+\* Provider-side authority for an ordinary call, at dispatch.
+Authorised ==
+    CASE ps \in {"Legacy", "Armed"} -> TRUE
+      [] ps \in {"Lost", "Executing", "Done"} -> ~ProviderRevokes
+      [] OTHER -> FALSE
 
-\* The calls left: the whole will if no loss was declared yet, else what is pending.
-CallsLeft == IF ps = "Armed" THEN ArmedWill ELSE pending
-RunAll == RunList(CallsLeft)
+\* The runtime's admission decision for every ordinary source (API, tree,
+\* FAULT hooks, workers): the latches, quarantine, policy and shutdown gate.
+RtPermits ==
+    /\ IF ApiClosedAtShutdown THEN shut = "none" ELSE shut \in {"none", "gate", "stopping"}
+    /\ rt \in {"Running", "Hung"}
+    /\ ~latch /\ ~estop /\ ~quarantined
+    /\ (RequiredGates /\ Policy = "required") => known = "enforce"
 
-Init ==
-    /\ rt = "Running"
-    /\ mode \in {"MANUAL", "AUTO"}
-    /\ latch = FALSE
-    /\ estop = FALSE
-    /\ ps = "Legacy"
-    /\ pending = <<>>
-    /\ started = FALSE
-    /\ failed = FALSE
-    /\ shut = "none"
-    /\ out \in [Dev -> Values]
-    /\ stopped = [d \in Dev |-> FALSE]
-    /\ lossWriters = {}
-    /\ everArmed = FALSE
-    /\ suppressed = {}
-
+IntendEnforce == Supported /\ Policy \in {"preferred", "required"}
+HeartbeatsStopped == rt \in {"Hung", "Gone"}
+EofSeen == rt = "Gone" \/ stdin = "closed"
 Live == shut = "none"
 
-\* ---- the runtime arms the provider -------------------------------------------
-Arm ==
-    /\ Live /\ rt = "Running" /\ ~failed /\ (~estop \/ ~NoArmDuringEstop) /\ ps = "Legacy"
-    /\ ps' = "Armed" /\ everArmed' = TRUE /\ suppressed' = {}
-    /\ UNCHANGED <<rt, mode, latch, estop, pending, started, failed, shut, out,
-                   stopped, lossWriters>>
+\* A legacy or observe session leaves through its exit stop.
+ExitCheck ==
+    exitOK' = (exitOK /\ ((regime # "enforce" /\ LegacyStopsOnExit) => AllSafe(out')))
 
-\* ---- ordinary actuation ----------------------------------------------------
-Tree(d, v) ==
-    /\ Live /\ rt = "Running" /\ mode = "AUTO" /\ ~latch /\ ~estop /\ ~failed
-    /\ IF Authorised THEN Write(d, v, "Tree") ELSE UNCHANGED <<out, lossWriters>>
-    /\ UNCHANGED <<rt, mode, latch, estop, ps, pending, started, failed, shut,
-                   stopped, everArmed, suppressed>>
+\* EnterStop{plan}, accepted: atomic on receipt. Authority revoked, the will
+\* superseded, the plan stored; the provider then runs the plan's calls.
+StopEffect(plan) ==
+    LET disarm   == IF plan = <<>> THEN InhibitDisarms ELSE StopSupersedes
+        oldStop  == SelectSeq(pending, LAMBDA c : c.k = "Stop")
+        oldWill  == SelectSeq(pending, LAMBDA c : c.k = "Will")
+        new      == PlanCalls(plan)
+        ran      == stopPlan \ Outs(oldStop)
+        stopPart == IF StopPlansMerge
+                      THEN oldStop \o SelectSeq(new, LAMBDA c : c.o \notin Outs(oldStop))
+                      ELSE SelectSeq(new, LAMBDA c : c.o \notin ran)
+    IN /\ pending' = (IF disarm THEN <<>> ELSE oldWill) \o stopPart
+       /\ armedWill' = (armedWill /\ ~disarm)
+       /\ ps' = "Stopped"
+       /\ episode' = TRUE
+       /\ newEp' = TRUE
+       /\ unseen' = FALSE
+       /\ stopPlan' = stopPlan \cup PlanOuts(plan)
 
-Operator(d, v) ==
-    /\ \/ shut = "none"
-       \/ ~ApiClosedAtShutdown /\ shut \in {"tree", "onshutdown"}
-    /\ rt \in {"Running", "Hung"} /\ mode \in {"MANUAL", "FAULT"}
-    /\ ~latch /\ ~estop /\ ~failed
-    /\ IF Authorised THEN Write(d, v, "Operator") ELSE UNCHANGED <<out, lossWriters>>
-    /\ UNCHANGED <<rt, mode, latch, estop, ps, pending, started, failed, shut,
-                   stopped, everArmed, suppressed>>
+FreshSession ==
+    /\ ps' = "Legacy" /\ regime' = "legacy" /\ willSet' = FALSE /\ armedWill' = FALSE
+    /\ pending' = <<>> /\ started' = FALSE /\ episode' = FALSE /\ unseen' = FALSE
+    /\ newEp' = FALSE /\ stdin' = "open" /\ q' = <<>>
 
-\* A FAULT hook drives anything a project declares; "On" stands for that.
-Hook(d, v) ==
-    /\ Live /\ rt = "Running" /\ mode = "FAULT" /\ ~failed
-    /\ IF HooksMarkedSafe
-         THEN /\ ps \notin {"Released", "Exited"} /\ ~estop
-              /\ Write(d, v, "Hook")
-         ELSE IF ~latch /\ ~estop /\ Authorised THEN Write(d, v, "Hook")
-                                      ELSE UNCHANGED <<out, lossWriters>>
-    /\ UNCHANGED <<rt, mode, latch, estop, ps, pending, started, failed, shut,
-                   stopped, everArmed, suppressed>>
+Init ==
+    /\ rt = "Running" /\ shut = "none" /\ latch = FALSE /\ estop = FALSE
+    /\ quarantined = (Policy = "required" /\ ~Supported)
+    /\ known = "legacy" /\ rec = "none" /\ chain = FALSE /\ held = FALSE /\ ladder = <<>>
+    /\ ps = "Legacy" /\ regime = "legacy" /\ willSet = FALSE /\ armedWill = FALSE
+    /\ pending = <<>> /\ started = FALSE /\ episode = FALSE /\ unseen = FALSE
+    /\ newEp = FALSE /\ stdin = "open" /\ q = <<>>
+    /\ out \in [Out -> Values]
+    /\ stopPlan = {} /\ writers = {} /\ exitOK = TRUE /\ shutReached = FALSE
+    /\ silentResume = FALSE
 
-\* FAULT for a reason outside this provider: an operator's request, the stop
-\* chain, another provider. Its hooks then run against this provider too.
-RequestFault ==
-    /\ Live /\ rt = "Running" /\ mode # "FAULT"
-    /\ mode' = "FAULT"
-    /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+\* ---- arming outside recovery -----------------------------------------------
+\* SetWill{enforce} to a fresh session: Legacy -> Armed, the regime raised.
+InitialArm ==
+    /\ Live /\ rt = "Running" /\ rec = "none" /\ ps = "Legacy" /\ stdin = "open"
+    /\ IntendEnforce /\ known = "legacy"
+    /\ NoArmDuringStop => (~latch /\ ~estop /\ ~chain)
+    /\ ps' = "Armed" /\ regime' = "enforce" /\ willSet' = TRUE /\ armedWill' = TRUE
+    /\ known' = "enforce"
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, rec, chain, held, ladder,
+                   pending, started, episode, unseen, newEp, stdin, q, out, ghostVars>>
 
-\* The operator enters AUTO, which no latch may hold.
-EnterAuto ==
-    /\ Live /\ rt = "Running" /\ mode = "MANUAL" /\ ~latch /\ ~estop /\ ~failed
-    /\ mode' = "AUTO"
-    /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+\* SetWill{observe} under policy observe: silence reports only.
+ObserveArm ==
+    /\ Live /\ rt = "Running" /\ ps = "Legacy" /\ regime = "legacy" /\ stdin = "open"
+    /\ Supported /\ Policy = "observe"
+    /\ regime' = "observe"
+    /\ UNCHANGED <<rtVars, ps, willSet, armedWill, pending, started, episode, unseen,
+                   newEp, stdin, q, out, ghostVars>>
 
-\* The operator leaves a FAULT that no latch holds.
-LeaveFault ==
-    /\ Live /\ rt = "Running" /\ mode = "FAULT" /\ ~latch /\ ~estop
-    /\ mode' = "MANUAL"
-    /\ UNCHANGED <<rt, latch, estop, ps, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+\* A configuration reload sends SetWill{observe} to an enforce session.
+ReloadObserve ==
+    /\ Live /\ rt = "Running" /\ stdin = "open" /\ regime = "enforce"
+    /\ ps \notin {"Released", "Exited"}
+    /\ IF RegimeOnlyRises
+         THEN UNCHANGED sessVars    \* refused
+         ELSE /\ regime' = "observe" /\ ps' = "Legacy" /\ armedWill' = FALSE
+              /\ pending' = <<>>
+              /\ UNCHANGED <<willSet, started, episode, unseen, newEp, stdin, q>>
+    /\ UNCHANGED <<rtVars, out, ghostVars>>
 
-\* ---- the software stop: safe_state calls to every device ---------------------
-SafeCalls ==
-    IF ps \in {"Released", "Exited"} THEN UNCHANGED <<out, lossWriters, pending, stopped, suppressed>>
-    ELSE /\ out' = [d \in Dev |-> "Safe"]
-         /\ lossWriters' = IF ps \in LossStates THEN lossWriters \cup {"Safe"} ELSE lossWriters
-         /\ pending' = IF SafeCancelsPending THEN <<>> ELSE pending
-         /\ suppressed' = IF SafeSuppressesWill THEN Dev ELSE suppressed
-         /\ stopped' = [d \in Dev |-> TRUE]
+\* ---- ordinary actuation through the provider's execution queue -------------
+Accept(o, v) ==
+    /\ RtPermits /\ q = <<>> /\ ps # "Exited" /\ stdin = "open"
+    /\ DispatchRechecks \/ Authorised
+    /\ q' = <<[o |-> o, v |-> v, k |-> "Ordinary"]>>
+    /\ UNCHANGED <<rtVars, ps, regime, willSet, armedWill, pending, started, episode,
+                   unseen, newEp, stdin, out, ghostVars>>
 
+Dispatch ==
+    /\ q # <<>> /\ ps # "Exited"
+    /\ LET c == Head(q) IN
+         IF ~DispatchRechecks \/ Authorised
+           THEN /\ Write(c)
+                /\ stopPlan' = IF c.k = "Ladder" THEN stopPlan \cup {c.o} ELSE stopPlan
+           ELSE UNCHANGED <<out, writers, stopPlan>>
+    /\ q' = <<>>
+    /\ UNCHANGED <<rtVars, ps, regime, willSet, armedWill, pending, started, episode,
+                   unseen, newEp, stdin, exitOK, shutReached, silentResume>>
+
+\* The runtime's ladder as ordinary calls, one at a time, for a legacy session.
+LadderStep ==
+    /\ ladder # <<>> /\ q = <<>> /\ rt = "Running" /\ ps # "Exited" /\ stdin = "open"
+    /\ q' = <<[o |-> Head(ladder), v |-> "Safe", k |-> "Ladder"]>>
+    /\ ladder' = Tail(ladder)
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, known, rec, chain, held,
+                   ps, regime, willSet, armedWill, pending, started, episode,
+                   unseen, newEp, stdin, out, ghostVars>>
+
+\* ---- stops -----------------------------------------------------------------
+\* POST /v0/estop: EnterStop with the ladder, or the ladder as ordinary calls
+\* for a legacy session.
 Estop ==
-    /\ Live /\ rt \in {"Running", "Hung"} /\ ~failed
+    /\ Live /\ rt \in {"Running", "Hung"} /\ ~estop
     /\ estop' = TRUE
-    /\ mode' = "FAULT"
-    /\ SafeCalls
-    \* A safe_state call during a loss counts as a call that ran: the report
-    \* must not read as "the controller came back".
-    /\ ps' = IF ps \in {"Lost", "Executing"} /\ SafeCancelsPending THEN "Done" ELSE ps
-    /\ started' = IF ps \in {"Lost", "Executing"} THEN TRUE ELSE started
-    /\ UNCHANGED <<rt, latch, failed, shut, everArmed>>
+    /\ IF ps \in StopAccepting
+         THEN /\ StopEffect(Ladder) /\ latch' = TRUE
+              /\ UNCHANGED ladder
+         ELSE /\ ladder' = IF ps = "Legacy" THEN Ladder ELSE ladder
+              /\ UNCHANGED <<latch, ps, armedWill, pending, episode, newEp, unseen, stopPlan>>
+    /\ UNCHANGED <<rt, shut, quarantined, known, rec, chain, held, regime, willSet,
+                   started, stdin, q, out, writers, exitOK, shutReached, silentResume>>
 
-\* The operator clears the software stop; this is a recovery, and the runtime
-\* sends SetWill again, which restores the devices the stop took out.
-ClearEstop ==
-    /\ \/ shut = "none"
-       \/ ~ApiClosedAtShutdown /\ shut \in {"tree", "onshutdown"}
-    /\ rt = "Running" /\ estop /\ ~latch
-    /\ estop' = FALSE
-    /\ stopped' = [d \in Dev |-> FALSE]
-    /\ suppressed' = IF ps = "Armed" THEN {} ELSE suppressed
-    /\ UNCHANGED <<rt, mode, latch, ps, pending, started, failed, shut, out,
-                   lossWriters, everArmed>>
+ChainTrip ==
+    /\ ~chain /\ ps # "Exited"
+    /\ chain' = TRUE
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, known, rec, held, ladder,
+                   sessVars, out, ghostVars>>
 
-\* ---- the runtime stalls, recovers, fails the session, or crashes ------------
+ChainReset ==
+    /\ chain
+    /\ chain' = FALSE /\ held' = FALSE
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, known, rec, ladder,
+                   sessVars, out, ghostVars>>
+
+\* The runtime sees the hold and sends EnterStop with no calls: an inhibit.
+ObserveChain ==
+    /\ chain /\ ~held /\ rt = "Running" /\ ps \in StopAccepting /\ stdin = "open"
+    /\ StopEffect(<<>>)
+    /\ latch' = TRUE /\ held' = TRUE
+    /\ UNCHANGED <<rt, shut, estop, quarantined, known, rec, chain, ladder,
+                   regime, willSet, started, stdin, q, out, writers, exitOK,
+                   shutReached, silentResume>>
+
+\* ---- fail-closed recovery: runtime authority granted last ------------------
+RecoverReady ==
+    /\ ~chain /\ ladder = <<>> /\ q = <<>> /\ ~unseen /\ stdin = "open"
+    /\ \/ ps \in {"Done", "Legacy", "Armed"}
+       \/ ps = "Stopped" /\ pending = <<>>
+
+\* Steps 1-3: the operator asks, the runtime checks, SetWill reaches the
+\* provider. SetWill installs a will without granting authority: in Done or
+\* Stopped the will stays dormant; a fresh Legacy session is armed.
+AskRecover ==
+    /\ Live /\ rt = "Running" /\ rec = "none" /\ ~quarantined /\ (latch \/ estop)
+    /\ IntendEnforce /\ RecoverReady
+    /\ willSet' = TRUE
+    /\ IF ps = "Legacy"
+         THEN /\ ps' = "Armed" /\ regime' = "enforce" /\ armedWill' = TRUE
+              /\ stopPlan' = {}
+         ELSE /\ armedWill' = (armedWill \/ ps = "Armed")
+              /\ UNCHANGED <<ps, regime, stopPlan>>
+    /\ newEp' = FALSE
+    /\ rec' = "setwill"
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, known, chain, held, ladder,
+                   pending, started, episode, unseen, stdin, q, out, writers, exitOK,
+                   shutReached, silentResume>>
+
+RecvSetWillReply ==
+    /\ Live /\ rt = "Running" /\ rec = "setwill"
+    /\ rec' = "willok"
+    /\ IF GrantAfterConfirm THEN UNCHANGED <<latch, estop>>
+                            ELSE latch' = FALSE /\ estop' = FALSE
+    /\ UNCHANGED <<rt, shut, quarantined, known, chain, held, ladder, sessVars, out, ghostVars>>
+
+\* Step 4: Resume{episode}. A refusal quarantines the provider.
+SendResume ==
+    /\ Live /\ rt = "Running" /\ rec = "willok"
+    /\ LET ok == /\ \/ ps \in {"Done", "Armed"}
+                    \/ ps = "Stopped" /\ pending = <<>>
+                 /\ ResumeNamesEpisode => ~newEp
+       IN IF ok
+            THEN /\ ps' = "Armed" /\ armedWill' = willSet /\ episode' = FALSE
+                 /\ started' = FALSE /\ pending' = <<>> /\ stopPlan' = {}
+                 /\ silentResume' = (silentResume \/ unseen)
+                 /\ rec' = "resume"
+                 /\ UNCHANGED quarantined
+            ELSE /\ rec' = "none" /\ quarantined' = TRUE
+                 /\ UNCHANGED <<ps, armedWill, episode, started, pending, stopPlan, silentResume>>
+    /\ UNCHANGED <<rt, shut, latch, estop, known, chain, held, ladder, regime, willSet,
+                   unseen, newEp, stdin, q, out, writers, exitOK, shutReached>>
+
+RecvResumeReply ==
+    /\ Live /\ rt = "Running" /\ rec = "resume"
+    /\ rec' = "confirm"
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, known, chain, held, ladder,
+                   sessVars, out, ghostVars>>
+
+\* Step 5: a heartbeat reply shows ARMED; only then the latches clear.
+ConfirmArmed ==
+    /\ Live /\ rt = "Running" /\ rec = "confirm" /\ ps = "Armed"
+    /\ latch' = FALSE /\ estop' = FALSE /\ rec' = "none" /\ known' = "enforce"
+    /\ UNCHANGED <<rt, shut, quarantined, chain, held, ladder, sessVars, out, ghostVars>>
+
+\* A reply lost, late or refused: the provider stays blocked.
+RecoveryTimeout ==
+    /\ Live /\ rt = "Running" /\ rec \in {"setwill", "resume", "confirm"}
+    /\ rec' = "none" /\ quarantined' = TRUE
+    /\ UNCHANGED <<rt, shut, latch, estop, known, chain, held, ladder, sessVars, out, ghostVars>>
+
+\* Recovery of a session the runtime does not arm: the latches clear as today.
+LegacyRecover ==
+    /\ Live /\ rt = "Running" /\ rec = "none" /\ ~quarantined /\ (latch \/ estop)
+    /\ ~IntendEnforce /\ ladder = <<>> /\ q = <<>> /\ ps # "Exited"
+    /\ latch' = FALSE /\ estop' = FALSE /\ stopPlan' = {}
+    /\ UNCHANGED <<rt, shut, quarantined, known, rec, chain, held, ladder, sessVars,
+                   out, writers, exitOK, shutReached, silentResume>>
+
+\* ---- the runtime stalls, crashes, fails the session, restarts it ----------
 Hang ==
     /\ Live /\ rt = "Running"
     /\ rt' = "Hung"
-    /\ UNCHANGED <<mode, latch, estop, ps, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+    /\ UNCHANGED <<shut, latch, estop, quarantined, known, rec, chain, held, ladder,
+                   sessVars, out, ghostVars>>
 
 Unhang ==
     /\ Live /\ rt = "Hung"
     /\ rt' = "Running"
-    /\ UNCHANGED <<mode, latch, estop, ps, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
-
-SessionFails ==
-    /\ Live /\ rt = "Running" /\ ~failed /\ ps = "Armed"
-    /\ failed' = TRUE
-    /\ latch' = TRUE
-    /\ mode' = "FAULT"
-    /\ UNCHANGED <<rt, estop, ps, pending, started, shut, out, stopped,
-                   lossWriters, everArmed, suppressed>>
+    /\ UNCHANGED <<shut, latch, estop, quarantined, known, rec, chain, held, ladder,
+                   sessVars, out, ghostVars>>
 
 Crash ==
-    /\ rt \in {"Running", "Hung"} /\ shut \in {"none", "tree", "onshutdown"}
+    /\ rt \in {"Running", "Hung"} /\ shut \in {"none", "gate", "stopping"}
     /\ rt' = "Gone"
-    /\ UNCHANGED <<mode, latch, estop, ps, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+    /\ UNCHANGED <<shut, latch, estop, quarantined, known, rec, chain, held, ladder,
+                   sessVars, out, ghostVars>>
 
-\* ---- the provider ------------------------------------------------------------
-HeartbeatsStopped == rt \in {"Hung", "Gone"} \/ failed
+\* Framing no longer trusted: no Release, stdin closes (EOF without release).
+SessionFails ==
+    /\ Live /\ rt = "Running" /\ stdin = "open" /\ ps \notin {"Released", "Exited"}
+    /\ stdin' = "closed" /\ latch' = TRUE /\ rec' = "none"
+    /\ UNCHANGED <<rt, shut, estop, quarantined, known, chain, held, ladder,
+                   ps, regime, willSet, armedWill, pending, started, episode, unseen,
+                   newEp, q, out, ghostVars>>
 
+\* A replacement process: every session-local value starts afresh.
+RestartProvider ==
+    /\ Live /\ rt = "Running" /\ ps = "Exited"
+    /\ FreshSession
+    /\ known' = "legacy"
+    /\ UNCHANGED <<rt, shut, latch, estop, quarantined, rec, chain, held, ladder,
+                   out, ghostVars>>
+
+\* ---- the provider ----------------------------------------------------------
 Silence ==
-    /\ ps = "Armed" /\ HeartbeatsStopped /\ shut \in {"none", "tree"}
-    /\ ps' = IF Len(ArmedWill) = 0 THEN "Done" ELSE "Lost"
-    /\ pending' = ArmedWill
-    /\ started' = FALSE
-    /\ UNCHANGED <<rt, mode, latch, estop, failed, shut, out, stopped,
-                   lossWriters, everArmed, suppressed>>
+    /\ ps = "Armed" /\ HeartbeatsStopped /\ stdin = "open"
+    /\ ps' = IF ArmedWillCalls = <<>> THEN "Done" ELSE "Lost"
+    /\ pending' = ArmedWillCalls
+    /\ started' = FALSE /\ episode' = TRUE /\ unseen' = TRUE /\ newEp' = TRUE
+    /\ UNCHANGED <<rtVars, regime, willSet, armedWill, stdin, q, out, ghostVars>>
 
-RunCall ==
-    /\ ps \in {"Lost", "Executing"} /\ Len(pending) > 0
-    /\ Write(Head(pending).d, Head(pending).v, "Will")
+RunWillCall ==
+    /\ ps \in {"Lost", "Executing"} /\ pending # <<>>
+    /\ Write(Head(pending))
     /\ pending' = Tail(pending)
     /\ started' = TRUE
     /\ ps' = IF Len(pending) = 1 THEN "Done" ELSE "Executing"
-    /\ UNCHANGED <<rt, mode, latch, estop, failed, shut, stopped, everArmed, suppressed>>
+    /\ UNCHANGED <<rtVars, regime, willSet, armedWill, episode, unseen, newEp, stdin, q,
+                   stopPlan, exitOK, shutReached, silentResume>>
 
-LostWithNothingLeft ==
-    /\ ps = "Lost" /\ Len(pending) = 0
-    /\ ps' = "Done"
-    /\ UNCHANGED <<rt, mode, latch, estop, pending, started, failed, shut, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+RunStopCall ==
+    /\ ps = "Stopped" /\ pending # <<>>
+    /\ Write(Head(pending))
+    /\ pending' = Tail(pending)
+    /\ UNCHANGED <<rtVars, ps, regime, willSet, armedWill, started, episode, unseen,
+                   newEp, stdin, q, stopPlan, exitOK, shutReached, silentResume>>
 
-\* A heartbeat reaches the provider and its reply reaches the runtime.
+\* A heartbeat reply reaches the runtime after a declared loss. Before any
+\* call started, the heartbeat ends the episode as CANCELLED; otherwise the
+\* runtime sees the episode for the first time and latches.
 Heartbeat ==
-    /\ rt = "Running" /\ ~failed /\ shut \in {"none", "tree", "onshutdown"}
-    /\ ps \in {"Lost", "Executing", "Done"}
+    /\ rt = "Running" /\ stdin = "open" /\ shut \in {"none", "gate", "stopping"}
+    /\ unseen /\ ps \in {"Lost", "Executing", "Done"}
+    /\ unseen' = FALSE
     /\ IF ps = "Lost" /\ ~started
-         THEN /\ ps' = "Armed" /\ pending' = <<>>
-              /\ UNCHANGED <<latch, mode>>
-         ELSE /\ latch' = TRUE /\ mode' = "FAULT"
-              /\ UNCHANGED <<ps, pending>>
-    /\ UNCHANGED <<rt, estop, started, failed, shut, out, stopped, lossWriters,
-                   everArmed, suppressed>>
+         THEN /\ ps' = "Armed" /\ pending' = <<>> /\ episode' = FALSE /\ newEp' = FALSE
+              /\ UNCHANGED <<latch, rec>>
+         ELSE /\ latch' = TRUE /\ rec' = "none"
+              /\ UNCHANGED <<ps, pending, episode, newEp>>
+    /\ UNCHANGED <<rt, shut, estop, quarantined, known, chain, held, ladder,
+                   regime, willSet, armedWill, started, stdin, q, out, ghostVars>>
 
-\* The operator recovers once the report is complete; the runtime sends Resume.
-Recover ==
-    /\ Live /\ rt = "Running" /\ latch /\ ~failed /\ ps = "Done"
-    /\ latch' = FALSE /\ mode' = "MANUAL" /\ ps' = "Armed" /\ started' = FALSE
-    /\ stopped' = IF estop THEN stopped ELSE [d \in Dev |-> FALSE]
-    /\ UNCHANGED <<rt, estop, pending, failed, shut, out, lossWriters, everArmed, suppressed>>
-
-\* A failed session's report counts as complete at once: nothing more arrives.
-RecoverFailed ==
-    /\ Live /\ rt = "Running" /\ latch /\ failed
-    /\ latch' = FALSE /\ mode' = "MANUAL"
-    /\ stopped' = IF estop THEN stopped ELSE [d \in Dev |-> FALSE]
-    /\ UNCHANGED <<rt, estop, ps, pending, started, failed, shut, out, lossWriters,
-                   everArmed, suppressed>>
-
-\* A failed session is restarted: the old provider gets EOF and runs what is
-\* left, the runtime waits for it, and the replacement is armed with the latch
-\* still set.
-RestartAfterFailure ==
-    /\ Live /\ rt = "Running" /\ failed
-    /\ IF ps \in {"Armed", "Lost", "Executing"} THEN RunAll
-                                              ELSE UNCHANGED <<out, lossWriters, pending>>
-    \* The replacement is a new process with a new session: nothing suppressed.
-    \* It is armed at once unless the software stop is latched.
-    /\ ps' = IF estop /\ NoArmDuringEstop THEN "Legacy" ELSE "Armed"
-    /\ suppressed' = {}
-    /\ started' = FALSE /\ failed' = FALSE
-    /\ UNCHANGED <<rt, mode, latch, estop, shut, stopped, everArmed>>
-
-\* The runtime crashed: EOF without a release.
+\* EOF without a release: the runtime crashed or closed stdin.
 EofWithoutRelease ==
-    /\ rt = "Gone" /\ ps \notin {"Released", "Exited"}
-    /\ IF ps = "Legacy"
-         THEN /\ out' = IF LegacyStopsOnExit THEN [d \in Dev |-> "Safe"] ELSE out
-              /\ UNCHANGED <<pending, lossWriters>>
-         ELSE RunAll
-    /\ ps' = "Exited"
-    /\ UNCHANGED <<rt, mode, latch, estop, started, failed, shut, stopped, everArmed, suppressed>>
+    /\ EofSeen /\ ps \notin {"Released", "Exited"}
+    /\ CASE ps = "Legacy" ->
+              /\ out' = IF LegacyStopsOnExit THEN [o \in Out |-> "Safe"] ELSE out
+              /\ UNCHANGED writers
+         [] ps = "Armed" -> RunList(ArmedWillCalls)
+         [] ps \in {"Lost", "Executing"} -> RunList(pending)
+         [] ps = "Done" -> UNCHANGED <<out, writers>>
+         [] ps = "Stopped" ->
+              RunList((IF EofRunsPlan THEN pending
+                       ELSE SelectSeq(pending, LAMBDA c : c.k = "Will")) \o ArmedWillCalls)
+    /\ ps' = "Exited" /\ pending' = <<>> /\ q' = <<>>
+    /\ ExitCheck
+    /\ UNCHANGED <<rtVars, regime, willSet, armedWill, started, episode, unseen, newEp,
+                   stdin, stopPlan, shutReached, silentResume>>
 
-\* ---- orderly shutdown --------------------------------------------------------
-StopTree ==
-    /\ shut = "none" /\ rt = "Running"     \* joins the tick thread: never while Hung
-    /\ shut' = "tree"
-    /\ UNCHANGED <<rt, mode, latch, estop, ps, pending, started, failed, out,
-                   stopped, lossWriters, everArmed, suppressed>>
+\* A released session exits when stdin closes or the runtime is gone.
+ReleasedExit ==
+    /\ ps = "Released" /\ EofSeen
+    /\ ps' = "Exited" /\ q' = <<>>
+    /\ UNCHANGED <<rtVars, regime, willSet, armedWill, pending, started, episode, unseen,
+                   newEp, stdin, out, stopPlan, writers, shutReached, silentResume>>
+    /\ ExitCheck
 
-OnShutdown ==
-    /\ shut = "tree" /\ rt = "Running"
-    /\ shut' = "onshutdown"
-    /\ IF OnShutdownSafe /\ ~failed /\ (OnShutdownMarked \/ ps \in {"Legacy", "Armed"})
-         THEN SafeCalls
-         ELSE UNCHANGED <<out, lossWriters, pending, stopped, suppressed>>
-    /\ UNCHANGED <<rt, mode, latch, estop, ps, started, failed, everArmed>>
+\* ---- orderly shutdown ------------------------------------------------------
+\* The lifecycle gate closes and the tree stops.
+BeginShutdown ==
+    /\ shut = "none" /\ rt = "Running"
+    /\ shut' = "gate" /\ rec' = "none"
+    /\ UNCHANGED <<rt, latch, estop, quarantined, known, chain, held, ladder,
+                   sessVars, out, ghostVars>>
+
+OnShutdownStep ==
+    /\ shut = "gate" /\ rt = "Running"
+    /\ shut' = "stopping"
+    /\ shutReached' = (ps \notin {"Released", "Exited"})
+    /\ IF OnShutdown = "safe_state" /\ ShutdownUsesStop /\ ps \in StopAccepting /\ stdin = "open"
+         THEN /\ StopEffect(Ladder)
+              /\ UNCHANGED ladder
+         ELSE /\ ladder' = IF OnShutdown = "safe_state" /\ ps \in StopAccepting \cup {"Legacy"}
+                             THEN Ladder ELSE ladder
+              /\ UNCHANGED <<ps, armedWill, pending, episode, newEp, unseen, stopPlan>>
+    /\ UNCHANGED <<rt, latch, estop, quarantined, known, rec, chain, held,
+                   regime, willSet, started, stdin, q, out, writers, exitOK, silentResume>>
 
 Release ==
-    /\ shut = "onshutdown" /\ rt = "Running"
+    /\ shut = "stopping" /\ rt = "Running" /\ ladder = <<>> /\ q = <<>>
     /\ shut' = "released"
-    /\ IF ps \in {"Armed", "Lost", "Executing", "Done"} \/ (ReleaseLegacy /\ ps = "Legacy")
+    /\ IF stdin = "open" /\ (ps \in StopAccepting \/ (~ReleaseRefusedInLegacy /\ ps = "Legacy"))
          THEN /\ RunList(pending)
-              /\ ps' = "Released"
-         ELSE UNCHANGED <<out, lossWriters, pending, ps>>
-    /\ UNCHANGED <<rt, mode, latch, estop, started, failed, stopped, everArmed, suppressed>>
+              /\ ps' = "Released" /\ pending' = <<>>
+         ELSE UNCHANGED <<out, writers, ps, pending>>
+    /\ UNCHANGED <<rt, latch, estop, quarantined, known, rec, chain, held, ladder,
+                   regime, willSet, armedWill, started, episode, unseen, newEp, stdin, q,
+                   stopPlan, exitOK, shutReached, silentResume>>
 
-\* stdin closes; a released provider exits, a Legacy one runs its own exit path.
 CloseStdin ==
     /\ shut = "released"
-    /\ shut' = "done"
-    /\ IF ps = "Legacy"
-         THEN out' = IF LegacyStopsOnExit THEN [d \in Dev |-> "Safe"] ELSE out
-         ELSE UNCHANGED out
-    /\ ps' = IF ps \in {"Released", "Legacy"} THEN "Exited" ELSE ps
-    /\ UNCHANGED <<rt, mode, latch, estop, pending, started, failed, stopped,
-                   lossWriters, everArmed, suppressed>>
+    /\ shut' = "done" /\ stdin' = "closed"
+    /\ UNCHANGED <<rt, latch, estop, quarantined, known, rec, chain, held, ladder,
+                   ps, regime, willSet, armedWill, pending, started, episode, unseen,
+                   newEp, q, out, ghostVars>>
 
-\* The provider has exited and nothing more happens.
+\* The provider has exited; a replacement may follow, or nothing more happens.
 Terminated ==
     /\ ps = "Exited"
     /\ UNCHANGED vars
 
 Next ==
     \/ Terminated
-    \/ RequestFault \/ LeaveFault \/ EnterAuto
-    \/ Arm \/ Estop \/ ClearEstop \/ Hang \/ Unhang \/ SessionFails \/ Crash
-    \/ Silence \/ RunCall \/ LostWithNothingLeft \/ Heartbeat \/ Recover
-    \/ RecoverFailed \/ RestartAfterFailure \/ EofWithoutRelease
-    \/ StopTree \/ OnShutdown \/ Release \/ CloseStdin
-    \/ \E d \in Dev, v \in Values : Tree(d, v) \/ Operator(d, v) \/ Hook(d, v)
+    \/ InitialArm \/ ObserveArm \/ ReloadObserve
+    \/ (\E o \in Out, v \in Values : Accept(o, v)) \/ Dispatch \/ LadderStep
+    \/ Estop \/ ChainTrip \/ ChainReset \/ ObserveChain
+    \/ AskRecover \/ RecvSetWillReply \/ SendResume \/ RecvResumeReply \/ ConfirmArmed
+    \/ RecoveryTimeout \/ LegacyRecover
+    \/ Hang \/ Unhang \/ Crash \/ SessionFails \/ RestartProvider
+    \/ Silence \/ RunWillCall \/ RunStopCall \/ Heartbeat \/ EofWithoutRelease \/ ReleasedExit
+    \/ BeginShutdown \/ OnShutdownStep \/ Release \/ CloseStdin
 
 Spec == Init /\ [][Next]_vars
 
-\* ---- properties --------------------------------------------------------------
+\* Environmental assumptions for the liveness properties, and nothing more:
+\* the provider process keeps being scheduled (silence detection, will and
+\* stop calls, exit on EOF or after Release); every will or stop handler
+\* returns (a call is one atomic step here); and a runtime that has sent
+\* Release goes on to close stdin. Runtime crashes, stalls, operator actions
+\* and the stop chain get no fairness: they may happen or not.
+FairSpec ==
+    /\ Spec
+    /\ WF_vars(Silence) /\ WF_vars(RunWillCall) /\ WF_vars(RunStopCall)
+    /\ WF_vars(EofWithoutRelease) /\ WF_vars(ReleasedExit) /\ WF_vars(CloseStdin)
+
+\* ---- safety properties -----------------------------------------------------
 TypeOK ==
     /\ rt \in {"Running", "Hung", "Gone"}
-    /\ mode \in {"MANUAL", "AUTO", "FAULT"}
-    /\ ps \in ProviderStates
-    /\ out \in [Dev -> Values]
-    /\ lossWriters \subseteq Writers
+    /\ shut \in {"none", "gate", "stopping", "released", "done"}
+    /\ rec \in {"none", "setwill", "willok", "resume", "confirm"}
+    /\ known \in {"legacy", "enforce"}
+    /\ ps \in PStates
+    /\ regime \in {"legacy", "observe", "enforce"}
+    /\ stdin \in {"open", "closed"}
+    /\ \A i \in DOMAIN pending : pending[i] \in Calls
+    /\ \A i \in DOMAIN q : q[i] \in Calls
+    /\ Len(q) <= 1
+    /\ out \in [Out -> Values]
+    /\ stopPlan \subseteq Out
+    /\ writers \subseteq Tags
 
-\* From a loss until recovery, only the will and the operator's or the
-\* shutdown's safe_state calls change an output.
-OnlyWillActsAfterLoss == lossWriters \subseteq {"Will", "Safe"}
+\* From a loss or stop until Resume or a cancelled episode, no ordinary call
+\* (API, tree, hook, worker, legacy ladder) changes an output.
+NoOrdinaryInEpisode == "Ordinary" \notin writers
 
-\* An output a safe_state call made safe stays safe until a recovery.
-StopHolds == \A d \in Dev : stopped[d] => out[d] = "Safe"
+\* Once a stop (an inhibit included) is accepted, no will call runs until Resume.
+NoWillInStop == "WillInStop" \notin writers
 
-\* A provider that never accepted a will keeps its own exit stop.
-LegacyKeepsExitStop ==
-    (ps = "Exited" /\ ~everArmed /\ LegacyStopsOnExit) => \A d \in Dev : out[d] = "Safe"
+\* Every output a stop covers and has already reached stays safe until a
+\* recovery re-arms the provider; the calls still pending are the exception.
+StopHolds ==
+    \A o \in stopPlan :
+        (o \notin Outs(SelectSeq(pending, LAMBDA c : c.k = "Stop"))) => out[o] = "Safe"
 
-\* Once on_shutdown: safe_state has run, every output stays safe, unless the
-\* session had failed.
+\* Each legacy or observe session leaves through its own exit stop.
+LegacyKeepsExitStop == exitOK
+
+\* Once on_shutdown: safe_state has run and the session is released, every
+\* output is safe, if on_shutdown found a live session.
 AfterOnShutdownSafe ==
-    (shut \in {"onshutdown", "released", "done"} /\ OnShutdownSafe /\ ~failed)
-        => \A d \in Dev : out[d] = "Safe"
+    (shut \in {"released", "done"} /\ OnShutdown = "safe_state" /\ shutReached)
+        => AllSafe(out)
 
-\* An orderly shutdown under on_shutdown: safe_state ends with every output
-\* safe, unless the session had failed.
-ShutdownLeavesSafe ==
-    (shut = "done" /\ OnShutdownSafe /\ ~failed)
-        => \A d \in Dev : out[d] = "Safe"
+\* Whenever the runtime permits ordinary actuation on an enforce session, and
+\* the provider has declared no loss the runtime has yet to see, the provider
+\* is Armed with its will installed and armed.
+GrantLast ==
+    (RtPermits /\ regime = "enforce" /\ ~unseen) => (ps = "Armed" /\ willSet /\ armedWill)
+
+\* Under policy required, the runtime permits ordinary actuation only on an
+\* enforce session.
+RequiredMeansArmed ==
+    (Policy = "required" /\ RtPermits) => regime = "enforce"
+
+\* No Resume closes an episode the runtime has not seen.
+NoSilentResume == ~silentResume
+
+\* ---- liveness properties (checked under FairSpec) --------------------------
+\* Heartbeats that stay stopped to an armed provider lead to a declared loss.
+LossDetected ==
+    (ps = "Armed" /\ HeartbeatsStopped) ~> (ps # "Armed" \/ ~HeartbeatsStopped)
+
+\* A started will, or an accepted stop plan, runs to its end.
+Unresolved == ps \in {"Lost", "Executing"} \/ (ps = "Stopped" /\ pending # <<>>)
+EpisodeEnds == Unresolved ~> ~Unresolved
+
+\* A released session exits.
+ReleasedExits == ps = "Released" ~> ps = "Exited"
 =============================================================================
