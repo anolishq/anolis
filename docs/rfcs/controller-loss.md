@@ -37,7 +37,7 @@ What each provider then does, as built:
 
 | Provider | On exit | On crash or SIGKILL | While the tick thread hangs | While the whole runtime hangs |
 | --- | --- | --- | --- | --- |
-| bread | outputs hold (no `on_shutdown`) | outputs hold | the opt-in commands-only lease (`command_watchdog_lease`, with `command_watchdog_ms` above 0 and firmware that offers it), if set | also the firmware command watchdog (`command_watchdog_ms`, default 0, off), which polls feed |
+| bread | outputs hold (no `on_shutdown`), unless `command_watchdog_ms` is set, when the board trips once nothing feeds it | the same | the opt-in commands-only lease (`command_watchdog_lease`, with `command_watchdog_ms` above 0 and firmware that offers it), if set | also the firmware command watchdog (`command_watchdog_ms`, default 0, off), which polls feed |
 | sparkfun | stops the boards, also on a malformed frame, a broken pipe or a serving-loop error | the SCMD's own failsafe (`failsafe_ms`, default 2000) | nothing: polls feed the failsafe | the SCMD failsafe |
 | adafruit | brakes, also on a malformed frame, a broken pipe or a serving-loop error | motors keep their last throttle | nothing | nothing |
 | ezo | nothing (sensors only) | nothing | nothing | nothing |
@@ -132,7 +132,7 @@ one of these:
 | **Lost** | revoked | the loss | the first call starts → Executing; a will with no calls → Done; a heartbeat before any call has started → Armed; EnterStop → Stopped; Release → Released |
 | **Executing** | revoked | the first will call starts | the last call ends → Done; EnterStop → Stopped; Release → Released |
 | **Stopped** | revoked | an accepted EnterStop | the plan's last call ends, then Resume → Armed; a further EnterStop; Release → Released |
-| **Done** | revoked | the last will call ends | Resume → Armed; EnterStop → Stopped; Release → Released |
+| **Done** | revoked | the last will call ends; a loss on a will with no calls | Resume → Armed; EnterStop → Stopped; Release → Released |
 | **Released** | revoked | an accepted Release | the process exits (terminal) |
 
 In every state a provider answers Hello, health, reads and Heartbeat. SetWill
@@ -157,7 +157,8 @@ The invariants the conformance tests check:
    heartbeat is not recovery. Only Resume, which the runtime sends after an
    operator recovers the machine, restores authority. A heartbeat before any
    call has started cancels the loss and restores Armed, since nothing was
-   actuated.
+   actuated, except on a session whose will has no calls: there the loss is
+   terminal at once and counts as an episode that ran.
 6. A will runs at most once per episode, and a stop's calls at most once.
 7. After a stop, no will call runs until recovery re-arms the provider. A
    later stop adds to the calls left; it never removes one.
@@ -193,7 +194,8 @@ alternatives to the larger ones are under Questions for reviewers.
 7. Each device has one will, the same in every mode.
 8. Loss revokes authority at once. A heartbeat before any call has started
    cancels the loss, restores Armed, and is reported and logged; the run
-   carries on. Once a call has started, the will runs to its end.
+   carries on. Once a call has started, the will runs to its end. A will with
+   no calls is the exception: its loss is terminal at once.
 9. **Stops are plans, sent whole.** The software stop, the stop chain's hold and
    `safety.on_shutdown` reach an enforce session as one EnterStop with the
    whole plan for that provider: the provider revokes authority, supersedes
@@ -216,11 +218,13 @@ alternatives to the larger ones are under Questions for reviewers.
 12. Release is terminal and applies only to an enforce session. It ends
     authority, runs any calls left, and the provider exits within a bound.
 13. The runtime releases a provider only for a planned end, on a session whose
-    framing it still trusts. Any other end of an enforce session (an exchange
-    that timed out, a damaged stream, a provider that stopped answering) is
-    an incident on that provider: no release, and the provider runs its will
-    on silence or on EOF.
-14. An orderly stop of the runtime runs `safety.on_shutdown`: `safe_state`, the
+    framing it still trusts. An exchange that times out with the framing
+    intact is not an end: the session goes on, and the provider's own silence
+    timer still catches a runtime that has really stopped. Any other end of
+    an enforce session (a damaged stream, a provider that stopped answering)
+    is an incident on that provider: no release, and the provider runs its
+    will on silence or on EOF.
+14. An orderly stop of the runtime runs a new key, `safety.on_shutdown`: `safe_state`, the
     default, sends each enforce provider an EnterStop with the ladder and runs
     the ladder as ordinary calls on legacy providers, before the providers are
     released; `leave` sends nothing. It does not follow `safety.on_startup`.
@@ -237,11 +241,14 @@ alternatives to the larger ones are under Questions for reviewers.
 16. A provider whose policy requires a will but that cannot be armed, a
     replacement that cannot be armed, and an actuating device with no will
     call and no decline are quarantined: readable, refused ordinary
-    state-changing calls, still reached by stop plans, with the reason in
-    health. A device absent at arming is left out of the will and quarantined
+    state-changing calls, with the reason in health. Stops still reach it: a
+    stop plan on an enforce session, and on a legacy one the startup safe
+    state and the software-stop ladder, which pass quarantine as safe-state
+    paths do today. A device absent at arming is left out of the will and quarantined
     only once it registers, until the runtime arms it. A valid will that is
     replaced by an invalid one stays armed, and the rejection is reported.
-    Quarantine clears when the provider or device is armed. The installation
+    Quarantine clears when the provider or device is armed, or when a
+    recovery completes. The installation
     stays observable.
 17. `controller_loss.policy` sets what a project requires of each provider:
     `disabled`, `observe`, `preferred` (the default: enforce where supported,
@@ -277,15 +284,16 @@ message SetWillRequest {
   uint32 heartbeat_timeout_ms = 2;
   // Run in order. Delays do not decrease along the list.
   repeated WillCall calls = 3;
-  // LEGACY is not allowed. OBSERVE: silence is timed and reported, nothing
-  // else. ENFORCE: the will is armed.
+  // OBSERVE: silence is timed and reported, nothing else. ENFORCE: the will
+  // is armed. LEGACY is not sent: it is where every session starts.
   Regime regime = 4;
 }
 
 enum Regime {
   REGIME_UNSPECIFIED = 0;
-  REGIME_OBSERVE = 1;
-  REGIME_ENFORCE = 2;
+  REGIME_LEGACY = 1;
+  REGIME_OBSERVE = 2;
+  REGIME_ENFORCE = 3;
 }
 
 message WillCall {
@@ -442,8 +450,9 @@ clauses do not change that.
   stuck. Before it declares loss, the provider reads the complete frames
   already buffered, without waiting for more; a complete HeartbeatRequest
   among them counts, a partial frame does not, and several count as one. In
-  the observe regime a loss is reported in heartbeat replies and nothing else
-  happens.
+  the observe regime a loss is an episode with `CAUSE_HEARTBEAT_SILENCE`, no
+  outcomes, and `DISPOSITION_CANCELLED` once a heartbeat arrives; the reply to
+  that heartbeat carries it once, and nothing else happens.
 - **Running.** Calls run in list order, each once its delay has passed since
   the episode began. A call that outruns its budget is reported
   `RESULT_UNKNOWN` with `running` set; the provider cannot abandon a handler
@@ -530,7 +539,9 @@ to `2 T_e`, where `T_e` is the provider's `timeout_ms`: the runtime allows
 one of the failures this mechanism is for, is exactly when the write waits.
 So the receipt gap is up to `T_h / 3 + 2 T_e + J`: 15 s plus jitter at the
 defaults (`T_h` = 15 s, `T_e` = 5 s), which leaves no margin. The default is
-provisional, and the runtime warns when `T_h` is below `T_h / 3 + 2 T_e`.
+provisional, and the runtime warns when `T_h` is at or below
+`T_h / 3 + 2 T_e`, that is when `T_h` is no more than `3 T_e`, as it is at the
+default.
 
 These are nominal budgets under stated conditions, not upper bounds. The time
 that matters is the response, from the fault to the physical action:
@@ -601,7 +612,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   Release. Heartbeats go ahead of queued exchanges; an exchange in progress is
   not interrupted; polling cannot starve a heartbeat. After a reply times out
   with the framing intact, the scheduler keeps the session and discards the
-  late reply by request id. A session whose framing it no longer trusts (a
+  late reply by request id. That is new: today a timeout marks the session
+  unhealthy for good, and a reply with the wrong id is a hard error. A session whose framing it no longer trusts (a
   partial write, a partial or malformed frame) gets nothing more: the
   scheduler closes stdin, an unplanned end (position 13). There is no second
   write path. The existing `ProviderSupervisor::record_heartbeat` names a
@@ -616,8 +628,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   that counts for at most `T_h`.
 - **Arming.** SetWill goes to every provider once the runtime's main loop is
   running, after all providers are discovered, in the regime its policy asks
-  for. A provider is published for ordinary actuation only once its will is
-  accepted. SetWill goes again after a supervised restart, when a device
+  for. An enforce provider is published for ordinary actuation only once its
+  will is accepted; a legacy or observe provider is published as today. SetWill goes again after a supervised restart, when a device
   registers or returns, and when the config changes. It is never sent outside
   a recovery step while a stop holds, the software stop is latched, or the
   provider's controller-loss latch is set, a replacement provider included,
@@ -643,9 +655,12 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
      the last call of any ladder it is running as ordinary calls.
   3. It validates the inventory and the plan, sends SetWill with a new
      generation, and waits for the reply.
-  4. It sends Resume with the episode and that generation, waits for the
-     reply, and waits for a heartbeat reply showing `ARMED` with that
-     generation.
+  4. On a session on which the runtime has seen an episode that was not
+     cancelled, it sends Resume with the episode and that generation and
+     waits for the reply. A replacement session has no such episode, so it
+     gets no Resume: its SetWill armed it. Either
+     way, the runtime then waits for a heartbeat reply showing `ARMED` with
+     that generation.
   5. Only then does it clear its controller-loss latch for that provider.
 
   The provider's will is armed again from step 3 on a new session, and from
@@ -655,29 +670,44 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   to recover.
 
   A step that fails or times out leaves that provider quarantined, with the
-  reason, and a lost reply is retried: SetWill with the same generation and
-  will, and Resume for the same episode, are idempotent. The software-stop
+  reason. The runtime retries the recovery from step 2 until it completes or
+  the operator gives up; a lost reply costs nothing, since SetWill with the
+  same generation and will, and Resume for the same episode, are idempotent.
+  A recovery that completes clears the quarantine. A stop during recovery
+  ends that recovery at once (the runtime sent the stop itself), and the
+  operator recovers again once the stop's episode is terminal; a stop that
+  lands between Resume and the confirmation leaves the provider Stopped, so
+  the confirmation never comes and the recovery ends the same way. The software-stop
   latch clears once every enforce provider has resumed or been quarantined;
   a quarantined provider does not hold the others, and clearing the latch is
   the recovery request, so neither waits on the other.
-- **A failed session.** When an enforce provider's session fails, the runtime
-  can no longer send it heartbeats, and the provider runs its will on
-  silence. The runtime sets the provider's latch at once and treats the
+- **A failed session.** When an enforce provider's session fails, the
+  scheduler closes its stdin, and the provider sees EOF without a release and
+  runs its calls left at once. A session that fails during shutdown before
+  `on_shutdown` reaches it ends the same way, by its will, not by the
+  shutdown's plan. The runtime sets the provider's latch at once and treats the
   episode as terminal with outcomes unknown: FAULT, or the software-stop latch
   without automation. Supervised restart is opt-in
   (`restart_policy.enabled`); without it the session stays failed, as today.
-- **Restart of one provider.** A planned restart releases the old provider
+- **Restart of one provider.** A planned restart (new: today a provider is
+  restarted only after a failure) releases the old provider
   first. A restart after a failure sends no release (position 13): the old
   provider gets EOF and runs its calls left, and the runtime waits for them,
   up to the sum of their budgets, before the SIGKILL. The replacement is a new
   session in the legacy regime; the existing two-phase replacement in
   `restart_provider` is extended to start and discover it, validate its
-  inventory, arm it (not while a stop holds), and publish it with its latch
-  still set until an operator recovers.
+  inventory, and publish it as legacy with its latch still set. It is armed
+  by the recovery, at step 3, not before.
+  A provider that dies while it runs a stop plan runs nothing more. Its
+  replacement starts as legacy with the latch set, so nothing ordinary reaches
+  it, and its devices are re-asserted only through the device-loss latch,
+  which the controller-loss latch also refuses: the replacement's outputs stay
+  as its own startup leaves them until the operator recovers.
 - **Shutdown.** An orderly stop first closes a runtime-wide shutdown gate:
   every ordinary actuation source is refused or drained (the API but the
   software stop, the tree, FAULT hooks, the device-loss re-assert worker, the
-  restart worker), and the stop chain's hold becomes an empty EnterStop. Then:
+  restart worker), and the stop chain's hold still reaches enforce providers
+  as an empty EnterStop. Then:
   stop the behaviour tree; send `safety.on_shutdown` (an EnterStop with the
   ladder, or nothing under `leave`); send Release to every enforce provider;
   stop the providers one by one. Once the tree has stopped, and until the
@@ -805,8 +835,10 @@ does.
 
 [`tools/controller-loss/`](../../tools/controller-loss/README.md) holds a
 bounded TLA+ model of this design: one provider with two outputs on one
-device, seven passing configurations, and fourteen regressions, each dropping
-one rule of this RFC and failing a property. Its README lists what it covers
+device, seven passing configurations, fourteen regressions, each dropping
+one rule of this RFC and failing a property, and six witnesses that show
+recovery completing after a failed session, after each lost reply and after
+a stop, and the legacy shutdown limit below. Its README lists what it covers
 and leaves out; `results.txt` holds the runs. The model is non-normative and
 says nothing about any implementation.
 
@@ -818,21 +850,28 @@ says nothing about any implementation.
 | 5 (only Resume restores) | `GrantLast`, `NoSilentResume` |
 | 6 (at most once) | not as its own property; a call is one step in the model |
 | 7 (no will after a stop; stops add) | `NoWillInStop`, `StopHolds` |
-| 8 (regime never falls) | `StopHolds` via `regime-lowered`, `LegacyKeepsExitStop` |
+| 8 (regime never falls) | `NoOrdinaryInEpisode` via `regime-lowered` |
 | 9 (Released exits) | `ReleasedExits` (liveness) |
 | policy `required` | `RequiredMeansArmed` |
-| `on_shutdown: safe_state` holds once sent | `AfterOnShutdownSafe` |
-| a never-enforced session keeps its exit stop | `LegacyKeepsExitStop` |
+| `on_shutdown: safe_state` leaves every output safe once each provider has settled | `AfterOnShutdownSafe`, except a legacy provider with no exit stop whose ladder is cut short |
+| position 15 (a never-enforced session keeps its exit stop) | `LegacyKeepsExitStop` |
+| recovery completes after a failed session, a lost reply or a stop | the witnesses |
 | loss is detected | `LossDetected` (liveness, under fairness) |
 
-Four rules above came from the model: a later stop adds to the calls left
+Several rules above came from the model: a later stop adds to the calls left
 (without it, a stop-chain hold during a software stop leaves a device on);
-Resume names the generation, and is refused after an episode the runtime has
-not seen; no SetWill outside recovery while a stop or latch holds; and the
-point at which a stop's protection ends. Not checked: more than one provider
-(a second provider did not fit the model's bound), time, budgets and
+Resume names the generation, is refused after an episode the runtime has not
+seen, and is skipped on a replacement session; no SetWill outside recovery
+while a stop or latch holds; and the point at which a stop's protection ends.
+
+The legacy limit: a legacy provider whose session fails, or whose runtime
+crashes, partway through the shutdown ladder keeps whatever the ladder did
+not reach, unless it has an exit stop of its own. Not checked: more than one
+provider (a second provider did not fit the model's bound), a provider that
+dies on its own while it runs a stop plan, time, budgets and
 `RESULT_UNKNOWN`, SIGTERM, lost Release replies, and SetWill generations
-beyond the one Resume names.
+beyond the one Resume names. A timed-out exchange that keeps its session
+changes nothing the model tracks.
 
 ## Staging
 
@@ -906,10 +945,11 @@ costs.
 3. **The default policy.** `preferred` arms where it can and runs the rest as
    legacy. The alternative is `observe` by default, which changes nothing at
    upgrade but gives no project protection without a config change.
-4. **A failed session is an incident.** When an enforce provider's exchange
-   times out, its will runs and the run goes to FAULT. The alternative
-   restarts it quietly, which avoids a FAULT on a flaky bus but drives nothing
-   when the provider is truly wedged.
+4. **A failed session is an incident.** When an enforce provider's session
+   fails (damaged framing, or a provider that stopped answering), its will
+   runs and the run goes to FAULT. A single exchange that times out is not a
+   failure. The alternative restarts a failed provider quietly, which avoids a
+   FAULT but drives nothing when the provider is truly wedged.
 5. **The whole run goes to FAULT.** The alternative faults only the devices
    affected, which keeps the rest of a run going but leaves the runtime to
    judge whether a partial machine is still safe and meaningful.
