@@ -19,8 +19,9 @@ std::string quality_name(anolis::deviceprovider::v1::SignalValue_Quality quality
 }
 
 // The status signal and a reports_estop device's estop are judged only when
-// their provider asserted QUALITY_OK. Unlike device health, it does not treat UNSPECIFIED (a provider that never
-// sets quality) or an unrecognised value as OK (#526).
+// their provider asserted QUALITY_OK. Unlike device health, this check does not
+// treat UNSPECIFIED (a provider that never sets quality) or an unrecognised
+// value as OK (#526).
 bool is_ok(const state::CachedSignalValue &value) {
     return value.quality == anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK;
 }

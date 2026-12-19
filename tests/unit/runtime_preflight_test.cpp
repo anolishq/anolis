@@ -389,3 +389,74 @@ TEST(RuntimePreflightTest, AHookArgumentOutOfRangeIsReportedNotRefused) {
     EXPECT_NE(log.find("safety.safe_state.hooks cannot be dispatched: bread0/heater0/set_pwm"), std::string::npos)
         << log;
 }
+
+namespace {
+
+// gpio0 lists the bool signal chain_open, hinted at 10 Hz unless
+// --stop-chain-no-hint. dcmt0 is always reported missing.
+std::string min_rates_yaml(const std::string &extra_args, const std::string &device, const std::string &signal) {
+    return std::string(R"(
+runtime: {}
+http:
+  enabled: false
+providers:
+  - id: bread0
+    command: ")") +
+           kHelperPath + R"("
+    args: ["--stop-chain", ")" +
+           std::filesystem::path(::testing::TempDir()).generic_string() + "\"" + extra_args + R"(]
+    timeout_ms: 2000
+    hello_timeout_ms: 2000
+    ready_timeout_ms: 5000
+polling:
+  interval_ms: 200
+  min_rates:
+    - device_handle: bread0/)" +
+           device + "\n      signal_id: " + signal + R"(
+      min_hz: 5
+telemetry:
+  enabled: false
+)";
+}
+
+}  // namespace
+
+// #981: the config check compares rates; these need the provider's devices.
+TEST(RuntimePreflightTest, ADeclaredRateForAPolledSignalStarts) {
+    anolis::runtime::Runtime runtime(load("anolis-981-ok.yaml", min_rates_yaml("", "gpio0", "chain_open")));
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+    EXPECT_EQ(log.find("polling.min_rates"), std::string::npos) << log;
+}
+
+TEST(RuntimePreflightTest, ADeclaredRateForASignalNobodyPollsRefusesStartup) {
+    const struct {
+        const char *name;
+        std::string yaml;
+        const char *reason;
+    } cases[] = {
+        {"unknown signal", min_rates_yaml("", "gpio0", "chain_opne"), "bread0/gpio0 declares no signal 'chain_opne'"},
+        {"no hint", min_rates_yaml(", \"--stop-chain-no-hint\"", "gpio0", "chain_open"),
+         "bread0/gpio0/chain_open is not polled"},
+        {"unknown device", min_rates_yaml("", "gpio9", "chain_open"), "no registered device 'bread0/gpio9'"},
+    };
+    for (const auto &c : cases) {
+        anolis::runtime::Runtime runtime(load("anolis-981-unsampled.yaml", c.yaml));
+        std::string error;
+        std::string log;
+        EXPECT_FALSE(initialize_capturing_log(runtime, error, log)) << c.name;
+        EXPECT_NE(error.find("polling.min_rates"), std::string::npos) << c.name << ": " << error;
+        EXPECT_NE(error.find(c.reason), std::string::npos) << c.name << ": " << error;
+    }
+}
+
+TEST(RuntimePreflightTest, ADeclaredRateOnADeviceReportedMissingWarnsAndStarts) {
+    anolis::runtime::Runtime runtime(load("anolis-981-missing.yaml", min_rates_yaml("", "dcmt0", "input")));
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+    EXPECT_NE(log.find("[WARN]  [Runtime] preflight: polling.min_rates: bread0/dcmt0/input is not sampled"),
+              std::string::npos)
+        << log;
+}

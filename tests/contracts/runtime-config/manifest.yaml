@@ -58,6 +58,9 @@ fixtures:
   - file: tests/contracts/runtime-config/valid/19-safety-stop-chain-unknown-keys.yaml
     expect: valid
     note: unknown keys under safety.stop_chain, its status and a devices mapping are warn-and-ignore in both the schema and the loader (#550)
+  - file: tests/contracts/runtime-config/valid/20-polling-min-rates.yaml
+    expect: valid
+    note: polling.min_rates met exactly by polling.interval_ms (#981)
 
   - file: tests/contracts/runtime-config/invalid/schema/01-runtime-mode-forbidden.yaml
     expect: invalid/schema
@@ -98,6 +101,9 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/schema/13-restart-timeout-below-minimum.yaml
     expect: invalid/schema
     note: an explicit restart_policy.timeout_ms is still at least 1000 (#556)
+  - file: tests/contracts/runtime-config/invalid/schema/14-polling-min-rates-zero.yaml
+    expect: invalid/schema
+    note: polling.min_rates min_hz must be above 0 (#981)
 
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime
@@ -153,3 +159,6 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/runtime/18-automation-tree-reads-unset-name.yaml
     expect: invalid/runtime
     note: a condition reads a blackboard name nothing in the tree sets (#809)
+  - file: tests/contracts/runtime-config/invalid/runtime/19-polling-min-rates-shortfall.yaml
+    expect: invalid/runtime
+    note: polling.interval_ms is too slow for a declared polling.min_rates entry (#981)
