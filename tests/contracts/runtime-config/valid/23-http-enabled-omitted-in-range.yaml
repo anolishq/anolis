@@ -1,0 +1,13 @@
+# enabled omitted means true: in-range values pass, and [] means no origin so credentials are allowed.
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  port: 9090
+  thread_pool_size: 8
+  cors_allowed_origins: []
+  cors_allow_credentials: true
+
+logging:
+  level: info

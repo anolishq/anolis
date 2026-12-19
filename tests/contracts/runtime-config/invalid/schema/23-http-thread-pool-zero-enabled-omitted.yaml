@@ -1,0 +1,9 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  thread_pool_size: 0
+
+logging:
+  level: info
