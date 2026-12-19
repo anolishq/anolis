@@ -128,12 +128,17 @@ progress, the stop latch, lost devices and whether AUTO is covered. One pure
 function judges a command against it. It runs when a command arrives, for a
 prompt refusal, and again when its turn has come, which decides.
 
+Controller-loss adds three terms to the same value with #988: its own latch,
+quarantine and the shutdown gate. From then on, publishing a provider does not
+by itself let ordinary calls through to it.
+
 Who is asking is also one value. Today's five flags encode six callers:
 operator, tree, hook, hook on an entry to FAULT, such a hook admitted by the
-stop, and safe state. I split the last into a stop or startup call and a
-re-assert, because controller-loss lets the first through where it refuses the
-second. Until then the two are judged alike. A caller outside the kernel can
-only be an operator or the tree; today a comment asks HTTP not to claim the
+stop, and safe state. I split the last into three, because controller-loss
+treats them differently: the stop always gets through, the startup safe state
+passes quarantine but needs the provider to have authority, and a re-assert
+needs both. Until #988 the three are judged alike. A caller outside the kernel
+can only be an operator or the tree; today a comment asks HTTP not to claim the
 others.
 
 A mode transition is a value passed to the hooks it runs. That replaces the
@@ -201,7 +206,8 @@ The kernel starts no thread. The host runs three things:
 - re-asserts that are due, apart from both, in place of today's worker thread.
   On the polling thread they could make the stop chain's own signal go stale,
   and that latches a false stop. At shutdown the host runs those still queued
-  while the providers are up, as now.
+  while the providers are up, as now; from #989, the shutdown gate decides which
+  still go out.
 
 A host with one thread cannot keep them apart. For it, a polling pass can be run
 one exchange at a time, with the stop-chain check between them. That adds up to
@@ -231,7 +237,10 @@ Two cases need more than a refusal:
   entry to FAULT is worked out from the inventory in force when its turn comes.
   If the provider was replaced meanwhile, it goes to the new one. A provider
   published after the stop has finished with it is not driven; the latch holds
-  it, as today.
+  it, as today. Such a call is still judged when its turn comes, so once
+  controller-loss is in, its latch refuses a hook or a re-assert to a
+  replacement. A stop that an enforcing session has accepted as a plan belongs
+  to that provider, and is not carried over to its replacement.
 - **An inventory that leaves AUTO uncovered.** Publishing commits it, releases
   the turn and then requests FAULT, whose hooks need turns. From the commit, the
   tree is refused with "automation has stopped", so it cannot drive the new
