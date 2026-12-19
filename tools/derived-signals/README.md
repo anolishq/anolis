@@ -44,7 +44,7 @@ declaration and nothing else. Each is an assumption of the exercise.
 Each comes from something the rig does today by hand, in a script, or not at
 all. Paths are in
 [anolis-projects](https://github.com/anolishq/anolis-projects)
-`projects/bioreactor-v1`. "Rig record" is the rig's bench notes for the date
+`projects/bioreactor-dual-dosing`. "Rig record" is the rig's bench notes for the date
 given, which are not published.
 
 | # | Quantity | Today | Source |
@@ -65,7 +65,7 @@ Part 1 needs only `heater_guard.py` from a checkout of anolis-projects:
 
 ```bash
 python3 tools/derived-signals/reference.py \
-  --guard ../anolis-projects/projects/bioreactor-v1/scripts/heater_guard.py
+  --guard ../anolis-projects/projects/bioreactor-dual-dosing/scripts/heater_guard.py
 ```
 
 It feeds six synthetic traces to the real `Guard` class and to the case 4
@@ -127,7 +127,7 @@ error. The other stateful types have no such setting yet. Numbers found on the b
 
 ```bash
 python3 tools/derived-signals/engine_check.py \
-  --guard ../anolis-projects/projects/bioreactor-v1/scripts/heater_guard.py
+  --guard ../anolis-projects/projects/bioreactor-dual-dosing/scripts/heater_guard.py
 ```
 
 Parts A and B need no recordings. Part C takes the same `--archive` and
