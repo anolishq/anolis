@@ -21,6 +21,13 @@ commit messages only.
   does not exist or is not polled. A device its provider reports missing is a
   warning. A config without it behaves as before.
 
+### Fixed
+
+- A call that waited behind a poll could reach its provider after the stop
+  chain had latched, or after the machine had left AUTO (#1004). The latch, the
+  mode and the device-loss checks now run again once the call has the provider
+  session, immediately before it is sent.
+
 ## [0.18.0] - 2026-12-01
 
 0.18.0 is a minor release because an existing tree behaves differently

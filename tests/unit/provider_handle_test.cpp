@@ -205,7 +205,7 @@ TEST(ProviderHandleTest, AFailedExchangeKeepsItsOwnErrorAfterAnotherExchange) {
 
     adpp::CallResponse call_response;
     anolis::provider::ExchangeError call_error;
-    EXPECT_FALSE(handle.call("rlht0", 2, "set_mode", {}, call_response, call_error));
+    EXPECT_FALSE(handle.call("rlht0", 2, "set_mode", {}, call_response, call_error, [] { return true; }));
 
     adpp::ReadSignalsResponse read_response;
     anolis::provider::ExchangeError read_error;
@@ -237,7 +237,7 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
         for (int i = 0; i < kRounds; ++i) {
             adpp::CallResponse response;
             anolis::provider::ExchangeError error;
-            handle.call("rlht0", 2, "set_mode", {}, response, error);
+            handle.call("rlht0", 2, "set_mode", {}, response, error, [] { return true; });
             if (error.code != adpp::Status_Code_CODE_FAILED_PRECONDITION ||
                 error.message.find("rlht0/set_mode refused") == std::string::npos) {
                 ++call_wrong;
@@ -263,6 +263,58 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
     handle.stop();
 }
 
+// #1004: a call that waits behind a read is asked about only once the read is
+// over, and a refusal sends nothing and leaves the last exchange's error alone.
+TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("anolis_dispatch_check_test-" + std::to_string(nonce));
+    fs::create_directories(dir);
+    std::ofstream(dir / "hold_read") << "1";
+    anolis::provider::ProviderHandle handle("held", kEmptyInventoryProviderPath, {"--stop-chain", dir.string()}, 15000,
+                                            1000, 1000, 1000);
+    ASSERT_TRUE(handle.start()) << handle.last_error();
+
+    std::atomic<bool> read_over{false};
+    auto read = std::async(std::launch::async, [&] {
+        adpp::ReadSignalsResponse response;
+        adpp::Status_Code status;
+        return handle.read_signals("gpio0", {"chain_open"}, response, status);
+    });
+    for (int i = 0; i < 500 && !fs::exists(dir / "reading"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_TRUE(fs::exists(dir / "reading")) << "control: the read must hold the session";
+
+    std::atomic<int> asked{0};
+    bool asked_after_read = false;
+    anolis::provider::ExchangeError error;
+    auto call = std::async(std::launch::async, [&] {
+        adpp::CallResponse response;
+        return handle.call("motor0", 1, "set_pwm", {}, response, error, [&] {
+            ++asked;
+            asked_after_read = read_over.load();
+            return false;
+        });
+    });
+    // Long enough for the call to reach the session. If it has not, the check
+    // below still holds, so a slow host cannot fail this.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(0, asked.load()) << "asked while another exchange held the session";
+    read_over.store(true);
+    fs::remove(dir / "hold_read");
+
+    EXPECT_TRUE(read.get());
+    EXPECT_FALSE(call.get());
+    EXPECT_EQ(1, asked.load());
+    EXPECT_TRUE(asked_after_read);
+    EXPECT_FALSE(fs::exists(dir / "calls")) << "a refused call was sent";
+    EXPECT_EQ(adpp::Status_Code_CODE_OK, handle.last_status_code());
+    EXPECT_TRUE(handle.is_available());
+    handle.stop();
+    fs::remove_all(dir);
+}
+
 // A reply with no call in it fails the call as INTERNAL, not as the envelope's OK.
 TEST(ProviderHandleTest, AReplyWithNoCallFailsAsInternal) {
     anolis::provider::ProviderHandle handle("bare", kEmptyInventoryProviderPath, {"--bare-calls"}, 1000, 1000, 1000,
@@ -270,7 +322,7 @@ TEST(ProviderHandleTest, AReplyWithNoCallFailsAsInternal) {
     ASSERT_TRUE(handle.start()) << handle.last_error();
     adpp::CallResponse response;
     anolis::provider::ExchangeError error;
-    EXPECT_FALSE(handle.call("dev0", 1, "f", {}, response, error));
+    EXPECT_FALSE(handle.call("dev0", 1, "f", {}, response, error, [] { return true; }));
     EXPECT_EQ(adpp::Status_Code_CODE_INTERNAL, error.code);
     EXPECT_EQ("Response missing call field", error.message);
     handle.stop();

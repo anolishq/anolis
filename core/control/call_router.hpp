@@ -211,8 +211,15 @@ private:
     // The e-stop latch check execute_call makes, on a resolved function.
     bool latch_holds(const CallRequest &request, const registry::FunctionSpec &spec) const;
 
-    // The mode checks execute_call makes before the provider lock and again
-    // after it (#762). Each fills `result` and returns true to refuse the call.
+    // Every check whose answer can change while a call waits: the e-stop latch,
+    // the mode and the device-loss latch. execute_call asks after the provider
+    // lock and again once the call has the session (#1004). Fills `result` and
+    // returns true to refuse the call.
+    bool refused_since_admitted(const CallRequest &request, const registry::FunctionSpec &spec,
+                                const std::string &resolved_function_name, CallResult &result) const;
+
+    // The mode checks, which execute_call also makes before the provider lock
+    // (#762). Each fills `result` and returns true to refuse the call.
     bool automation_stopped_refuses(const CallRequest &request, CallResult &result) const;
     bool mode_gates_refuse(const CallRequest &request, CallResult &result) const;
     bool allowed_modes_refuse(const CallRequest &request, const registry::FunctionSpec &spec,

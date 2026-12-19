@@ -91,10 +91,11 @@ public:
     bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
               const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
               anolis::deviceprovider::v1::CallResponse &response) override;
-    /** @brief call() with this call's own failure code and message (#950). */
+    /** @brief call() that asks `may_dispatch` with the session held (#1004), and gives its own failure (#950). */
     bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
               const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-              anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error) override;
+              anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error,
+              const DispatchCheck &may_dispatch) override;
 
     /** @brief Fetch provider-reported health via ADPP GetHealth. */
     bool get_health(anolis::deviceprovider::v1::GetHealthResponse &response) override;
@@ -180,12 +181,17 @@ private:
      * With `failure_message`, a failed exchange copies its own message there
      * while it still holds `mutex_`, so no other exchange can replace it
      * first (#950).
+     *
+     * With `may_dispatch`, asks it once `mutex_` is held. If it refuses,
+     * returns false with FAILED_PRECONDITION, sends nothing, and leaves
+     * error_, last_status_code_ and `failure_message` alone (#1004).
      */
     bool send_request(const anolis::deviceprovider::v1::Request &request,
                       anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                       anolis::deviceprovider::v1::Status_Code &status,
                       std::optional<std::chrono::milliseconds> lock_wait = std::nullopt,
-                      std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr);
+                      std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr,
+                      const DispatchCheck *may_dispatch = nullptr);
 
     /** @brief The body of send_request(), run with `mutex_` held. */
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
