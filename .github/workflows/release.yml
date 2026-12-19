@@ -512,6 +512,12 @@ jobs:
     needs: [release-linux-x86_64]
 
     steps:
+      # Only the pin and the script that reads it: this job runs the released
+      # runtime, not a build of the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .ci
+
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y jq
 
@@ -538,22 +544,12 @@ jobs:
       - name: Smoke - help exits 0
         run: ./anolis-bin/bin/anolis-runtime --help
 
-      - name: Download provider-sim artifact
+      - name: Download pinned provider-sim artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p sim-dl
-          SIM_TAG=$(gh release view --repo anolishq/anolis-provider-sim --json tagName --jq '.tagName')
-          gh release download "$SIM_TAG" \
-            --repo anolishq/anolis-provider-sim \
-            --pattern "anolis-provider-sim-*-linux-x86_64.tar.gz" \
-            --dir sim-dl
-
-      - name: Extract provider-sim binary
-        run: |
-          mkdir -p sim-bin
-          tar -xzf sim-dl/anolis-provider-sim-*-linux-x86_64.tar.gz -C sim-bin
-          chmod +x sim-bin/bin/anolis-provider-sim
+          set -euo pipefail
+          .ci/fetch-provider-sim.sh "$PWD/sim-bin" > /dev/null
 
       - name: Write smoke configs
         run: |

@@ -59,17 +59,12 @@ jobs:
           cmake --preset ci-linux-release
           cmake --build --preset ci-linux-release --target anolis-runtime --parallel
 
-      - name: Fetch provider-sim binary (latest release)
+      - name: Fetch provider-sim binary (pinned release)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p psim
-          gh release download -R anolishq/anolis-provider-sim \
-            --pattern '*linux-x86_64.tar.gz' -D psim
-          tar -xzf psim/*linux-x86_64.tar.gz -C psim
-          SIM=$(find "$PWD/psim" -type f -name anolis-provider-sim | head -1)
-          test -n "$SIM" || { echo "::error::provider-sim binary not found in release"; ls -R psim; exit 1; }
-          chmod +x "$SIM"
+          set -euo pipefail
+          SIM=$(.ci/fetch-provider-sim.sh "$PWD/psim")
           echo "SIM_BIN=$SIM" >> "$GITHUB_ENV"
           echo "Using provider-sim: $SIM"
 

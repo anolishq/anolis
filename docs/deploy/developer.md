@@ -83,7 +83,7 @@ locally does not change what a remote provision runs.
 `--stage` needs no root and no target, and cross-stages by architecture:
 
 ```bash
-tools/install.sh --stage ./out --arch arm64 --project /path/to/bioreactor-v1
+tools/install.sh --stage ./out --arch arm64 --project /path/to/bioreactor-dual-dosing
 ```
 
 Useful for checking that a config assembles and that its pinned components

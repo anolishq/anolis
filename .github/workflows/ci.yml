@@ -220,7 +220,7 @@ jobs:
       - name: ShellCheck
         # shellcheck is static analysis (arch-independent) — run it once, on x64.
         if: matrix.os == 'ubuntu-24.04'
-        run: shellcheck tools/install.sh tools/release-sha256sums.sh
+        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh
 
       - name: BATS smoke tests
         run: bats tests/shell/
@@ -446,20 +446,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build g++
 
-      - name: Resolve provider pin
-        id: pins
-        run: |
-          set -euo pipefail
-          PROVIDER_REPO=$(awk '/provider_sim:/{f=1; next} f && /repository:/{print $2; exit}' .ci/dependency-pins.yml)
-          PROVIDER_REF=$(awk '/provider_sim:/{f=1; next} f && /ref:/{print $2; exit}' .ci/dependency-pins.yml)
-          if [ -z "$PROVIDER_REPO" ] || [ -z "$PROVIDER_REF" ]; then
-            echo "Failed to resolve provider pin from .ci/dependency-pins.yml" >&2
-            exit 1
-          fi
-          echo "repo=$PROVIDER_REPO" >> "$GITHUB_OUTPUT"
-          echo "ref=$PROVIDER_REF" >> "$GITHUB_OUTPUT"
-          echo "Using provider pin: $PROVIDER_REPO@$PROVIDER_REF"
-
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
@@ -492,24 +478,9 @@ jobs:
         id: provider
         env:
           GH_TOKEN: ${{ github.token }}
-          PROVIDER_REPO: ${{ steps.pins.outputs.repo }}
-          PROVIDER_REF: ${{ steps.pins.outputs.ref }}
         run: |
           set -euo pipefail
-          DIR="$GITHUB_WORKSPACE/anolis-provider-sim"
-          mkdir -p "$DIR"
-          if ! gh release download "$PROVIDER_REF" -R "$PROVIDER_REPO" -D "$DIR" \
-              --pattern '*-linux-x86_64.tar.gz' --pattern SHA256SUMS; then
-            echo "::error::No release $PROVIDER_REF in $PROVIDER_REPO; the provider_sim pin in .ci/dependency-pins.yml must name a release tag" >&2
-            exit 1
-          fi
-          (cd "$DIR" && sha256sum --check --ignore-missing --strict SHA256SUMS)
-          tar -xzf "$DIR"/*-linux-x86_64.tar.gz -C "$DIR"
-          EXE="$DIR/bin/anolis-provider-sim"
-          if [ ! -x "$EXE" ]; then
-            echo "Provider executable not found: $EXE" >&2
-            exit 1
-          fi
+          EXE=$(.ci/fetch-provider-sim.sh "$GITHUB_WORKSPACE/anolis-provider-sim")
           echo "exe=$EXE" >> "$GITHUB_OUTPUT"
 
       - name: Configure compatibility preset
