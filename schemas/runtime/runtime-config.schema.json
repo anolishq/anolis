@@ -47,14 +47,16 @@
         "properties": {
           "http": {
             "type": "object",
-            "properties": {
-              "enabled": {
-                "const": true
-              }
-            },
-            "required": [
-              "enabled"
-            ]
+            "not": {
+              "properties": {
+                "enabled": {
+                  "const": false
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
           }
         },
         "required": [
@@ -75,20 +77,6 @@
                   "thread_pool_size": {
                     "type": "integer",
                     "minimum": 1
-                  },
-                  "cors_allowed_origins": {
-                    "oneOf": [
-                      {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      }
-                    ]
                   }
                 }
               },
@@ -241,7 +229,42 @@
         },
         "thread_pool_size": {
           "type": "integer"
+        },
+        "auth_enabled": {
+          "type": "boolean",
+          "description": "Require a Bearer token on incoming requests. Needs auth_token or the ANOLIS_API_TOKEN environment variable."
+        },
+        "auth_token": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shared Bearer secret. A null value counts as unset, so the ANOLIS_API_TOKEN environment variable applies."
+        },
+        "auth_exempt_loopback": {
+          "type": "boolean",
+          "description": "With auth on, skip the token for requests from the runtime's own host."
+        },
+        "allow_insecure_bind": {
+          "type": "boolean",
+          "description": "Allow a non-loopback bind with authentication off."
+        },
+        "tls_cert_path": {
+          "type": "string",
+          "description": "PEM certificate (chain) path. Set together with tls_key_path to serve HTTPS."
+        },
+        "tls_key_path": {
+          "type": "string",
+          "description": "PEM private key path. Set together with tls_cert_path to serve HTTPS."
         }
+      },
+      "dependencies": {
+        "tls_cert_path": [
+          "tls_key_path"
+        ],
+        "tls_key_path": [
+          "tls_cert_path"
+        ]
       },
       "additionalProperties": true
     },

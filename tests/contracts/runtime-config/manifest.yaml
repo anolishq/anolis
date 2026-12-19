@@ -58,6 +58,18 @@ fixtures:
   - file: tests/contracts/runtime-config/valid/19-safety-stop-chain-unknown-keys.yaml
     expect: valid
     note: unknown keys under safety.stop_chain, its status and a devices mapping are warn-and-ignore in both the schema and the loader (#550)
+  - file: tests/contracts/runtime-config/valid/20-http-auth-and-tls.yaml
+    expect: valid
+    note: http declares auth_enabled, auth_token, auth_exempt_loopback, allow_insecure_bind and a TLS cert and key pair (#521)
+  - file: tests/contracts/runtime-config/valid/21-http-auth-token-null.yaml
+    expect: valid
+    note: a null http.auth_token counts as unset, as in the loader (#521)
+  - file: tests/contracts/runtime-config/valid/22-http-enabled-omitted-in-range.yaml
+    expect: valid
+    note: http without enabled is checked as enabled; in-range values and cors_allowed_origins [] pass (#552)
+  - file: tests/contracts/runtime-config/valid/23-http-disabled-skips-checks.yaml
+    expect: valid
+    note: http.enabled false skips the port, thread pool and CORS checks (#552)
 
   - file: tests/contracts/runtime-config/invalid/schema/01-runtime-mode-forbidden.yaml
     expect: invalid/schema
@@ -98,6 +110,36 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/schema/13-restart-timeout-below-minimum.yaml
     expect: invalid/schema
     note: an explicit restart_policy.timeout_ms is still at least 1000 (#556)
+  - file: tests/contracts/runtime-config/invalid/schema/14-http-auth-enabled-not-boolean.yaml
+    expect: invalid/schema
+    note: http.auth_enabled must be a boolean (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/15-http-auth-exempt-loopback-not-boolean.yaml
+    expect: invalid/schema
+    note: http.auth_exempt_loopback must be a boolean (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/16-http-auth-token-not-string.yaml
+    expect: invalid/schema
+    note: http.auth_token must be a string or null (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/17-http-allow-insecure-bind-not-boolean.yaml
+    expect: invalid/schema
+    note: http.allow_insecure_bind must be a boolean (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/18-http-tls-cert-without-key.yaml
+    expect: invalid/schema
+    note: http.tls_cert_path needs tls_key_path (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/19-http-tls-key-without-cert.yaml
+    expect: invalid/schema
+    note: http.tls_key_path needs tls_cert_path (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/20-http-tls-path-not-string.yaml
+    expect: invalid/schema
+    note: http.tls_cert_path must be a string (#521)
+  - file: tests/contracts/runtime-config/invalid/schema/21-http-port-out-of-range-enabled-omitted.yaml
+    expect: invalid/schema
+    note: http.port is range-checked when enabled is omitted (#552)
+  - file: tests/contracts/runtime-config/invalid/schema/22-http-thread-pool-zero-enabled-omitted.yaml
+    expect: invalid/schema
+    note: http.thread_pool_size is at least 1 when enabled is omitted (#552)
+  - file: tests/contracts/runtime-config/invalid/schema/23-http-cors-wildcard-credentials-enabled-omitted.yaml
+    expect: invalid/schema
+    note: a wildcard origin with credentials is refused when enabled is omitted (#552)
 
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime

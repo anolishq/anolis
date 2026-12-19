@@ -1,0 +1,9 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  tls_key_path: /etc/anolis/tls/example-key.pem
+
+logging:
+  level: info

@@ -1,0 +1,18 @@
+# The token is a placeholder, and the TLS paths need not exist: --check-config does not open them.
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  enabled: true
+  bind: 0.0.0.0
+  port: 8443
+  auth_enabled: true
+  auth_token: example-token-not-a-secret
+  auth_exempt_loopback: false
+  allow_insecure_bind: false
+  tls_cert_path: /etc/anolis/tls/example-cert.pem
+  tls_key_path: /etc/anolis/tls/example-key.pem
+
+logging:
+  level: info

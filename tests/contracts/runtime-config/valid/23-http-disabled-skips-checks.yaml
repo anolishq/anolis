@@ -1,0 +1,14 @@
+# With http.enabled false the loader skips the port, thread pool and CORS checks.
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  enabled: false
+  port: 70000
+  thread_pool_size: 0
+  cors_allowed_origins: "*"
+  cors_allow_credentials: true
+
+logging:
+  level: info

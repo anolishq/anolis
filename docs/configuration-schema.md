@@ -42,23 +42,47 @@ Notes:
 
 ## `http`
 
-Purpose: API server binding and CORS policy.
+Purpose: API server binding, CORS policy, authentication and TLS.
 
 Fields:
 
-1. `enabled` (bool)
-2. `bind` (string)
-3. `port` (int)
+1. `enabled` (bool, default `true`)
+2. `bind` (string, default `127.0.0.1`)
+3. `port` (int, default `8080`)
 4. `cors_allowed_origins` (string or string array)
-5. `cors_allow_credentials` (bool)
-6. `thread_pool_size` (int)
+5. `cors_allow_credentials` (bool, default `false`)
+6. `thread_pool_size` (int, default `40`)
+7. `auth_enabled` (bool, default `false`): require a Bearer token on
+   incoming requests.
+8. `auth_token` (string, default unset): the shared Bearer secret. When unset
+   or `null`, the `ANOLIS_API_TOKEN` environment variable supplies it.
+9. `auth_exempt_loopback` (bool, default `false`): with auth on, skip the
+   token for requests from the runtime's own host.
+10. `allow_insecure_bind` (bool, default `false`): allow a non-loopback `bind`
+    with auth off.
+11. `tls_cert_path` (string, default unset): PEM certificate (chain) path.
+12. `tls_key_path` (string, default unset): PEM private key path.
 
 Key invariants:
 
-1. Port must be valid TCP port range.
+1. Port must be valid TCP port range, and `thread_pool_size` at least 1.
 2. `cors_allowed_origins` defaults to none, and `[]` means none: no browser
    origin may call the API. `"*"` allows any origin.
 3. Wildcard origin (`*`) is invalid when credentials are enabled.
+4. `auth_enabled: true` needs a token, from `auth_token` or
+   `ANOLIS_API_TOKEN`.
+5. A non-loopback `bind` is refused unless `auth_enabled` is true or
+   `allow_insecure_bind` is true.
+6. `tls_cert_path` and `tls_key_path` are set together or not at all. Both
+   set serves HTTPS; neither serves plain HTTP.
+7. The checks in items 1 to 6 apply unless `enabled` is explicitly `false`;
+   an omitted `enabled` counts as `true`.
+
+The schema checks the types of all twelve fields, the port and thread pool
+bounds, the wildcard-with-credentials rule and the cert and key pairing. It
+does not check items 4 and 5, which depend on the bind address and the
+environment: only `anolis-runtime --check-config` does. See
+[security.md](security.md) for how to set these safely.
 
 ## `providers`
 

@@ -13,6 +13,22 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- The runtime-config schema now describes the `http` auth and TLS keys and
+  applies the `http` checks to a block that omits `enabled` (#521, #552).
+  This tightens what the published schema accepts: most configs it newly
+  refuses already failed `anolis-runtime --check-config`. The exceptions are
+  values the runtime converts and the schema does not, such as
+  `auth_token: 12345` or `auth_enabled: "yes"`: quote the token, and write the
+  boolean unquoted. `auth_enabled`, `auth_exempt_loopback` and
+  `allow_insecure_bind` must be booleans; `auth_token` a string or `null`;
+  `tls_cert_path` and `tls_key_path` strings, and set together. An `http`
+  block without `enabled` now gets the port, `thread_pool_size` and
+  wildcard-origin-with-credentials checks, as the runtime applies them;
+  `enabled: false` skips them. An empty `cors_allowed_origins` string is no
+  longer refused, since the runtime loads it.
+
 ## [0.18.0] - 2026-12-01
 
 0.18.0 is a minor release because an existing tree behaves differently

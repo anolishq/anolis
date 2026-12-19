@@ -1,0 +1,10 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  auth_enabled: true
+  auth_token: [first, second]
+
+logging:
+  level: info
