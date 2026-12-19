@@ -271,9 +271,10 @@ so a reader compares by hand.
 Divergences from the RFC's text, kept on purpose: the model's `Release` does
 not wait for a shutdown stop's acknowledgement (the RFC releases when one was
 acknowledged or none was due, which is every case the model reaches); a
-second software stop is not modelled; and a provider whose recovery ended by
-a loss keeps the software-stop latch, which matters only with more than one
-provider.
+second software stop is not modelled; and a non-cancelled loss during
+recovery ends the recovery at once, with no refused Resume and no
+quarantine (the RFC ends it at its next step, with quarantine), and keeps
+the software-stop latch, which differs only with more than one provider.
 
 - **Bounds.** One software stop and one chain trip (before shutdown) per run;
   at most four stop ids between two recoveries (`MaxStop`), which these bounds

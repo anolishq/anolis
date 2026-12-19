@@ -129,10 +129,10 @@ one of these:
 | State | Authority | Enters on | Leaves on |
 | --- | --- | --- | --- |
 | **Armed** | granted | the first accepted enforcing SetWill; a Resume; a heartbeat in Lost before any call has started | silence, EOF without a release, or a SIGTERM wait that expires → Lost; EnterStop → Stopped; Release → Released |
-| **Lost** | revoked | the loss | the first call starts → Executing; a will with no calls → Done; a heartbeat before any call has started → Armed; EnterStop → Stopped; Release → Released |
-| **Executing** | revoked | the first will call starts | the last call ends → Done; EnterStop → Stopped; Release → Released |
-| **Stopped** | revoked | an accepted EnterStop | the plan's last call ends, then Resume → Armed; a further EnterStop; Release → Released |
-| **Done** | revoked | the last will call ends; a loss on a will with no calls | Resume → Armed; EnterStop → Stopped; Release → Released |
+| **Lost** | revoked | the loss | the first call starts → Executing; a will with no calls → Done; a heartbeat before any call has started → Armed; a valid EnterStop → Stopped; Release → Released |
+| **Executing** | revoked | the first will call starts | the last call ends → Done; a valid EnterStop → Stopped; Release → Released |
+| **Stopped** | revoked | a valid EnterStop; any EnterStop from Armed | the plan's last call ends, then Resume → Armed; a further EnterStop; with the will still armed (an invalid plan), silence or EOF → Lost; Release → Released |
+| **Done** | revoked | the last will call ends; a loss on a will with no calls | Resume → Armed; a valid EnterStop → Stopped; Release → Released |
 | **Released** | revoked | an accepted Release | the process exits (terminal) |
 
 In every state a provider answers Hello, health, reads and Heartbeat. SetWill
@@ -145,7 +145,8 @@ The invariants the conformance tests check:
 1. Installing a will does not grant authority; SetWill leaves authority as it
    was. From Legacy, an enforcing SetWill arms the will at once (the session
    already had authority); in Done and Stopped it installs a will that stays
-   dormant until Resume.
+   dormant until Resume, except in a Stopped session whose stop's plan failed
+   validation, where the will is still armed and stays so.
 2. Declaring a loss, or accepting a stop, revokes authority at once, before
    the first call runs.
 3. No ordinary call changes a device while authority is revoked. Calls to READ
@@ -162,9 +163,10 @@ The invariants the conformance tests check:
 6. A will runs at most once per episode, and a stop's calls at most once.
 7. After a stop whose plan was installed, no will call runs until recovery
    re-arms the provider. A later stop adds to the calls left; it never
-   removes one. A stop whose plan failed validation installs nothing: the
-   session is Stopped with its will still armed, so a later loss runs the
-   will, and Resume is accepted once nothing is pending.
+   removes one. A stop whose plan failed validation installs nothing and
+   leaves the will armed: from Armed the session becomes Stopped, so a later
+   loss runs the will and Resume is accepted once nothing is pending; in
+   Lost, Executing or Done the session keeps its state.
 8. A regime never falls.
 9. A released session never regains authority, and the process ends.
 10. While a hold is in force, the provider starts no write to any device.
@@ -588,7 +590,9 @@ EOF. It gains clauses tagged [cap: will], for an enforce session:
 
 - **EOF without a release**, a malformed frame or a broken pipe: an unplanned
   end (`CAUSE_EOF_WITHOUT_RELEASE`). The provider runs the calls left at once,
-  ignoring delays (the will's, or the stop plan's after a stop), writes the
+  ignoring delays (the will's; the stop plan's after a stop whose plan was
+  installed; the will's again in a Stopped session whose plan failed
+  validation), writes the
   report to stderr, and exits `0`. A restarting runtime starts new providers on
   the same bus, so an old provider still waiting out a delay would fire into
   the new run.
