@@ -99,8 +99,8 @@ discovering its devices happen before the kernel is given the session. Each
 result carries its own error, so the shared "last error" that caused #950 goes.
 
 Controller-loss needs a session that can also carry its will, heartbeat, stop,
-resume and release messages. That is a second, optional interface, which #986 to
-#989 define; a session without it behaves as today.
+resume and release messages. That is a second, optional interface, defined by
+its stages (#986 to #989); a session without it behaves as today.
 
 There is no clock interface. The kernel uses the steady clock, and its decision
 functions take the time as an argument, which is what a test needs.
