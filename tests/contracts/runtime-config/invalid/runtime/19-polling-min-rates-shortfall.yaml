@@ -1,0 +1,16 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  enabled: false
+
+logging:
+  level: info
+
+polling:
+  interval_ms: 2500
+  min_rates:
+    - device_handle: test0/dev0
+      signal_id: input0_value
+      min_hz: 10

@@ -113,6 +113,14 @@ Purpose: state-cache polling cadence.
 Fields:
 
 1. `interval_ms` (int, lower-bounded)
+2. `min_rates` array (optional, default empty): the slowest rate the project
+   accepts for a signal. Each entry:
+   - `device_handle` (`provider_id/device_id`, its provider in `providers`)
+   - `signal_id` (string); each signal may appear once
+   - `min_hz` (number, above 0)
+
+The runtime refuses to start on an entry it cannot meet; see
+[Configuration](configuration.md#minimum-sample-rates).
 
 ## `telemetry`
 

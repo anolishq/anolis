@@ -12,6 +12,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -22,8 +23,10 @@
 #include <iterator>
 #include <optional>
 #include <regex>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "../automation/parameter_manager.hpp"
 #include "../logging/logger.hpp"
@@ -253,6 +256,87 @@ bool is_handle(const std::string &value, size_t parts) {
         }
     }
     return count == parts;
+}
+
+// `polling.min_rates` (#981). A malformed entry is an error, not a warning: a
+// requirement that is not checked must not look declared.
+bool parse_min_rates(const YAML::Node &node, std::vector<MinRateConfig> &min_rates, std::string &error) {
+    if (!ensure_sequence(node, "polling.min_rates", error)) {
+        return false;
+    }
+    if (!node || node.IsNull()) {
+        return true;
+    }
+    for (size_t i = 0; i < node.size(); ++i) {
+        const std::string path = std::format("polling.min_rates[{}]", i);
+        const auto &entry = node[i];
+        if (!entry.IsMap()) {
+            error = std::format("'{}' must be a map", path);
+            return false;
+        }
+        warn_unknown_keys(entry, path, {"device_handle", "signal_id", "min_hz"});
+        for (const char *key : {"device_handle", "signal_id", "min_hz"}) {
+            if (!entry[key] || !entry[key].IsScalar()) {
+                error = std::format("{}.{} is required", path, key);
+                return false;
+            }
+        }
+        MinRateConfig parsed;
+        parsed.device_handle = entry["device_handle"].as<std::string>();
+        parsed.signal_id = entry["signal_id"].as<std::string>();
+        if (!YAML::convert<double>::decode(entry["min_hz"], parsed.min_hz)) {
+            error = std::format("{}.min_hz must be a number, got '{}'", path, entry["min_hz"].as<std::string>());
+            return false;
+        }
+        min_rates.push_back(std::move(parsed));
+    }
+    return true;
+}
+
+// Every signal is polled at polling.interval_ms, so whether a declared rate can
+// be met is known here, and --check-config reports it. All shortfalls go in one
+// error. The rate is the configured one: a provider whose poll overruns the
+// interval is slower, and StateCache warns of that while running.
+bool validate_min_rates(const RuntimeConfig &config, std::string &error) {
+    const double polling_hz = 1000.0 / config.polling.interval_ms;
+    std::set<std::pair<std::string, std::string>> seen;
+    std::string shortfalls;
+    for (size_t i = 0; i < config.polling.min_rates.size(); ++i) {
+        const auto &rate = config.polling.min_rates[i];
+        const std::string path = std::format("polling.min_rates[{}]", i);
+        if (!is_handle(rate.device_handle, 2)) {
+            error = std::format("{}.device_handle must be provider_id/device_id, got '{}'", path, rate.device_handle);
+            return false;
+        }
+        const std::string provider_id = rate.device_handle.substr(0, rate.device_handle.find('/'));
+        if (std::none_of(config.providers.begin(), config.providers.end(),
+                         [&](const auto &provider) { return provider.id == provider_id; })) {
+            error = std::format("{}.device_handle '{}' names no provider in providers[]", path, rate.device_handle);
+            return false;
+        }
+        if (rate.signal_id.empty()) {
+            error = path + ".signal_id must not be empty";
+            return false;
+        }
+        if (!std::isfinite(rate.min_hz) || rate.min_hz <= 0.0) {
+            error = std::format("{}.min_hz must be a number above 0, got {}", path, rate.min_hz);
+            return false;
+        }
+        if (!seen.emplace(rate.device_handle, rate.signal_id).second) {
+            error = std::format("{} lists {}/{} more than once", path, rate.device_handle, rate.signal_id);
+            return false;
+        }
+        if (polling_hz < rate.min_hz) {
+            shortfalls += std::format("{}{}/{} needs {} Hz", shortfalls.empty() ? "" : ", ", rate.device_handle,
+                                      rate.signal_id, rate.min_hz);
+        }
+    }
+    if (!shortfalls.empty()) {
+        error = std::format("polling.min_rates not met: polling.interval_ms {} samples every signal at {} Hz, but {}",
+                            config.polling.interval_ms, polling_hz, shortfalls);
+        return false;
+    }
+    return true;
 }
 
 bool parse_stop_chain(const YAML::Node &node, StopChainConfig &chain, std::string &error) {
@@ -518,6 +602,9 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
     // Validate Polling settings
     if (config.polling.interval_ms < 100) {
         error = "polling interval must be >= 100ms";
+        return false;
+    }
+    if (!validate_min_rates(config, error)) {
         return false;
     }
 
@@ -899,9 +986,12 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
             if (!ensure_mapping(yaml["polling"], "polling", error)) {
                 return false;
             }
-            warn_unknown_keys(yaml["polling"], "polling", {"interval_ms"});
+            warn_unknown_keys(yaml["polling"], "polling", {"interval_ms", "min_rates"});
             if (yaml["polling"]["interval_ms"]) {
                 config.polling.interval_ms = yaml["polling"]["interval_ms"].as<int>();
+            }
+            if (!parse_min_rates(yaml["polling"]["min_rates"], config.polling.min_rates, error)) {
+                return false;
             }
         }
 
