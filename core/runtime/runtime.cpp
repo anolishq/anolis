@@ -28,6 +28,7 @@
 #include "control/provider_value_bridge.hpp"
 #include "health/health_snapshot.hpp"
 #include "logging/logger.hpp"
+#include "min_rate_check.hpp"
 #include "ownership_validation.hpp"
 #include "poll_hint_check.hpp"
 #include "provider/provider_handle.hpp"  // Required for instantiation
@@ -296,6 +297,13 @@ bool Runtime::init_providers(std::string &error) {
     }
 
     LOG_INFO("[Runtime] All providers started");
+    if (const auto unsampled = preflight_min_rates(); !unsampled.empty()) {
+        error = "polling.min_rates cannot be met: " + unsampled.front();
+        if (unsampled.size() > 1) {
+            error += " (and " + std::to_string(unsampled.size() - 1) + " more, logged above)";
+        }
+        return false;
+    }
     // A declared call whose argument has the wrong type for the function it
     // calls can never dispatch, so it is refused now, not found out when the
     // safe state or a mode transition needs it (review of #886).
@@ -360,6 +368,28 @@ control::AbsentDevices Runtime::devices_reported_missing() const {
         }
     }
     return absent;
+}
+
+std::vector<std::string> Runtime::preflight_min_rates() const {
+    auto [unsampled, unregistered] = find_unsampled_min_rates(config_.polling.min_rates, registry_->get_all_devices());
+    if (!unregistered.empty()) {
+        // A device its provider reports missing is a machine fault, not a wrong
+        // config, and the runtime starts without it (#461).
+        const control::AbsentDevices absent = devices_reported_missing();
+        for (const auto &rate : unregistered) {
+            if (const auto found = absent.find(rate.device_handle); found != absent.end()) {
+                LOG_WARN("[Runtime] preflight: polling.min_rates: " << rate.device_handle << "/" << rate.signal_id
+                                                                    << " is not sampled, its device is missing ("
+                                                                    << found->second << ")");
+            } else {
+                unsampled.push_back(std::format("no registered device '{}'", rate.device_handle));
+            }
+        }
+    }
+    for (const auto &line : unsampled) {
+        LOG_ERROR("[Runtime] preflight: polling.min_rates: " << line);
+    }
+    return unsampled;
 }
 
 std::vector<std::string> Runtime::preflight_declared_calls() const {
@@ -1527,8 +1557,10 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // renamed functions, changed argument types — any of which silently
     // invalidates the boot-time preflight. Re-run it against what is actually
     // registered now, for the same reason the hookless gate is re-checked below.
-    // The machine is running, so a type mismatch here is reported, not refused.
+    // The machine is running, so a type mismatch, or a declared rate for a signal
+    // no longer sampled, is reported here, not refused.
     (void)preflight_declared_calls();
+    (void)preflight_min_rates();
     // Its devices' watchdog timeouts may have changed with its config (#831).
     refresh_poll_gap_limits();
 

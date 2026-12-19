@@ -323,6 +323,7 @@ add_library(anolis_runtime STATIC
     runtime/actuation_gate.cpp
     runtime/ownership_validation.cpp
     runtime/poll_hint_check.cpp
+    runtime/min_rate_check.cpp
 )
 
 target_include_directories(anolis_runtime PUBLIC
