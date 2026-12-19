@@ -704,8 +704,9 @@ TEST(RuntimeStopChainExpectTest, AReportsEstopDeviceWithNoFreshEstopRaisesNothin
     }
 }
 
-// #526: a power_loss device still answers with any fresh reading, whatever
-// quality it claims, so one without QUALITY_OK still raises "Stop not reaching".
+// #526: any fresh reading shows a power_loss device still answers, unless its
+// quality is STALE, FAULT or UNKNOWN. QUALITY_OK is not required, so the unset and
+// unrecognised qualities here still raise "Stop not reaching".
 // A reports_estop device is judged by its estop value, and only an OK one is
 // trusted, so it raises nothing.
 TEST(RuntimeStopChainExpectTest, ReadingsWithoutOkQualityRaiseOnlyForPowerLoss) {

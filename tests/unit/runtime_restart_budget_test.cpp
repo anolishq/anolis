@@ -150,6 +150,59 @@ TEST(RuntimeRestartBudgetTest, AProviderSlowerToBeReadyThanTheOldDefaultRestarts
     std::filesystem::remove_all(dir);
 }
 
+// #981: a restart checks the declared rates of the provider it replaced. A
+// signal that is gone is an error in the log, and the runtime keeps running.
+// Another provider that is down cannot say its device is missing, so its
+// entries are not checked again and reported as a config error.
+TEST(RuntimeRestartBudgetTest, ARestartReportsOnlyItsOwnProvidersUnsampledRates) {
+    const auto dir = scratch_dir("anolis-981-restart");
+    const auto trigger = dir / "exit-now";
+    const auto other_trigger = dir / "other-exit-now";
+    const auto drop = dir / "drop-sensor";
+    std::string yaml = config_yaml(
+        "{}", "\"--exit-when\", " + quoted(trigger) + ", \"--sensor-unless\", " + quoted(drop), 2000, 5000, "");
+    const std::string polling = "polling:\n  interval_ms: 200\n";
+    const auto at = yaml.find(polling);
+    ASSERT_NE(at, std::string::npos);
+    yaml.replace(at, polling.size(),
+                 "  - id: other0\n    command: \"" + std::string(kEmptyInventoryProviderPath) +
+                     "\"\n    args: [\"--exit-when\", " + quoted(other_trigger) + "]\n" + polling +
+                     "  min_rates:\n"
+                     "    - {device_handle: bread0/sensor0, signal_id: ok, min_hz: 5}\n"
+                     "    - {device_handle: other0/dcmt0, signal_id: input, min_hz: 5}\n");
+    anolis::runtime::Runtime runtime(load(dir, yaml));
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;  // other0 reports dcmt0 missing: a warning
+    const auto first = runtime.get_provider_registry().get_provider("bread0");
+    const auto other = runtime.get_provider_registry().get_provider("other0");
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(other, nullptr);
+
+    std::ofstream(other_trigger) << "exit";
+    const auto down_by = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (other->is_available() && std::chrono::steady_clock::now() < down_by) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_FALSE(other->is_available());
+    std::ofstream(drop) << "drop";  // the restarted helper will not list sensor0
+
+    std::string log;
+    const bool restarted = run_until(
+        runtime, trigger, std::chrono::seconds(10),
+        [&] {
+            const auto current = runtime.get_provider_registry().get_provider("bread0");
+            return current != nullptr && current != first && current->is_available();
+        },
+        log);
+
+    EXPECT_TRUE(restarted) << log;
+    EXPECT_NE(log.find("[ERROR] [Runtime] preflight: polling.min_rates: no registered device 'bread0/sensor0'"),
+              std::string::npos)
+        << log;
+    EXPECT_EQ(log.find("other0/dcmt0"), std::string::npos) << log;
+    std::filesystem::remove_all(dir);
+}
+
 #ifndef _WIN32
 namespace {
 

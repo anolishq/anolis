@@ -43,7 +43,7 @@ state cache and its consumers computes one value from another:
 So a machine that needs a computed value gets it from a person or from a
 script beside the runtime. On the bioreactor reference rig
 ([anolis-projects](https://github.com/anolishq/anolis-projects)
-`projects/bioreactor-v1`):
+`projects/bioreactor-dual-dosing`):
 
 - `scripts/heater_guard.py` polls the HTTP API and sends the software stop on
   over-temperature, on no good reading for 120 s, and on the pad reading
