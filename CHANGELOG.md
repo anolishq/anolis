@@ -27,6 +27,20 @@ commit messages only.
   chain had latched, or after the machine had left AUTO (#1004). The latch, the
   mode and the device-loss checks now run again once the call has the provider
   session, immediately before it is sent.
+- The runtime-config schema now describes the `http` auth and TLS keys and
+  applies the `http` checks to a block that omits `enabled` (#521, #552). This
+  tightens what the published schema accepts. Many configs it newly refuses
+  already failed `anolis-runtime --check-config`. The others hold values the
+  runtime converts and the schema does not, such as `auth_token: 12345`,
+  `auth_enabled: "yes"` or a null TLS path: quote the token, write booleans as
+  `true` or `false`, and leave out a TLS path that is not used. `auth_enabled`,
+  `auth_exempt_loopback` and `allow_insecure_bind` must be booleans;
+  `auth_token` a string or `null`; `tls_cert_path` and `tls_key_path` strings,
+  both set or neither, where an empty path counts as unset. An `http` block
+  without `enabled` now gets the port, `thread_pool_size`,
+  wildcard-origin-with-credentials and TLS pair checks, as the runtime applies
+  them; `enabled: false` skips them. An empty `cors_allowed_origins` string is
+  no longer refused, since the runtime loads it.
 
 ## [0.18.0] - 2026-12-01
 

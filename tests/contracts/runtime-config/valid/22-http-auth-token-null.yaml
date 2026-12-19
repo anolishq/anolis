@@ -1,0 +1,12 @@
+# A null auth_token counts as unset in the loader, so the schema accepts it.
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  enabled: true
+  auth_enabled: false
+  auth_token: null
+
+logging:
+  level: info
