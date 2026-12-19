@@ -1,4 +1,4 @@
-# With http.enabled false the loader skips the port, thread pool and CORS checks.
+# With http.enabled false the loader skips the port, thread pool, CORS and TLS pair checks.
 providers:
   - id: test0
     command: ./provider-test
@@ -9,6 +9,7 @@ http:
   thread_pool_size: 0
   cors_allowed_origins: "*"
   cors_allow_credentials: true
+  tls_cert_path: /etc/anolis/tls/example-cert.pem
 
 logging:
   level: info

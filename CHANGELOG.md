@@ -13,6 +13,14 @@ commit messages only.
 
 ## [Unreleased]
 
+### Added
+
+- `polling.min_rates` declares the slowest rate a project accepts for a signal
+  (#981). The runtime refuses to start when `polling.interval_ms` is slower
+  than a declared rate, which `--check-config` reports too, or when the signal
+  does not exist or is not polled. A device its provider reports missing is a
+  warning. A config without it behaves as before.
+
 ### Fixed
 
 - The runtime-config schema now describes the `http` auth and TLS keys and
@@ -21,12 +29,12 @@ commit messages only.
   refuses already failed `anolis-runtime --check-config`. The exceptions are
   values the runtime converts and the schema does not, such as
   `auth_token: 12345` or `auth_enabled: "yes"`: quote the token, and write the
-  boolean unquoted. `auth_enabled`, `auth_exempt_loopback` and
+  boolean as `true` or `false`. `auth_enabled`, `auth_exempt_loopback` and
   `allow_insecure_bind` must be booleans; `auth_token` a string or `null`;
-  `tls_cert_path` and `tls_key_path` strings, and set together. An `http`
-  block without `enabled` now gets the port, `thread_pool_size` and
-  wildcard-origin-with-credentials checks, as the runtime applies them;
-  `enabled: false` skips them. An empty `cors_allowed_origins` string is no
+  `tls_cert_path` and `tls_key_path` strings, both set or neither, where an
+  empty path counts as unset. An `http` block without `enabled` now gets the
+  port, `thread_pool_size`, wildcard-origin-with-credentials and TLS pair
+  checks, as the runtime applies them; `enabled: false` skips them. An empty `cors_allowed_origins` string is no
   longer refused, since the runtime loads it.
 
 ## [0.18.0] - 2026-12-01

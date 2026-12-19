@@ -63,6 +63,9 @@ Freeze runtime YAML behavior used by `anolis-runtime --config` and `--check-conf
    - `backoff_ms` length equals `max_attempts`
 5. Polling/logging validity:
    - `polling.interval_ms >= 100`
+   - `polling.min_rates` entries name a `provider_id/device_id` handle of a
+     declared provider and a signal id, each signal at most once, with
+     `min_hz > 0`, and `1000 / polling.interval_ms >= min_hz`
    - logging level in `debug|info|warn|error`
    - `health.staleness.warn_after_ms`/`stale_after_ms` are `>= 0` (`0` = derive
      from cadence); when both are positive, `stale_after_ms > warn_after_ms`

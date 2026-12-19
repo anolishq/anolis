@@ -74,7 +74,7 @@ Key invariants:
 5. A non-loopback `bind` is refused unless `auth_enabled` is true or
    `allow_insecure_bind` is true.
 6. `tls_cert_path` and `tls_key_path` are set together or not at all. Both
-   set serves HTTPS; neither serves plain HTTP.
+   set serves HTTPS; neither serves plain HTTP. An empty path counts as unset.
 7. The checks in items 1 to 6 apply unless `enabled` is explicitly `false`;
    an omitted `enabled` counts as `true`.
 
@@ -125,6 +125,14 @@ Purpose: state-cache polling cadence.
 Fields:
 
 1. `interval_ms` (int, lower-bounded)
+2. `min_rates` array (optional, default empty): the slowest rate the project
+   accepts for a signal. Each entry:
+   - `device_handle` (`provider_id/device_id`, its provider in `providers`)
+   - `signal_id` (string); each signal may appear once
+   - `min_hz` (number, above 0)
+
+The runtime refuses to start on an entry it cannot meet; see
+[Configuration](configuration.md#minimum-sample-rates).
 
 ## `telemetry`
 
