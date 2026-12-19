@@ -607,7 +607,6 @@ TEST(InfluxConfigTest, DefaultValues) {
     EXPECT_EQ(config.batch_size, 100);
     EXPECT_EQ(config.flush_interval_ms, 1000);
     EXPECT_EQ(config.timeout_ms, 5000);
-    EXPECT_EQ(config.retry_interval_ms, 10000);
     EXPECT_EQ(config.queue_size, 10000);
 }
 

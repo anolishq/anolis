@@ -62,8 +62,7 @@ struct InfluxConfig {
     int flush_interval_ms = 1000;  // Flush every N milliseconds
 
     // Connection settings
-    int timeout_ms = 5000;          // HTTP request timeout
-    int retry_interval_ms = 10000;  // Retry interval on connection failure
+    int timeout_ms = 5000;  // HTTP request timeout
 
     // Queue settings (larger than SSE since persistence is important)
     size_t queue_size = 10000;            // Event queue size
