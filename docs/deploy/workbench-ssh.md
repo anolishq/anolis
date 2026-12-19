@@ -62,8 +62,8 @@ Commission. The CLI equivalent is `--system` below.
 ```bash
 anolis-provision remote \
   --target pi@192.168.1.50 \
-  --system /path/to/bioreactor-v1 \
-  --project bioreactor-v1
+  --system /path/to/bioreactor-dual-dosing \
+  --project bioreactor-dual-dosing
 ```
 
 `--system` takes an existing canonical config directory — a real machine is

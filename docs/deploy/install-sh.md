@@ -10,13 +10,13 @@ nothing.
 ## Online: install from a config
 
 ```bash
-sudo tools/install.sh --project /path/to/bioreactor-v1
+sudo tools/install.sh --project /path/to/bioreactor-dual-dosing
 ```
 
 The config directory holds `machine-profile.yaml` with `config/` and `behaviors/`
 beside it. `install.sh` reads the component pins from the profile, downloads those
 versions, assembles a bundle, and installs it.
-[bioreactor-v1](https://github.com/anolishq/anolis-projects/tree/main/projects/bioreactor-v1)
+[bioreactor-dual-dosing](https://github.com/anolishq/anolis-projects/tree/main/projects/bioreactor-dual-dosing)
 is a complete example, and the workbench writes projects in the same layout.
 `install.sh` relies on that layout:
 
@@ -96,7 +96,7 @@ root:
 tag=v<version>   # the runtime version machine-profile.yaml pins
 curl -fsSLO "https://github.com/anolishq/anolis/releases/download/${tag}/install.sh"
 curl -fsSLO "https://github.com/anolishq/anolis/releases/download/${tag}/SHA256SUMS"
-sha256sum -c --ignore-missing SHA256SUMS && sudo bash install.sh --project /path/to/bioreactor-v1
+sha256sum -c --ignore-missing SHA256SUMS && sudo bash install.sh --project /path/to/bioreactor-dual-dosing
 ```
 
 `sha256sum -c` prints `install.sh: OK`. `--ignore-missing` skips the lines for
@@ -109,7 +109,7 @@ verifies nothing, and `sha256sum` then reports `no file was verified` and exits
 Build the bundle somewhere with internet. No root needed:
 
 ```bash
-tools/install.sh --stage ./out --arch arm64 --project /path/to/bioreactor-v1
+tools/install.sh --stage ./out --arch arm64 --project /path/to/bioreactor-dual-dosing
 ```
 
 That writes `anolis-<profile>-<version>-<arch>.tar.gz` and a `.sha256` beside it,
@@ -117,9 +117,9 @@ and prints the commands below for the target. Carry both files to the target,
 then, from the directory that holds them:
 
 ```bash
-sha256sum -c anolis-bioreactor-v1-0.1.41-arm64.tar.gz.sha256
-tar xzf anolis-bioreactor-v1-0.1.41-arm64.tar.gz
-sudo anolis-bioreactor-v1-0.1.41-arm64/install.sh --local anolis-bioreactor-v1-0.1.41-arm64.tar.gz
+sha256sum -c anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz.sha256
+tar xzf anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz
+sudo anolis-bioreactor-dual-dosing-0.1.41-arm64/install.sh --local anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz
 ```
 
 Verify before installing — the sidecar is standard `sha256sum` output, so `-c`
@@ -358,8 +358,8 @@ limits:
 (on a Raspberry Pi, the `config.txt` lines), loading modules, and giving the
 `anolis` user access to device nodes belong to the project's host prep for its
 platform, run first: host prep, then any reboot it asks for, then `install.sh`.
-For a Raspberry Pi, bioreactor-v1's
-[`prep-raspberrypi-os.sh`](https://github.com/anolishq/anolis-projects/blob/main/projects/bioreactor-v1/host/prep-raspberrypi-os.sh)
+For a Raspberry Pi, bioreactor-dual-dosing's
+[`prep-raspberrypi-os.sh`](https://github.com/anolishq/anolis-projects/blob/main/projects/bioreactor-dual-dosing/host/prep-raspberrypi-os.sh)
 is a worked example to start from. The
 `anolis` system user is a contract between the two: host prep may create it, and
 `install.sh` accepts an existing one. `install.sh` never grants or revokes its
