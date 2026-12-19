@@ -256,7 +256,7 @@ def part_c(doc, archive, room_csv):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--guard", type=Path, help="heater_guard.py from anolis-projects bioreactor-v1")
+    p.add_argument("--guard", type=Path, help="heater_guard.py from anolis-projects bioreactor-dual-dosing")
     p.add_argument("--archive", type=Path, help="directory of 30-minute raw_event CSV exports, gzipped")
     p.add_argument("--room-csv", type=Path, help="room temperature log for the overnight run")
     args = p.parse_args()
