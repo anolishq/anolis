@@ -167,7 +167,9 @@ The invariants the conformance tests check:
    will, and Resume is accepted once nothing is pending.
 8. A regime never falls.
 9. A released session never regains authority, and the process ends.
-10. While a hold is in force, the provider writes nothing to any device.
+10. While a hold is in force, the provider starts no write to any device.
+    A call already running when the hold arrives finishes. Device
+    invariants a provider documents are outside this, as they are today.
 11. Each accepted will or stop call runs at most once in one provider
     process, whatever is sent twice.
 
@@ -208,7 +210,7 @@ alternatives to the larger ones are under Questions for reviewers.
    its will, stores the plan, and runs it itself. If the runtime dies after the
    provider accepted the plan, the provider still has it. A later stop
    appends its calls after the calls left of an earlier one and never removes
-   them. The stop chain's hold is an EnterStop with `hold` set: it disarms the
+   them. The stop chain's hold is an EnterStop with `HOLD_SET`: it disarms the
    will and pauses the stop plan, so nothing is written to any device while
    the physical stop is in force, as the stop chain's contract asks today.
    When the chain releases, the runtime lifts the hold and the paused stop
@@ -217,7 +219,8 @@ alternatives to the larger ones are under Questions for reviewers.
    reply was lost can be sent again.
    FAULT hooks, the startup safe state and the device-loss re-assert stay
    ordinary calls, and a provider without authority refuses them.
-10. An episode (a loss or a stop) that actuated puts the whole run into FAULT,
+10. An episode that was not cancelled (a loss, a stop, a hold, or a stop
+    whose plan failed validation) puts the whole run into FAULT,
     and a controller-loss latch withholds authority on that provider until an
     operator recovers it. FAULT alone does not: it allows manual calls.
     Without `automation.enabled`, the software-stop latch takes FAULT's place.
@@ -235,10 +238,12 @@ alternatives to the larger ones are under Questions for reviewers.
     provider runs its will on silence or on EOF. The runtime tracks three
     kinds of health apart: transport integrity (framing and reply ids),
     session liveness (heartbeat replies) and device-executor progress (device
-    calls completing). The session ends on damaged framing, on no heartbeat
-    reply within `T_h`, or when the device executor has failed:
-    `controller_loss.executor_failures` device calls in a row time out (3 by
-    default), whatever the heartbeats do, so a provider whose reader answers
+    calls completing). The session ends on damaged framing, on no reply
+    within `T_h` to a heartbeat the runtime actually sent (it sends none
+    while it is not making progress, and that silence is not counted), or
+    when the device executor has failed: `controller_loss.executor_failures`
+    requests in a row that reach a device time out, calls and reads alike
+    (3 by default), whatever the heartbeats do, so a provider whose reader answers
     heartbeats while a handler is wedged on a hung bus is still caught. These
     thresholds are runtime policy, not protocol, and provisional until stage
     1 measures them. A call that timed out may still run at the provider: the
@@ -337,9 +342,16 @@ message EnterStopRequest {
   uint64 stop_id = 1;
   // The provider's part of the stop, appended in order; delays must be 0.
   repeated WillCall calls = 2;
-  // Set: pause every write, stop calls included, until a later EnterStop
-  // clears it. The stop chain's hold.
-  bool hold = 3;
+  // HOLD_SET pauses every write, stop calls included (the stop chain's
+  // hold); HOLD_RELEASE lifts it; HOLD_UNCHANGED, every other stop, leaves
+  // a hold as it is.
+  Hold hold = 3;
+}
+
+enum Hold {
+  HOLD_UNCHANGED = 0;
+  HOLD_SET = 1;
+  HOLD_RELEASE = 2;
 }
 
 message EnterStopResponse {
@@ -485,8 +497,9 @@ clauses do not change that.
   Hello, health and the requests here, and runs the will's and the stop's
   calls itself. The only other actuation allowed is a device invariant the
   provider documents.
-- **Silence.** With `heartbeat_timeout_ms` above 0, an Armed provider (or an
-  observe-regime one) is in loss when no HeartbeatRequest has arrived for that
+- **Silence.** With `heartbeat_timeout_ms` above 0, an Armed provider, a
+  Stopped one whose will is still armed (its stop's plan failed validation)
+  and nothing is pending, or an observe-regime one, is in loss when no HeartbeatRequest has arrived for that
   long, on a monotonic clock, counted from the last heartbeat, the last
   accepted SetWill or the last Resume, whichever is latest. Other requests do
   not count: the poll threads can keep reading while the tick thread is
@@ -512,25 +525,32 @@ clauses do not change that.
 - **EnterStop.** Accepted in Armed, Lost, Executing, Stopped and Done; refused
   in Legacy and Released. A `stop_id` already accepted with the same content
   is a no-op that returns the first reply; with different content, or below
-  the last one, it is `CODE_INVALID_ARGUMENT`. The plan is validated as a
+  the last one, it is `CODE_INVALID_ARGUMENT`. The provider remembers the
+  last `stop_id` for the life of the session, across Resume. A runtime whose
+  older stop was refused as below the last one re-sends its content under a
+  new id. The plan is validated as a
   will is, in full, and its delays must be 0. On acceptance, atomically:
   authority is revoked and the stop revision rises. If the plan is valid,
   every will call not yet started is `RESULT_SUPERSEDED`, the will is
   disarmed until recovery re-arms it, and the plan's calls are appended
   after the calls left of any earlier stop; a stop never removes one. If the
   plan is not valid, nothing is installed, the will stays armed as the loss
-  action, the session is Stopped, and the reply's `plan_status` says why;
-  the stop revision rises all the same. An empty plan is valid:
-  with `hold` clear it revokes and disarms and writes nothing. The reply
+  action, and the reply's `plan_status` says why; the stop revision rises all
+  the same. From Armed the session becomes Stopped; in Lost, Executing or
+  Done it keeps its state and a running will goes on. A SetWill in that
+  Stopped state replaces the armed will and leaves it armed. An empty plan
+  is valid: it revokes and disarms and writes nothing. The reply
   names the episode: a new one from Armed, the open one otherwise. The
   stop's calls then run in order, after any will call already running, and
   ahead of every queued ordinary request.
-- **Hold.** An EnterStop with `hold` set (the stop chain) disarms the will and
-  pauses every write (either alone would keep the will from running during
-  the hold; both are kept as separate guards): while held, the provider writes nothing to any device,
-  stop calls included, and on EOF or silence it runs nothing. An EnterStop
-  with `hold` clear lifts it, and the paused stop calls run first, before
-  anything else. A hold never removes a call. While held, protection rests on
+- **Hold.** An EnterStop with `HOLD_SET` (the stop chain) disarms the will
+  and pauses every write (either alone would keep the will from running
+  during the hold; both are kept as separate guards): while held, the
+  provider starts no write to any device, stop calls included, and on EOF
+  or silence it runs nothing. Only an EnterStop with `HOLD_RELEASE` lifts
+  it; a software stop or shutdown stop sent during a hold has
+  `HOLD_UNCHANGED`, so its calls are appended and wait. When the hold
+  lifts, the paused stop calls run first, before anything else. A hold never removes a call. While held, protection rests on
   the physical stop and on the board's power-on state: a board whose logic is
   on the switched supply comes back from the stop in its power-on state
   ([safety.md](../safety.md)).
@@ -552,7 +572,7 @@ clauses do not change that.
   terminal; refused in Legacy, where the session ends as it does today. What
   runs depends on the state: in Armed nothing (the will is not a shutdown
   action); in Lost the pending will calls, at once; in Executing the running
-  and pending calls finish; in Stopped the pending stop calls run, unless
+  call finishes and the pending ones run at once; in Stopped the pending stop calls run, unless
   held; in Done nothing. The reply carries the report. The provider then
   refuses every state-changing call, answers Hello, health, reads and
   Heartbeat (state `RELEASED`), answers a repeated Release with the same
@@ -649,6 +669,7 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
       controller_loss:
         policy: preferred            # disabled | observe | preferred | required;
                                      # the first release defaults to observe
+        executor_failures: 3         # device requests in a row timed out
         heartbeat_timeout_ms: 15000  # default: 3 x this provider's timeout_ms
         devices:
           heater0: {}                # its safe calls at once (also the default)
@@ -725,8 +746,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
 - **Stops.** The software stop sends each enforce provider an EnterStop with
   its part of the ladder, and runs the ladder as ordinary calls on legacy and
   observe providers, as today. The stop chain's hold sends each enforce
-  provider an EnterStop with `hold` set, and its release an EnterStop with
-  `hold` clear. A provider that cannot be reached when a stop starts cannot
+  provider an EnterStop with `HOLD_SET`, and its release an EnterStop with
+  `HOLD_RELEASE`. A provider that cannot be reached when a stop starts cannot
   honour it; that is the device's own protection. An enforcing stop keeps
   the ladder's order within each provider, not across providers: the ladder
   that ran as one sequence over every provider now runs as one plan per
@@ -755,7 +776,7 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
      order the provider made them, so a heartbeat reply made before a stop
      can arrive before that stop's own reply: the runtime does not confirm
      while a stop it sent is unacknowledged, and compares against the newest
-     revision it has sent. With
+     revision it has been told. With
      `heartbeat_timeout_ms` 0 the runtime sends one heartbeat for this.
   5. Only then does it clear its controller-loss latch for that provider.
 
@@ -770,14 +791,11 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   the operator gives up. A lost reply costs nothing: the retry sends SetWill
   with the same generation and will, and Resume for the same episode, and
   both are idempotent.
-  A recovery that completes clears the quarantine. A stop during recovery
-  ends that recovery at once (the runtime sent the stop itself), and the
-  operator recovers again once the stop's episode is terminal; a stop that
-  lands between Resume and the confirmation leaves the provider Stopped, so
-  the confirmation never comes and the recovery ends the same way. A
-  non-cancelled loss during recovery ends it the same way; for the
-  software-stop latch below, a provider whose recovery ended so counts as
-  quarantined, so it does not hold the others. The software-stop latch clears once every enforce provider
+  A recovery that completes clears the quarantine. A stop or a non-cancelled
+  loss during recovery makes it stale: the confirmation cannot come, and the
+  recovery ends at its next step by a refused Resume or a timeout, which
+  leaves the provider quarantined. The operator recovers again once the new
+  episode is terminal. The software-stop latch clears once every enforce provider
   has completed recovery (step 5) or been quarantined;
   a quarantined provider does not hold the others, and clearing the latch is
   the recovery request, so neither waits on the other.
@@ -809,8 +827,10 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   restart worker), and the stop chain's hold still reaches enforce providers.
   Then: stop the behaviour tree; send `safety.on_shutdown` (an EnterStop with
   the ladder, or nothing under `leave`); send Release to every enforce
-  provider whose shutdown stop was acknowledged; stop the providers one by
-  one. A provider whose shutdown stop was not acknowledged gets no Release:
+  provider whose shutdown stop was acknowledged, or to which none was due
+  under `leave`; stop the providers one by one. A reply whose `plan_status`
+  reports an invalid plan counts as acknowledged. A provider whose due
+  shutdown stop got no reply at all gets no Release:
   the runtime closes its stdin, an unplanned end, and reports it, rather than
   claim an orderly end it cannot show. The runtime validates the shutdown
   plan against the provider's inventory and advertised limits before it
@@ -982,8 +1002,10 @@ session that ends or is released while held leaves its outputs to the
 physical stop; and a shutdown plan the provider rejects leaves the outputs
 as they are. Not checked: more than one provider, a provider that dies on
 its own, time, budgets, executor failure counts and `RESULT_UNKNOWN`,
-SIGTERM, plan limits and conflicting `stop_id`s, a rejected enforcing will,
-inventory changes, and lost Release replies.
+SIGTERM, plan limits and conflicting `stop_id`s, a second software stop, a
+rejected enforcing will, inventory changes, lost Release replies, and
+liveness with the stop chain together with a stall or an invalid plan (the
+two liveness configurations each leave one out).
 
 ## Staging
 

@@ -133,7 +133,9 @@ environment. Checking the temporal properties over that whole space took 18.5
 minutes, past this model's ten-minute bound, so two liveness configurations
 split the environment: `MC_live.cfg` without the stop chain, and
 `MC_live_chain.cfg` with every stop plan valid and no runtime stall (with
-stalls it took 10 minutes 42 seconds). The switches are the constants
+stalls it took 10 minutes 42 seconds). So liveness with the stop chain
+together with a stall or an invalid plan is not checked. The switches are
+the constants
 `EnvChain`, `EnvInvalid` and `EnvHang`; `TrackWitness` keeps the history only
 the witnesses read.
 
@@ -265,6 +267,13 @@ Nothing checks these counts: unlike `tla/check.py`, there are no pinned counts,
 so a reader compares by hand.
 
 ## Bounds and what it does not cover
+
+Divergences from the RFC's text, kept on purpose: the model's `Release` does
+not wait for a shutdown stop's acknowledgement (the RFC releases when one was
+acknowledged or none was due, which is every case the model reaches); a
+second software stop is not modelled; and a provider whose recovery ended by
+a loss keeps the software-stop latch, which matters only with more than one
+provider.
 
 - **Bounds.** One software stop and one chain trip (before shutdown) per run;
   at most four stop ids between two recoveries (`MaxStop`), which these bounds
