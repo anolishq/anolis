@@ -127,6 +127,18 @@ private:
     std::vector<std::string> preflight_declared_calls() const;
 
     /**
+     * @brief Check that every `polling.min_rates` signal is one the runtime
+     *        polls (#981).
+     *
+     * Config validation has already compared the rates with
+     * `polling.interval_ms`. Logs and returns each signal that its device lacks
+     * or that is not polled, on which startup refuses; after a provider restart
+     * the caller only reports them. A device its provider reports missing is a
+     * warning and is not returned.
+     */
+    std::vector<std::string> preflight_min_rates() const;
+
+    /**
      * @brief Give StateCache each provider's read-gap limit: three quarters of
      *        the shortest command watchdog timeout its devices report (#831).
      *        At startup and after a provider restart.
