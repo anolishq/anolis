@@ -1996,6 +1996,30 @@ TEST_F(CallRouterTest, ATreeCallIsRefusedWhenItsDeviceIsLostWhileItWaitsForTheSe
     EXPECT_THAT(result.error_message, HasSubstr("has not been re-armed"));
 }
 
+// A call whose permission went while it waited for the provider's lock is
+// refused there. It must not go on to wait for the session, because the stop's
+// own calls need the lock it would hold.
+TEST_F(CallRouterTest, ACallRefusedAfterTheProviderLockDoesNotWaitForTheSession) {
+    RegisterMockDeviceWithPolicies();
+    struct : control::IActuationLatch {
+        mutable int asked = 0;
+        bool is_engaged() const override { return ++asked > 1; }  // engages after the first check
+    } latch;
+    router->set_actuation_latch(&latch);
+    bool waited = false;
+    mock_provider->while_waiting_for_session = [&] { waited = true; };
+    EXPECT_CALL(*mock_provider, call(_, _, _, _, _)).Times(0);
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    const auto result = router->execute_call(req, *provider_registry);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(waited);
+    EXPECT_THAT(result.error_message, HasSubstr("latched by e-stop"));
+}
+
 // The stop's own calls wait their turn too, with the latch already engaged.
 TEST_F(CallRouterTest, ASafeStateCallIsSentThoughTheStopLatchesWhileItWaits) {
     RegisterMockDeviceWithPolicies();

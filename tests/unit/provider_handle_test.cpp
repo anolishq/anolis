@@ -274,6 +274,7 @@ TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
     anolis::provider::ProviderHandle handle("held", kEmptyInventoryProviderPath, {"--stop-chain", dir.string()}, 15000,
                                             1000, 1000, 1000);
     ASSERT_TRUE(handle.start()) << handle.last_error();
+    const std::string error_before = handle.last_error();
 
     std::atomic<bool> read_over{false};
     auto read = std::async(std::launch::async, [&] {
@@ -310,6 +311,7 @@ TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
     EXPECT_TRUE(asked_after_read);
     EXPECT_FALSE(fs::exists(dir / "calls")) << "a refused call was sent";
     EXPECT_EQ(adpp::Status_Code_CODE_OK, handle.last_status_code());
+    EXPECT_EQ(error_before, handle.last_error());
     EXPECT_TRUE(handle.is_available());
     handle.stop();
     fs::remove_all(dir);
