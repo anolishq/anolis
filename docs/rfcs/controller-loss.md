@@ -1,7 +1,8 @@
 # RFC: actuation authority when a provider loses its controller
 
-**Status:** proposed, open for review; not implemented, and not tracked until
-it is accepted. In user-facing docs the mechanism is the *controller-loss
+**Status:** accepted; not implemented. Tracked under anolishq/anolis#985,
+in the stages below; the wire messages stay provisional until stage 2. In
+user-facing docs the mechanism is the *controller-loss
 action*; this RFC calls it a *will*, its name on the wire.
 
 The anolis runtime drives hardware through providers: child processes it
