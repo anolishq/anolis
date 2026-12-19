@@ -743,7 +743,7 @@ Locks must be acquired in this order (never acquire a lock "earlier" in the list
 4. **EventEmitter** (`events/event_emitter.hpp`)
 5. **SubscriberQueue** (`events/subscriber_queue.hpp`)
 
-`CallRouter` also holds a provider's lock for a whole call, and the provider's session lock (`ProviderHandle::mutex_`) is taken inside it. Both are held while the router's last checks take the `ModeManager` and `DeviceLossLatch` mutexes (#1004). So code that holds either of those two mutexes must not call a provider, or anything that waits for its session, such as `last_error()`. That includes a mode commit guard.
+`CallRouter` also holds a provider's lock for a whole call, and the provider's session lock (`ProviderHandle::mutex_`) is taken inside it. Both are held while the router's last checks take the `ModeManager` and `DeviceLossLatch` mutexes (#1004). So code that holds either of those two mutexes must not call a provider, or anything that waits for its session, such as `last_error()`. That includes a mode commit guard. For a call, this is the reverse of 1 before 3 above, and it is the order to follow.
 
 **Examples:**
 
