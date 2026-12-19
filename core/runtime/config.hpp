@@ -26,9 +26,20 @@ enum class GatingPolicy { BLOCK, OVERRIDE };
 // (#596). REPEAT re-ticks it, as a control-loop tree needs; STOP ends the run.
 enum class OnTerminal { REPEAT, STOP };
 
+/**
+ * @brief One `polling.min_rates` entry: the slowest rate a project accepts for
+ *        a signal (#981).
+ */
+struct MinRateConfig {
+    std::string device_handle;  // provider_id/device_id
+    std::string signal_id;
+    double min_hz = 0.0;
+};
+
 /** @brief Polling scheduler settings for background state refresh. */
 struct PollingConfig {
     int interval_ms = 500;  // Default 500ms
+    std::vector<MinRateConfig> min_rates;
 };
 
 /** @brief Runtime logging settings. */

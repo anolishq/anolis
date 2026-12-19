@@ -39,6 +39,18 @@ Notes:
 
 1. Startup mode is always `IDLE` and not configurable via YAML.
 2. Runtime mode changes are done through HTTP (`POST /v0/mode`).
+3. `name` is the machine's identity. Give each machine its own name, and use
+   the same name in all of that machine's config variants. The runtime does not
+   check this. Left out or empty, it is recorded as `default`.
+4. These are keyed by `name`:
+   - telemetry: the `runtime_name` tag on every row, which the bundled
+     dashboards filter on and a generated process dashboard is built for;
+   - runs: each run's id is `<name>-<ULID>`.
+5. Two machines with one name that write to the same bucket cannot be told
+   apart. Changing a machine's name splits its telemetry history at the change:
+   rows already written keep the old name.
+6. The software-stop latch is not keyed by `name`. It is keyed by the directory
+   the config file is in.
 
 ## `http`
 
@@ -101,6 +113,14 @@ Purpose: state-cache polling cadence.
 Fields:
 
 1. `interval_ms` (int, lower-bounded)
+2. `min_rates` array (optional, default empty): the slowest rate the project
+   accepts for a signal. Each entry:
+   - `device_handle` (`provider_id/device_id`, its provider in `providers`)
+   - `signal_id` (string); each signal may appear once
+   - `min_hz` (number, above 0)
+
+The runtime refuses to start on an entry it cannot meet; see
+[Configuration](configuration.md#minimum-sample-rates).
 
 ## `telemetry`
 
