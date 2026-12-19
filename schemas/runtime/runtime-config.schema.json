@@ -357,6 +357,36 @@
         "interval_ms": {
           "type": "integer",
           "minimum": 100
+        },
+        "min_rates": {
+          "type": "array",
+          "description": "The slowest rate the project accepts for a signal. The runtime polls every signal at interval_ms and refuses to start when that is slower than a declared rate, or when the signal is not one it polls. The rate compared is the configured one, not the rate achieved while running.",
+          "items": {
+            "type": "object",
+            "required": [
+              "device_handle",
+              "signal_id",
+              "min_hz"
+            ],
+            "properties": {
+              "device_handle": {
+                "type": "string",
+                "pattern": "^[^/]+/[^/]+$",
+                "description": "Device handle, provider_id/device_id. The provider must be in providers[]."
+              },
+              "signal_id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Signal id on that device. Each signal may appear once."
+              },
+              "min_hz": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Slowest acceptable sample rate, in Hz. interval_ms is at least 100, so a value above 10 cannot be met."
+              }
+            },
+            "additionalProperties": true
+          }
         }
       },
       "additionalProperties": true

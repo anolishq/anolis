@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <optional>
@@ -2034,6 +2035,74 @@ health:
     std::string error;
 
     EXPECT_FALSE(load_config(config_path, config, error));
+}
+
+// --- Declared minimum sample rates (#981) --------------------------------------
+
+namespace {
+
+std::string min_rates_yaml(int interval_ms, const std::string& entries) {
+    return "providers:\n  - id: test\n    command: /path/to/provider\npolling:\n  interval_ms: " +
+           std::to_string(interval_ms) + "\n  min_rates:\n" + entries;
+}
+
+}  // namespace
+
+TEST_F(ConfigTest, MinRatesLoadWhenTheIntervalMeetsThem) {
+    // 2500 ms is exactly 0.4 Hz, and 100 ms exactly 10 Hz: equal is met.
+    for (const auto& [interval_ms, min_hz] : std::vector<std::pair<int, double>>{{2500, 0.4}, {100, 10.0}}) {
+        const std::string config_path = create_config_file(
+            "min_rates.yaml", min_rates_yaml(interval_ms, "    - device_handle: test/dev0\n      signal_id: raw\n" +
+                                                              std::format("      min_hz: {}\n", min_hz)));
+        RuntimeConfig config;
+        std::string error;
+        ASSERT_TRUE(load_config(config_path, config, error)) << error;
+        ASSERT_EQ(config.polling.min_rates.size(), 1u);
+        EXPECT_EQ(config.polling.min_rates[0].device_handle, "test/dev0");
+        EXPECT_EQ(config.polling.min_rates[0].signal_id, "raw");
+        EXPECT_DOUBLE_EQ(config.polling.min_rates[0].min_hz, min_hz);
+    }
+}
+
+TEST_F(ConfigTest, MinRatesShortfallNamesEverySignalItsRequirementAndTheRate) {
+    const std::string config_path = create_config_file(
+        "min_rates_short.yaml", min_rates_yaml(2500,
+                                               "    - {device_handle: test/dev0, signal_id: raw, min_hz: 10}\n"
+                                               "    - {device_handle: test/dev0, signal_id: slow, min_hz: 0.1}\n"
+                                               "    - {device_handle: test/dev1, signal_id: level, min_hz: 1}\n"));
+    RuntimeConfig config;
+    std::string error;
+    EXPECT_FALSE(load_config(config_path, config, error));
+    EXPECT_NE(error.find("polling.interval_ms 2500 samples every signal at 0.4 Hz"), std::string::npos) << error;
+    EXPECT_NE(error.find("test/dev0/raw needs 10 Hz"), std::string::npos) << error;
+    EXPECT_NE(error.find("test/dev1/level needs 1 Hz"), std::string::npos) << error;
+    EXPECT_EQ(error.find("slow"), std::string::npos) << error;
+}
+
+TEST_F(ConfigTest, MinRatesRejectMalformedEntries) {
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"not a map", "    - test/dev0\n"},
+        {"missing handle", "    - {signal_id: a, min_hz: 1}\n"},
+        {"bare device id", "    - {device_handle: dev0, signal_id: a, min_hz: 1}\n"},
+        {"undeclared provider", "    - {device_handle: other/dev0, signal_id: a, min_hz: 1}\n"},
+        {"missing signal", "    - {device_handle: test/dev0, min_hz: 1}\n"},
+        {"empty signal", "    - {device_handle: test/dev0, signal_id: \"\", min_hz: 1}\n"},
+        {"missing rate", "    - {device_handle: test/dev0, signal_id: a}\n"},
+        {"rate not a number", "    - {device_handle: test/dev0, signal_id: a, min_hz: fast}\n"},
+        {"zero rate", "    - {device_handle: test/dev0, signal_id: a, min_hz: 0}\n"},
+        {"negative rate", "    - {device_handle: test/dev0, signal_id: a, min_hz: -1}\n"},
+        {"nan rate", "    - {device_handle: test/dev0, signal_id: a, min_hz: .nan}\n"},
+        {"duplicate signal",
+         "    - {device_handle: test/dev0, signal_id: a, min_hz: 1}\n"
+         "    - {device_handle: test/dev0, signal_id: a, min_hz: 2}\n"},
+    };
+    for (const auto& [name, entries] : cases) {
+        const std::string config_path = create_config_file("min_rates_bad.yaml", min_rates_yaml(100, entries));
+        RuntimeConfig config;
+        std::string error;
+        EXPECT_FALSE(load_config(config_path, config, error)) << name;
+        EXPECT_NE(error.find("polling.min_rates"), std::string::npos) << name << ": " << error;
+    }
 }
 
 // --- Health signal exclusions (#325) ------------------------------------------

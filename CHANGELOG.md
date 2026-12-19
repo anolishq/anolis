@@ -13,6 +13,14 @@ commit messages only.
 
 ## [Unreleased]
 
+### Added
+
+- `polling.min_rates` declares the slowest rate a project accepts for a signal
+  (#981). The runtime refuses to start when `polling.interval_ms` is slower
+  than a declared rate, which `--check-config` reports too, or when the signal
+  does not exist or is not polled. A device its provider reports missing is a
+  warning. A config without it behaves as before.
+
 ## [0.18.0] - 2026-12-01
 
 0.18.0 is a minor release because an existing tree behaves differently
