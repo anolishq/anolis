@@ -370,8 +370,12 @@ control::AbsentDevices Runtime::devices_reported_missing() const {
     return absent;
 }
 
-std::vector<std::string> Runtime::preflight_min_rates() const {
-    auto [unsampled, unregistered] = find_unsampled_min_rates(config_.polling.min_rates, registry_->get_all_devices());
+std::vector<std::string> Runtime::preflight_min_rates(const std::string &provider_id) const {
+    std::vector<MinRateConfig> min_rates = config_.polling.min_rates;
+    if (!provider_id.empty()) {
+        std::erase_if(min_rates, [&](const auto &rate) { return !rate.device_handle.starts_with(provider_id + "/"); });
+    }
+    auto [unsampled, unregistered] = find_unsampled_min_rates(min_rates, registry_->get_all_devices());
     if (!unregistered.empty()) {
         // A device its provider reports missing is a machine fault, not a wrong
         // config, and the runtime starts without it (#461).
@@ -1560,7 +1564,7 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // The machine is running, so a type mismatch, or a declared rate for a signal
     // no longer sampled, is reported here, not refused.
     (void)preflight_declared_calls();
-    (void)preflight_min_rates();
+    (void)preflight_min_rates(provider_id);
     // Its devices' watchdog timeouts may have changed with its config (#831).
     refresh_poll_gap_limits();
 

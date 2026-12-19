@@ -133,11 +133,13 @@ polling:
 1. An `interval_ms` too slow for an entry is a config error, so `--check-config`
    reports it too. The error names each such signal, the rate it needs and the
    rate it would get.
-2. A signal its device does not declare, or that its provider gives no
-   `poll_hint_hz` (so it is never polled), refuses startup once providers have
-   reported their devices. `--check-config` starts no provider and cannot see it.
+2. A device its provider does not know, a signal its device does not declare, or
+   one its provider gives no `poll_hint_hz` (so it is never polled) refuses
+   startup once providers have reported their devices. `--check-config` starts no
+   provider and cannot see it.
 3. A device its provider reports missing is a warning, and the runtime starts
-   without it. After a provider restart, problems are logged, not refused.
+   without it. After a provider restart, problems with that provider's entries
+   are logged, not refused.
 
 The rate compared is the configured one. A provider whose poll takes longer than
 the interval samples more slowly, and the runtime logs `took longer than
