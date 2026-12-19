@@ -134,11 +134,11 @@ by itself let ordinary calls through to it.
 
 Who is asking is also one value. Today's five flags encode six callers:
 operator, tree, hook, hook on an entry to FAULT, such a hook admitted by the
-stop, and safe state. I split the last into three, because controller-loss
-treats them differently: the stop always gets through, the startup safe state
-passes quarantine but needs the provider to have authority, and a re-assert
-needs both. Until #988 the three are judged alike. A caller outside the kernel
-can only be an operator or the tree; today a comment asks HTTP not to claim the
+stop, and safe state. I split the last into two, because controller-loss treats
+them differently: the stop always gets through, while the others, the startup
+safe state and a re-assert, pass quarantine but need the provider to have
+authority. Until #988 the two are judged alike. A caller outside the kernel can
+only be an operator or the tree; today a comment asks HTTP not to claim the
 others.
 
 A mode transition is a value passed to the hooks it runs. That replaces the
