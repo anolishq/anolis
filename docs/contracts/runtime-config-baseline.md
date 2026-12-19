@@ -52,8 +52,9 @@ Freeze runtime YAML behavior used by `anolis-runtime --config` and `--check-conf
    - `5000 <= startup_timeout_ms <= 300000`
 2. HTTP invariants:
    - valid port range, `thread_pool_size >= 1`
-   - non-empty CORS origins
    - wildcard origin forbidden when credentials are enabled
+   - `tls_cert_path` and `tls_key_path` set together or not at all
+   - these apply unless `http.enabled` is explicitly `false`
 3. Providers:
    - non-empty provider list, unique IDs, required command
    - timeout lower bounds (`timeout_ms`, `hello_timeout_ms`, `ready_timeout_ms`)

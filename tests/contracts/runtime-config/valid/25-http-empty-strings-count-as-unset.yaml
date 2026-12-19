@@ -1,0 +1,12 @@
+# The loader takes an empty TLS path as unset, so one alone is not half a pair, and loads an empty origin string.
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  enabled: true
+  tls_cert_path: ""
+  cors_allowed_origins: ""
+
+logging:
+  level: info

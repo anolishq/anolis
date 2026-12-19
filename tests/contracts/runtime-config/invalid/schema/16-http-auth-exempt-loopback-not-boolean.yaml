@@ -1,0 +1,9 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  auth_exempt_loopback: [1, 2]
+
+logging:
+  level: info

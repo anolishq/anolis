@@ -1,0 +1,10 @@
+# The other half of fixture 25: an empty key path alone is not half a pair either.
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  tls_key_path: ""
+
+logging:
+  level: info
