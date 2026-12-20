@@ -31,6 +31,11 @@ commit messages only.
   is written as `(invalid)`. An identity string with nothing left is omitted.
 - A firmware or product label longer than 128 bytes is cut between characters in
   telemetry, not inside one, which sent invalid UTF-8 (#574).
+- `install.sh` warns when a kept `runtime.yaml` still runs the behaviour tree of a
+  project that was installed under another name (#1003). Later installs do not
+  update that tree. The warning, and the one for provider configs, now say how to
+  switch in place, and that `--replace-config` can turn automation and telemetry
+  off.
 - `install.sh --rollback` no longer brings back a provider that the restored
   version never had (#543). The backup in `.prev` collected files from every
   earlier version. It now holds what `bin/` held, and a rollback moves a runtime
