@@ -145,8 +145,11 @@ teardown() {
     tar -tzf "${OUT}"/*.tar.gz | grep '/behaviors/order ' > "${OUT}/list"
     [ "$(wc -l < "${OUT}/list")" -eq 40 ]
     LC_ALL=C sort -c "${OUT}/list"
+    # Everything is under the name that the printed commands use.
+    [ "$(tar -tzf "${OUT}"/*.tar.gz | cut -d/ -f1 | sort -u)" = "anolis-stage-project-9.9.9-x86_64" ]
     mkdir "${OUT}/x"; tar -xzf "${OUT}"/*.tar.gz -C "${OUT}/x" --strip-components=1
     ( cd "${OUT}/x" && sha256sum --quiet -c checksums.sha256 )
+    [ "$(wc -l < "${OUT}/x/checksums.sha256")" -eq "$(find "${OUT}/x" -type f ! -name checksums.sha256 | wc -l)" ]
 }
 
 @test "928: a pack that fails keeps the tarball of an earlier run, and leaves no other" {
@@ -183,6 +186,12 @@ teardown() {
     unset -f tar
     [ "$status" -ne 0 ]
     [[ "${output}" == *"needs GNU tar"* ]]
+    [[ "${output}" != *DOWNLOADED* ]]
+    command() { [[ "$2" != gzip ]] && builtin command "$@"; }
+    run do_stage
+    unset -f command
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"needs gzip"* ]]
     [[ "${output}" != *DOWNLOADED* ]]
 }
 
