@@ -72,10 +72,18 @@ _cfg() {
     [ "$status" -eq 0 ]
 }
 
+# Outside the C locale, [0-9] can match digits that are not ASCII.
+@test "539: a digit outside ASCII is not part of an address in any locale" {
+    for loc in $(locale -a | grep -iE 'utf-?8$'); do
+        LC_ALL="${loc}" run _is_loopback_bind "127.0.0.²"
+        [ "$status" -ne 0 ]
+    done
+}
+
 # #539: the same binds as OnlyALoopbackAddressOrLocalhostCountsAsLoopback in
 # tests/unit/http_auth_test.cpp.
 @test "539: a loopback address or localhost is accepted with auth disabled" {
-    for bind in 127.0.0.1 127.1.2.3 127.255.255.255 ::1 localhost; do
+    for bind in 127.0.0.1 127.1.2.3 127.100.200.249 127.255.255.255 ::1 localhost; do
         cfg=$(_cfg "bind: \"${bind}\"" "port: 8080")
         run preflight_runtime_config "${cfg}"
         [ "$status" -eq 0 ]
@@ -84,7 +92,7 @@ _cfg() {
 
 @test "539: a name that only starts like loopback is refused with auth disabled" {
     for bind in 127.example.net 127.10.0.0.5.nip.io 127.0.0.1.example.net 127.0.0.256 \
-        127.0.0.08 127.0.0 127. 128.0.0.1 localhost.example.net; do
+        127.0.0.01 127.0.0.08 127.0.0 127. 128.0.0.1 localhost.example.net; do
         cfg=$(_cfg "bind: \"${bind}\"" "port: 8080")
         run preflight_runtime_config "${cfg}"
         [ "$status" -ne 0 ]

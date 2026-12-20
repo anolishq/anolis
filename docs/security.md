@@ -84,8 +84,8 @@ network with `http.allow_insecure_bind: true` (not recommended).
 Loopback means a full address in `127.0.0.0/8`, `::1`, or the name
 `localhost`. `localhost` is trusted by name, so it relies on the host
 resolving it to a loopback address. Any other name counts as non-loopback,
-because it can resolve to any address, and so does a shortened address such
-as `127.1`.
+because it can resolve to any address, and so does an address not written as
+four plain decimal numbers, such as `127.1` or `127.0.0.01`.
 
 `--check-config <file>` reports the same error without starting the runtime.
 

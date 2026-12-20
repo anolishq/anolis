@@ -481,7 +481,8 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
         if (!is_loopback_bind(config.http.bind) && !config.http.auth_enabled && !config.http.allow_insecure_bind) {
             error = "http.bind '" + config.http.bind +
                     "' is non-loopback but authentication is disabled; set http.auth_enabled=true "
-                    "(recommended) or http.allow_insecure_bind=true to override";
+                    "(recommended) or http.allow_insecure_bind=true to override. Loopback is an address "
+                    "such as 127.0.0.1, ::1 or localhost, without a port";
             return false;
         }
 

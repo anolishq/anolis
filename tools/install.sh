@@ -1035,6 +1035,7 @@ preflight_runtime_config() {
     log_info "The runtime would refuse to start. In ${cfg}, set:"
     log_info "  http.auth_enabled: true       (recommended)"
     log_info "  http.allow_insecure_bind: true  (exposes an unauthenticated control API)"
+    log_info "or bind loopback: an address such as 127.0.0.1, ::1 or localhost, without a port"
     die "refusing to install a runtime config that cannot start"
 }
 
