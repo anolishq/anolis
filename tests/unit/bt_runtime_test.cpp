@@ -506,8 +506,9 @@ TEST(BTRuntimeTest, AutoReenteredWhileTheFaultIsHandledStartsANewRun) {
 }
 
 // #752 without an exception: AUTO is left and entered again between two looks
-// the tick loop takes at the mode. At two ticks a second, that is this whole
-// test's first half.
+// the tick loop takes at the mode, which at two ticks a second are half a second
+// apart. Every tick of this tree fails, so a run's ticks without progress are
+// all the ticks it has had.
 TEST(BTRuntimeTest, AutoLeftAndReenteredWithinOneTickStartsANewRun) {
     using namespace anolis::automation;
     anolis::registry::DeviceRegistry registry;
@@ -526,13 +527,14 @@ TEST(BTRuntimeTest, AutoLeftAndReenteredWithinOneTickStartsANewRun) {
     std::string err;
     ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
     ASSERT_TRUE(runtime.start(2)) << "two ticks a second";
-    ASSERT_TRUE(wait_for([&] { return runtime.get_health().ticks_since_progress == 2; })) << "control: a run going on";
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().ticks_since_progress >= 2; })) << "control: a run going on";
 
+    const auto ticks_before = runtime.get_health().total_ticks;
     ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
     ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
-    const auto ticks_before = runtime.get_health().total_ticks;
-    ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks > ticks_before; }));
-    EXPECT_EQ(1U, runtime.get_health().ticks_since_progress) << "counted on from the last run";
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks > ticks_before + 1; }));
+    const auto health = runtime.get_health();
+    EXPECT_LE(health.ticks_since_progress, health.total_ticks - ticks_before) << "counted on from the last run";
 
     runtime.stop();
     std::error_code ec;
