@@ -85,3 +85,20 @@ ctest --test-dir build/dev-release --output-on-failure -R "ConfigTest|RuntimeOwn
 
 Covers runtime YAML parsing, restart-policy validation, automation config
 handling, and ownership-claim invariants.
+
+## Controller benchmark
+
+```bash
+cmake --preset dev-release -DANOLIS_BUILD_BENCHMARKS=ON
+cmake --build --preset dev-release --target controller_benchmark
+build/dev-release/tests/benchmark/controller_benchmark
+```
+
+Prints what a call, a refused call, a read and a poll cost the controller itself,
+in allocations, bytes and time, with 1, 16 and 64 devices and no I/O. Compare the
+times only between runs on the same idle machine.
+
+With `--check` it fails when an operation makes more or fewer allocations than
+`tests/benchmark/controller_benchmark.cpp` expects. The strict Linux lane runs
+that, and the counts hold for its toolchain. A change that moves one updates it in
+the same PR.
