@@ -55,3 +55,6 @@ tla/**/*.cfg text eol=lf
 *.ico binary
 *.zip binary
 *.tar.gz binary
+
+# Compared byte for byte, or read by the runtime under test
+tests/recording/** text eol=lf

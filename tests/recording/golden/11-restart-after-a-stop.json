@@ -4,7 +4,7 @@
    {
     "new_mode": "MANUAL",
     "previous_mode": "IDLE",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ]
  },
@@ -58,11 +58,21 @@
    }
   ]
  },
- "provider_requests": [
+ "provider_requests_in_order": [
   {
-   "describeDevice": {
-    "deviceId": "estop0"
+   "hello": {
+    "clientName": "anolis-runtime",
+    "clientVersion": "<build>",
+    "protocolVersion": "v1"
    }
+  },
+  {
+   "waitReady": {
+    "maxWaitMsHint": 60000
+   }
+  },
+  {
+   "listDevices": {}
   },
   {
    "describeDevice": {
@@ -75,36 +85,23 @@
    }
   },
   {
+   "describeDevice": {
+    "deviceId": "estop0"
+   }
+  },
+  {
    "getHealth": {}
-  },
-  {
-   "hello": {
-    "clientName": "anolis-runtime",
-    "clientVersion": "<build>",
-    "protocolVersion": "v1"
-   }
-  },
-  {
-   "listDevices": {}
-  },
-  {
-   "readSignals": {
-    "deviceId": "estop0",
-    "signalIds": [
-     "open"
-    ]
-   }
   },
   {
    "readSignals": {
     "deviceId": "heater0",
     "signalIds": [
-     "raw",
-     "label",
-     "total",
      "count",
+     "label",
      "on",
-     "temp"
+     "raw",
+     "temp",
+     "total"
     ]
    }
   },
@@ -117,8 +114,63 @@
    }
   },
   {
-   "waitReady": {
-    "maxWaitMsHint": 60000
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "0"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "level": {
+      "int64Value": "0",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 5,
+    "functionName": "pulse"
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "1"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
    }
   }
  ],
@@ -129,8 +181,8 @@
     "device_loss_latched": [],
     "estop": {
      "latched": true,
-     "latched_at_epoch_ms": "<time>",
-     "restored_reason": "started latched: the latch file <path>/data/estop/29a5a3e9dcb9c84b.json records a software stop",
+     "latched_at_epoch_ms": "<now>",
+     "restored_reason": "started latched: the latch file <path>/data/estop/<config>.json records a software stop",
      "software_safe_state": "mixed",
      "uncovered_actuating_functions": 1,
      "uncovered_functions": [
@@ -143,7 +195,7 @@
      "rig/heater0/set_duty"
     ],
     "mode": "IDLE",
-    "polling_interval_ms": "<time>",
+    "polling_interval_ms": 100,
     "providers": [
      {
       "device_count": 3,
@@ -171,19 +223,7 @@
      "code": "OK",
      "message": "ok"
     },
-    "stop_chain": {
-     "devices": [
-      "rig/heater0"
-     ],
-     "expectations": {},
-     "expected_losses": [],
-     "mismatches": [],
-     "reason": "rig/estop0/open reads false",
-     "signal": "rig/estop0/open",
-     "since_epoch_ms": "<time>",
-     "state": "clear"
-    },
-    "uptime_seconds": "<time>",
+    "uptime_seconds": "<short>",
     "version": "<build>"
    },
    "request": "GET /v0/runtime/status",

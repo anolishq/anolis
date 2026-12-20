@@ -8,9 +8,11 @@ leaves them as they are; work that changes behaviour changes them in the same PR
     uv run pytest tests/recording --runtime build/<preset>/core/anolis-runtime
     uv run pytest tests/recording --runtime ... --record    # write golden/ again
 
-What a run cannot repeat is replaced by a placeholder (times, ids, paths), and
-what only differs in how often it happens is recorded once: a poll, or a call the
-behaviour tree makes on every tick.
+What a run cannot repeat is replaced by a placeholder (times, ids, paths, tick
+counts), and a poll or a call that the behaviour tree makes on every tick is
+recorded once. Nothing here sleeps for a fixed time and hopes: each step waits
+until what it caused has shown up, so a busy host makes the run slower and not
+different.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 import requests
 
@@ -33,40 +36,51 @@ from tests.support.runtime_fixture import RuntimeFixture
 GOLDEN = Path(__file__).resolve().parent / "golden"
 
 # Values that differ between two runs of the same runtime.
-TIME_KEYS = re.compile(r"(_ms|_at|_s|timestamp|uptime.*|last_seen.*|since.*|age.*)$")
-TIME_KEYS_KEPT = {"interval_ms", "min_interval_ms", "stale_after_ms", "timeout_ms", "keepalive_s"}
-ID_KEYS = {"run_id", "event_id", "instance_id", "pid"}
-BUILD_KEYS = {"version", "runtime_version", "clientVersion", "git_sha", "build_id"}
+DURATIONS = re.compile(r"(^age.*|^uptime.*|^staleness.*|_ago_ms|^ticks_since_progress)$")
+CLOCK = re.compile(r"_(epoch_)?ms$")
+CONFIGURED = {"polling_interval_ms", "min_interval_ms", "stale_after_ms", "timeout_ms"}
+COUNTS = {"total_ticks"}
+BUILD = {"version", "runtime_version", "clientVersion"}
+MARKER = "marker"  # the parameter that marks the end of a phase in the event stream
 
 
 def steady(node: Any, key: str = "") -> Any:
     if isinstance(node, dict):
         return {name: steady(held, name) for name, held in sorted(node.items())}
     if isinstance(node, list):
-        return [steady(held, key) for held in node]
+        held_list = [steady(held, key) for held in node]
+        # Signals come out of a hash table, so their order is the library's.
+        if held_list and all(isinstance(held, dict) and "signal_id" in held for held in held_list):
+            held_list.sort(key=lambda held: str(held["signal_id"]))
+        return sorted(held_list) if key == "signalIds" else held_list
     if node is None or isinstance(node, bool):
         return node
-    if key in ID_KEYS:
-        return "<id>"
-    if key in BUILD_KEYS:
+    if key in BUILD:
         return "<build>"
-    if isinstance(node, (int, float)) and TIME_KEYS.search(key) and key not in TIME_KEYS_KEPT:
-        return "<time>"
+    if key in COUNTS:
+        return "<count>" if node > 0 else node
+    if isinstance(node, (int, float)) and key not in CONFIGURED:
+        if DURATIONS.search(key):
+            # One out of range is kept, so it shows.
+            return "<long>" if node > 60_000 else "<short>" if node >= 0 else node
+        if CLOCK.search(key):
+            return node if node <= 0 else "<now>" if abs(node - time.time() * 1000) < 3_600_000 else "<then>"
     if isinstance(node, str):
         node = re.sub(r"/[^\s\"']*/(tests/recording|anolis-recording[^/\s\"']*)/", r"<path>/", node)
-        node = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+Z?", "<time>", node)
+        node = re.sub(r"\bestop/[0-9a-f]{16}\.json", "estop/<config>.json", node)
         node = re.sub(r"retry in \d+ ms", "retry in <time> ms", node)
-        node = re.sub(r"\b\d+ ms (ago|old)", r"<time> ms \1", node)
+        node = re.sub(r"\d+ ms old", "<time> ms old", node)
     return node
 
 
 class Recorder:
     """One phase is one golden file: the replies, the provider's side, the events."""
 
-    def __init__(self, base_url: str, provider_log: Path):
+    def __init__(self, base_url: str, provider_log: Path, script: Script, log_at: int = 0):
         self.base_url = base_url
         self.provider_log = provider_log
-        self.log_at = 0
+        self.script = script
+        self.log_at = log_at
         self.replies: list[dict[str, Any]] = []
         self.events: list[tuple[str, Any]] = []
         self.phases: dict[str, dict[str, Any]] = {}
@@ -92,7 +106,7 @@ class Recorder:
         self._stream.close()
 
     def ask(self, method: str, path: str, body: Any = None, *, record: bool = True) -> Any:
-        reply = requests.request(method, f"{self.base_url}{path}", json=body, timeout=10)
+        reply = requests.request(method, f"{self.base_url}{path}", json=body, timeout=30)
         payload = reply.json()
         if record:
             entry = {"request": f"{method} {path}", "status": reply.status_code, "reply": steady(payload)}
@@ -114,43 +128,97 @@ class Recorder:
     def mode(self, target: str) -> None:
         self.ask("POST", "/v0/mode", {"mode": target})
 
+    def wait(self, what: str, holds: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 30
+        while not holds():
+            assert time.monotonic() < deadline, f"waited 30 s for {what}"
+            time.sleep(0.01)
+
     def until(self, what: str, path: str, holds: Callable[[Any], bool]) -> None:
-        deadline = time.monotonic() + 10
-        while not holds(self.ask("GET", path, record=False)):
-            assert time.monotonic() < deadline, f"waited 10 s for {what}"
-            time.sleep(0.02)
+        self.wait(what, lambda: holds(self.ask("GET", path, record=False)))
 
-    def requests_since(self) -> list[dict[str, Any]]:
-        text = self.provider_log.read_text(encoding="utf-8")
-        lines = text[self.log_at :]
-        lines = lines[: lines.rfind("\n") + 1]
-        self.log_at += len(lines)
-        return [steady(json.loads(line)) for line in lines.splitlines()]
+    def log_end(self) -> int:
+        return self.provider_log.stat().st_size
 
-    def end(self, name: str) -> None:
-        """Close the phase: what the provider was asked, and what clients saw."""
-        time.sleep(0.25)  # two polls: the calls and events of the last step arrive
+    def logged(self, start: int) -> list[dict[str, Any]]:
+        with self.provider_log.open("rb") as log:
+            log.seek(start)
+            whole = log.read().rpartition(b"\n")[0]
+        return [json.loads(line) for line in whole.splitlines()]
+
+    def take(self) -> tuple[list[dict[str, Any]], int]:
+        """The whole lines since the last phase, and where they end."""
+        with self.provider_log.open("rb") as log:
+            log.seek(self.log_at)
+            whole = log.read().rpartition(b"\n")[0]
+        lines = whole.splitlines()
+        return [json.loads(line) for line in lines], self.log_at + (len(whole) + 1 if lines else 0)
+
+    def until_called(self, device: str, function: str, start: int, **args: Any) -> None:
+        """Until the provider has had this call, counted from `start` in its log."""
+        wanted = {"deviceId": device, "functionName": function}
+
+        def had() -> bool:
+            for request in self.logged(start):
+                call = request.get("call", {})
+                if wanted.items() <= call.items() and args == {
+                    name: held.get("doubleValue") for name, held in call.get("args", {}).items()
+                }:
+                    return True
+            return False
+
+        self.wait(f"{function} {args} at {device}", had)
+
+    def polled(self) -> None:
+        """Until every device has been read twice more, so one whole pass lies between."""
+        start = self.log_end()
+        devices = [device["device"]["deviceId"] for device in self.script.content["devices"]]
+
+        def twice() -> bool:
+            read = [r["readSignals"]["deviceId"] for r in self.logged(start) if "readSignals" in r]
+            return all(read.count(device) >= 2 for device in devices)
+
+        self.wait("two polls", twice)
+
+    def end(self, name: str, *, tree: bool = False, in_order: bool = False, unsteady: tuple[str, ...] = ()) -> None:
+        """Close the phase: what the provider was asked, and what clients saw.
+
+        `tree`: the behaviour tree ran, so a call it repeats to the pump is kept
+        once. `in_order`: keep the order in which requests first came.
+        `unsteady`: events that a run may or may not have, and why is said there.
+        """
+        self.polled()
+        mark = len(self.phases) + 1
+        self.ask("POST", "/v0/parameters", {"name": MARKER, "value": mark}, record=False)
+        last = {"parameter_name": MARKER, "new_value": str(mark)}
+        self.wait("the last event", lambda: any(last.items() <= data.items() for _, data in list(self.events)))
+        requests_made, self.log_at = self.take()
+
         calls: dict[str, list[Any]] = {}
-        other: list[Any] = []
-        for request in self.requests_since():
+        first: list[Any] = []
+        for request in map(steady, requests_made):
             if "call" in request:
                 made = calls.setdefault(request["call"]["deviceId"], [])
-                if not made or made[-1] != request["call"]:
+                if not (tree and request["call"]["deviceId"] == "pump0" and made and made[-1] == request["call"]):
                     made.append(request["call"])
-            elif request not in other:
-                other.append(request)
+            if request not in first and (in_order or "call" not in request):
+                first.append(request)
+        if not in_order:
+            first.sort(key=lambda request: json.dumps(request, sort_keys=True))
+
         seen: dict[str, list[Any]] = {}
         events, self.events = self.events, []
         for kind, data in events:
-            kept = seen.setdefault(kind, [])
-            data = steady(data)
-            if not kept or kept[-1] != data:
-                kept.append(data)
-        other.sort(key=lambda request: json.dumps(request, sort_keys=True))
+            if kind in unsteady or (kind == "parameter_change" and data.get("parameter_name") == MARKER):
+                continue
+            seen.setdefault(kind, []).append(steady(data))
+        # A provider that goes away is noticed at whichever device is next.
+        if "device_availability" in seen:
+            seen["device_availability"].sort(key=lambda data: (data["available"], data["device_id"]))
         self.phases[name] = {
             "replies": self.replies,
             "provider_calls": calls,
-            "provider_requests": other,
+            "provider_requests_in_order" if in_order else "provider_requests": first,
             "events": seen,
         }
         self.replies = []
@@ -161,14 +229,10 @@ def typed(kind: str, held: Any) -> dict[str, Any]:
 
 
 def drive(record: Recorder, script: Script) -> None:
-    def heater(wanted: str) -> Callable[[Any], bool]:
+    def quality(wanted: str) -> Callable[[Any], bool]:
         return lambda state: state.get("quality") == wanted
 
-    def latched(wanted: bool) -> Callable[[Any], bool]:
-        return lambda status: status["estop"]["latched"] is wanted
-
-    def chain(wanted: str) -> Callable[[Any], bool]:
-        return lambda status: status["stop_chain"]["state"] == wanted
+    heater, pump = f"/v0/state/{PROVIDER_ID}/heater0", f"/v0/state/{PROVIDER_ID}/pump0"
 
     # What a client can learn before anything is done. Automation starts in IDLE.
     for path in (
@@ -179,7 +243,7 @@ def drive(record: Recorder, script: Script) -> None:
         f"/v0/devices/{PROVIDER_ID}/pump0/capabilities",
         f"/v0/devices/{PROVIDER_ID}/absent/capabilities",
         "/v0/state",
-        f"/v0/state/{PROVIDER_ID}/heater0",
+        heater,
         f"/v0/state/{PROVIDER_ID}/absent",
         "/v0/mode",
         "/v0/parameters",
@@ -191,7 +255,7 @@ def drive(record: Recorder, script: Script) -> None:
         record.get(path)
     record.call("heater0", 3)  # a READ function, refused in IDLE like the rest
     record.call("absent", 1)  # IDLE is what it hears of, not the missing device
-    record.end("01-start")
+    record.end("01-start", in_order=True)
 
     record.mode("MANUAL")
     record.call("heater0", 1, duty=typed("uint64", 40))
@@ -208,7 +272,13 @@ def drive(record: Recorder, script: Script) -> None:
     record.call("heater0", 3)
     record.call("heater0", 4)
     record.call("heater0", 5, level=typed("int64", 1))  # too soon after the safe state at startup
+    record.call("heater0", 5)  # the missing argument is what it hears of, not the interval
     record.call("heater0", 6)  # the provider refuses it
+    # The device is read again before the reply, so a client sees what its call did.
+    script.read_as("heater0", reading("temp", "double", 99.0))
+    record.call("heater0", 1, duty=typed("uint64", 42))
+    record.get(f"/v0/state/{PROVIDER_ID}/heater0")
+    script.restore_reads("heater0")
     record.end("02-calls")
 
     record.call("heater0", 1)
@@ -227,38 +297,43 @@ def drive(record: Recorder, script: Script) -> None:
     record.ask("POST", "/v0/parameters", {"name": "recipe", "value": "b"})
     record.end("03-refusals")
 
-    # Readings that are not simply good.
+    # Readings that are not simply good: each quality, one long out of date, one
+    # whose declared type is not the one it holds, and one left out.
     script.read_as(
         "heater0",
         reading("temp", "double", 30.25, "STALE"),
         reading("on", "bool", True, "FAULT"),
         reading("count", "int64", 8, "UNKNOWN"),
         reading("total", "uint64", 9, "UNSPECIFIED"),
-        reading("label", "string", "running"),
+        {**reading("label", "string", "running"), "timestamp": "2020-01-01T00:00:00Z"},
     )
-    record.until(
-        "the new readings",
-        f"/v0/state/{PROVIDER_ID}/heater0",
-        lambda state: any(held["value"].get("double") == 30.25 for held in state["values"]),
+    script.read_as(
+        "pump0",
+        {"signalId": "speed", "value": {"type": "VALUE_TYPE_INT64", "doubleValue": 2.5}, "quality": "QUALITY_OK"},
     )
-    record.get(f"/v0/state/{PROVIDER_ID}/heater0")
+    record.polled()
+    record.get("/v0/state")
     record.get("/v0/providers/health")
     script.restore_reads("heater0")
-    record.until("good readings", f"/v0/state/{PROVIDER_ID}/heater0", heater("OK"))
+    script.restore_reads("pump0")
+    record.polled()
+    record.get("/v0/state")
     record.end("04-qualities")
 
+    start = record.log_end()
     record.mode("AUTO")
     record.call("heater0", 1, duty=typed("uint64", 1))  # refused: automation has it
-    time.sleep(0.2)
+    record.until_called("pump0", "set_speed", start, rpm=120.0)
     record.ask("POST", "/v0/parameters", {"name": "speed", "value": 150.0})
-    time.sleep(0.2)
+    record.until_called("pump0", "set_speed", start, rpm=150.0)
     record.get("/v0/automation/status")
     record.get("/v0/parameters")
     record.mode("MANUAL")
-    record.end("05-automation")
+    record.end("05-automation", tree=True)
 
+    start = record.log_end()
     record.mode("AUTO")
-    time.sleep(0.2)
+    record.until_called("pump0", "set_speed", start, rpm=150.0)
     record.ask("POST", "/v0/estop", {"reason": "recorded"})
     record.get("/v0/runtime/status")
     record.call("heater0", 1, duty=typed("uint64", 1))
@@ -268,33 +343,78 @@ def drive(record: Recorder, script: Script) -> None:
     record.mode("AUTO")
     record.ask("POST", "/v0/estop/clear", {})
     record.call("heater0", 1, duty=typed("uint64", 2))
-    record.end("06-software-stop")
+    # A tick that falls between the latch and FAULT is refused, and counted.
+    record.end("06-software-stop", tree=True, unsteady=("automation_call_failed", "automation_fault"))
 
+    start = record.log_end()
+    record.mode("AUTO")
+    record.until_called("pump0", "set_speed", start, rpm=150.0)
+    script.fail_reads("pump0", "UNAVAILABLE", "pump0 did not answer")
+    record.until("the tree's refusals", "/v0/mode", lambda mode: mode["mode"] == "FAULT")
+    record.get(pump)
+    record.call("heater0", 4)  # allowed only in MANUAL
+    start = record.log_end()
+    script.restore_reads("pump0")
+    record.until_called("pump0", "set_speed", start, rpm=0.0)  # its safe state, again
+    record.until("its return", pump, quality("OK"))
+    record.get("/v0/automation/status")
+    record.mode("MANUAL")
+    start = record.log_end()
+    record.mode("AUTO")  # which lets the tree drive it again
+    record.until_called("pump0", "set_speed", start, rpm=150.0)
+    record.get("/v0/runtime/status")
+    record.mode("MANUAL")
+    record.end("07-device-loss", tree=True)
+
+
+def drive_provider_restart(record: Recorder, script: Script, kill_provider: Callable[[], None]) -> None:
+    # The provider dies and is started again, and no longer has the pump.
+    record.mode("MANUAL")
+    start = record.log_end()
+    gone = script.content["devices"].pop(1)
+    script.write()
+    kill_provider()
+    record.wait("a new provider", lambda: any("describeDevice" in request for request in record.logged(start)))
+    record.until("its devices", "/v0/state", lambda state: len(state["devices"]) == 2)
+    record.polled()
+    record.get("/v0/providers/health")
+    record.get("/v0/devices")
+    record.get("/v0/runtime/status")
+    record.call("pump0", 1, rpm=typed("double", 10.0))
+    record.call("heater0", 1, duty=typed("uint64", 3))
+    record.end("08-provider-restart")
+    script.content["devices"].insert(1, gone)
+    script.write()
+
+
+def drive_stop_chain(record: Recorder, script: Script) -> None:
+    def latched(status: Any) -> bool:
+        return status["estop"]["latched"] is True
+
+    def chain(wanted: str) -> Callable[[Any], bool]:
+        return lambda status: status["stop_chain"]["state"] == wanted
+
+    record.until("a clear stop chain", "/v0/runtime/status", chain("clear"))
+    record.get("/v0/runtime/status")
+    record.mode("MANUAL")
     script.read_as("estop0", reading("open", "bool", True))
-    record.until("the stop chain", "/v0/runtime/status", latched(True))
+    record.until("the stop chain", "/v0/runtime/status", latched)
     record.get("/v0/runtime/status")
     record.ask("POST", "/v0/estop/clear", {})
     script.read_as("estop0", reading("open", "bool", False, "UNSPECIFIED"))
     record.until("an unknown stop chain", "/v0/runtime/status", chain("unknown"))
+    record.get("/v0/runtime/status")
     script.restore_reads("estop0")
     record.until("a clear stop chain", "/v0/runtime/status", chain("clear"))
+    record.ask("POST", "/v0/estop/clear", {})
+    script.fail_reads("estop0", "UNAVAILABLE", "estop0 did not answer")
+    record.until("a stop chain with no reading", "/v0/runtime/status", chain("unknown"))
     record.get("/v0/runtime/status")
+    script.restore_reads("estop0")
+    record.until("a clear stop chain", "/v0/runtime/status", chain("clear"))
     record.ask("POST", "/v0/estop/clear", {})
     record.mode("MANUAL")
-    record.end("07-stop-chain")
-
-    record.mode("AUTO")
-    script.fail_reads("pump0", "UNAVAILABLE", "pump0 did not answer")
-    record.until("the loss", f"/v0/state/{PROVIDER_ID}/pump0", lambda state: state.get("quality") != "OK")
-    time.sleep(0.3)
-    record.get(f"/v0/state/{PROVIDER_ID}/pump0")
-    record.get("/v0/mode")
-    script.restore_reads("pump0")
-    record.until("its return", f"/v0/state/{PROVIDER_ID}/pump0", lambda state: state.get("quality") == "OK")
-    time.sleep(0.3)
-    record.get("/v0/automation/status")
-    record.get("/v0/mode")
-    record.end("08-device-loss")
+    record.end("09-stop-chain")
 
 
 @pytest.fixture
@@ -303,9 +423,9 @@ def recording(request: pytest.FixtureRequest, runtime_exe: Path, unique_port: in
     assert beside.exists(), f"build the scripted_provider target first: {beside} is missing"
     home = tmp_path_factory.mktemp("anolis-recording")
     script, log = Script(home / "script.json"), home / "requests.jsonl"
-    settings = config(beside, script.path, log, unique_port, home / "data")
 
-    def start() -> RuntimeFixture:
+    def start(**options: bool) -> RuntimeFixture:
+        settings = config(beside, script.path, log, unique_port, home / "data", **options)
         fixture = RuntimeFixture(runtime_exe, beside, http_port=unique_port, config_dict=settings)
         started.append(fixture)
         assert fixture.start(wait_for_ready=True, provider_id=PROVIDER_ID, min_device_count=3), (
@@ -321,31 +441,65 @@ def recording(request: pytest.FixtureRequest, runtime_exe: Path, unique_port: in
 
 def test_the_runtime_behaves_as_recorded(request: pytest.FixtureRequest, recording: Any) -> None:
     script, log, start = recording
-    fixture = start()
-    record = Recorder(fixture.base_url, log)
-    drive(record, script)
+    phases: dict[str, Any] = {}
 
-    # A stop outlives a restart, which also shows the order of startup.
-    record.ask("POST", "/v0/estop", {"reason": "before the restart"})
-    record.end("09-stop-before-restart")
-    fixture.cleanup()
-    record.finish()
-    record.requests_since()
-    fixture = start()
-    again = Recorder(fixture.base_url, log)
-    again.log_at = record.log_at
-    again.get("/v0/runtime/status")
-    again.mode("MANUAL")
-    again.call("heater0", 1, duty=typed("uint64", 1))
-    again.ask("POST", "/v0/estop/clear", {})
-    again.call("heater0", 1, duty=typed("uint64", 1))
-    again.end("10-restart")
-    fixture.cleanup()
-    again.finish()
+    def run(steps: Callable[[Recorder, RuntimeFixture], None], **options: bool) -> None:
+        """One life of the runtime, from start to a clean stop."""
+        fixture = start(**options)
+        record = Recorder(fixture.base_url, log, script, log_at[0])
+        steps(record, fixture)
+        fixture.cleanup()
+        record.finish()
+        log_at[0] = record.log_end()
+        phases.update(record.phases)
 
-    phases = {**record.phases, **again.phases}
+    log_at = [0]
+
+    def first(record: Recorder, _: RuntimeFixture) -> None:
+        drive(record, script)
+
+    def provider_restart(record: Recorder, fixture: RuntimeFixture) -> None:
+        def kill_provider() -> None:
+            for child in psutil.Process(fixture.get_pid()).children():
+                child.kill()
+
+        drive_provider_restart(record, script, kill_provider)
+
+    def chain(record: Recorder, _: RuntimeFixture) -> None:
+        drive_stop_chain(record, script)
+
+    def stopped(record: Recorder, _: RuntimeFixture) -> None:
+        record.ask("POST", "/v0/estop", {"reason": "before the restart"})
+        record.end("10-stop-before-restart", in_order=True)
+
+    def after_a_stop(record: Recorder, _: RuntimeFixture) -> None:
+        record.get("/v0/runtime/status")
+        record.mode("MANUAL")
+        record.call("heater0", 1, duty=typed("uint64", 1))
+        record.ask("POST", "/v0/estop/clear", {})
+        record.call("heater0", 1, duty=typed("uint64", 1))
+        record.end("11-restart-after-a-stop", in_order=True)
+
+    def after_a_clear(record: Recorder, _: RuntimeFixture) -> None:
+        record.get("/v0/runtime/status")
+        record.end("12-restart-after-a-clear", in_order=True)
+
+    def no_way_out(record: Recorder, _: RuntimeFixture) -> None:
+        record.mode("MANUAL")
+        record.mode("AUTO")  # refused: nothing would make the outputs safe on a fault
+        record.end("13-auto-without-a-hook")
+
+    run(first)
+    run(provider_restart)
+    run(chain, stop_chain=True)
+    for steps in (stopped, after_a_stop, after_a_clear):
+        run(steps)
+    run(no_way_out, hooks=False)
+
     if request.config.getoption("--record"):
         GOLDEN.mkdir(exist_ok=True)
+        for old in GOLDEN.glob("*.json"):
+            old.unlink()
         for name, phase in phases.items():
             (GOLDEN / f"{name}.json").write_text(_text(phase), encoding="utf-8", newline="\n")
         return

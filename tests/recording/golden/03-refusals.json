@@ -5,7 +5,7 @@
     "new_value": "b",
     "old_value": "a",
     "parameter_name": "recipe",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ]
  },
@@ -23,12 +23,12 @@
    "readSignals": {
     "deviceId": "heater0",
     "signalIds": [
-     "raw",
-     "label",
-     "total",
      "count",
+     "label",
      "on",
-     "temp"
+     "raw",
+     "temp",
+     "total"
     ]
    }
   },

@@ -39,11 +39,21 @@
    }
   ]
  },
- "provider_requests": [
+ "provider_requests_in_order": [
   {
-   "describeDevice": {
-    "deviceId": "estop0"
+   "hello": {
+    "clientName": "anolis-runtime",
+    "clientVersion": "<build>",
+    "protocolVersion": "v1"
    }
+  },
+  {
+   "waitReady": {
+    "maxWaitMsHint": 60000
+   }
+  },
+  {
+   "listDevices": {}
   },
   {
    "describeDevice": {
@@ -56,36 +66,23 @@
    }
   },
   {
+   "describeDevice": {
+    "deviceId": "estop0"
+   }
+  },
+  {
    "getHealth": {}
-  },
-  {
-   "hello": {
-    "clientName": "anolis-runtime",
-    "clientVersion": "<build>",
-    "protocolVersion": "v1"
-   }
-  },
-  {
-   "listDevices": {}
-  },
-  {
-   "readSignals": {
-    "deviceId": "estop0",
-    "signalIds": [
-     "open"
-    ]
-   }
   },
   {
    "readSignals": {
     "deviceId": "heater0",
     "signalIds": [
-     "raw",
-     "label",
-     "total",
      "count",
+     "label",
      "on",
-     "temp"
+     "raw",
+     "temp",
+     "total"
     ]
    }
   },
@@ -98,8 +95,50 @@
    }
   },
   {
-   "waitReady": {
-    "maxWaitMsHint": 60000
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "0"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "level": {
+      "int64Value": "0",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 5,
+    "functionName": "pulse"
+   }
+  },
+  {
+   "call": {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
    }
   }
  ],
@@ -123,7 +162,7 @@
      "rig/heater0/set_duty"
     ],
     "mode": "IDLE",
-    "polling_interval_ms": "<time>",
+    "polling_interval_ms": 100,
     "providers": [
      {
       "device_count": 3,
@@ -151,19 +190,7 @@
      "code": "OK",
      "message": "ok"
     },
-    "stop_chain": {
-     "devices": [
-      "rig/heater0"
-     ],
-     "expectations": {},
-     "expected_losses": [],
-     "mismatches": [],
-     "reason": "rig/estop0/open reads false",
-     "signal": "rig/estop0/open",
-     "since_epoch_ms": "<time>",
-     "state": "clear"
-    },
-    "uptime_seconds": "<time>",
+    "uptime_seconds": "<short>",
     "version": "<build>"
    },
    "request": "GET /v0/runtime/status",
@@ -183,7 +210,7 @@
         "device_id": "heater0",
         "fault_signal_count": 0,
         "health": "OK",
-        "last_poll_ms": "<time>",
+        "last_poll_ms": "<now>",
         "registered": true,
         "reported": {
          "last_seen_epoch_ms": null,
@@ -194,7 +221,7 @@
          "state": "STATE_OK"
         },
         "stale_signal_count": 0,
-        "staleness_ms": "<time>",
+        "staleness_ms": "<short>",
         "type_version": "1"
        },
        {
@@ -204,7 +231,7 @@
         "device_id": "pump0",
         "fault_signal_count": 0,
         "health": "OK",
-        "last_poll_ms": "<time>",
+        "last_poll_ms": "<now>",
         "registered": true,
         "reported": {
          "last_seen_epoch_ms": null,
@@ -213,7 +240,7 @@
          "state": "STATE_FAULT"
         },
         "stale_signal_count": 0,
-        "staleness_ms": "<time>",
+        "staleness_ms": "<short>",
         "type_version": "1"
        },
        {
@@ -223,7 +250,7 @@
         "device_id": "estop0",
         "fault_signal_count": 0,
         "health": "OK",
-        "last_poll_ms": "<time>",
+        "last_poll_ms": "<now>",
         "registered": true,
         "reported": {
          "last_seen_epoch_ms": null,
@@ -232,7 +259,7 @@
          "state": "STATE_OK"
         },
         "stale_signal_count": 0,
-        "staleness_ms": "<time>",
+        "staleness_ms": "<short>",
         "type_version": "1"
        },
        {
@@ -240,7 +267,7 @@
         "device_id": "valve0",
         "fault_signal_count": 0,
         "health": "UNKNOWN",
-        "last_poll_ms": "<time>",
+        "last_poll_ms": 0,
         "registered": false,
         "reported": {
          "last_seen_epoch_ms": null,
@@ -249,12 +276,12 @@
          "state": "STATE_UNREACHABLE"
         },
         "stale_signal_count": 0,
-        "staleness_ms": "<time>",
+        "staleness_ms": "<short>",
         "type_version": ""
        }
       ],
       "failed_device_count": 2,
-      "last_seen_ago_ms": "<time>",
+      "last_seen_ago_ms": "<short>",
       "lifecycle_state": "RUNNING",
       "provider_id": "rig",
       "reported": {
@@ -267,11 +294,11 @@
        "attempt_count": 0,
        "circuit_open": false,
        "crash_detected": false,
-       "enabled": false,
+       "enabled": true,
        "max_attempts": 3,
        "next_restart_in_ms": null
       },
-      "uptime_seconds": "<time>"
+      "uptime_seconds": "<short>"
      }
     ],
     "status": {
@@ -540,63 +567,63 @@
       "quality": "OK",
       "values": [
        {
-        "age_ms": "<time>",
-        "quality": "OK",
-        "signal_id": "raw",
-        "timestamp_epoch_ms": "<time>",
-        "value": {
-         "base64": "AP9/",
-         "type": "bytes"
-        }
-       },
-       {
-        "age_ms": "<time>",
-        "quality": "OK",
-        "signal_id": "label",
-        "timestamp_epoch_ms": "<time>",
-        "value": {
-         "string": "idle °C",
-         "type": "string"
-        }
-       },
-       {
-        "age_ms": "<time>",
-        "quality": "OK",
-        "signal_id": "total",
-        "timestamp_epoch_ms": "<time>",
-        "value": {
-         "type": "uint64",
-         "uint64": 18446744073709551615
-        }
-       },
-       {
-        "age_ms": "<time>",
+        "age_ms": "<short>",
         "quality": "OK",
         "signal_id": "count",
-        "timestamp_epoch_ms": "<time>",
+        "timestamp_epoch_ms": "<now>",
         "value": {
          "int64": -3,
          "type": "int64"
         }
        },
        {
-        "age_ms": "<time>",
+        "age_ms": "<short>",
+        "quality": "OK",
+        "signal_id": "label",
+        "timestamp_epoch_ms": "<now>",
+        "value": {
+         "string": "idle °C",
+         "type": "string"
+        }
+       },
+       {
+        "age_ms": "<short>",
         "quality": "OK",
         "signal_id": "on",
-        "timestamp_epoch_ms": "<time>",
+        "timestamp_epoch_ms": "<now>",
         "value": {
          "bool": false,
          "type": "bool"
         }
        },
        {
-        "age_ms": "<time>",
+        "age_ms": "<short>",
+        "quality": "OK",
+        "signal_id": "raw",
+        "timestamp_epoch_ms": "<now>",
+        "value": {
+         "base64": "AP9/",
+         "type": "bytes"
+        }
+       },
+       {
+        "age_ms": "<short>",
         "quality": "OK",
         "signal_id": "temp",
-        "timestamp_epoch_ms": "<time>",
+        "timestamp_epoch_ms": "<now>",
         "value": {
          "double": 21.5,
          "type": "double"
+        }
+       },
+       {
+        "age_ms": "<short>",
+        "quality": "OK",
+        "signal_id": "total",
+        "timestamp_epoch_ms": "<now>",
+        "value": {
+         "type": "uint64",
+         "uint64": 18446744073709551615
         }
        }
       ]
@@ -607,10 +634,10 @@
       "quality": "OK",
       "values": [
        {
-        "age_ms": "<time>",
+        "age_ms": "<short>",
         "quality": "OK",
         "signal_id": "speed",
-        "timestamp_epoch_ms": "<time>",
+        "timestamp_epoch_ms": "<now>",
         "value": {
          "double": 0.0,
          "type": "double"
@@ -624,10 +651,10 @@
       "quality": "OK",
       "values": [
        {
-        "age_ms": "<time>",
+        "age_ms": "<short>",
         "quality": "OK",
         "signal_id": "open",
-        "timestamp_epoch_ms": "<time>",
+        "timestamp_epoch_ms": "<now>",
         "value": {
          "bool": false,
          "type": "bool"
@@ -636,7 +663,7 @@
       ]
      }
     ],
-    "generated_at_epoch_ms": "<time>",
+    "generated_at_epoch_ms": "<now>",
     "status": {
      "code": "OK",
      "message": "ok"
@@ -648,7 +675,7 @@
   {
    "reply": {
     "device_id": "heater0",
-    "generated_at_epoch_ms": "<time>",
+    "generated_at_epoch_ms": "<now>",
     "provider_id": "rig",
     "quality": "OK",
     "status": {
@@ -657,63 +684,63 @@
     },
     "values": [
      {
-      "age_ms": "<time>",
-      "quality": "OK",
-      "signal_id": "raw",
-      "timestamp_epoch_ms": "<time>",
-      "value": {
-       "base64": "AP9/",
-       "type": "bytes"
-      }
-     },
-     {
-      "age_ms": "<time>",
-      "quality": "OK",
-      "signal_id": "label",
-      "timestamp_epoch_ms": "<time>",
-      "value": {
-       "string": "idle °C",
-       "type": "string"
-      }
-     },
-     {
-      "age_ms": "<time>",
-      "quality": "OK",
-      "signal_id": "total",
-      "timestamp_epoch_ms": "<time>",
-      "value": {
-       "type": "uint64",
-       "uint64": 18446744073709551615
-      }
-     },
-     {
-      "age_ms": "<time>",
+      "age_ms": "<short>",
       "quality": "OK",
       "signal_id": "count",
-      "timestamp_epoch_ms": "<time>",
+      "timestamp_epoch_ms": "<now>",
       "value": {
        "int64": -3,
        "type": "int64"
       }
      },
      {
-      "age_ms": "<time>",
+      "age_ms": "<short>",
+      "quality": "OK",
+      "signal_id": "label",
+      "timestamp_epoch_ms": "<now>",
+      "value": {
+       "string": "idle °C",
+       "type": "string"
+      }
+     },
+     {
+      "age_ms": "<short>",
       "quality": "OK",
       "signal_id": "on",
-      "timestamp_epoch_ms": "<time>",
+      "timestamp_epoch_ms": "<now>",
       "value": {
        "bool": false,
        "type": "bool"
       }
      },
      {
-      "age_ms": "<time>",
+      "age_ms": "<short>",
+      "quality": "OK",
+      "signal_id": "raw",
+      "timestamp_epoch_ms": "<now>",
+      "value": {
+       "base64": "AP9/",
+       "type": "bytes"
+      }
+     },
+     {
+      "age_ms": "<short>",
       "quality": "OK",
       "signal_id": "temp",
-      "timestamp_epoch_ms": "<time>",
+      "timestamp_epoch_ms": "<now>",
       "value": {
        "double": 21.5,
        "type": "double"
+      }
+     },
+     {
+      "age_ms": "<short>",
+      "quality": "OK",
+      "signal_id": "total",
+      "timestamp_epoch_ms": "<now>",
+      "value": {
+       "type": "uint64",
+       "uint64": 18446744073709551615
       }
      }
     ]
@@ -756,6 +783,12 @@
       "value": "a"
      },
      {
+      "name": "marker",
+      "source": "default",
+      "type": "int64",
+      "value": 0
+     },
+     {
       "name": "enabled",
       "source": "default",
       "type": "bool",
@@ -796,13 +829,13 @@
     "engine_diagnostics": {
      "error_count": 0,
      "stall_suspected": false,
-     "ticks_since_progress": "<time>",
+     "ticks_since_progress": "<short>",
      "total_ticks": 0
     },
     "execution_reason": "mode_gate",
     "execution_status": "idle",
     "last_error": null,
-    "last_evaluation_at_epoch_ms": "<time>",
+    "last_evaluation_at_epoch_ms": 0,
     "run_id": null,
     "status": {
      "code": "OK",

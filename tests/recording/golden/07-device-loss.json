@@ -6,28 +6,28 @@
     "device_handle": "rig/pump0",
     "error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
     "function": "set_speed",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "consecutive_failures": 2,
     "device_handle": "rig/pump0",
     "error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
     "function": "set_speed",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "consecutive_failures": 3,
     "device_handle": "rig/pump0",
     "error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
     "function": "set_speed",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ],
   "automation_fault": [
    {
     "error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row; last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
     "locus": "tick",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ],
   "device_availability": [
@@ -35,25 +35,40 @@
     "available": false,
     "device_id": "pump0",
     "provider_id": "rig",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "available": true,
     "device_id": "pump0",
     "provider_id": "rig",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ],
   "mode_change": [
    {
     "new_mode": "AUTO",
     "previous_mode": "MANUAL",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "new_mode": "FAULT",
     "previous_mode": "AUTO",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "FAULT",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "AUTO",
+    "previous_mode": "MANUAL",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "AUTO",
+    "timestamp_ms": "<now>"
    }
   ],
   "state_update": [
@@ -62,7 +77,7 @@
     "provider_id": "rig",
     "quality": "OK",
     "signal_id": "speed",
-    "timestamp_ms": "<time>",
+    "timestamp_ms": "<now>",
     "value": {
      "double": 0.0,
      "type": "double"
@@ -104,6 +119,28 @@
     "deviceId": "pump0",
     "functionId": 1,
     "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 150,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 2,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
    }
   ]
  },
@@ -120,12 +157,12 @@
    "readSignals": {
     "deviceId": "heater0",
     "signalIds": [
-     "raw",
-     "label",
-     "total",
      "count",
+     "label",
      "on",
-     "temp"
+     "raw",
+     "temp",
+     "total"
     ]
    }
   },
@@ -156,7 +193,7 @@
   {
    "reply": {
     "device_id": "pump0",
-    "generated_at_epoch_ms": "<time>",
+    "generated_at_epoch_ms": "<now>",
     "provider_id": "rig",
     "quality": "UNAVAILABLE",
     "status": {
@@ -169,15 +206,20 @@
    "status": 200
   },
   {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 4,
+    "provider_id": "rig"
+   },
    "reply": {
-    "mode": "FAULT",
     "status": {
-     "code": "OK",
-     "message": "ok"
+     "code": "FAILED_PRECONDITION",
+     "message": "service is allowed only in MANUAL; the runtime is in FAULT"
     }
    },
-   "request": "GET /v0/mode",
-   "status": 200
+   "request": "POST /v0/call",
+   "status": 409
   },
   {
    "reply": {
@@ -193,19 +235,19 @@
       "device_handle": "rig/pump0",
       "function": "set_speed",
       "last_error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
-      "last_failure_at_epoch_ms": "<time>"
+      "last_failure_at_epoch_ms": "<now>"
      }
     ],
     "engine_diagnostics": {
      "error_count": 1,
      "stall_suspected": false,
-     "ticks_since_progress": "<time>",
-     "total_ticks": 15
+     "ticks_since_progress": "<short>",
+     "total_ticks": "<count>"
     },
     "execution_reason": "terminal_failure",
     "execution_status": "failed",
     "last_error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row; last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
-    "last_evaluation_at_epoch_ms": "<time>",
+    "last_evaluation_at_epoch_ms": "<now>",
     "run_id": null,
     "status": {
      "code": "OK",
@@ -216,14 +258,98 @@
    "status": 200
   },
   {
+   "body": {
+    "mode": "MANUAL"
+   },
    "reply": {
-    "mode": "FAULT",
+    "mode": "MANUAL",
     "status": {
      "code": "OK",
      "message": "ok"
     }
    },
-   "request": "GET /v0/mode",
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "mode": "AUTO",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [],
+    "estop": {
+     "latched": false,
+     "latched_at_epoch_ms": null,
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "AUTO",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
    "status": 200
   }
  ]

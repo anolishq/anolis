@@ -144,7 +144,10 @@ if(BUILD_TESTING)
                 TIMEOUT 1200
                 LABELS "integration;python;compatibility;scenarios"
             )
+        endif()
 
+        # Needs no provider-sim: it brings its own provider.
+        if(Python3_Interpreter_FOUND AND ANOLIS_ENABLE_AUTOMATION)
             add_test(
                 NAME recording.pytest
                 COMMAND ${Python3_EXECUTABLE}
@@ -154,7 +157,7 @@ if(BUILD_TESTING)
             )
             set_tests_properties(recording.pytest PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-                TIMEOUT 120
+                TIMEOUT 300
                 LABELS "integration;python;recording"
             )
         endif()

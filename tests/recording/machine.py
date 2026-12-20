@@ -177,8 +177,15 @@ def _hook(device: str, function: str, args: dict[str, Any], **when: Any) -> dict
     return {**when, "calls": [{"device_handle": handle, "function_name": function, "args": args}]}
 
 
-def config(provider: Path, script: Path, log: Path, port: int, data_dir: Path) -> dict[str, Any]:
-    return {
+# Only for the life that records it: a reading older than 1 s counts as a stop,
+# which on a busy host can happen at any time.
+STOP_CHAIN = {"status": {"signal": f"{PROVIDER_ID}/estop0/open"}, "devices": [f"{PROVIDER_ID}/heater0"]}
+
+
+def config(
+    provider: Path, script: Path, log: Path, port: int, data_dir: Path, *, stop_chain: bool = False, hooks: bool = True
+) -> dict[str, Any]:
+    settings: dict[str, Any] = {
         "runtime": {"name": "recording", "data_dir": data_dir.as_posix()},
         "http": {"enabled": True, "bind": "127.0.0.1", "port": port},
         "providers": [
@@ -187,6 +194,7 @@ def config(provider: Path, script: Path, log: Path, port: int, data_dir: Path) -
                 "command": provider.as_posix(),
                 "args": ["--script", script.as_posix(), "--log", log.as_posix()],
                 "timeout_ms": 5000,
+                "restart_policy": {"enabled": True, "max_attempts": 3, "backoff_ms": [100, 100, 100]},
             }
         ],
         "polling": {"interval_ms": 100},
@@ -199,6 +207,7 @@ def config(provider: Path, script: Path, log: Path, port: int, data_dir: Path) -
             "parameters": [
                 {"name": "speed", "type": "double", "default": 120.0, "min": 0.0, "max": 500.0},
                 {"name": "batch", "type": "int64", "default": 3},
+                {"name": "marker", "type": "int64", "default": 0},  # set by the recorder, see its end()
                 {"name": "enabled", "type": "bool", "default": True},
                 {"name": "recipe", "type": "string", "default": "a", "allowed_values": ["a", "b"]},
             ],
@@ -220,6 +229,10 @@ def config(provider: Path, script: Path, log: Path, port: int, data_dir: Path) -
                 ],
                 "zero_is_safe": True,
             },
-            "stop_chain": {"status": {"signal": f"{PROVIDER_ID}/estop0/open"}, "devices": [f"{PROVIDER_ID}/heater0"]},
         },
     }
+    if not hooks:
+        del settings["automation"]["mode_transition_hooks"]
+    if stop_chain:
+        settings["safety"]["stop_chain"] = STOP_CHAIN
+    return settings

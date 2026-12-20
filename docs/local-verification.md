@@ -92,9 +92,9 @@ handling, and ownership-claim invariants.
 uv run pytest tests/recording --runtime build/ci-linux-release/core/anolis-runtime
 ```
 
-Takes a scripted machine through one fixed run and compares every HTTP reply, the
-events a client sees and what the provider is asked for with the files in
-`tests/recording/golden/`. It needs the runtime and the `scripted_provider` target
+Takes a scripted machine through fixed runs, in about 13 s, and compares the HTTP
+replies, the events a client sees and what the provider is asked for with the
+files in `tests/recording/golden/`. CI runs it on Linux only. It needs the runtime and the `scripted_provider` target
 from the same build, and no provider-sim.
 
 A change that means to alter behaviour runs it once more with `--record` and

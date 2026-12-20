@@ -4,12 +4,12 @@
    {
     "new_mode": "AUTO",
     "previous_mode": "MANUAL",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "new_mode": "MANUAL",
     "previous_mode": "AUTO",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ],
   "parameter_change": [
@@ -17,7 +17,7 @@
     "new_value": "150",
     "old_value": "120",
     "parameter_name": "speed",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ]
  },
@@ -71,12 +71,12 @@
    "readSignals": {
     "deviceId": "heater0",
     "signalIds": [
-     "raw",
-     "label",
-     "total",
      "count",
+     "label",
      "on",
-     "temp"
+     "raw",
+     "temp",
+     "total"
     ]
    }
   },
@@ -155,12 +155,12 @@
     "engine_diagnostics": {
      "error_count": 0,
      "stall_suspected": false,
-     "ticks_since_progress": "<time>",
-     "total_ticks": 8
+     "ticks_since_progress": "<short>",
+     "total_ticks": "<count>"
     },
     "execution_status": "running",
     "last_error": null,
-    "last_evaluation_at_epoch_ms": "<time>",
+    "last_evaluation_at_epoch_ms": "<now>",
     "run_id": null,
     "status": {
      "code": "OK",
@@ -182,6 +182,12 @@
       "source": "operator",
       "type": "string",
       "value": "b"
+     },
+     {
+      "name": "marker",
+      "source": "operator",
+      "type": "int64",
+      "value": 4
      },
      {
       "name": "enabled",

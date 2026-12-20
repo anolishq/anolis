@@ -4,17 +4,17 @@
    {
     "new_mode": "AUTO",
     "previous_mode": "MANUAL",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "new_mode": "FAULT",
     "previous_mode": "AUTO",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    },
    {
     "new_mode": "MANUAL",
     "previous_mode": "FAULT",
-    "timestamp_ms": "<time>"
+    "timestamp_ms": "<now>"
    }
   ]
  },
@@ -97,12 +97,12 @@
    "readSignals": {
     "deviceId": "heater0",
     "signalIds": [
-     "raw",
-     "label",
-     "total",
      "count",
+     "label",
      "on",
-     "temp"
+     "raw",
+     "temp",
+     "total"
     ]
    }
   },
@@ -177,7 +177,7 @@
     "device_loss_latched": [],
     "estop": {
      "latched": true,
-     "latched_at_epoch_ms": "<time>",
+     "latched_at_epoch_ms": "<now>",
      "software_safe_state": "mixed",
      "uncovered_actuating_functions": 1,
      "uncovered_functions": [
@@ -190,7 +190,7 @@
      "rig/heater0/set_duty"
     ],
     "mode": "FAULT",
-    "polling_interval_ms": "<time>",
+    "polling_interval_ms": 100,
     "providers": [
      {
       "device_count": 3,
@@ -218,19 +218,7 @@
      "code": "OK",
      "message": "ok"
     },
-    "stop_chain": {
-     "devices": [
-      "rig/heater0"
-     ],
-     "expectations": {},
-     "expected_losses": [],
-     "mismatches": [],
-     "reason": "rig/estop0/open reads false",
-     "signal": "rig/estop0/open",
-     "since_epoch_ms": "<time>",
-     "state": "clear"
-    },
-    "uptime_seconds": "<time>",
+    "uptime_seconds": "<short>",
     "version": "<build>"
    },
    "request": "GET /v0/runtime/status",
