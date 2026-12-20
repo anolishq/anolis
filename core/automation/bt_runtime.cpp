@@ -820,23 +820,20 @@ void BTRuntime::tick_loop() {
             std::string mode_error;
             const bool set_ok = mode_manager_.set_mode(RuntimeMode::FAULT, mode_error);
             const auto mode_after = mode_manager_.current_mode();
-            // The run this exception failed has ended once the mode left AUTO,
-            // even if the operator re-enters AUTO before the next iteration.
-            if (mode_after != RuntimeMode::AUTO) {
-                was_auto = false;
-            }
+            // The run this exception failed is over: a FAULT request always ends
+            // in FAULT, since a before-hook can neither veto it nor abort it by
+            // throwing, and an ordinary transition cannot commit during it (#528,
+            // #763). So AUTO here is the operator's next run, entered FAULT ->
+            // MANUAL -> AUTO while this thread was still in the FAULT's callbacks,
+            // and it has to start as one: a fresh tree and a clean status (#752).
+            was_auto = false;
 
-            // What matters for safety is only whether we are out of AUTO, so
-            // report on that rather than on the call's return value. A FAULT
-            // request always ends in FAULT: a before-hook can neither veto it nor
-            // abort it by throwing, and an ordinary transition cannot commit
-            // during it (#528, #763). AUTO here would mean an operator went
-            // FAULT -> MANUAL -> AUTO since.
-            if (mode_after == RuntimeMode::AUTO) {
+            if (!set_ok) {
                 LOG_ERROR(
-                    "[BTRuntime] Still in AUTO after a tick exception; autonomous actuation may still be "
-                    "running: "
+                    "[BTRuntime] FAULT refused after a tick exception; autonomous actuation may still be running: "
                     << mode_error);
+            } else if (mode_after == RuntimeMode::AUTO) {
+                LOG_WARN("[BTRuntime] AUTO was entered again while a tick exception was handled; starting a new run.");
             } else if (mode_before == RuntimeMode::FAULT) {
                 // set_mode() no-ops when already in the target mode, so no hooks
                 // ran here, but the request still refuses a recovery from FAULT
@@ -844,7 +841,7 @@ void BTRuntime::tick_loop() {
                 LOG_WARN("[BTRuntime] Tick exception while already in FAULT; autonomous actuation already halted.");
             } else {
                 LOG_ERROR("[BTRuntime] Halted autonomous actuation after a tick exception; mode is now "
-                          << mode_to_string(mode_after) << (set_ok ? "." : " (raced a concurrent transition)."));
+                          << mode_to_string(mode_after) << ".");
             }
         }
 
