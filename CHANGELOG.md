@@ -27,8 +27,8 @@ commit messages only.
   such as `127.example.net`, as `http.bind` with authentication off (#539). The
   bind is looked up as a name, so it could have served the API without a token
   on a routable address. Loopback is now a full address in `127.0.0.0/8`,
-  `::1`, or `localhost`. A shortened address such as `127.1` must be written
-  out in full.
+  `::1`, or `localhost`. Write a shortened address such as `127.1` out in
+  full, and put a port in `http.port`, not in the bind (`127.0.0.1:8080`).
 - A call that waited behind a poll could reach its provider after the stop
   chain had latched, or after the machine had left AUTO (#1004). The latch, the
   mode and the device-loss checks now run again once the call has the provider
