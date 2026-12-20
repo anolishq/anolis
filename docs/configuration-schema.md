@@ -84,7 +84,8 @@ Key invariants:
 4. `auth_enabled: true` needs a token, from `auth_token` or
    `ANOLIS_API_TOKEN`.
 5. A non-loopback `bind` is refused unless `auth_enabled` is true or
-   `allow_insecure_bind` is true.
+   `allow_insecure_bind` is true. Loopback is a full address in
+   `127.0.0.0/8`, `::1`, or `localhost`; any other name is non-loopback.
 6. `tls_cert_path` and `tls_key_path` are set together or not at all. Both
    set serves HTTPS; neither serves plain HTTP. An empty path counts as unset.
 7. The checks in items 1 to 6 apply unless `enabled` is explicitly `false`;

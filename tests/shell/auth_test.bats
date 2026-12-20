@@ -72,6 +72,34 @@ _cfg() {
     [ "$status" -eq 0 ]
 }
 
+# Outside the C locale, [0-9] can match digits that are not ASCII.
+@test "539: a digit outside ASCII is not part of an address in any locale" {
+    for loc in $(locale -a | grep -iE 'utf-?8$'); do
+        LC_ALL="${loc}" run _is_loopback_bind "127.0.0.²"
+        [ "$status" -ne 0 ]
+    done
+}
+
+# #539: the same binds as OnlyALoopbackAddressOrLocalhostCountsAsLoopback in
+# tests/unit/http_auth_test.cpp.
+@test "539: a loopback address or localhost is accepted with auth disabled" {
+    for bind in 127.0.0.1 127.1.2.3 127.100.200.249 127.255.255.255 ::1 localhost; do
+        cfg=$(_cfg "bind: \"${bind}\"" "port: 8080")
+        run preflight_runtime_config "${cfg}"
+        [ "$status" -eq 0 ]
+    done
+}
+
+@test "539: a name that only starts like loopback is refused with auth disabled" {
+    for bind in 127.example.net 127.10.0.0.5.nip.io 127.0.0.1.example.net 127.0.0.256 \
+        127.0.0.01 127.0.0.08 127.0.0 127. 128.0.0.1 localhost.example.net; do
+        cfg=$(_cfg "bind: \"${bind}\"" "port: 8080")
+        run preflight_runtime_config "${cfg}"
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"http.bind '${bind}' is non-loopback"* ]]
+    done
+}
+
 @test "preflight: an absent bind defaults to loopback and is accepted" {
     cfg=$(_cfg "port: 8080")
     run preflight_runtime_config "${cfg}"
@@ -475,8 +503,10 @@ _pyyaml_cfg() {
     run preflight_runtime_config "$(_http_cfg $'http:\n  bind: -0.0.0.0\n')"
     [ "$status" -ne 0 ]
     [[ "${output}" == *"http.bind '-0.0.0.0' is non-loopback"* ]]
+    # So is a colon: not an address, so non-loopback (#539).
     run preflight_runtime_config "$(_http_cfg $'http:\n  bind: 127.0.0.1:8080\n')"
-    [ "$status" -eq 0 ]
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"http.bind '127.0.0.1:8080' is non-loopback"* ]]
 }
 
 @test "530: a NUL byte anywhere in the file cannot be verified" {
