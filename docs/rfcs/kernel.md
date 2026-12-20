@@ -1,9 +1,10 @@
 # RFC: a kernel for the runtime
 
-**Status:** in review. Nothing here is implemented. Measured at anolis
-`5649cba`, before the fix for #1004 (#1005). Each item is **Decided** (a choice
-I have made), **Proposed** (with its evidence) or **Open** (with what would
-settle it). The scripts behind the figures come into the repository with step 1.
+**Status:** accepted. Tracked under anolishq/anolis#1009, in the steps below;
+only step 0, the fix for #1004, is implemented. Measured at anolis `5649cba`,
+before that fix. Each item is **Decided** (a choice I have made), **Proposed**
+(with its evidence; the steps test it) or **Open** (with what would settle it).
+The scripts behind the figures come into the repository with step 1.
 
 ## The problem
 
@@ -54,9 +55,9 @@ It guarantees, on any host that drives it as D6 requires:
 | K8 | Missing, stale or not-OK never reads as clear. A reading delivered again does not become younger. A command that was sent is never reported as not sent. |
 
 Except for the wait in K7, which is new (D9), these are today's intended
-behaviour. The code does not yet keep all of them: K2, K3 and K4 need #1004, K1
-needs step 6, K2 also needs step 7 for the inventory, K7 needs step 8, and K8
-needs step 13 (#793, #796).
+behaviour. K2, K3 and K4 needed the fix for #1004. The code does not yet keep
+the rest: K1 needs step 6, K2 also needs step 7 for the inventory, K7 needs step
+8, and K8 needs step 13 (#793, #796).
 
 It does not know about processes, pipes, protobuf, JSON, YAML, HTTP, files,
 signals, behaviour trees, parameters, telemetry, runs or restart policy.
