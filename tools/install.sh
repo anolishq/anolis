@@ -974,6 +974,14 @@ warn_kept_provider_configs() {
     done < <(_runtime_providers "${cfg}")
 }
 
+# Matches is_loopback_bind() in core/runtime/config.cpp: an address, not a name
+# that starts like one (#539).
+_is_loopback_bind() {
+    local LC_ALL=C
+    local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    [[ "$1" == "::1" || "$1" == "localhost" || "$1" =~ ^127(\.${octet}){3}$ ]]
+}
+
 # Refuse to install a runtime config the runtime is guaranteed to reject at
 # startup. install.sh once emitted `bind: 0.0.0.0` with auth off — a combination
 # the runtime always refuses — and nothing here noticed; the service simply
@@ -1014,10 +1022,9 @@ preflight_runtime_config() {
         bind=$(_http_value "${cfg}" bind)
     fi
 
-    # Matches is_loopback_bind() in core/runtime/config.cpp.
-    case "${bind}" in
-        127.* | ::1 | localhost) return 0 ;;
-    esac
+    if _is_loopback_bind "${bind}"; then
+        return 0
+    fi
 
     if [[ "$(_yaml_bool "$(_http_value "${cfg}" auth_enabled)")" == true ]] \
         || [[ "$(_yaml_bool "$(_http_value "${cfg}" allow_insecure_bind)")" == true ]]; then

@@ -23,6 +23,12 @@ commit messages only.
 
 ### Fixed
 
+- The runtime and `install.sh` refuse a hostname that only starts with `127.`,
+  such as `127.example.net`, as `http.bind` with authentication off (#539). The
+  bind is looked up as a name, so it could have served the API without a token
+  on a routable address. Loopback is now a full address in `127.0.0.0/8`,
+  `::1`, or `localhost`. A shortened address such as `127.1` must be written
+  out in full.
 - The runtime-config schema now describes the `http` auth and TLS keys and
   applies the `http` checks to a block that omits `enabled` (#521, #552). This
   tightens what the published schema accepts. Many configs it newly refuses

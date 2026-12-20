@@ -183,8 +183,13 @@ bool parse_scalar_parameter_value(const YAML::Node &node, automation::ParameterV
 
 // True if a bind address only accepts connections from the local host (so it is
 // not exposed to the network). "0.0.0.0" / "::" (all interfaces) are NOT loopback.
+// The HTTP server looks the bind up as a name, so a name such as
+// "127.example.net" can resolve anywhere: only a full address in 127.0.0.0/8
+// counts, plus ::1 and the name localhost (#539). A leading zero is refused
+// because a lookup may not read such a part as a decimal number.
 bool is_loopback_bind(const std::string &bind) {
-    return bind == "127.0.0.1" || bind == "::1" || bind == "localhost" || bind.rfind("127.", 0) == 0;
+    static const std::regex kLoopbackV4(R"(127(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3})");
+    return bind == "::1" || bind == "localhost" || std::regex_match(bind, kLoopbackV4);
 }
 
 // Parse a YAML sequence of device-call payloads, shared by mode-transition hooks
