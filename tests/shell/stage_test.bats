@@ -87,9 +87,8 @@ teardown() {
     [ -f "${x}/checksums.sha256" ]
     [ -f "${x}/install.sh" ]
 
-    # Render: dev-relative → production absolute + bind rewrite.
+    # Render: dev-relative → production absolute. The bind: bind_render_test.bats.
     grep -q "/opt/anolis/bin/anolis-provider-foo" "${x}/config/runtime.yaml"
-    grep -q "bind: 0.0.0.0" "${x}/config/runtime.yaml"
 
     # Manifest carries both providers.
     grep -q '"foo"' "${x}/manifest.json"
@@ -462,14 +461,16 @@ _assert_hidden_refused() {
     _assert_hidden_refused provider-foo.yaml
 }
 
-# A string that runs over lines, with no token in it: the file stages, and the
-# rewrite leaves the string as it was.
+# A string that runs over lines, with no token in it: the rewrite leaves the
+# string as it was. The install preflight cannot read an http line inside one, so
+# the bundle is refused when it is made, not on the machine (#525).
 @test "#529 a rewrite leaves a quoted string whole" {
     PROJECT_DIR="$(_copy_fixture)"
     printf 'a: ../anolis-provider-q/build/x\nb: "y/anolis-provider-q\nhttp:\n  port: 1\nc: x"\n' \
         >> "${PROJECT_DIR}/config/anolis-runtime.manual.yaml"
     run assemble_bundle "${OUT}/staging" x86_64
-    [ "$status" -eq 0 ]
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"cannot verify the http settings in config/runtime.yaml"* ]]
     grep -qx 'a: ../anolis-provider-q/build/x' "${OUT}/staging/config/runtime.yaml"
     grep -qx 'b: "y/anolis-provider-q' "${OUT}/staging/config/runtime.yaml"
 }

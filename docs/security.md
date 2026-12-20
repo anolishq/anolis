@@ -65,14 +65,32 @@ With the defaults the API is reachable only from the same host, so local
 development needs no configuration.
 
 These are the runtime's defaults, not what `install.sh` leaves on a machine. It
-renders the project's config for the LAN: an unquoted `bind: 127.0.0.1` becomes
-`bind: 0.0.0.0`, and `auth_enabled: true` is added unless the config sets
-`auth_enabled` itself. Every install generates a token into
-`/etc/anolis/runtime.env`. So a project config that names the loopback bind is
-installed reachable from the network, over plain HTTP, with the token required.
-To keep an installed runtime on loopback, leave `bind` out of the config, or
-edit `<prefix>/config/runtime.yaml` after the install. See
-[Decoupling](decoupling.md) for the topologies.
+renders the project's config for the LAN: a loopback `http.bind`, however it is
+written (`127.0.0.1`, quoted, `localhost`, with a comment), becomes `0.0.0.0`,
+and `http.auth_enabled` becomes `true`, even where the config turned it off.
+`http.allow_insecure_bind` is turned off with it. Every install generates a
+token into `/etc/anolis/runtime.env`. So a project config that names a loopback
+bind is installed reachable from the network, over plain HTTP, with the token
+required. A bind to another address is kept as written, and a bundle whose
+config the [safety gate](#safety-gate) would refuse is not made.
+
+To keep an installed runtime on loopback, set this in `machine-profile.yaml`:
+
+<!-- validate: none -->
+
+```yaml
+network: loopback
+```
+
+`--project`, `--stage` and `--local` all follow it: the bundle keeps the bind
+and the auth settings as written, and a config that binds any other address is
+refused. It needs an `install.sh` from 0.19.0 or later for the step that makes
+the bundle; an earlier one ignores the key and opens the bind. A config with no
+`bind` stays on loopback either way, which is the runtime's default.
+
+An upgrade keeps the machine's `<prefix>/config/runtime.yaml`, bind included,
+unless `--replace-config` is given. The install summary says who can reach the
+API and whether they need the token. See [Decoupling](decoupling.md) for the topologies.
 
 ## Safety gate
 

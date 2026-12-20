@@ -240,6 +240,11 @@
         }
       }
     },
+    "network": {
+      "type": "string",
+      "enum": ["lan", "loopback"],
+      "description": "Who can reach the runtime's HTTP API once tools/install.sh has installed the project. lan, the default: a loopback http.bind becomes 0.0.0.0, with auth on. loopback: the config's loopback bind is kept, and any other bind is refused."
+    },
     "safety": {
       "type": "object",
       "additionalProperties": false,
