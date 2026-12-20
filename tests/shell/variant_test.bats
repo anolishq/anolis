@@ -212,6 +212,45 @@ _kept_runtime_yaml() {  # <project of bread0 and ezo0>
     cmp "${TMP}/before.yaml" "${PREFIX}/config/runtime.yaml"
 }
 
+# #1003: the behaviour tree of the old project is never refreshed either.
+@test "1003: warns when the kept behaviour tree is another project's, and how to switch keeps automation" {
+    _make_bundle _write_profile
+    local old="${PREFIX}/projects/old-proj" key value
+    for key in behavior_tree behavior_tree_path; do
+        for value in "${old}/behaviors/main.xml" "\"${old}/behaviors/main.xml\"  # the tree"; do
+            printf 'automation:\n  enabled: true\n  %s: %s\n' "${key}" "${value}" > "${PREFIX}/config/runtime.yaml"
+            run phase_config_runtime
+            [ "$status" -eq 0 ]
+            [[ "${output}" == *"behaviour tree is still ${old}/behaviors/main.xml from project 'old-proj'"* ]]
+            # The way that keeps the machine as it is, and what the other one costs.
+            [[ "${output}" == *"replace ${old}/ with ${PREFIX}/projects/proj/ in ${PREFIX}/config/runtime.yaml"* ]]
+            [[ "${output}" == *"--replace-config"*"turns automation off"* ]]
+        done
+    done
+}
+
+@test "1003: on a machine without automation, --replace-config is named with --variant" {
+    _make_bundle _write_profile
+    _kept_runtime_yaml old-proj
+    run phase_config_runtime
+    [[ "${output}" == *"replace ${PREFIX}/projects/old-proj/ with"* ]]
+    [[ "${output}" == *"--replace-config"*"--variant"*"manual"* ]]
+    [[ "${output}" != *"turns automation off"* ]]
+    # Said once, not per provider.
+    [ "$(grep -c -- '--replace-config' <<< "${output}")" -eq 1 ]
+}
+
+@test "1003: no tree warning for this project's tree, one outside any project, or none" {
+    _make_bundle _write_profile
+    for tree in "${PREFIX}/projects/proj/behaviors/main.xml" "/srv/trees/main.xml" "\"\""; do
+        printf 'automation:\n  enabled: false\n  behavior_tree: %s\n' "${tree}" > "${PREFIX}/config/runtime.yaml"
+        run phase_config_runtime
+        [ "$status" -eq 0 ]
+        [[ "${output}" != *"behaviour tree is still"* ]]
+        [[ "${output}" != *"--replace-config"* ]]
+    done
+}
+
 @test "phase_config_runtime: no provider warning when the kept --config paths are this project's" {
     _make_bundle _write_profile
     _kept_runtime_yaml proj

@@ -999,7 +999,7 @@ phase_config_runtime() {
             log_info "To switch variants, re-run with --replace-config, which backs ${dest} up first, or edit it directly."
         fi
         verify_inert_runtime_config "${dest}" warn
-        warn_kept_provider_configs "${dest}"
+        warn_kept_project_paths "${dest}"
         _pin_runtime_data_dir "${dest}" preserved
     else
         verify_inert_runtime_config "${src}" die
@@ -1012,22 +1012,47 @@ phase_config_runtime() {
     preflight_runtime_config "${dest}"
 }
 
-# A kept runtime.yaml can start its providers on another project's configs: an
-# upgrade under a new project name writes ${PREFIX}/projects/<new>/ next to the
-# old project, which stays on disk, so the old --config paths keep resolving and
-# nothing fails (#439). Name each such provider and leave the file as it is.
-warn_kept_provider_configs() {
+# The project under ${PREFIX}/projects that the path $1 is in, if it is not the
+# one just installed.
+_other_project() {
+    local rest="${1#"${PREFIX}/projects/"}"
+    [[ "${rest}" != "$1" && "${rest}" == */* && "${rest%%/*}" != "${INSTALLED_PROFILE}" ]] && printf '%s' "${rest%%/*}"
+    return 0
+}
+
+# A kept runtime.yaml can start its providers on another project's configs, and
+# run its behaviour tree: an upgrade under a new project name writes
+# ${PREFIX}/projects/<new>/ next to the old project, which stays on disk, so the
+# old paths keep resolving and nothing fails (#439, #1003). Name each one, say
+# how to switch, and leave the file as it is.
+warn_kept_project_paths() {
     local cfg="$1"
     [[ -n "${INSTALLED_PROFILE:-}" ]] || return 0
     local root="${PREFIX}/projects/"
-    local id conf rel project
+    local id conf tree project others=""
     while IFS=$'\t' read -r id _ conf; do
-        [[ "${conf}" == "${root}"* ]] || continue
-        rel="${conf#"${root}"}"
-        project="${rel%%/*}"
-        [[ "${project}" != "${INSTALLED_PROFILE}" ]] || continue
-        log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${root}${INSTALLED_PROFILE}/${rel#*/}; ${cfg} is preserved; re-run with --replace-config, or edit it, to switch."
+        project=$(_other_project "${conf}")
+        [[ -n "${project}" ]] || continue
+        others+="${project}"$'\n'
+        log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${root}${INSTALLED_PROFILE}/${conf#"${root}${project}/"}; ${cfg} is preserved"
     done < <(_runtime_providers "${cfg}")
+    tree=$(_yaml_block_value "${cfg}" automation behavior_tree)
+    [[ -n "${tree}" ]] || tree=$(_yaml_block_value "${cfg}" automation behavior_tree_path)
+    project=$(_other_project "${tree}")
+    if [[ -n "${project}" ]]; then
+        others+="${project}"$'\n'
+        log_warn "config (runtime): the behaviour tree is still ${tree} from project '${project}', which installs of '${INSTALLED_PROFILE}' do not update; ${cfg} is preserved"
+    fi
+    [[ -n "${others}" ]] || return 0
+
+    while read -r project; do
+        log_info "  To switch, replace ${root}${project}/ with ${root}${INSTALLED_PROFILE}/ in ${cfg}, check it with anolis-runtime --check-config, and restart anolis-runtime."
+    done < <(printf '%s' "${others}" | sort -u)
+    if [[ -n "$(_automation_inert_violation "${cfg}")" ]]; then
+        log_info "  --replace-config would switch too, but it turns automation off: it installs only a variant that does not start it."
+    else
+        log_info "  Or re-run with --replace-config and the --variant this machine runs; without --variant it installs manual."
+    fi
 }
 
 # Matches is_loopback_bind() in core/runtime/config.cpp: an address, not a name
