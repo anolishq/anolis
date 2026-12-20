@@ -31,22 +31,23 @@ Rules:
 
 - `anolis`, `anolis-provider-sim`, `fluxgraph`, and `anolis-protocol` version independently using **SemVer** (`MAJOR.MINOR.PATCH`).
 - Public contract/build-surface changes require version-bump decision + changelog note.
-- For anolis, a change is breaking when it changes a default, or removes or
-  changes a contract.
-  - A contract is what the documentation, the published schemas or the OpenAPI
-    file state, observable behaviour included. Examples are config keys, HTTP
-    responses, when a behaviour tree restarts, and what an install leaves on
-    the machine.
-  - Refusing what the documentation already rules out, or what is unsafe, is a
-    fix. Refusing a value that the runtime loaded safely and no document ruled
-    out is breaking, and so is a schema that newly refuses such a value.
+- For anolis, a change is breaking when it changes a default, removes or
+  changes something the documentation, the published schemas or the OpenAPI
+  file state, or makes an existing config, behaviour tree, install or client
+  behave differently. That holds even where no document described the old
+  behaviour. Newly refusing a value or request that used to work is breaking,
+  in a schema as in the runtime.
+- These are fixes, not breaking changes:
+  - making the runtime do what a document already said;
+  - refusing a value or request that a document already ruled out;
+  - refusing one that is unsafe, even if a document allowed it.
 - Before 1.0, breaking bumps MINOR (0.1.x to 0.2.0) and anything else bumps
   PATCH, new features and fields included. From 1.0, breaking bumps MAJOR,
   features bump MINOR and fixes bump PATCH.
 - Each release's upgrade notes name what changed for existing users, new
   refusals included.
-- Releases up to 0.18.0 used a broader rule: any change in behaviour, refused
-  request or new failure was breaking. Their changelog entries cite it.
+- Releases 0.2.0 to 0.18.0 used a broader rule without those exceptions. The
+  changelog entries that cite this document mean that rule.
 
 ### What anolis 1.0.0 requires
 
