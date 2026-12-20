@@ -31,12 +31,31 @@ Rules:
 
 - `anolis`, `anolis-provider-sim`, `fluxgraph`, and `anolis-protocol` version independently using **SemVer** (`MAJOR.MINOR.PATCH`).
 - Public contract/build-surface changes require version-bump decision + changelog note.
-- For anolis before 1.0: a change that makes an existing config, install or
-  client behave differently (a changed default, a refused request, a new
-  failure) is breaking and bumps MINOR (0.1.x to 0.2.0). Anything else bumps
-  PATCH, new features and fields included. From 1.0, breaking bumps MAJOR and
-  features bump MINOR. Each release's upgrade notes name what changed for
-  existing users.
+- For anolis, a change is breaking when it changes a default, or removes or
+  changes a contract that an existing config, install or client relies on.
+  Refusing something that was already unsafe or invalid is a fix, not a
+  breaking change.
+- Before 1.0, breaking bumps MINOR (0.1.x to 0.2.0) and anything else bumps
+  PATCH, new features and fields included. From 1.0, breaking bumps MAJOR,
+  features bump MINOR and fixes bump PATCH.
+- Each release's upgrade notes name what changed for existing users, new
+  refusals included.
+
+### What anolis 1.0.0 requires
+
+anolis stays 0.x until all three are released or ship in 1.0.0 itself:
+
+1. The control kernel is extracted from the runtime.
+2. Stage 3 of the [controller-loss RFC](rfcs/controller-loss.md) is in
+   ([#989](https://github.com/anolishq/anolis/issues/989)), with
+   `safety.on_shutdown`. Its default changes what an orderly stop does in
+   every project, so it lands before 1.0 rather than forcing a 2.0.
+3. The HTTP API is frozen as `/v1`.
+
+The other repositories keep their own version lines. `anolis-protocol` stays
+1.x, since the controller-loss messages are additive. Providers and provider
+SDKs reach 1.0 separately, after they adopt controller-loss
+([#991](https://github.com/anolishq/anolis/issues/991)).
 
 ## CI Lane Tiers
 
