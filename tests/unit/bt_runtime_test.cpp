@@ -461,6 +461,86 @@ TEST(BTRuntimeTest, EnteringAutoAfterFailureClearsFailedStatus) {
     std::filesystem::remove(tree_path, ec);
 }
 
+// #752: the same when the operator is back in AUTO before the tick thread has
+// finished with the exception. The recovery runs in the FAULT's own
+// after-callback, so it always falls in that window.
+TEST(BTRuntimeTest, AutoReenteredWhileTheFaultIsHandledStartsANewRun) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, true));
+    ASSERT_TRUE(parameter_manager.define("pass", ParameterType::BOOL, false));
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    const auto tree_path = write_tree_file("anolis-bt-reenter-race", kConditionalThrowTreeXml);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+
+    std::atomic<bool> recovered{false};
+    mode_manager.on_mode_change([&](RuntimeMode, RuntimeMode next) {
+        if (next != RuntimeMode::FAULT) {
+            return;
+        }
+        std::string ignored;
+        recovered = parameter_manager.set("explode", false, ignored) &&
+                    mode_manager.set_mode(RuntimeMode::MANUAL, ignored) &&
+                    mode_manager.set_mode(RuntimeMode::AUTO, ignored);
+    });
+
+    std::string err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(runtime.start(err)) << err;
+    ASSERT_TRUE(wait_for([&] { return recovered.load(); })) << "control: the recovery must have committed";
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks > 11; }));
+
+    EXPECT_EQ(RuntimeMode::AUTO, mode_manager.current_mode());
+    EXPECT_EQ(0U, runtime.get_health().error_count) << "the new run carries the last one's error";
+    EXPECT_EQ(AutomationStatus::Blocked, runtime.status().status) << "AUTO, ordinary FAILURE in the new run";
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+}
+
+// #752 without an exception: AUTO is left and entered again between two looks
+// the tick loop takes at the mode, which at two ticks a second are half a second
+// apart. Every tick of this tree fails, so a run's ticks without progress are
+// all the ticks it has had.
+TEST(BTRuntimeTest, AutoLeftAndReenteredWithinOneTickStartsANewRun) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, false));
+    ASSERT_TRUE(parameter_manager.define("pass", ParameterType::BOOL, false));
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    const auto tree_path = write_tree_file("anolis-bt-reenter-quick", kConditionalThrowTreeXml);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+
+    std::string err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(runtime.start(2)) << "two ticks a second";
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().ticks_since_progress >= 2; })) << "control: a run going on";
+
+    const auto ticks_before = runtime.get_health().total_ticks;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks > ticks_before + 1; }));
+    const auto health = runtime.get_health();
+    EXPECT_LE(health.ticks_since_progress, health.total_ticks - ticks_before) << "counted on from the last run";
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+}
+
 // #270: the tick thread runs in every mode but only ticks in AUTO, so outside
 // AUTO the tree is loaded but not advancing -- Idle, not Running.
 TEST(BTRuntimeTest, ExecutionStatusIsIdleOutsideAuto) {

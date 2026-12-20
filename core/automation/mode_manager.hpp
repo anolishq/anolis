@@ -113,6 +113,13 @@ public:
     bool is_leaving_auto() const;
 
     /**
+     * How many times AUTO has been entered. Each entry is a run of its own, and
+     * this tells two apart when the mode left AUTO and came back between two
+     * looks at it (#752). A vetoed transition out of AUTO does not count.
+     */
+    std::uint64_t auto_entries() const;
+
+    /**
      * Whether automation may send a command now: the mode is AUTO and no
      * transition out of it has started (#762). Thread-safe, and judged as one
      * reading of both.
@@ -211,6 +218,7 @@ private:
 
     mutable std::mutex mutex_;
     RuntimeMode current_mode_;
+    std::uint64_t auto_entries_;  // commits into AUTO, and starting in it
     // FAULT requests between validation and their commit (or return).
     int fault_requests_pending_ = 0;
     // Transitions out of AUTO between validation and their commit (or return).

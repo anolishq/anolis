@@ -30,6 +30,9 @@ commit messages only.
   Other projects that share its `data_dir` ask for one clear each too, since the
   stop could be theirs. No clear removes another project's stop. A stop that is
   found and not applied is logged.
+- Every entry to AUTO starts a new run, as documented (#752). An operator who
+  left AUTO and came back within one tick, or before the runtime had finished
+  with a behaviour tree exception, got the last run's tree and status.
 - The runtime and `install.sh` refuse a hostname that only starts with `127.`,
   such as `127.example.net`, as `http.bind` with authentication off (#539). The
   bind is looked up as a name, so it could have served the API without a token
