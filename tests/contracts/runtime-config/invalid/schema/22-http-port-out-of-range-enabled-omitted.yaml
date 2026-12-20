@@ -1,0 +1,9 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  port: 0
+
+logging:
+  level: info

@@ -1,0 +1,9 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+http:
+  allow_insecure_bind: {}
+
+logging:
+  level: info
