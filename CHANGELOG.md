@@ -29,6 +29,9 @@ commit messages only.
 - The docs name the oldest system the release binaries run on: Debian 13 or
   Ubuntu 24.04, for glibc 2.38 (#836). CI and the release now fail when a binary
   needs a newer one.
+- `install.sh --stage` gives the same bytes for the same project and pins (#928).
+  The archive recorded the name of the user who made it, file times and modes, so
+  its digest changed at every run.
 - An install stops, and puts the previous one back, when the new runtime cannot
   load the machine's `runtime.yaml` (#743). The installer's own reader passed
   some files with YAML errors, and the service then did not come up. The host
