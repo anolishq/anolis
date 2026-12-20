@@ -377,6 +377,165 @@ _setup_543() {
     [ -f "${PREFIX}/bin/anolis-provider-x" ]
 }
 
+# ---------------------------------------------------------------------------
+# #225: a rollback restores the project and runtime.yaml with the binaries.
+# ---------------------------------------------------------------------------
+
+# Install a bundle of project `rig`: _install_rig <bin tag> <project tag>. Runs
+# the phases that change the prefix, as main does.
+_install_rig() {
+    local bin="$1" tag="$2" d="${BUNDLE_DIR}/projects/rig"
+    rm -rf "${BUNDLE_DIR}"; mkdir -p "${BUNDLE_DIR}/bin" "${d}/config" "${d}/behaviors"
+    printf 'runtime@%s\n' "${bin}" > "${BUNDLE_DIR}/bin/anolis-runtime"
+    printf 'runtime_profiles:\n  manual: config/anolis-runtime.manual.yaml\n' > "${d}/machine-profile.yaml"
+    printf 'runtime:\n  name: rig\n# %s\nhttp:\n  bind: 127.0.0.1\n' "${tag}" > "${d}/config/anolis-runtime.manual.yaml"
+    printf 'provider %s\n' "${tag}" > "${d}/config/provider-x.yaml"
+    printf '<tree %s/>\n' "${tag}" > "${d}/behaviors/main.xml"
+    phase_backup
+    phase_install_binaries
+    phase_config_project
+    phase_config_runtime
+}
+
+_setup_225() {
+    _setup_543
+    mkdir -p "${PREFIX}/projects" "${PREFIX}/anolis-data/runs"
+    rm -f "${PREFIX}"/bin/* "${PREFIX}"/.prev/*
+    printf 'run 1\n' > "${PREFIX}/anolis-data/runs/1"
+    _install_rig v1 p1
+}
+
+# _is <bin tag> <project tag> <runtime.yaml tag>: what the prefix holds.
+_is() {
+    [ "$(cat "${PREFIX}/bin/anolis-runtime")" = "runtime@$1" ]
+    [ "$(cat "${PREFIX}/projects/rig/config/provider-x.yaml")" = "provider $2" ]
+    [ "$(cat "${PREFIX}/projects/rig/behaviors/main.xml")" = "<tree $2/>" ]
+    grep -qxF "# $3" "${PREFIX}/config/runtime.yaml"
+}
+
+@test "225: a rollback after an upgrade restores binaries, project and runtime.yaml together" {
+    _setup_225
+    REPLACE_CONFIG=1
+    _install_rig v2 p2
+    _is v2 p2 p2
+    printf 'run 2\n' > "${PREFIX}/anolis-data/runs/2"
+    printf '# edited since\n' >> "${PREFIX}/config/runtime.yaml"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+    # The config it replaced is set aside, edits included, and data is not touched.
+    grep -qxF '# edited since' "${PREFIX}"/config/runtime.yaml.replaced-*
+    [ "$(cat "${PREFIX}/anolis-data/runs/2")" = "run 2" ]
+    [[ "${output}" == *"projects/"*"runtime.yaml"* ]]
+}
+
+@test "225: a kept runtime.yaml that did not change is not set aside" {
+    _setup_225
+    _install_rig v2 p2
+    _is v2 p2 p1
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+    [ -z "$(ls "${PREFIX}"/config/runtime.yaml.replaced-* 2>/dev/null)" ]
+}
+
+@test "225: an install that changes only the project, or only the config, can be rolled back" {
+    _setup_225
+    _install_rig v1 p2
+    _is v1 p2 p1
+    run do_rollback
+    _is v1 p1 p1
+
+    _install_rig v1 p1
+    printf '# mine\n' >> "${PREFIX}/config/runtime.yaml"
+    REPLACE_CONFIG=1
+    _install_rig v1 p1
+    ! grep -qxF '# mine' "${PREFIX}/config/runtime.yaml"
+    REPLACE_STAMP=""
+    run do_rollback
+    grep -qxF '# mine' "${PREFIX}/config/runtime.yaml"
+}
+
+@test "225: an install that changes nothing keeps the rollback point, --replace-config too" {
+    _setup_225
+    _install_rig v2 p2
+    run _install_rig v2 p2
+    [[ "${output}" == *".prev preserved"* ]]
+    REPLACE_CONFIG=1
+    _install_rig v3 p3
+    run _install_rig v3 p3
+    [[ "${output}" == *".prev preserved"* ]]
+    run do_rollback
+    _is v2 p2 p1
+}
+
+@test "225: projects/ and runtime.yaml go back only with the binaries they were saved with" {
+    _setup_225
+    _install_rig v2 p2
+    printf 'runtime@v9\n' > "${PREFIX}/.prev/anolis-runtime"  # an older install.sh wrote here since
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v9 p2 p1
+    [[ "${output}" == *"binaries only"* ]]
+    # Nor when the saved project itself was changed.
+    _install_rig v3 p3
+    printf 'x\n' >> "${PREFIX}/.prev/state/projects/rig/behaviors/main.xml"
+    run do_rollback
+    _is v9 p3 p1
+}
+
+@test "225: a rollback from a binary-only backup says what it did not restore" {
+    _setup_225
+    _install_rig v2 p2
+    rm -rf "${PREFIX}/.prev/state"  # as an install.sh before #225 left it
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p2 p1
+    [[ "${output}" == *"binaries only"*"projects/"*"runtime.yaml"* ]]
+}
+
+@test "225: a project the newer install added is gone after a rollback, and the older one back" {
+    _setup_225
+    _install_rig v2 p2
+    mkdir -p "${PREFIX}/projects/other"
+    run do_rollback
+    [ ! -e "${PREFIX}/projects/other" ]
+    [ -d "${PREFIX}/projects/rig" ]
+    [ "$(find "${PREFIX}" -maxdepth 1 -name '.*' ! -name .prev | wc -l)" -le 1 ]
+}
+
+@test "225: --dry-run --rollback says whether the project and config would go back" {
+    _setup_225
+    _install_rig v2 p2
+    run bash "${RUN_AS_ROOT}" "${INSTALL_SH}" --dry-run --rollback --prefix "${PREFIX}"
+    [[ "${output}" == *"would restore projects/ and config/runtime.yaml too"* ]]
+    rm "${PREFIX}/.prev/meta/files"
+    run bash "${RUN_AS_ROOT}" "${INSTALL_SH}" --dry-run --rollback --prefix "${PREFIX}"
+    [[ "${output}" == *"would leave projects/ and config/runtime.yaml"* ]]
+    _is v2 p2 p1
+}
+
+@test "225: a symlinked projects/ or config/ is refused before anything changes" {
+    _setup_225
+    _install_rig v2 p2
+    mv "${PREFIX}/projects" "${BATS_TEST_TMPDIR}/elsewhere"
+    ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${PREFIX}/projects"
+    run do_rollback
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"projects"*"symlink"* ]]
+    _is v2 p2 p1
+}
+
+@test "225: a rollback that cannot copy the project changes nothing there" {
+    _setup_225
+    _install_rig v2 p2
+    cp() { [[ "$*" == *state/projects* ]] && return 1; builtin command cp "$@"; }
+    run do_rollback
+    unset -f cp
+    [ "$status" -ne 0 ]
+    _is v2 p2 p1
+}
+
 @test "phase_backup records the saved runtime version and manifest in .prev/meta (#315)" {
     _setup_backup_dirs
     printf '#!/bin/sh\necho "anolis-runtime 0.1.39"\n' > "${PREFIX}/bin/anolis-runtime"

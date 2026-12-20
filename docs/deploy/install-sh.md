@@ -217,16 +217,29 @@ Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.m
 | `--replace-config` | Replace an existing runtime config instead of preserving it. It moves to `runtime.yaml.replaced-<UTC time>` beside it first, and the variant must be inert. See the upgrade note above. |
 | `--keep-hostname` | Keep the host's name. By default an arm64 host with a device-tree serial is renamed `anolis-<last 8 of serial>`, and `127.0.1.1` in `/etc/hosts` is pointed at the new name. With this flag neither happens, and the printed access URL and the mDNS name (`<host>.local`) use the existing name. |
 | `--prefix <path>` | Override the install prefix (default `/opt/anolis`). Install and rollback refuse, before changing anything, a prefix that is empty, relative or a symlink, resolves to `/` or a top-level directory, or is or holds `$HOME`; so does an install that adopts a staged bundle's prefix. |
-| `--rollback` | Restore the previous binaries from `<prefix>/.prev` and restart. |
+| `--rollback` | Restore the previous install from `<prefix>/.prev`, and restart: binaries, `projects/` and `config/runtime.yaml`. |
 | `--uninstall` | See the warning below. |
 
-`--rollback` restores **binaries only**, plus the `manifest.json` saved with
-them so the manifest describes what is installed; config is left alone. A
-backup taken by an older `install.sh` saved no manifest, and rollback warns
-that `manifest.json` still describes the newer install. The backup is taken
-on each install that actually changes the binaries — an install of a byte-identical
-`bin/` deliberately does not overwrite the backup, so `--rollback` still reaches
-the last *different* install.
+`--rollback` restores the binaries, `projects/`, `config/runtime.yaml` and
+`manifest.json` together, as they were before the last install that changed
+something. The `runtime.yaml` it replaces is set aside as
+`config/runtime.yaml.replaced-<time>` when it differs, so edits made since are
+not lost. Edits under `projects/` are lost, as they are when that project is
+installed again. Run history and other recorded data, and the tokens in
+`/etc/anolis`, are not touched.
+
+The backup is taken on each install that changes a binary, the project, or
+`runtime.yaml` through `--replace-config`. An install that changes none of them
+keeps the earlier backup. So after an install that changed only the project or
+the config, `--rollback` undoes that, and does not go back to the runtime
+version before it.
+
+`projects/` and `runtime.yaml` go back only with the binaries they were saved
+with. When the backup holds binaries only, or does not match the record made
+with it, such as after an older `install.sh` has written to it, `--rollback`
+restores the binaries, leaves the rest of the newer install in place, and says
+so. If no manifest was saved, it warns that `manifest.json` still describes the
+newer install.
 
 The backup holds the files that were in `bin/`, and replaces the one before it.
 A rollback moves a runtime or provider binary that was not in `bin/` then to
