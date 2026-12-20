@@ -218,8 +218,10 @@ def _validate_sse_event_names(doc: dict, repo_root: Path, failures: list[Failure
         failures.append(Failure("sse", f"no `event: <name>` frames found in {SSE_SERIALIZER}"))
         return
     description = str(doc.get("paths", {}).get("/v0/events", {}).get("get", {}).get("description", ""))
-    sentence = re.search(r"Event types: ([^.]*)\.", description)
-    named = set(re.findall(r"\w+", sentence.group(1))) - {"and"} if sentence else set()
+    # The list runs from "Event types:" to the first full stop that ends a word;
+    # an event name always has an underscore, so "and" or "e.g." is not one.
+    sentence = re.search(r"Event types:\s*(.*?\w)\.(?:\s|$)", description, re.DOTALL)
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", sentence.group(1))) if sentence else set()
     for name in sorted(sent - named):
         failures.append(Failure("sse", f"GET /v0/events does not name the `{name}` event {SSE_SERIALIZER} sends"))
     for name in sorted(named - sent):
