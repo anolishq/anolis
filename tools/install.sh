@@ -676,16 +676,26 @@ phase_backup() {
                 break
             fi
         done
+        # A binary this install will remove is a change too (#543).
+        [[ -z "$(_dropped_binaries)" ]] || identical=0
         if [[ ${identical} -eq 1 ]]; then
             log_skip "backup: incoming binaries identical to installed — .prev preserved for rollback"
             return
         fi
     fi
 
-    cp "${PREFIX}"/bin/* "${PREFIX}/.prev/" 2>/dev/null || {
-        log_warn "backup: failed to copy binaries to .prev/"
+    # .prev holds exactly what bin/ held: an earlier backup's files go first
+    # (#543), once the new copy is complete. .prev/meta is kept.
+    local incoming="${PREFIX}/.prev/.incoming"
+    rm -rf "${incoming}"
+    if ! mkdir "${incoming}" || ! cp "${PREFIX}"/bin/* "${incoming}/" 2>/dev/null; then
+        rm -rf "${incoming}"
+        log_warn "backup: failed to copy binaries to .prev/; the earlier backup is kept"
         return
-    }
+    fi
+    find "${PREFIX}/.prev" -mindepth 1 -maxdepth 1 -type f -delete
+    mv "${incoming}"/* "${PREFIX}/.prev/"
+    rmdir "${incoming}"
     _record_prev_meta
     log_ok "backup: existing binaries saved to .prev/"
 }
@@ -757,6 +767,36 @@ replace_binaries() {
     done
 }
 
+# The anolis binaries in ${PREFIX}/bin that the directory $1 does not have, one
+# per line. A file there that is not named anolis-* is the operator's own.
+_binaries_not_in() {
+    local other="$1" file name
+    for file in "${PREFIX}"/bin/anolis-*; do
+        name=$(basename "${file}")
+        [[ -f "${file}" && ! -f "${other}/${name}" ]] && printf '%s\n' "${name}"
+    done
+    return 0
+}
+
+# True when the machine's runtime.yaml starts the binary $1 in ${PREFIX}/bin.
+_runtime_config_runs() {
+    local id command conf
+    while IFS=$'\t' read -r id command conf; do
+        [[ "${command}" == "${PREFIX}/bin/$1" ]] && return 0
+    done < <(_runtime_providers "${PREFIX}/config/runtime.yaml")
+    return 1
+}
+
+# The binaries this install removes: the bundle no longer ships them, and no
+# runtime.yaml that the install keeps still runs them (#543).
+_dropped_binaries() {
+    local name
+    while read -r name; do
+        [[ ${REPLACE_CONFIG} -eq 0 ]] && _runtime_config_runs "${name}" && continue
+        printf '%s\n' "${name}"
+    done < <(_binaries_not_in "${BUNDLE_DIR}/bin")
+}
+
 phase_install_binaries() {
     if [[ ! -d "${BUNDLE_DIR}/bin" ]]; then
         die "Bundle missing bin/ directory"
@@ -764,6 +804,17 @@ phase_install_binaries() {
 
     replace_binaries "${BUNDLE_DIR}/bin" "${PREFIX}/bin" \
         || die "install binaries: failed to replace binaries in ${PREFIX}/bin"
+    local name dropped
+    dropped=$(_dropped_binaries)
+    while read -r name; do
+        [[ -n "${name}" ]] || continue
+        if grep -qxF "${name}" <<< "${dropped}"; then
+            rm -f "${PREFIX}/bin/${name}"
+            log_info "install binaries: removed ${name}, which this version does not ship (--rollback restores it)"
+        else
+            log_warn "install binaries: kept ${name}: this version does not ship it, but ${PREFIX}/config/runtime.yaml still runs it"
+        fi
+    done < <(_binaries_not_in "${BUNDLE_DIR}/bin")
     chmod +x "${PREFIX}"/bin/*
     chown "${ANOLIS_USER}:${ANOLIS_USER}" "${PREFIX}"/bin/*
     log_ok "install binaries: $(find "${BUNDLE_DIR}/bin/" -maxdepth 1 -type f -printf '%f ' 2>/dev/null || ls "${BUNDLE_DIR}/bin/")"
@@ -3432,6 +3483,15 @@ do_rollback() {
 
     replace_binaries "${PREFIX}/.prev" "${PREFIX}/bin" \
         || die "rollback: failed to restore binaries from ${PREFIX}/.prev/"
+    local name
+    while read -r name; do
+        [[ -n "${name}" ]] || continue
+        rm -f "${PREFIX}/bin/${name}"
+        log_info "rollback: removed ${name}, which the restored version did not have"
+        if _runtime_config_runs "${name}"; then
+            log_warn "rollback: ${PREFIX}/config/runtime.yaml still runs ${name}; remove that provider from it, or install the newer version again"
+        fi
+    done < <(_binaries_not_in "${PREFIX}/.prev")
     chmod +x "${PREFIX}"/bin/* 2>/dev/null || true
     chown "${ANOLIS_USER}:${ANOLIS_USER}" "${PREFIX}"/bin/* 2>/dev/null || true
     log_ok "restored binaries from .prev/"

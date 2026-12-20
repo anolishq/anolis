@@ -228,6 +228,13 @@ on each install that actually changes the binaries — an install of a byte-iden
 `bin/` deliberately does not overwrite the backup, so `--rollback` still reaches
 the last *different* install.
 
+The backup is an exact copy of `bin/`, and replaces the one before it. After a
+rollback `bin/` holds only the anolis binaries it held when that backup was
+taken. An install likewise removes a binary that its bundle no longer ships,
+such as a dropped provider, and names it. It keeps one that the machine's
+existing `runtime.yaml` still runs, with a warning, unless `--replace-config`
+replaces that file. Only files named `anolis-*` are ever removed.
+
 > **`--uninstall` is destructive beyond the binaries.** It stops, disables and
 > removes the units install.sh writes, `anolis-runtime` and
 > `anolis-telemetry-export`, then removes the prefix — which includes
