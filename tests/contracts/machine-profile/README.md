@@ -15,6 +15,9 @@ Fixture layout:
    - Must pass machine-profile schema validation.
    - Must fail reference integrity checks.
 
+`manifest.yaml` lists every fixture once, with its directory as `expect`. The
+validator fails when the two disagree, so add an entry with each new fixture.
+
 Machine-profile contract validation is performed by:
 
 1. `tests/contracts/machine-profile/validate-machine-profiles.py`

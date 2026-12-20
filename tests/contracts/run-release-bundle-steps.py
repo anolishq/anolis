@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -45,6 +46,16 @@ def main() -> int:
         for step in workflow["jobs"]["release-contracts"]["steps"]
         if re.fullmatch(r"(Package|Verify) .* schema artifact", step.get("name", ""))
     ]
+    # What this does not do must not be in those steps, or the release would run
+    # something else than CI did.
+    for step in steps:
+        if extra := step.keys() - {"name", "id", "run"}:
+            print(f"ERROR: '{step['name']}' has {', '.join(sorted(extra))}, which this script does not handle")
+            return 1
+    fetch = [s for s in workflow["jobs"]["release-contracts"]["steps"] if s.get("id") == "binaries"]
+    if len(fetch) != 1 or not all(f'echo "{name}=' in fetch[0]["run"] for name in ("runtime", "provider")):
+        print("ERROR: no step 'binaries' that outputs 'runtime' and 'provider' for the Verify steps")
+        return 1
     packed = [s for s in steps if s["name"].startswith("Package")]
     verified = [s for s in steps if s["name"].startswith("Verify")]
     if len(packed) != BUNDLES or len(verified) != BUNDLES:
@@ -75,6 +86,15 @@ def main() -> int:
             for line in output.read_text(encoding="utf-8").splitlines():
                 key, _, value = line.partition("=")
                 values[f"steps.{step['id']}.outputs.{key}"] = value
+            # Each file that a Package step names is in its bundle, also those
+            # that no validator reads.
+            if step in packed:
+                with tarfile.open(work / values[f"steps.{step['id']}.outputs.artifact"]) as bundle:
+                    inside = {name.removeprefix("./") for name in bundle.getnames()}
+                wanted = set(re.findall(r'^ *[A-Z_]+_PATH="([^"$]+)"', step["run"], re.MULTILINE))
+                if not wanted or wanted - inside:
+                    print(f"ERROR: '{step['name']}' left out {', '.join(sorted(wanted - inside)) or 'everything'}")
+                    return 1
     print(f"\nAll {BUNDLES} contract bundles check out from an extract.")
     return 0
 

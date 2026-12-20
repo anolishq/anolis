@@ -139,7 +139,7 @@ def _summarize_errors(errors: Sequence[str]) -> str:
 
 
 def _resolve_runtime_binary(repo_root: Path, override: str | None) -> Path:
-    if override:
+    if override is not None:
         runtime = Path(override).expanduser().resolve()
         if not runtime.is_file():
             raise SystemExit(f"ERROR: runtime binary not found: {runtime}")
@@ -260,6 +260,38 @@ def _check_expected_success(
             )
 
 
+def _check_manifest(repo_root: Path, contract: str, fixtures: dict[str, list[Path]], failures: list[Failure]) -> None:
+    """manifest.yaml, which the release publishes, lists every fixture once, with the outcome its directory means."""
+    path = repo_root / "tests/contracts" / contract / "manifest.yaml"
+
+    def fail(where: Path, message: str) -> None:
+        failures.append(Failure(stage="manifest", path=where, message=message))
+
+    try:
+        payload = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+    except (OSError, yaml.YAMLError) as exc:
+        return fail(path, f"cannot be read: {exc}")
+    entries = payload.get("fixtures") if isinstance(payload, dict) else None
+    if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
+        return fail(path, "needs a 'fixtures' list of entries with 'file' and 'expect'")
+
+    expected = {fixture: kind for kind, paths in fixtures.items() for fixture in paths}
+    listed: set[Path] = set()
+    for entry in entries:
+        fixture = (repo_root / str(entry.get("file"))).resolve()
+        if fixture in listed:
+            fail(fixture, "listed more than once in manifest.yaml")
+        elif fixture not in expected:
+            fail(fixture, "listed in manifest.yaml, but there is no such fixture")
+        elif entry.get("expect") != expected[fixture]:
+            fail(
+                fixture, f"expect '{entry.get('expect')}' in manifest.yaml, but its directory is '{expected[fixture]}'"
+            )
+        listed.add(fixture)
+    for fixture in expected.keys() - listed:
+        fail(fixture, "not listed in manifest.yaml")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Anolis runtime config contract.")
     parser.add_argument(
@@ -324,9 +356,21 @@ def main() -> int:
         )
         return 1
 
-    runtime_bin = None if in_bundle and not args.runtime_bin else _resolve_runtime_binary(repo_root, args.runtime_bin)
+    runtime_bin = (
+        None if in_bundle and args.runtime_bin is None else _resolve_runtime_binary(repo_root, args.runtime_bin)
+    )
 
     failures: list[Failure] = []
+    _check_manifest(
+        repo_root,
+        "runtime-config",
+        {
+            "valid": valid_fixtures,
+            "invalid/schema": invalid_schema_fixtures,
+            "invalid/runtime": invalid_runtime_fixtures,
+        },
+        failures,
+    )
     _check_expected_success(validator, runtime_bin, [*tracked_runtime_configs, *valid_fixtures], failures)
     _check_expected_schema_failures(validator, invalid_schema_fixtures, failures)
     _check_expected_runtime_failures(validator, runtime_bin, invalid_runtime_fixtures, failures)

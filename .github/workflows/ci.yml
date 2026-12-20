@@ -287,6 +287,9 @@ jobs:
       - name: Validate runtime HTTP OpenAPI contract (examples)
         run: uv run python tests/contracts/runtime-http/validate-runtime-http-examples.py
 
+      - name: Test the contract validators
+        run: uv run pytest tests/contracts -q
+
       - name: Validate machine profile contract
         run: uv run python tests/contracts/machine-profile/validate-machine-profiles.py
 
