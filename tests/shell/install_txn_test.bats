@@ -668,3 +668,28 @@ MV_WAITS_THEN_RENAMES='mv() {
     _is_new_install
     [ ! -e "${PFX}/.install-txn" ] && [ ! -e "${PFX}/.install-txn.done" ]
 }
+
+# #225, through main: an offline upgrade that replaces the config, then
+# --rollback, leaves every file of bin/, projects/ and config/ as it was, but for
+# runtime.data_dir, which both the install and the rollback write out.
+@test "225: a --local upgrade and a --rollback bring back the same files" {
+    rm -rf "${PFX}/.prev"
+    command() { [[ "$1 $2" == "-v systemctl" ]] && return 1; builtin command "$@"; }
+    _files() {
+        ( cd "${PFX}" && find bin projects -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+          find config -type f ! -name '*.replaced-*' | LC_ALL=C sort
+          grep -v '^  data_dir: ' config/runtime.yaml )
+    }
+    local before; before=$(_files)
+    _new_bundle 0
+    printf '# new\n' >> "${BUNDLE}/projects/demo/config/anolis-runtime.manual.yaml"
+    _main --no-start --replace-config
+    [ "$status" -eq 0 ]
+    [ "$(_files)" != "${before}" ]
+    grep -qx '# new' "${PFX}/config/runtime.yaml"
+    PREFIX="${PFX}"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    diff <(printf '%s\n' "${before}") <(_files)
+    grep -qx "  data_dir: ${PFX}/anolis-data" "${PFX}/config/runtime.yaml"
+}
