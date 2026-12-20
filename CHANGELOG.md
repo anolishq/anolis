@@ -26,6 +26,9 @@ commit messages only.
 
 ### Fixed
 
+- `install.sh --stage` gives the same bytes for the same project and pins (#928).
+  The archive recorded the name of the user who made it, file times and modes, so
+  its digest changed at every run.
 - An install stops, and puts the previous one back, when the new runtime cannot
   load the machine's `runtime.yaml` (#743). The installer's own reader passed
   some files with YAML errors, and the service then did not come up. The host
