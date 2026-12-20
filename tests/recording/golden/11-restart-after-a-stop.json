@@ -182,7 +182,7 @@
     "estop": {
      "latched": true,
      "latched_at_epoch_ms": "<now>",
-     "restored_reason": "started latched: the latch file <path>/data/estop/<config>.json records a software stop",
+     "restored_reason": "started latched: the latch file <path>/data/estop/<config>.json records a software stop (before the restart)",
      "software_safe_state": "mixed",
      "uncovered_actuating_functions": 1,
      "uncovered_functions": [
