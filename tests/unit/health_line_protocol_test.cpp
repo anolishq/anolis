@@ -425,6 +425,10 @@ TEST(HealthLineProtocolTest, OverlongIdentityStringIsCutBetweenCharacters) {
 TEST(HealthLineProtocolTest, StringsWithNothingPrintableAreOmittedAndTagsKept) {
     auto ps = base_provider();
     ps.provider_id = "";
+    DeviceHealthSnapshot unnamed;
+    unnamed.device_id = "";
+    unnamed.health = "OK";
+    ps.devices.push_back(unnamed);
     DeviceHealthSnapshot ds;
     ds.device_id = "\x01";
     ds.health = "OK";
@@ -434,11 +438,12 @@ TEST(HealthLineProtocolTest, StringsWithNothingPrintableAreOmittedAndTagsKept) {
     ds.reported = rd;
     ps.devices.push_back(ds);
     const auto lines = format_health_lines(ps, "bioreactor", 1700000000000);
-    ASSERT_EQ(lines.size(), 2U);
+    ASSERT_EQ(lines.size(), 3U);
     EXPECT_NE(lines[0].find(",provider_id=(invalid) "), std::string::npos) << lines[0];
     EXPECT_NE(lines[1].find(",device_id=(invalid) "), std::string::npos) << lines[1];
-    EXPECT_EQ(lines[1].find("type_version"), std::string::npos) << lines[1];
-    EXPECT_EQ(lines[1].find("startup_firmware"), std::string::npos) << lines[1];
+    EXPECT_NE(lines[2].find(",device_id=(invalid) "), std::string::npos) << lines[2];
+    EXPECT_EQ(lines[2].find("type_version"), std::string::npos) << lines[2];
+    EXPECT_EQ(lines[2].find("startup_firmware"), std::string::npos) << lines[2];
 }
 
 TEST(HealthLineProtocolTest, ProviderTagValueCannotSplitARow) {

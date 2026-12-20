@@ -40,8 +40,9 @@ own companion baseline: `telemetry-health-timeseries-baseline.md`.
 3. `device_id`
 4. `signal_id`
 
-All required tags are non-empty strings. An id that is empty, or holds only
-control characters, is written as `(invalid)`.
+All required tags are non-empty strings. An id that is empty, or has
+nothing left after escaping, is written as `(invalid)`. Escaping drops control
+characters, except `\n`, `\r` and `\t`, which become two visible characters.
 
 ## Required fields
 
