@@ -20,9 +20,22 @@ commit messages only.
   than a declared rate, which `--check-config` reports too, or when the signal
   does not exist or is not polled. A device its provider reports missing is a
   warning. A config without it behaves as before.
+- `network: loopback` in `machine-profile.yaml` keeps an installed runtime's API
+  on the machine (#525). Without it `install.sh` opens a loopback `http.bind` to
+  the network with auth on, as before. The install summary says which applies.
 
 ### Fixed
 
+- `install.sh` opens every spelling of a loopback `http.bind` to the network, not
+  only an unquoted `127.0.0.1` (#525). This is a breaking change for a project
+  that stayed on loopback by quoting the address, writing `localhost` or adding
+  a comment: set `network: loopback` in its `machine-profile.yaml`. Machines
+  already installed keep their `runtime.yaml` unless `--replace-config` is used.
+- `install.sh` no longer opens a bind with auth off. A config with
+  `auth_enabled: false`, with or without `allow_insecure_bind: true`, is
+  installed with auth on, and the installer says so. `--project` and `--stage`
+  also refuse to make a bundle from a config that the install preflight would
+  refuse on the machine (#525, #531).
 - The runtime and `install.sh` refuse a hostname that only starts with `127.`,
   such as `127.example.net`, as `http.bind` with authentication off (#539). The
   bind is looked up as a name, so it could have served the API without a token

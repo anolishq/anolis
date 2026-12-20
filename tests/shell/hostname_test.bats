@@ -76,6 +76,8 @@ _stub_phases() {
     _runtime_port() { echo 8080; }
     ARCH=arm64
     KEEP_HOSTNAME=1
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"; mkdir -p "${PREFIX}/config"
+    printf 'http:\n  bind: 0.0.0.0\n' > "${PREFIX}/config/runtime.yaml"  # a loopback bind has no such URL (#525)
     run phase_summary
     [[ "${output}" == *"Access:   http://bench-pi.local:8080"* ]]
 }

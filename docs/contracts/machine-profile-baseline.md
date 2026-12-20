@@ -27,6 +27,9 @@ Define machine profile manifest structure and lock manifest behavior for validat
      `repo`+`version` pairs and optional artifact `package`+`version` pairs,
      read by `tools/install.sh`; Renovate in `anolis-projects` opens PRs for the
      `repo`+`version` pairs only)
+   - an optional `network` (`lan`, the default, or `loopback`): whether
+     `tools/install.sh` opens the API to the network. See
+     [Security](../security.md#defaults)
    - optional informational safety facts (`safety.estop_topology:
      power_cut | signal` — how the physical e-stop is wired, so operators and
      monitoring can interpret an e-stop event's software signature: `power_cut`
