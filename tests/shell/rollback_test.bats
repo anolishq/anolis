@@ -530,7 +530,7 @@ _data_in() { mkdir -p "$1/estop" "$1/runs"; : > "$1/estop/x.json"; : > "$1/runs/
 @test "225: a rollback keeps the data directory in use, however it is written" {
     _setup_225
     rm -rf "${PREFIX}/anolis-data"
-    local other="${BATS_TEST_TMPDIR}/data 2" c="${PREFIX}/config/runtime.yaml" line want
+    local other="${BATS_TEST_TMPDIR}/da'ta #2" c="${PREFIX}/config/runtime.yaml" line want
     _data_in "${other}"; _data_in "${PREFIX}/data3"; _data_in "${PREFIX}/config/anolis-data"
     for line in "  data_dir: \"${other}\"|${other}" "  data_dir: ../data3|${PREFIX}/data3" "|${PREFIX}/config/anolis-data"; do
         want="${line#*|}"; line="${line%%|*}"
@@ -539,7 +539,7 @@ _data_in() { mkdir -p "$1/estop" "$1/runs"; : > "$1/estop/x.json"; : > "$1/runs/
         run do_rollback
         [ "$status" -eq 0 ]
         _is v1 p1 p1
-        [ "$(_effective_data_dir "$(_yaml_block_value "${c}" runtime data_dir)")" = "${want}" ]
+        [ "$(_yaml_block_value "${c}" runtime data_dir)" = "${want}" ]
         [[ "${output}" == *"keeping runtime.data_dir at ${want}"* ]]
     done
 }
@@ -552,6 +552,62 @@ _data_in() { mkdir -p "$1/estop" "$1/runs"; : > "$1/estop/x.json"; : > "$1/runs/
     run do_rollback
     grep -qx "  data_dir: ${PREFIX}/anolis-data" "${PREFIX}/config/runtime.yaml"
     [[ "${output}" == *"/mnt/not-mounted"*"not mounted"* ]]
+}
+
+# _reads <config>: the directory a runtime from 0.2.0 on reads with it.
+_reads() {
+    python3 -c 'import os, sys, yaml
+d = (yaml.safe_load(open(sys.argv[1])).get("runtime") or {}).get("data_dir") or "anolis-data"
+print(os.path.normpath(os.path.join(os.path.dirname(sys.argv[2]), d)))' "$1" "${PREFIX}/config/runtime.yaml"
+}
+
+# The saved config can leave data_dir out, as a variant copied by hand does. A
+# runtime then reads beside the config, wherever the data is.
+@test "225: a rollback writes the data directory out when the saved config does not name it" {
+    _setup_225
+    local c="${PREFIX}/config/runtime.yaml" line
+    rm -rf "${PREFIX}/anolis-data"
+    for line in '' '  data_dir: ../anolis-data' '  data_dir: anolis-data'; do
+        rm -rf "${PREFIX}/anolis-data" "${PREFIX}/config/anolis-data" "${PREFIX}/.prev"; mkdir "${PREFIX}/.prev"
+        printf 'runtime:\n  name: rig\n%s\n# p1\n' "${line}" > "${c}"
+        _install_rig "v2${#line}" p2
+        printf 'runtime:\n  data_dir: %s/anolis-data\n' "${PREFIX}" > "${c}"
+        _data_in "${PREFIX}/anolis-data"   # a stop is latched after the upgrade
+        run do_rollback
+        [ "$status" -eq 0 ]
+        grep -qx '# p1' "${c}"
+        [ "$(_reads "${c}")" = "${PREFIX}/anolis-data" ]
+        [[ "${output}" != *"is not used"* ]]
+        # The newer config's directory out of reach: the data that is there is named.
+        sed -i 's|^  data_dir: .*|  data_dir: /mnt/not-mounted|' "${c}"
+        run do_rollback
+        [ "$(_reads "${c}")" = "${PREFIX}/anolis-data" ]
+        [[ "${output}" == *"not mounted"* ]]
+    done
+}
+
+@test "225: a data directory with a backslash is kept" {
+    _setup_225
+    local odd="${BATS_TEST_TMPDIR}/a\\tb"
+    rm -rf "${PREFIX}/anolis-data"; _data_in "${odd}"
+    _install_rig v2 p2
+    printf "runtime:\n  data_dir: '%s'\n" "${odd}" > "${PREFIX}/config/runtime.yaml"
+    run do_rollback
+    [ "$(_reads "${PREFIX}/config/runtime.yaml")" = "${odd}" ]
+}
+
+@test "225: a runtime.yaml that cannot be prepared stops the rollback before it changes anything" {
+    _setup_225
+    rm -rf "${PREFIX}/anolis-data"; _data_in "${PREFIX}/data3"
+    _install_rig v2 p2
+    sed -i "s|^  data_dir: .*|  data_dir: ${PREFIX}/data3|" "${PREFIX}/config/runtime.yaml"
+    chmod() { [[ "$*" == *--reference* ]] && return 1; builtin command chmod "$@"; }
+    run do_rollback
+    unset -f chmod
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"Nothing was changed"* ]]
+    [ ! -e "${PREFIX}/.rollback" ]
+    _is v2 p2 p1
 }
 
 @test "225: a rollback names both data directories when both hold data" {

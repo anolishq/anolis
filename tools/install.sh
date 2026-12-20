@@ -966,7 +966,11 @@ _backup_replaced_config() {
 # A latch file or a non-empty run index: the runtime creates runs/ at every
 # start, so a directory alone says only that a runtime started there.
 _holds_runtime_data() {
-    compgen -G "$1/estop/*.json" >/dev/null || [[ -s "$1/runs/index.jsonl" ]]
+    local latch
+    for latch in "$1"/estop/*.json; do
+        [[ -e "${latch}" ]] && return 0
+    done
+    [[ -s "$1/runs/index.jsonl" ]]
 }
 
 # A relative runtime.data_dir means what the runtime makes of it: the config's
@@ -993,7 +997,9 @@ _set_runtime_data_dir() {
     ! grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${cfg}" || return 1
     current=$(_yaml_block_value "${cfg}" runtime data_dir)
     local tmp="${cfg}.data-dir.$$"
-    awk -v want="${want}" '
+    # Through the environment: -v would read a backslash in the path as an escape.
+    want="${want}" awk '
+        BEGIN { want = ENVIRON["want"] }
         NR == FNR {
             if (/^[^[:space:]#]/) { in_blk = ($1 == "runtime:") }
             else if (in_blk && indent == "" && /^[[:space:]]+[^[:space:]#]/) { match($0, /^[[:space:]]+/); indent = substr($0, 1, RLENGTH) }
@@ -3569,9 +3575,10 @@ _restore_state() {
     fi
 }
 
-# Where a runtime reading ${PREFIX}/config/runtime.yaml with the data_dir $1
-# keeps its data: beside that file when it is absent or relative.
-_effective_data_dir() {
+# Where the data of a config with the data_dir $1 is: the path, or for an absent
+# or relative one, the place beside ${PREFIX}/config/runtime.yaml or under the
+# prefix that holds it.
+_data_dir_meant() {
     [[ "$1" == /* ]] && { printf '%s' "$1"; return; }
     _relative_data_dir "${PREFIX}/config/runtime.yaml" "${1:-anolis-data}" preserved
 }
@@ -3579,22 +3586,32 @@ _effective_data_dir() {
 # The run history, and a software stop that is latched, are in the data
 # directory, so a restored config ($1) that names another one would start the
 # runtime without them. Keep the directory in use unless only the saved one
-# holds data, and say so whenever the runtime will no longer read the one in use.
+# holds data. The choice is always written out: a runtime reads an absent or
+# relative data_dir beside its config, wherever the data is.
 _keep_data_dir() {
-    local cfg="$1" now saved text
-    [[ -f "${PREFIX}/config/runtime.yaml" ]] || return 0
-    now=$(_effective_data_dir "$(_yaml_block_value "${PREFIX}/config/runtime.yaml" runtime data_dir)")
-    saved=$(_effective_data_dir "$(_yaml_block_value "${cfg}" runtime data_dir)")
-    [[ "${now}" != "${saved}" ]] || return 0
-    if ! _holds_runtime_data "${now}" && _holds_runtime_data "${saved}"; then
-        log_warn "rollback: the restored runtime.yaml uses the data in ${saved}; ${now}, which the newer one named, holds none that can be read now. If it is on a disk that is not mounted, its run history and any latched stop are not used"
-        return 0
+    local cfg="$1" now saved written use text
+    written=$(_yaml_block_value "${cfg}" runtime data_dir)
+    saved=$(_data_dir_meant "${written}")
+    now="${saved}"
+    if [[ -f "${PREFIX}/config/runtime.yaml" ]]; then
+        now=$(_data_dir_meant "$(_yaml_block_value "${PREFIX}/config/runtime.yaml" runtime data_dir)")
     fi
-    text="${now}"
-    [[ "${now}" =~ ^[A-Za-z0-9/._-]+$ ]] || text="'${now//\'/\'\'}'"
-    if ! _set_runtime_data_dir "${cfg}" "${text}" \
-        || [[ "$(_yaml_block_value "${cfg}" runtime data_dir)" != "${now}" ]]; then
-        log_warn "rollback: could not set runtime.data_dir in the restored runtime.yaml, which uses ${saved}; the newer one used ${now}. Set it by hand, or the runtime starts without that run history and any latched stop there"
+    use="${now}"
+    if ! _holds_runtime_data "${now}" && _holds_runtime_data "${saved}"; then use="${saved}"; fi
+
+    if [[ "${written}" != "${use}" ]]; then
+        text="${use}"
+        [[ "${use}" =~ ^[A-Za-z0-9/._-]+$ ]] || text="'${use//\'/\'\'}'"
+        if ! _set_runtime_data_dir "${cfg}" "${text}" \
+            || [[ "$(_yaml_block_value "${cfg}" runtime data_dir)" != "${use}" ]]; then
+            log_warn "rollback: could not set runtime.data_dir to ${use} in the restored runtime.yaml. Set it by hand and restart anolis-runtime, or the runtime starts without the run history and any latched stop there"
+            return 0
+        fi
+    fi
+    if [[ "${now}" == "${saved}" ]]; then
+        return 0
+    elif [[ "${use}" == "${saved}" ]]; then
+        log_warn "rollback: runtime.data_dir is ${saved} again; ${now}, which the newer runtime.yaml named, holds no data that can be read now. If it is on a disk that is not mounted, its run history and any latched stop are not used"
     elif _holds_runtime_data "${saved}"; then
         log_warn "rollback: keeping runtime.data_dir at ${now}; ${saved}, which the saved runtime.yaml named, also holds data, and is not used"
     else
@@ -3630,7 +3647,10 @@ do_rollback() {
         die "rollback: could not copy the backup in ${PREFIX}/.prev. Nothing was changed"
     fi
     chmod 700 "${staged}"  # cp -a gave it the mode of state/
-    [[ ! -f "${staged}/runtime.yaml" ]] || _keep_data_dir "${staged}/runtime.yaml"
+    if [[ -f "${staged}/runtime.yaml" ]] && ! ( _keep_data_dir "${staged}/runtime.yaml" ); then
+        rm -rf "${staged}"
+        die "rollback: could not prepare runtime.yaml. Nothing was changed"
+    fi
 
     mkdir -p "${PREFIX}/bin"
     mv -f -- "${staged}"/bin/* "${PREFIX}/bin/" || die "rollback: failed to restore binaries from ${PREFIX}/.prev/; run --rollback again"
