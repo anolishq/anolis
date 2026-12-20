@@ -270,12 +270,13 @@ bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, co
                           const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
                           anolis::deviceprovider::v1::CallResponse &response) {
     ExchangeError error;
-    return call(device_id, function_id, function_name, args, response, error);
+    return call(device_id, function_id, function_name, args, response, error, [] { return true; });
 }
 
 bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
                           const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-                          anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error) {
+                          anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error,
+                          const DispatchCheck &may_dispatch) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
@@ -288,7 +289,8 @@ bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, co
     }
 
     anolis::deviceprovider::v1::Response resp;
-    if (!send_request(request, resp, request_id, error.code, std::nullopt, std::nullopt, &error.message)) {
+    if (!send_request(request, resp, request_id, error.code, std::nullopt, std::nullopt, &error.message,
+                      &may_dispatch)) {
         return false;
     }
 
@@ -339,7 +341,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
                                   std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms,
-                                  std::string *failure_message) {
+                                  std::string *failure_message, const DispatchCheck *may_dispatch) {
     std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
     if (!lock_wait) {
         lock.lock();
@@ -347,6 +349,12 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         // Another exchange still holds the session. Nothing was sent, and
         // error_/last_status_code_ describe that exchange, so leave them.
         status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+        return false;
+    }
+
+    // The last wait before the send is over, so this is the check that counts.
+    if (may_dispatch != nullptr && !(*may_dispatch)()) {
+        status = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
         return false;
     }
 

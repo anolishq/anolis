@@ -29,6 +29,10 @@ commit messages only.
   on a routable address. Loopback is now a full address in `127.0.0.0/8`,
   `::1`, or `localhost`. A shortened address such as `127.1` must be written
   out in full.
+- A call that waited behind a poll could reach its provider after the stop
+  chain had latched, or after the machine had left AUTO (#1004). The latch, the
+  mode and the device-loss checks now run again once the call has the provider
+  session, immediately before it is sent.
 - The runtime-config schema now describes the `http` auth and TLS keys and
   applies the `http` checks to a block that omits `enabled` (#521, #552). This
   tightens what the published schema accepts. Many configs it newly refuses

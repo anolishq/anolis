@@ -20,7 +20,8 @@
 // reads fail UNAVAILABLE, as a device behind a cut supply does (#484). If
 // motor0_off holds "stale", motor0 is reported instead, with stale quality, and
 // while it holds "internal" its read fails CODE_INTERNAL, as a reply that does
-// not decode.
+// not decode. While <dir>/hold_read exists, a read creates <dir>/reading and
+// waits, up to 10 s, so a test can keep the session busy (#1004).
 // With `--slow-ready-when <path>`, while that file exists it waits 6 s before
 // answering WaitReady, so a test can hold a restart in flight (#557);
 // `--ready-delay-ms <n>` makes that wait n ms instead, and without
@@ -445,6 +446,12 @@ int main(int argc, char **argv) {
             auto *read = response.mutable_read_signals();
             read->set_device_id(request.read_signals().device_id());
             const std::filesystem::path dir(stop_chain_dir);
+            if (marker_present(dir / "hold_read")) {
+                std::ofstream(dir / "reading") << "1";
+                for (int i = 0; i < 1000 && marker_present(dir / "hold_read"); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            }
             if (request.read_signals().device_id() == "gpio0") {
                 set_bool_reading(read->add_values(), "chain_open", read_word(dir / "chain"));
             } else if (request.read_signals().device_id() == "motor0" && stop_chain_estop) {
