@@ -73,8 +73,8 @@ so they cannot drift.
      an armed or tripped value is current only while its age is small.
    - booleans: `watchdog_armed`, `watchdog_tripped`, `missing`, `excluded`
    - identity strings: `startup_firmware`, `startup_product_code`,
-     `firmware_version` — non-empty, truncated to 128 bytes, omitted when
-     absent or empty. `firmware_version` is in the SDK's reserved-key
+     `firmware_version` — non-empty, truncated to at most 128 bytes
+     between UTF-8 characters, omitted when absent or empty. `firmware_version` is in the SDK's reserved-key
      vocabulary (`docs/metrics.md`, Identity strings); `startup_firmware` and
      `startup_product_code` are unreserved, with no decision on them yet.
 7. Every provider-supplied string is escaped for line protocol — **tag values
@@ -85,7 +85,9 @@ so they cannot drift.
    `\r` and `\t` are rewritten to their two-character forms and other C0/DEL
    bytes are dropped: line protocol is newline-delimited, so a raw newline
    would split one row into two malformed ones and cost the whole batch, and a
-   trailing backslash would consume the delimiter that follows it.
+   trailing backslash would consume the delimiter that follows it. A tag value
+   with nothing left after that is written as `(invalid)`, since an empty one
+   would cost the batch too, and a string field with nothing left is omitted.
 
 ### Allowlist rule
 

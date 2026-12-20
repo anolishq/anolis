@@ -30,6 +30,19 @@ commit messages only.
   load the machine's `runtime.yaml` (#743). The installer's own reader passed
   some files with YAML errors, and the service then did not come up. The host
   preflight now runs the runtime's `--check-config` and prints its error.
+- A provider, device or signal id that is empty, or has nothing left after
+  escaping, no longer costs the whole telemetry batch it is in (#578). Its tag
+  is written as `(invalid)`. An identity string with nothing left is omitted.
+- A firmware or product label longer than 128 bytes is cut between characters in
+  telemetry, not inside one, which sent invalid UTF-8 (#574).
+- `install.sh --rollback` restores the installed project and `runtime.yaml` with
+  the binaries (#225). It restored only binaries, so an older runtime could be
+  left with the newer project and config. This is a breaking change for anyone
+  who relied on a rollback leaving the config alone. The project and
+  `runtime.yaml` it replaces are moved aside. It keeps the `runtime.data_dir` in
+  use, where the run history and a latched stop are. An install that changes only
+  the project or the config can be rolled back too. From a backup that an older
+  `install.sh` wrote to, a rollback still restores binaries only.
 - `install.sh` warns when a kept `runtime.yaml` still runs the behaviour tree of a
   project that was installed under another name (#1003). Later installs do not
   update that tree. The warning, and the one for provider configs, now say how to
