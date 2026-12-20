@@ -4412,7 +4412,7 @@ Verify:
 See manifest.json for component versions.
 EOF
 
-    ( cd "${dest}" && find . -type f -not -name 'checksums.sha256' | sort \
+    ( cd "${dest}" && find . -type f -not -name 'checksums.sha256' | LC_ALL=C sort \
         | xargs sha256sum > checksums.sha256 )
 
     rm -rf "${dl}"
@@ -4458,10 +4458,15 @@ do_stage() {
     mkdir -p "${STAGE_DIR}"
     local abs_out
     abs_out=$(cd "${STAGE_DIR}" && pwd)
-    ( cd "$(dirname "${staging}")" \
-        && cp -r "$(basename "${staging}")" "${bundle}" \
-        && tar -czf "${abs_out}/${bundle}.tar.gz" "${bundle}" \
-        && rm -rf "${bundle}" )
+    # The same project and pins give the same bytes, so the digest vouches for
+    # the contents, and nothing of the machine it was made on goes to the target
+    # (#928): entries in one order, owned by 0:0, with one time and plain modes,
+    # and no time or name in the gzip header. The time is SOURCE_DATE_EPOCH when
+    # it is set, and 1980-01-01 otherwise: tar warns about 1970.
+    mv "${staging}" "${STAGE_TMP}/${bundle}"
+    tar --create --directory="${STAGE_TMP}" --format=gnu --sort=name --owner=0 --group=0 --numeric-owner \
+        --mode='u=rwX,go=rX' --mtime="@${SOURCE_DATE_EPOCH:-315532800}" "${bundle}" \
+        | gzip -n > "${abs_out}/${bundle}.tar.gz"
     # Standard `sha256sum` output — digest plus a *bare* filename — so the
     # air-gap operator's `sha256sum -c` works from whatever directory they
     # carried both files into (#268). Staging an absolute path here would name a

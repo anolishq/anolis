@@ -122,6 +122,11 @@ tar xzf anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz
 sudo anolis-bioreactor-dual-dosing-0.1.41-arm64/install.sh --local anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz
 ```
 
+Staging the same project with the same pins gives the same bytes, so two people
+can compare digests. The archive holds no user name, and its files are dated
+1980-01-01, or `SOURCE_DATE_EPOCH` when that is set. Another version of `gzip`
+can compress differently; compare the `checksums.sha256` inside then.
+
 Verify before installing — the sidecar is standard `sha256sum` output, so `-c`
 works directly.
 

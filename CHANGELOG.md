@@ -26,6 +26,9 @@ commit messages only.
 
 ### Fixed
 
+- `install.sh --stage` gives the same bytes for the same project and pins (#928).
+  The archive recorded the name of the user who made it, file times and modes, so
+  its digest changed at every run.
 - `install.sh --rollback` restores the installed project and `runtime.yaml` with
   the binaries (#225). It restored only binaries, so an older runtime could be
   left with the newer project and config. This is a breaking change for anyone
