@@ -198,7 +198,7 @@ _with_env_file() {
     runuser() { local user="$2"; shift 3; RUN_AS="${user}" "$@"; }
 }
 
-@test "743: a config the runtime cannot load fails the install, with the reason and the line" {
+@test "743: a config the runtime cannot load fails the install, with the reason and the file to fix" {
     _provider bread "${MET}" 0
     _runtime_yaml bread
     _checking_runtime 1 "ERROR: yaml-cpp: error at line 4, column 5: end of map not found"
@@ -207,7 +207,7 @@ _with_env_file() {
         [ "$status" -ne 0 ]
         [[ "${output}" == *"cannot load ${PREFIX}/config/runtime.yaml"* ]]
         [[ "${output}" == *"line 4, column 5"* ]]
-        [[ "${output}" == *"line 4 as installed"*"- id: bread0"* ]]
+        [[ "${output}" == *"a little higher than the line named"* ]]
         [[ "${output}" == *"one this machine already had"* ]]
     done
     RUNTIME_CONFIG_NEW=1 RESOLVED_VARIANT_SRC=/b/projects/rig/config/anolis-runtime.manual.yaml
@@ -215,13 +215,28 @@ _with_env_file() {
     [[ "${output}" == *"the project's anolis-runtime.manual.yaml; fix it there"* ]]
 }
 
-@test "743: a line that names a token is not shown" {
+@test "743: nothing of the config's text is shown, as a token can be on any line" {
+    local form n
+    for form in 'auth_token: s3cret' $'auth_token:\n    "s3cret" x' $'auth_token: |\n        \n      s3cret'; do
+        _runtime_yaml
+        printf '  %s\n' "${form}" >> "${PREFIX}/config/runtime.yaml"
+        for ((n = 1; n <= $(wc -l < "${PREFIX}/config/runtime.yaml"); n++)); do
+            _checking_runtime 1 "ERROR: yaml-cpp: error at line ${n}, column 5: x"
+            run phase_host_preflight
+            [ "$status" -ne 0 ]
+            [[ "${output}" != *"s3cret"* ]]
+        done
+    done
+}
+
+@test "743: a behaviour tree that does not load is not blamed on runtime.yaml" {
     _runtime_yaml
-    printf '  auth_token: s3cret\n' >> "${PREFIX}/config/runtime.yaml"
-    _checking_runtime 1 "ERROR: yaml-cpp: error at line $(wc -l < "${PREFIX}/config/runtime.yaml"), column 5: x"
+    _checking_runtime 1 "ERROR: automation.behavior_tree: failed to parse automation definition: Error at line 3: -> Node not recognized: Nope"
     run phase_host_preflight
     [ "$status" -ne 0 ]
-    [[ "${output}" != *"s3cret"* ]]
+    [[ "${output}" == *"Node not recognized: Nope"* ]]
+    [[ "${output}" != *"fix it"* ]]
+    [[ "${output}" != *"line named"* ]]
 }
 
 # With errexit on, as in an install: run turns it off.

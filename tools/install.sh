@@ -1336,27 +1336,23 @@ _export_runtime_tokens() {
 }
 
 # Why the runtime refused the config $1, from its output in $2 and $3 and its
-# exit status $4.
+# exit status $4. Never the text of the config: a token can be on any line of it,
+# and this output is often piped to a log.
 _print_config_refusal() {
-    local cfg="$1" why at text
+    local cfg="$1" why
     why=$(cat "$2" "$3" | grep -E '^ERROR' | tail -3) || true
     [[ -n "${why}" ]] || why=$(cat "$2" "$3" | tail -5)
     why="${why:-(it printed nothing)}"
     printf '    %s\n' "${why//$'\n'/$'\n    '}"
     log_info "  anolis-runtime --check-config exited $4"
-    # The file is put back or removed after this, and the installer may have
-    # added a line to it, so show the line itself. Never one that names a token.
-    if [[ "${why}" =~ line\ ([0-9]+) ]]; then
-        at="${BASH_REMATCH[1]}"
-        text=$(sed -n "${at}p" "${cfg}")
-        [[ "${text}" == *[Tt][Oo][Kk][Ee][Nn]* || -z "${text//[[:space:]]/}" ]] \
-            || log_info "  line ${at} as installed, which may be one higher than in your file: ${text}"
-    fi
+    [[ "${why}" != *automation.behavior_tree* ]] || return 0  # that names the tree, not this file
     if [[ ${RUNTIME_CONFIG_NEW} -eq 1 ]]; then
         log_info "  The file came from the project's $(basename "${RESOLVED_VARIANT_SRC:-variant}"); fix it there."
     else
         log_info "  The file is the one this machine already had; fix it in ${cfg}, then install again."
     fi
+    [[ "${why}" != *"yaml-cpp: error at line "* ]] \
+        || log_info "  The installer can have added a line or two above, so look a little higher than the line named."
 }
 
 phase_host_preflight() {
