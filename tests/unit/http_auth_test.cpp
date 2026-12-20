@@ -135,6 +135,28 @@ TEST(HttpAuthBindGate, NonLoopbackWithoutAuthIsRejected) {
     EXPECT_NE(error.find("non-loopback"), std::string::npos) << error;
 }
 
+// #539: the bind is handed to a name lookup, so a name that only starts with
+// "127." can resolve to a routable address. Only an address counts as loopback,
+// plus the name localhost.
+TEST(HttpAuthBindGate, OnlyALoopbackAddressOrLocalhostCountsAsLoopback) {
+    for (const std::string bind :
+         {"127.0.0.1", "127.1.2.3", "127.100.200.249", "127.255.255.255", "::1", "localhost"}) {
+        RuntimeConfig c = base_valid_config();
+        c.http.bind = bind;
+        std::string error;
+        EXPECT_TRUE(validate_config(c, error)) << bind << ": " << error;
+    }
+    for (const std::string bind :
+         {"127.example.net", "127.10.0.0.5.nip.io", "127.0.0.1.example.net", "127.0.0.256", "127.0.0.01", "127.0.0.08",
+          "127.0.0", "127.0.0.1\n", "127.", "128.0.0.1", "localhost.example.net"}) {
+        RuntimeConfig c = base_valid_config();
+        c.http.bind = bind;
+        std::string error;
+        EXPECT_FALSE(validate_config(c, error)) << bind;
+        EXPECT_NE(error.find("non-loopback"), std::string::npos) << bind << ": " << error;
+    }
+}
+
 TEST(HttpAuthBindGate, NonLoopbackWithAuthIsAllowed) {
     RuntimeConfig c = base_valid_config();
     c.http.bind = "0.0.0.0";
