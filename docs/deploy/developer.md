@@ -67,9 +67,9 @@ journalctl -u anolis-runtime -f
 ```
 
 If you installed with `install.sh`, `--rollback` restores the previous install
-from `<prefix>/.prev` and restarts: binaries, `projects/`,
-`config/runtime.yaml` and `manifest.json`. The `runtime.yaml` it replaces is
-set aside beside it. From a backup an older `install.sh` wrote to, it restores
+from `<prefix>/.prev` and restarts: binaries, the installed project,
+`config/runtime.yaml` and `manifest.json`. What it replaces is moved aside, not
+deleted. From a backup an older `install.sh` wrote to, it restores
 binaries only. It names the
 runtime version it restores before restoring it (with `--dry-run`, without
 restoring), from `<prefix>/.prev/meta/`, which the backup step fills. A backup

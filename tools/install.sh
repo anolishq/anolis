@@ -205,7 +205,7 @@ Common:
                          the existing name. Telemetry is tagged by runtime.name,
                          not the hostname.
   --uninstall            Remove anolis installation
-  --rollback             Restore the previous install (binaries, projects/ and
+  --rollback             Restore the previous install (binaries, project and
                          runtime.yaml) from <prefix>/.prev and restart
   --dry-run              Print what would happen without doing it (not with
                          --stage, which only downloads and writes the bundle)
@@ -667,10 +667,10 @@ _copy_files() {
     done
 }
 
-# The checksum and name of each file in .prev, the saved projects/ and
-# runtime.yaml included.
+# The checksum and name of each file in .prev, the saved project and
+# runtime.yaml included, and not a copy that was being made.
 _prev_files() {
-    ( cd "${PREFIX}/.prev" && find . -path ./meta -prune -o -type f -exec sha256sum {} + | LC_ALL=C sort )
+    ( cd "${PREFIX}/.prev" && find . \( -path ./meta -o -path ./.incoming \) -prune -o -type f -exec sha256sum {} + | LC_ALL=C sort )
 }
 
 # True when .prev holds exactly what one backup put there.
@@ -678,32 +678,40 @@ _prev_is_one_version() {
     [[ -s "${PREFIX}/.prev/meta/files" ]] && _prev_files | cmp -s - "${PREFIX}/.prev/meta/files"
 }
 
-# What a rollback restores besides the binaries (#225): the installed projects
-# and the active runtime.yaml. Not the data, the service environment files with
-# their tokens, or the earlier runtime.yaml files set aside in config/.
+# The project directory in the bundle, or nothing.
+_incoming_project() {
+    find "${BUNDLE_DIR}/projects" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1
+}
+
+# What this install will replace besides the binaries, for a rollback (#225):
+# the installed copy of the same project, if there is one, and the active
+# runtime.yaml. No install changes another project, so none is saved. Not the
+# data, or the service environment files with their tokens.
 _save_state() {
-    local dest="$1"
-    mkdir -p "${dest}/projects" "${dest}/config" || return 1
-    if [[ -d "${PREFIX}/projects" ]]; then
-        cp -a "${PREFIX}/projects/." "${dest}/projects/" || return 1
+    local dest="$1" project
+    mkdir -p "${dest}/projects" || return 1
+    project=$(_incoming_project)
+    project="${PREFIX}/projects/${project##*/}"
+    if [[ "${project}" != "${PREFIX}/projects/" && -e "${project}" ]]; then
+        cp -a "${project}" "${dest}/projects/" || return 1
     fi
+    # The contents, also when it is a symlink.
     if [[ -f "${PREFIX}/config/runtime.yaml" ]]; then
-        cp -a "${PREFIX}/config/runtime.yaml" "${dest}/config/" || return 1
+        cp -pL "${PREFIX}/config/runtime.yaml" "${dest}/runtime.yaml" || return 1
     fi
 }
 
 # True when this install will change the project or runtime.yaml. The installer
-# sets runtime.data_dir itself, so that line alone is no change.
+# sets runtime.data_dir itself, so that line, or a block holding only it, is no
+# change.
 _install_changes_config() {
-    local incoming installed
-    incoming=$(find "${BUNDLE_DIR}/projects" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
+    local incoming own='^[[:space:]]+data_dir:|^runtime:[[:space:]]*$'
+    incoming=$(_incoming_project)
     [[ -n "${incoming}" ]] || return 1
-    installed="${PREFIX}/projects/$(basename "${incoming}")"
-    diff -rq "${incoming}" "${installed}" >/dev/null 2>&1 || return 0
+    diff -rq --no-dereference "${incoming}" "${PREFIX}/projects/${incoming##*/}" >/dev/null 2>&1 || return 0
     [[ ${REPLACE_CONFIG} -eq 1 && -f "${PREFIX}/config/runtime.yaml" ]] || return 1
     _resolve_variant_src "${incoming}"
-    ! cmp -s <(grep -vE '^[[:space:]]+data_dir:' "${RESOLVED_VARIANT_SRC}") \
-        <(grep -vE '^[[:space:]]+data_dir:' "${PREFIX}/config/runtime.yaml")
+    ! cmp -s <(grep -vE "${own}" "${RESOLVED_VARIANT_SRC}") <(grep -vE "${own}" "${PREFIX}/config/runtime.yaml")
 }
 
 phase_backup() {
@@ -734,14 +742,14 @@ phase_backup() {
         fi
     fi
 
-    # .prev holds the files bin/ held and no others, with projects/ and
+    # .prev holds the files bin/ held and no others, with the project and
     # runtime.yaml in state/: an earlier backup's go (#543), but only once the
     # new copy is complete.
     local incoming="${PREFIX}/.prev/.incoming" file stale=()
     rm -rf "${incoming}"
     if ! mkdir "${incoming}" || ! _copy_files "${PREFIX}/bin" "${incoming}" || ! _save_state "${incoming}/state"; then
         rm -rf "${incoming}"
-        log_warn "backup: failed to copy binaries, projects/ or runtime.yaml to .prev/; the earlier backup is kept"
+        log_warn "backup: failed to copy binaries, the project or runtime.yaml to .prev/; the earlier backup is kept"
         return
     fi
     for file in "${PREFIX}"/.prev/*; do
@@ -754,7 +762,7 @@ phase_backup() {
     rmdir "${incoming}"
     [[ ${#stale[@]} -eq 0 ]] || rm -f "${stale[@]}"
     _record_prev_meta
-    log_ok "backup: existing binaries, projects/ and runtime.yaml saved to .prev/"
+    log_ok "backup: existing binaries, project and runtime.yaml saved to .prev/"
 }
 
 # Record what .prev now holds so --rollback can name it (#315). The metadata
@@ -803,7 +811,7 @@ _print_rollback_target() {
     if [[ -f "${meta}/manifest.json" ]]; then
         log_info "rollback target components: ${meta}/manifest.json"
     fi
-    _prev_is_one_version || log_warn "rollback target: ${PREFIX}/.prev does not match a record of what one version had (an older install.sh wrote to it, or it was interrupted). It may hold binaries of several versions: none is moved out of ${PREFIX}/bin, and projects/ and runtime.yaml are not restored"
+    _prev_is_one_version || log_warn "rollback target: ${PREFIX}/.prev does not match a record of what one version had (an older install.sh wrote to it, or it was interrupted). It may hold binaries of several versions: none is moved out of ${PREFIX}/bin, and the project and runtime.yaml are not restored"
 }
 
 # =============================================================================
@@ -974,17 +982,12 @@ _relative_data_dir() {
     fi
 }
 
-_pin_runtime_data_dir() {
-    local cfg="$1" how="$2"
-    local current
+# Set runtime.data_dir to $2 in the config $1. Fails, changing nothing, when the
+# runtime block is written on one line.
+_set_runtime_data_dir() {
+    local cfg="$1" want="$2" current
+    ! grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${cfg}" || return 1
     current=$(_yaml_block_value "${cfg}" runtime data_dir)
-    [[ "${current}" == /* ]] && return 0
-    local want="${PREFIX}/anolis-data"
-    [[ -n "${current}" ]] && want=$(_relative_data_dir "${cfg}" "${current}" "${how}")
-    if grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${cfg}"; then
-        log_warn "config (runtime): ${cfg} has a one-line runtime block; add runtime.data_dir: ${want} to it, or the runtime keeps its data beside the config"
-        return 0
-    fi
     local tmp="${cfg}.data-dir.$$"
     awk -v want="${want}" '
         NR == FNR {
@@ -1003,6 +1006,19 @@ _pin_runtime_data_dir() {
     chown --reference="${cfg}" "${tmp}"
     chmod --reference="${cfg}" "${tmp}"
     mv "${tmp}" "${cfg}"
+}
+
+_pin_runtime_data_dir() {
+    local cfg="$1" how="$2"
+    local current
+    current=$(_yaml_block_value "${cfg}" runtime data_dir)
+    [[ "${current}" == /* ]] && return 0
+    local want="${PREFIX}/anolis-data"
+    [[ -n "${current}" ]] && want=$(_relative_data_dir "${cfg}" "${current}" "${how}")
+    if ! _set_runtime_data_dir "${cfg}" "${want}"; then
+        log_warn "config (runtime): ${cfg} has a one-line runtime block; add runtime.data_dir: ${want} to it, or the runtime keeps its data beside the config"
+        return 0
+    fi
     if [[ "${how}" == preserved ]]; then
         log_info "config (runtime): set runtime.data_dir to ${want} in ${cfg}, where the runtime already kept its data"
     else
@@ -3512,20 +3528,48 @@ do_uninstall() {
 # Rollback: restore the previous binaries backed up by phase_backup
 # =============================================================================
 
-# Put the saved projects/ and runtime.yaml in place, from a copy on the same
-# filesystem. The runtime.yaml that is there is set aside if it differs.
+# Put the saved project and runtime.yaml in place, from the copies in $1. What
+# they replace is moved aside, never deleted.
 _restore_state() {
-    local staged="$1" cfg="${PREFIX}/config/runtime.yaml"
-    if [[ -d "${PREFIX}/projects" ]]; then
-        mv "${PREFIX}/projects" "${staged}/replaced-projects" || die "rollback: binaries restored but could not replace ${PREFIX}/projects"
-    fi
-    mv "${staged}/projects" "${PREFIX}/projects" || die "rollback: binaries restored but could not put ${PREFIX}/projects back; the newer one is in ${staged}/replaced-projects"
-    if [[ -f "${staged}/config/runtime.yaml" ]] && ! cmp -s "${staged}/config/runtime.yaml" "${cfg}"; then
+    local staged="$1" removed="$2" cfg="${PREFIX}/config/runtime.yaml" project current
+    for project in "${staged}"/projects/*; do
+        [[ -e "${project}" ]] || continue
+        current="${PREFIX}/projects/${project##*/}"
+        if [[ -e "${current}" || -L "${current}" ]]; then
+            if diff -rq --no-dereference "${project}" "${current}" >/dev/null 2>&1; then
+                continue
+            fi
+            if ! mkdir -p "${removed}/projects" \
+                || ! mv --backup=numbered -T -- "${current}" "${removed}/projects/${project##*/}"; then
+                die "rollback: binaries restored, but could not move ${current} aside; run --rollback again"
+            fi
+            log_info "rollback: moved the newer ${current} to ${removed}/projects/${project##*/}"
+        fi
+        mv -T -- "${project}" "${current}" || die "rollback: binaries restored, but could not put ${current} back; run --rollback again"
+        log_ok "restored ${current} from .prev/"
+    done
+    if [[ ! -f "${staged}/runtime.yaml" ]]; then
+        log_warn "rollback: this backup holds no runtime.yaml; ${cfg} is left as it is"
+    elif ! cmp -s "${staged}/runtime.yaml" "${cfg}"; then
         [[ ! -f "${cfg}" ]] || _backup_replaced_config "${cfg}"
-        mv "${staged}/config/runtime.yaml" "${cfg}" || die "rollback: binaries and projects/ restored but could not put ${cfg} back"
+        mv -- "${staged}/runtime.yaml" "${cfg}" || die "rollback: binaries and project restored, but could not put ${cfg} back; run --rollback again"
+        log_ok "restored ${cfg} from .prev/"
     fi
-    rm -rf "${staged}"
-    log_ok "restored projects/ and config/runtime.yaml from .prev/"
+}
+
+# Keep the data where the runtime has it now: the run history, and a software
+# stop that is latched, are in runtime.data_dir, and a restored config that names
+# another place would start without them.
+_keep_data_dir() {
+    local cfg="$1" now saved
+    now=$(_yaml_block_value "${PREFIX}/config/runtime.yaml" runtime data_dir)
+    saved=$(_yaml_block_value "${cfg}" runtime data_dir)
+    [[ "${now}" == /* && "${now}" != "${saved}" ]] || return 0
+    if _set_runtime_data_dir "${cfg}" "${now}"; then
+        log_info "rollback: keeping runtime.data_dir at ${now}, where the data is; the saved config had ${saved:-none}"
+    else
+        log_warn "rollback: the restored runtime.yaml has a one-line runtime block, so its runtime.data_dir stays ${saved:-unset}; the run history and any latched stop are in ${now}"
+    fi
 }
 
 do_rollback() {
@@ -3538,29 +3582,33 @@ do_rollback() {
 
     local name removed="${PREFIX}/.prev/meta/removed" known=0
     ! _prev_is_one_version || known=1
-    # projects/ and runtime.yaml go back only with the binaries they were saved
-    # with. Every copy is made before anything is replaced, so one that fails
-    # leaves the install as it was.
-    local state="${PREFIX}/.prev/state" staged="${PREFIX}/.rollback" d
-    if [[ ${known} -eq 1 && -d "${state}" ]]; then
+    # Every copy is made before anything is replaced, so one that fails leaves
+    # the install as it was. ${staged} never holds the only copy of anything.
+    # The project and runtime.yaml go back only with the binaries they were
+    # saved with.
+    local state="${PREFIX}/.prev/state" staged="${PREFIX}/.rollback" d with_state=0
+    [[ ${known} -eq 0 || ! -d "${state}" ]] || with_state=1
+    if [[ ${with_state} -eq 1 ]]; then
         for d in bin projects config .prev; do
             [[ ! -L "${PREFIX}/${d}" ]] || die "rollback: ${PREFIX}/${d} is a symlink; replace it with the directory it points to, then run --rollback again. Nothing was changed"
         done
-        rm -rf "${staged}"
-        if ! mkdir -m 700 "${staged}" || ! cp -a "${state}/projects" "${staged}/projects" \
-            || ! cp -a "${state}/config" "${staged}/config"; then
-            rm -rf "${staged}"
-            die "rollback: could not copy projects/ and runtime.yaml from ${state}. Nothing was changed"
-        fi
     fi
+    rm -rf "${staged}"
+    if ! mkdir -m 700 "${staged}" || ! mkdir "${staged}/bin" || ! _copy_files "${PREFIX}/.prev" "${staged}/bin" \
+        || { [[ ${with_state} -eq 1 ]] && ! cp -a "${state}/." "${staged}/"; }; then
+        rm -rf "${staged}"
+        die "rollback: could not copy the backup in ${PREFIX}/.prev. Nothing was changed"
+    fi
+    [[ ! -f "${staged}/runtime.yaml" ]] || _keep_data_dir "${staged}/runtime.yaml"
 
-    replace_binaries "${PREFIX}/.prev" "${PREFIX}/bin" \
-        || die "rollback: failed to restore binaries from ${PREFIX}/.prev/"
-    if [[ ${known} -eq 1 && -d "${state}" ]]; then
-        _restore_state "${staged}"
+    mkdir -p "${PREFIX}/bin"
+    mv -f -- "${staged}"/bin/* "${PREFIX}/bin/" || die "rollback: failed to restore binaries from ${PREFIX}/.prev/; run --rollback again"
+    if [[ ${with_state} -eq 1 ]]; then
+        _restore_state "${staged}" "${removed}"
     else
         log_warn "rollback: restored binaries only; projects/ and config/runtime.yaml are left as the newer install had them, and may not fit this version"
     fi
+    rm -rf "${staged}"
     while IFS= read -r name; do
         if [[ ${known} -eq 0 ]]; then
             log_warn "rollback: left ${name} in ${PREFIX}/bin; the restored version may not have had it"
@@ -4386,7 +4434,7 @@ main() {
         if [[ ${DRY_RUN} -eq 1 ]]; then
             log_info "[dry-run] would roll back the binaries and the saved manifest.json from ${PREFIX}/.prev"
             if _prev_is_one_version && [[ -d "${PREFIX}/.prev/state" ]]; then
-                log_info "[dry-run] would restore projects/ and config/runtime.yaml too, and set the current runtime.yaml aside if it differs"
+                log_info "[dry-run] would restore the project and config/runtime.yaml too, and move aside what they replace"
             else
                 log_warn "[dry-run] would leave projects/ and config/runtime.yaml as they are: this backup does not hold them for the same version"
             fi

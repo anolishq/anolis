@@ -26,11 +26,11 @@ commit messages only.
 
 ### Fixed
 
-- `install.sh --rollback` restores `projects/` and `runtime.yaml` with the
-  binaries (#225). It restored only binaries, so an older runtime could be left
-  with the newer project and config. This is a breaking change for anyone who
-  relied on a rollback leaving the config alone: the replaced `runtime.yaml` is
-  set aside as `config/runtime.yaml.replaced-<time>`. An install that changes
+- `install.sh --rollback` restores the installed project and `runtime.yaml` with
+  the binaries (#225). It restored only binaries, so an older runtime could be
+  left with the newer project and config. This is a breaking change for anyone
+  who relied on a rollback leaving the config alone. What it replaces is moved
+  aside, and `runtime.data_dir` stays where the data is. An install that changes
   only the project or the config can be rolled back too. From a backup that an
   older `install.sh` wrote to, a rollback still restores binaries only.
 - `install.sh --rollback` no longer brings back a provider that the restored

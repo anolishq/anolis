@@ -494,21 +494,100 @@ _is() {
     [[ "${output}" == *"binaries only"*"projects/"*"runtime.yaml"* ]]
 }
 
-@test "225: a project the newer install added is gone after a rollback, and the older one back" {
+@test "225: a rollback deletes nothing: other projects stay, and what it replaces is moved aside" {
+    _setup_225
+    mkdir -p "${PREFIX}/projects/mine"; printf 'before\n' > "${PREFIX}/projects/mine/notes"
+    _install_rig v2 p2
+    printf 'since\n' > "${PREFIX}/projects/mine/notes"
+    printf 'cal: 1.02\n' >> "${PREFIX}/projects/rig/config/provider-x.yaml"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+    [ "$(cat "${PREFIX}/projects/mine/notes")" = since ]
+    grep -qx 'cal: 1.02' "${PREFIX}/.prev/meta/removed/projects/rig/config/provider-x.yaml"
+    [[ "${output}" == *"moved the newer ${PREFIX}/projects/rig to"* ]]
+    # Again, after another edit: the first one set aside stays.
+    printf 'cal: 1.03\n' >> "${PREFIX}/projects/rig/config/provider-x.yaml"
+    run do_rollback
+    _is v1 p1 p1
+    [ "$(cat "${PREFIX}"/.prev/meta/removed/projects/rig*/config/provider-x.yaml | grep -c '^cal: ')" -eq 2 ]
+    [ ! -e "${PREFIX}/.rollback" ]
+}
+
+@test "225: an upgrade under a new project name leaves the old project, and so does its rollback" {
+    _setup_225
+    command mv "${PREFIX}/projects/rig" "${PREFIX}/projects/old-rig"
+    _install_rig v2 p2
+    run do_rollback
+    [ "$status" -eq 0 ]
+    [ "$(cat "${PREFIX}/projects/old-rig/behaviors/main.xml")" = "<tree p1/>" ]
+    [ -d "${PREFIX}/projects/rig" ]
+}
+
+@test "225: a rollback keeps runtime.data_dir where the data is" {
     _setup_225
     _install_rig v2 p2
-    mkdir -p "${PREFIX}/projects/other"
+    sed -i "s|data_dir: .*|data_dir: /mnt/data2|" "${PREFIX}/config/runtime.yaml"
     run do_rollback
-    [ ! -e "${PREFIX}/projects/other" ]
-    [ -d "${PREFIX}/projects/rig" ]
-    [ "$(find "${PREFIX}" -maxdepth 1 -name '.*' ! -name .prev | wc -l)" -le 1 ]
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+    grep -qx '  data_dir: /mnt/data2' "${PREFIX}/config/runtime.yaml"
+    [[ "${output}" == *"keeping runtime.data_dir at /mnt/data2"* ]]
+}
+
+@test "225: a runtime.yaml that is a symlink is saved by its contents" {
+    _setup_225
+    command mv "${PREFIX}/config/runtime.yaml" "${PREFIX}/config/real.yaml"
+    ln -s real.yaml "${PREFIX}/config/runtime.yaml"
+    _install_rig v2 p2
+    rm "${PREFIX}/config/runtime.yaml"; printf '# newer\n' > "${PREFIX}/config/runtime.yaml"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+}
+
+@test "225: a backup stopped while copying leaves the earlier one good for a full rollback" {
+    _setup_225
+    _install_rig v2 p2
+    mkdir -p "${PREFIX}/.prev/.incoming"; printf 'half\n' > "${PREFIX}/.prev/.incoming/anolis-runtime"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+}
+
+@test "225: a project that cannot be saved keeps the earlier backup" {
+    _setup_225
+    _install_rig v2 p2
+    cp() { [[ "$*" == *"${PREFIX}/projects/rig"* ]] && return 1; builtin command cp "$@"; }
+    BUNDLE_DIR="${BATS_TEST_TMPDIR}/b3"; mkdir -p "${BUNDLE_DIR}/bin" "${BUNDLE_DIR}/projects/rig"
+    printf 'v3\n' > "${BUNDLE_DIR}/bin/anolis-runtime"
+    run phase_backup
+    unset -f cp
+    [[ "${output}" == *"the earlier backup is kept"* ]]
+    run do_rollback
+    _is v1 p1 p1
+}
+
+@test "225: a rollback stopped half way is finished by the next one" {
+    _setup_225
+    _install_rig v2 p2
+    # Stopped with the newer project moved aside and the older not yet in place.
+    mv() { [[ "$*" == *"/.rollback/projects/rig "* ]] && exit 9; builtin command mv "$@"; }
+    run do_rollback
+    unset -f mv
+    [ "$status" -eq 9 ]
+    [ ! -e "${PREFIX}/projects/rig" ]
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+    [ "$(cat "${PREFIX}/.prev/meta/removed/projects/rig/behaviors/main.xml")" = "<tree p2/>" ]
 }
 
 @test "225: --dry-run --rollback says whether the project and config would go back" {
     _setup_225
     _install_rig v2 p2
     run bash "${RUN_AS_ROOT}" "${INSTALL_SH}" --dry-run --rollback --prefix "${PREFIX}"
-    [[ "${output}" == *"would restore projects/ and config/runtime.yaml too"* ]]
+    [[ "${output}" == *"would restore the project and config/runtime.yaml too"* ]]
     rm "${PREFIX}/.prev/meta/files"
     run bash "${RUN_AS_ROOT}" "${INSTALL_SH}" --dry-run --rollback --prefix "${PREFIX}"
     [[ "${output}" == *"would leave projects/ and config/runtime.yaml"* ]]
@@ -518,22 +597,34 @@ _is() {
 @test "225: a symlinked projects/ or config/ is refused before anything changes" {
     _setup_225
     _install_rig v2 p2
-    mv "${PREFIX}/projects" "${BATS_TEST_TMPDIR}/elsewhere"
-    ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${PREFIX}/projects"
-    run do_rollback
-    [ "$status" -ne 0 ]
-    [[ "${output}" == *"projects"*"symlink"* ]]
-    _is v2 p2 p1
+    local d
+    for d in projects config; do
+        command mv "${PREFIX}/${d}" "${BATS_TEST_TMPDIR}/elsewhere"
+        ln -s "${BATS_TEST_TMPDIR}/elsewhere" "${PREFIX}/${d}"
+        run do_rollback
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"${d} is a symlink"* ]]
+        _is v2 p2 p1
+        rm "${PREFIX}/${d}"; command mv "${BATS_TEST_TMPDIR}/elsewhere" "${PREFIX}/${d}"
+    done
 }
 
-@test "225: a rollback that cannot copy the project changes nothing there" {
+@test "225: a rollback that cannot make every copy changes nothing" {
     _setup_225
+    printf 'x@v1\n' > "${PREFIX}/bin/anolis-provider-x"
     _install_rig v2 p2
-    cp() { [[ "$*" == *state/projects* ]] && return 1; builtin command cp "$@"; }
-    run do_rollback
-    unset -f cp
-    [ "$status" -ne 0 ]
-    _is v2 p2 p1
+    printf 'x@v2\n' > "${PREFIX}/bin/anolis-provider-x"
+    local what
+    for what in state/. .prev/anolis-runtime; do
+        cp() { [[ "$*" == *"${what}"* ]] && return 1; builtin command cp "$@"; }
+        run do_rollback
+        unset -f cp
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"Nothing was changed"* ]]
+        _is v2 p2 p1
+        [ "$(cat "${PREFIX}/bin/anolis-provider-x")" = x@v2 ]
+        [ ! -e "${PREFIX}/.rollback" ]
+    done
 }
 
 @test "phase_backup records the saved runtime version and manifest in .prev/meta (#315)" {
