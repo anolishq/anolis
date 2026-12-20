@@ -401,6 +401,46 @@ TEST(HealthLineProtocolTest, OverlongIdentityStringIsTruncated) {
     EXPECT_NE(lines[1].find(expected), std::string::npos) << lines[1];
 }
 
+// #574: a cut inside a multi-byte character left invalid UTF-8.
+TEST(HealthLineProtocolTest, OverlongIdentityStringIsCutBetweenCharacters) {
+    auto ps = base_provider();
+    DeviceHealthSnapshot ds;
+    ds.device_id = "ph0";
+    ds.health = "OK";
+    ReportedDeviceHealth rd;
+    std::string cut = "v";
+    for (int i = 0; i < 63; ++i) {
+        cut += "\xC3\xA9";
+    }
+    ASSERT_EQ(cut.size(), 127U);  // the next character would span bytes 128 and 129
+    rd.metrics["startup_firmware"] = cut + "\xC3\xA9\xC3\xA9";
+    ds.reported = rd;
+    ps.devices.push_back(ds);
+    const auto lines = format_health_lines(ps, "bioreactor", 1700000000000);
+    ASSERT_EQ(lines.size(), 2U);
+    EXPECT_NE(lines[1].find("startup_firmware=\"" + cut + "\""), std::string::npos) << lines[1];
+}
+
+// #578: emptiness is judged after escaping, which drops control bytes.
+TEST(HealthLineProtocolTest, StringsWithNothingPrintableAreOmittedAndTagsKept) {
+    auto ps = base_provider();
+    ps.provider_id = "";
+    DeviceHealthSnapshot ds;
+    ds.device_id = "\x01";
+    ds.health = "OK";
+    ds.type_version = "\x07";
+    ReportedDeviceHealth rd;
+    rd.metrics["startup_firmware"] = "\x02\x03";
+    ds.reported = rd;
+    ps.devices.push_back(ds);
+    const auto lines = format_health_lines(ps, "bioreactor", 1700000000000);
+    ASSERT_EQ(lines.size(), 2U);
+    EXPECT_NE(lines[0].find(",provider_id=(invalid) "), std::string::npos) << lines[0];
+    EXPECT_NE(lines[1].find(",device_id=(invalid) "), std::string::npos) << lines[1];
+    EXPECT_EQ(lines[1].find("type_version"), std::string::npos) << lines[1];
+    EXPECT_EQ(lines[1].find("startup_firmware"), std::string::npos) << lines[1];
+}
+
 TEST(HealthLineProtocolTest, ProviderTagValueCannotSplitARow) {
     // device_id/provider_id are provider-supplied and reach escape_tag with no
     // charset validation anywhere upstream. A newline there splits one row into

@@ -26,6 +26,11 @@ commit messages only.
 
 ### Fixed
 
+- A provider, device or signal id that is empty or holds only control characters
+  no longer costs the whole telemetry batch it is in (#578). Its tag is written
+  as `(invalid)`. An identity string with nothing printable in it is left out.
+- A firmware or product label longer than 128 bytes is cut between characters in
+  telemetry, not inside one, which sent invalid UTF-8 (#574).
 - A project whose folder was moved or renamed after a software stop started
   unlatched, without a word (#1013). It now starts latched until
   `POST /v0/estop/clear`, and `estop.restored_reason` names the stop it found.

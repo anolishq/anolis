@@ -39,6 +39,26 @@ class StateCache;
 namespace health {
 
 /**
+ * @brief `value` cut to at most `max_bytes` bytes, never inside a UTF-8 character.
+ *
+ * Half a character is invalid UTF-8. nlohmann::json::dump() throws
+ * type_error.316 on it, which the HTTP layer turns into a 500 for the whole
+ * /v0/providers/health response, and the telemetry sink would send a body that
+ * does not match the charset it declares (#574).
+ */
+inline std::string truncate_utf8(const std::string &value, std::size_t max_bytes) {
+    if (value.size() <= max_bytes) {
+        return value;
+    }
+    std::size_t cut = max_bytes;
+    // Walk back off any continuation bytes (0b10xxxxxx) to a boundary.
+    while (cut > 0 && (static_cast<unsigned char>(value[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    return value.substr(0, cut);
+}
+
+/**
  * @brief Cadence-derived device-liveness staleness policy (#220, D7 phase 1).
  *
  * The device `health` liveness tiers were historically a hardcoded 2s/5s wall
