@@ -20,9 +20,25 @@ commit messages only.
   than a declared rate, which `--check-config` reports too, or when the signal
   does not exist or is not polled. A device its provider reports missing is a
   warning. A config without it behaves as before.
+- `network: loopback` in `machine-profile.yaml` keeps an installed runtime's API
+  on the machine (#525). Without it `install.sh` opens a loopback `http.bind` to
+  the network with auth on, as before. The install summary says which applies.
 
 ### Fixed
 
+- `install.sh` opens every spelling of a loopback `http.bind` to the network, not
+  only an unquoted `127.0.0.1` (#525). This is a breaking change for a project
+  that stayed on loopback by quoting the address, writing `localhost` or adding
+  a comment: set `network: loopback` in its `machine-profile.yaml`. Machines
+  already installed keep their `runtime.yaml` unless `--replace-config` is used.
+- `install.sh` no longer opens a bind with auth off. Where it opens a loopback
+  bind, it also turns on auth that the config had off, and says so. A bind to
+  another address, and auth turned off for it with `allow_insecure_bind: true`,
+  ship as written, and the install summary warns that no token is needed (#525).
+- `--project` and `--stage` refuse to make a bundle when any of the project's
+  runtime configs, not only the one in use, would be refused by the install
+  preflight (#525, #531). A project with such an unused variant has to fix or
+  remove it.
 - Every entry to AUTO starts a new run, as documented (#752). An operator who
   left AUTO and came back within one tick, or before the runtime had finished
   with a behaviour tree exception, got the last run's tree and status.
