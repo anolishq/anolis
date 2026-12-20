@@ -145,6 +145,7 @@
  "replies": [
   {
    "reply": {
+    "build": "<build>",
     "device_count": 3,
     "device_loss_latched": [],
     "estop": {
@@ -825,6 +826,7 @@
      "engine_kind": "behavior_tree",
      "id": "tree"
     },
+    "build": "<build>",
     "call_failures": [],
     "engine_diagnostics": {
      "error_count": 0,

@@ -14,6 +14,9 @@
 #include <thread>
 #include <vector>
 
+#include "anolis_build_config.hpp"
+#include "build_info.hpp"
+
 namespace {
 
 using anolis::runs::CloseReason;
@@ -44,6 +47,43 @@ RunOpenSpec spec_with_scope() {
 
 }  // namespace
 
+// Two binaries of one version can differ, so a record names its build (#577).
+TEST(RunJournalTest, BuildIsPersistedAndOlderRecordsHaveNone) {
+    EXPECT_EQ(anolis::build_info().version, ANOLIS_VERSION);
+    EXPECT_FALSE(anolis::build_info().git_sha.empty());
+    EXPECT_FALSE(anolis::build_info().build_id.empty());
+
+    auto dir = unique_dir();
+    std::string err;
+    std::string run_id;
+    {
+        RunJournal journal(dir, "rt1", 2000);
+        ASSERT_TRUE(journal.initialize(err)) << err;
+        const auto opened = journal.open(spec_with_scope(), std::nullopt);
+        ASSERT_TRUE(opened.ok) << opened.error;
+        run_id = opened.run.run_id;
+        ASSERT_TRUE(journal.close(run_id, CloseReason::Completed).ok);
+    }
+    RunJournal reread(dir, "rt1", 2000);
+    ASSERT_TRUE(reread.initialize(err)) << err;
+    const auto run = reread.get(run_id);
+    ASSERT_TRUE(run.has_value());
+    ASSERT_TRUE(run->build.has_value());
+    EXPECT_EQ(*run->build, anolis::build_info());
+
+    auto record = to_json(*run);
+    EXPECT_EQ(record["build"]["git_sha"], anolis::build_info().git_sha);
+    // Another build's record is read as it was written, not as this one's.
+    record["build"] = {{"version", "0.1.0"}, {"git_sha", "abc"}, {"build_id", "v0.1.0"}, {"dirty", false}};
+    EXPECT_EQ(run_from_json(record)->build, (anolis::BuildInfo{"0.1.0", "abc", "v0.1.0", false}));
+    record.erase("build");
+    const auto older = run_from_json(record);
+    ASSERT_TRUE(older.has_value());
+    EXPECT_FALSE(older->build.has_value());
+    EXPECT_TRUE(to_json(*older)["build"].is_null());
+    std::filesystem::remove_all(dir);
+}
+
 TEST(RunJournalTest, OpenCloseRoundTrip) {
     auto dir = unique_dir();
     RunJournal journal(dir, "rt1", 2000);
@@ -54,6 +94,8 @@ TEST(RunJournalTest, OpenCloseRoundTrip) {
     ASSERT_TRUE(opened.ok) << opened.error;
     EXPECT_EQ(opened.run.state, RunState::Open);
     EXPECT_FALSE(opened.run.runtime_version.empty());  // ANOLIS_VERSION recorded
+    ASSERT_TRUE(opened.run.build.has_value());
+    EXPECT_EQ(*opened.run.build, anolis::build_info());
     EXPECT_FALSE(opened.run.run_id.empty());
     EXPECT_EQ(opened.run.run_id.rfind("rt1-", 0), 0U);  // runtime-name prefixed
     EXPECT_EQ(opened.run.polling_interval_ms, 2000);

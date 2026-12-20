@@ -5,7 +5,7 @@
 #include <iostream>
 #include <string>
 
-#include "anolis_build_config.hpp"
+#include "build_info.hpp"
 #include "logging/logger.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
@@ -35,7 +35,11 @@ int main(int argc, char **argv) {
             std::cerr << "  --help, -h            Show this help\n";
             return 0;
         } else if (arg == "--version" || arg == "-V") {
-            std::cout << "anolis-runtime " << ANOLIS_VERSION << "\n";
+            // The first line stays as it is: install.sh and others read it.
+            const auto &build = anolis::build_info();
+            std::cout << "anolis-runtime " << build.version << "\n";
+            std::cout << "commit " << build.git_sha << (build.dirty ? " (dirty)" : "") << ", build " << build.build_id
+                      << "\n";
             return 0;
         } else {
             std::cerr << "Unknown argument: " << arg << "\n";

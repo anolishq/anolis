@@ -105,6 +105,10 @@ Common status-code mapping:
 
 Notes:
 
+1. `build` in `GET /v0/runtime/status`, `GET /v0/automation/status` and each
+   run record says which build of the runtime it is: `version`, `git_sha`,
+   `build_id` (the tag for a release) and `dirty`. Two binaries of one version
+   can have different sources. A run recorded before 0.19.0 has `build: null`.
 1. `mode` in `GET /v0/runtime/status` is the control regime in effect, not a
    probe for the mode machine. With automation enabled it is the mode
    machine's current mode. With `automation.enabled: false` there is no mode

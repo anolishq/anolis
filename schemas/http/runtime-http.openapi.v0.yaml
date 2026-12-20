@@ -822,6 +822,26 @@ components:
     RuntimeMode:
       type: string
       enum: [MANUAL, AUTO, IDLE, FAULT]
+    BuildInfo:
+      type: object
+      additionalProperties: false
+      required: [version, git_sha, build_id, dirty]
+      description: Which build of the runtime this is. Fixed when it was built.
+      properties:
+        version:
+          type: string
+          description: The same as the version or runtime_version beside it.
+        git_sha:
+          type: string
+          minLength: 1
+          description: The commit that was built, or "unknown" when it was not built from a git checkout.
+        build_id:
+          type: string
+          minLength: 1
+          description: What made the build. The tag for a release, "local" when nothing was set.
+        dirty:
+          type: boolean
+          description: True when tracked files differed from git_sha, or git_sha is "unknown".
     RuntimeStatusProvider:
       type: object
       additionalProperties: false
@@ -840,13 +860,14 @@ components:
       # estop is present whenever the safe-state controller is wired (always, in
       # the shipped runtime), but kept optional so an embedding without it stays
       # contract-valid.
-      required: [status, version, mode, uptime_seconds, polling_interval_ms, providers, device_count]
+      required: [status, version, build, mode, uptime_seconds, polling_interval_ms, providers, device_count]
       properties:
         status:
           $ref: '#/components/schemas/Status'
         version:
           type: string
           description: Runtime version string (e.g. "0.1.21")
+        build: { $ref: '#/components/schemas/BuildInfo' }
         mode:
           $ref: '#/components/schemas/RuntimeMode'
         uptime_seconds:
@@ -1608,6 +1629,7 @@ components:
         - ended_at_epoch_ms
         - automation_version
         - runtime_version
+        - build
         - polling_interval_ms
         - params
         - tag_scope
@@ -1636,6 +1658,11 @@ components:
             - { type: "null" }
           description: The immutable automation version this run executed, or null for a manual-only run.
         runtime_version: { type: string }
+        build:
+          oneOf:
+            - $ref: '#/components/schemas/BuildInfo'
+            - { type: "null" }
+          description: The build that recorded the run, or null for a run recorded before the runtime kept it.
         polling_interval_ms:
           type: integer
           description: Recorded so a consumer can reason about time-window boundary fuzz.
@@ -1758,6 +1785,7 @@ components:
         - status
         - execution_status
         - automation_version
+        - build
         - last_evaluation_at_epoch_ms
         - engine_diagnostics
         - run_id
@@ -1765,6 +1793,7 @@ components:
       properties:
         status:
           $ref: '#/components/schemas/Status'
+        build: { $ref: '#/components/schemas/BuildInfo' }
         # ---- Neutral, engine-agnostic fields (the forward contract) ----
         execution_status:
           type: string
