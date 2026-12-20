@@ -586,6 +586,24 @@ print(os.path.normpath(os.path.join(os.path.dirname(sys.argv[2]), d)))' "$1" "${
     done
 }
 
+@test "225: a one-line runtime block in the current config stops the rollback, unless the file is unchanged" {
+    _setup_225
+    local c="${PREFIX}/config/runtime.yaml"
+    printf 'runtime: {name: rig, data_dir: %s/d9}\n# p1\n' "${PREFIX}" > "${c}"
+    _install_rig v2 p2
+    run do_rollback
+    [ "$status" -eq 0 ]
+    _is v1 p1 p1
+    [[ "${output}" != *"data_dir"* ]]
+    _install_rig v3 p3
+    printf '# edited\n' >> "${c}"
+    run do_rollback
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"one-line runtime block"*"Nothing was changed"* ]]
+    _is v3 p3 p1
+    [ ! -e "${PREFIX}/.rollback" ]
+}
+
 @test "225: a data directory with a backslash is kept" {
     _setup_225
     local odd="${BATS_TEST_TMPDIR}/a\\tb"

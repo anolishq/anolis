@@ -3619,12 +3619,18 @@ _data_dir_meant() {
 # holds data. The choice is always written out: a runtime reads an absent or
 # relative data_dir beside its config, wherever the data is.
 _keep_data_dir() {
-    local cfg="$1" now saved written use text
+    local cfg="$1" current="${PREFIX}/config/runtime.yaml" now saved written use text
+    ! cmp -s "${cfg}" "${current}" || return 0
+    # The reader sees no key in a block written on one line, and a guess could
+    # leave a latched stop behind.
+    if grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${current}" 2>/dev/null; then
+        die "rollback: cannot read runtime.data_dir from the one-line runtime block in ${current}; write it as a block, with data_dir on a line of its own, and run --rollback again"
+    fi
     written=$(_yaml_block_value "${cfg}" runtime data_dir)
     saved=$(_data_dir_meant "${written}")
     now="${saved}"
-    if [[ -f "${PREFIX}/config/runtime.yaml" ]]; then
-        now=$(_data_dir_meant "$(_yaml_block_value "${PREFIX}/config/runtime.yaml" runtime data_dir)")
+    if [[ -f "${current}" ]]; then
+        now=$(_data_dir_meant "$(_yaml_block_value "${current}" runtime data_dir)")
     fi
     use="${now}"
     if ! _holds_runtime_data "${now}" && _holds_runtime_data "${saved}"; then use="${saved}"; fi

@@ -234,6 +234,9 @@ only the earlier directory holds data that can be read, that one is used, with a
 warning that names both: a disk that is not mounted looks the same as an empty
 directory.
 
+A `runtime.yaml` with its `runtime` block on one line stops the rollback before
+it changes anything, because the installer cannot read `data_dir` from it.
+
 If a rollback is stopped half way, run it again. An install refuses until then.
 
 The backup is taken on each install that changes a binary, the project, or
