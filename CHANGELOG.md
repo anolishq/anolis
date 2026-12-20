@@ -26,6 +26,10 @@ commit messages only.
 
 ### Fixed
 
+- Telemetry no longer writes the value of a `bytes` signal (#500). It went out as
+  text with some bytes dropped and others left as invalid UTF-8, so it could not
+  be read back. The row still has the signal's quality. No published provider
+  declares such a signal.
 - The docs name the oldest system the release binaries run on: Debian 13 or
   Ubuntu 24.04, for glibc 2.38 (#836). CI and the release now fail when a binary
   needs a newer one.
