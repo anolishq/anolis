@@ -26,6 +26,10 @@ commit messages only.
 
 ### Fixed
 
+- An install stops, and puts the previous one back, when the new runtime cannot
+  load the machine's `runtime.yaml` (#743). The installer's own reader passed
+  some files with YAML errors, and the service then did not come up. The host
+  preflight now runs the runtime's `--check-config` and prints its error.
 - A provider, device or signal id that is empty, or has nothing left after
   escaping, no longer costs the whole telemetry batch it is in (#578). Its tag
   is written as `(invalid)`. An identity string with nothing left is omitted.

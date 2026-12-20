@@ -426,6 +426,9 @@ install prefix, it runs:
 - every binary's `--version`. A binary the host cannot load (its glibc or
   libstdc++ is too old) fails here, with the loader's message naming the missing
   version.
+- the runtime's `--check-config` on the installed `runtime.yaml`, with the tokens
+  from `/etc/anolis/runtime.env`. A file the runtime cannot load stops the
+  install, also with `--allow-unmet-host`;
 - each provider's `--check-host <its config>` (executable profile v1 §6), and
   prints what the provider reports: each unmet requirement with its fix, and any
   the provider could not determine.
