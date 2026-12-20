@@ -3,6 +3,9 @@
 # Run at every build, not at configure time, or a build after a new commit would
 # name the old one. The file is touched only when its text changes, so a build of
 # the same commit compiles nothing again.
+# git's own words are matched below, so it must not translate them.
+set(ENV{LC_ALL} C)
+set(ENV{LANGUAGE} C)
 set(sha "unknown")
 set(dirty "true")
 find_program(GIT git)
