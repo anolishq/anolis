@@ -237,6 +237,7 @@ _setup_543() {
     [ "$status" -eq 0 ]
     [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-runtime " ]
     [ "$(cat "${PREFIX}/.prev/meta/removed/anolis-provider-y")" = "anolis-provider-y@v2" ]
+    [[ "${output}" != *"several versions"* ]]
     [[ "${output}" == *"moved anolis-provider-y"* ]]
     [[ "${output}" != *"names anolis-provider-y"* ]]
     # What was set aside stays, through installs and a second rollback.
@@ -326,6 +327,12 @@ _setup_543() {
         [[ "${output}" == *"left anolis-provider-y"* ]]
         [ -f "${PREFIX}/bin/anolis-provider-y" ]
     done
+    # Said also when there is nothing in bin/ to leave, and by the dry run.
+    rm -f "${PREFIX}"/bin/anolis-provider-*
+    run do_rollback
+    [[ "${output}" == *"may hold binaries of several versions"* ]]
+    run bash "${RUN_AS_ROOT}" "${INSTALL_SH}" --dry-run --rollback --prefix "${PREFIX}"
+    [[ "${output}" == *"may hold binaries of several versions"* ]]
 }
 
 @test "543: a backup stopped while its files are swapped names no version" {

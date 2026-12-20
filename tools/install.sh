@@ -769,6 +769,7 @@ _print_rollback_target() {
     if [[ -f "${meta}/manifest.json" ]]; then
         log_info "rollback target components: ${meta}/manifest.json"
     fi
+    _prev_is_one_version || log_warn "rollback target: ${PREFIX}/.prev does not match a record of what one version had (an older install.sh wrote to it, or it was interrupted). It may hold binaries of several versions, and none is moved out of ${PREFIX}/bin"
 }
 
 # =============================================================================
@@ -3491,7 +3492,7 @@ do_rollback() {
     ! _prev_is_one_version || known=1
     while IFS= read -r name; do
         if [[ ${known} -eq 0 ]]; then
-            log_warn "rollback: left ${name} in ${PREFIX}/bin: this backup does not record which files the restored version had (an older install.sh wrote to it, or it was interrupted)"
+            log_warn "rollback: left ${name} in ${PREFIX}/bin; the restored version may not have had it"
             continue
         fi
         # Moved, not deleted, and never over an earlier one: it may have been
