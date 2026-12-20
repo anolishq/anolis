@@ -4,7 +4,7 @@ Runtime HTTP OpenAPI structural validator.
 
 Contracts-02 slice 1 scope:
 1) Verify OpenAPI document shape and required metadata.
-2) Verify required endpoint/method coverage.
+2) Verify that the endpoints and methods are exactly those listed here.
 3) Verify operation responses are present.
 4) Verify internal $ref pointers resolve.
 5) Verify /v0/events advertises text/event-stream.
@@ -33,7 +33,9 @@ class Failure:
     message: str
 
 
-REQUIRED_OPERATIONS: list[tuple[str, str]] = [
+# Every operation of the contract. The document must have these and no others,
+# so one cannot be added or lost without a change here (#583).
+OPERATIONS: list[tuple[str, str]] = [
     ("get", "/v0/runtime/status"),
     ("get", "/v0/providers/health"),
     ("get", "/v0/devices"),
@@ -48,7 +50,17 @@ REQUIRED_OPERATIONS: list[tuple[str, str]] = [
     ("get", "/v0/automation/tree"),
     ("get", "/v0/automation/status"),
     ("get", "/v0/events"),
+    ("get", "/v0/telemetry/status"),
+    ("get", "/v0/runs"),
+    ("post", "/v0/runs"),
+    ("get", "/v0/runs/{run_id}"),
+    ("post", "/v0/runs/{run_id}/close"),
+    ("get", "/v0/runs/{run_id}/events"),
+    ("post", "/v0/runs/{run_id}/events"),
+    ("post", "/v0/estop"),
+    ("post", "/v0/estop/clear"),
 ]
+METHODS = ("get", "post", "put", "patch", "delete")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -143,12 +155,12 @@ def _validate_document_shape(doc: dict, failures: list[Failure]) -> None:
             failures.append(Failure("shape", "components.schemas must be a non-empty object"))
 
 
-def _validate_required_operations(doc: dict, failures: list[Failure]) -> None:
+def _validate_operations(doc: dict, failures: list[Failure]) -> None:
     paths = doc.get("paths", {})
     if not isinstance(paths, dict):
         return
 
-    for method, path in REQUIRED_OPERATIONS:
+    for method, path in OPERATIONS:
         path_item = paths.get(path)
         if not isinstance(path_item, dict):
             failures.append(Failure("operations", f"missing required path: {path}"))
@@ -162,6 +174,13 @@ def _validate_required_operations(doc: dict, failures: list[Failure]) -> None:
         responses = operation.get("responses")
         if not isinstance(responses, dict) or not responses:
             failures.append(Failure("operations", f"operation missing responses: {method.upper()} {path}"))
+
+    for path, path_item in paths.items():
+        for method in path_item if isinstance(path_item, dict) else ():
+            if method in METHODS and (method, path) not in OPERATIONS:
+                failures.append(
+                    Failure("operations", f"not in this validator's OPERATIONS list: {method.upper()} {path}")
+                )
 
 
 def _validate_internal_refs(doc: dict, failures: list[Failure]) -> None:
@@ -250,7 +269,7 @@ def main() -> int:
     document = _load_openapi(spec_path)
     failures: list[Failure] = []
     _validate_document_shape(document, failures)
-    _validate_required_operations(document, failures)
+    _validate_operations(document, failures)
     _validate_internal_refs(document, failures)
     _validate_sse_contract(document, failures)
     has_source = (repo_root / "core").is_dir()
@@ -259,7 +278,7 @@ def main() -> int:
 
     print("runtime-http openapi validation summary")
     print(f"  spec: {spec_path}")
-    print(f"  required operations checked: {len(REQUIRED_OPERATIONS)}")
+    print(f"  operations checked: {len(OPERATIONS)}")
     if not has_source:
         print("  event names: not checked, as there is no runtime source here")
 

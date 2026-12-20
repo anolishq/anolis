@@ -4,7 +4,7 @@ Runtime HTTP example payload validator.
 
 Contracts-02 slice 2 scope:
 1) Validate checked-in example payload files against OpenAPI response schemas.
-2) Verify required operation coverage by example manifest entries.
+2) Verify that the example manifest covers every operation of the document.
 3) Fail fast on example/spec drift.
 """
 
@@ -27,24 +27,6 @@ try:
     import jsonschema
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("ERROR: missing dependency 'jsonschema' (pip install jsonschema)") from exc
-
-
-REQUIRED_OPERATIONS: list[tuple[str, str]] = [
-    ("get", "/v0/runtime/status"),
-    ("get", "/v0/providers/health"),
-    ("get", "/v0/devices"),
-    ("get", "/v0/devices/{provider_id}/{device_id}/capabilities"),
-    ("get", "/v0/state"),
-    ("get", "/v0/state/{provider_id}/{device_id}"),
-    ("post", "/v0/call"),
-    ("get", "/v0/mode"),
-    ("post", "/v0/mode"),
-    ("get", "/v0/parameters"),
-    ("post", "/v0/parameters"),
-    ("get", "/v0/automation/tree"),
-    ("get", "/v0/automation/status"),
-    ("get", "/v0/events"),
-]
 
 
 @dataclass
@@ -176,13 +158,22 @@ def _parse_manifest(manifest_path: Path) -> list[ExampleEntry]:
     return out
 
 
-def _validate_manifest_coverage(entries: Iterable[ExampleEntry], failures: list[Failure]) -> None:
+def _operations(openapi_doc: dict[str, Any]) -> list[tuple[str, str]]:
+    return [
+        (method, path)
+        for path, item in (openapi_doc.get("paths") or {}).items()
+        for method in item
+        if method in ("get", "post", "put", "patch", "delete")
+    ]
+
+
+def _validate_manifest_coverage(
+    entries: Iterable[ExampleEntry], operations: list[tuple[str, str]], failures: list[Failure]
+) -> None:
     covered = {(entry.method, entry.path) for entry in entries}
-    for op in REQUIRED_OPERATIONS:
+    for op in operations:
         if op not in covered:
-            failures.append(
-                Failure("coverage", f"missing manifest example for required operation {op[0].upper()} {op[1]}")
-            )
+            failures.append(Failure("coverage", f"missing manifest example for operation {op[0].upper()} {op[1]}"))
 
 
 def _validate_example_entry(
@@ -315,7 +306,10 @@ def main() -> int:
     entries = _parse_manifest(manifest_path)
 
     failures: list[Failure] = []
-    _validate_manifest_coverage(entries, failures)
+    operations = _operations(openapi_doc)
+    if not operations:
+        failures.append(Failure("openapi", "the document has no operations"))
+    _validate_manifest_coverage(entries, operations, failures)
     for entry in entries:
         _validate_example_entry(entry, examples_dir, openapi_doc, failures)
 
@@ -323,7 +317,7 @@ def main() -> int:
     print(f"  openapi: {openapi_path}")
     print(f"  manifest: {manifest_path}")
     print(f"  examples checked: {len(entries)}")
-    print(f"  required operations checked: {len(REQUIRED_OPERATIONS)}")
+    print(f"  operations covered: {len(operations)}")
 
     if failures:
         print("\nFAILURES:")

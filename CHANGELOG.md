@@ -26,6 +26,9 @@ commit messages only.
 
 ### Fixed
 
+- The OpenAPI and HTTP example validators check all 23 operations (#583). They
+  knew 14, so the document could lose the runs, emergency stop and telemetry
+  operations, or their examples, and still pass.
 - The validators in the runtime-config and runtime-http schema bundles run from
   an extracted bundle (#899). They needed files that only the repository has. The
   release now runs them from an extract, and CI runs the same steps.
