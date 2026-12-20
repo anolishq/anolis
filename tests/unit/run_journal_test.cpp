@@ -76,6 +76,15 @@ TEST(RunJournalTest, BuildIsPersistedAndOlderRecordsHaveNone) {
     // Another build's record is read as it was written, not as this one's.
     record["build"] = {{"version", "0.1.0"}, {"git_sha", "abc"}, {"build_id", "v0.1.0"}, {"dirty", false}};
     EXPECT_EQ(run_from_json(record)->build, (anolis::BuildInfo{"0.1.0", "abc", "v0.1.0", false}));
+    for (const auto& bad :
+         {nlohmann::json::object(),
+          nlohmann::json{{"version", "0.1.0"}, {"git_sha", "abc"}, {"build_id", "v0.1.0"}, {"dirty", "no"}},
+          nlohmann::json{{"version", "0.1.0"}, {"git_sha", ""}, {"build_id", "v0.1.0"}, {"dirty", false}}}) {
+        record["build"] = bad;
+        const auto read = run_from_json(record);
+        ASSERT_TRUE(read.has_value()) << bad.dump();
+        EXPECT_FALSE(read->build.has_value()) << bad.dump();
+    }
     record.erase("build");
     const auto older = run_from_json(record);
     ASSERT_TRUE(older.has_value());

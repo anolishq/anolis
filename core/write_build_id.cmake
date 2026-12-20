@@ -10,7 +10,13 @@ if(GIT)
     # Only a checkout of this project: a source tarball unpacked inside another
     # repository must not take that one's commit.
     execute_process(COMMAND ${GIT} -C ${SOURCE_DIR} rev-parse --show-prefix HEAD
-        OUTPUT_VARIABLE found ERROR_QUIET RESULT_VARIABLE result)
+        OUTPUT_VARIABLE found ERROR_VARIABLE why RESULT_VARIABLE result)
+    # Outside any repository is expected, for a source tarball. Anything else
+    # git refuses, such as a checkout another user owns, is said.
+    if(NOT result EQUAL 0 AND NOT why MATCHES "not a git repository")
+        string(STRIP "${why}" why)
+        message(WARNING "anolis: git could not read the commit, so this build names none: ${why}")
+    endif()
     if(result EQUAL 0 AND found MATCHES "^\n([0-9a-f]+)\n$")
         set(head ${CMAKE_MATCH_1})
         execute_process(COMMAND ${GIT} -C ${SOURCE_DIR} status --porcelain --untracked-files=no

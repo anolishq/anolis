@@ -282,10 +282,16 @@ std::optional<Run> run_from_json(const nlohmann::json& j) {
     run.state = (j.value("state", std::string("open")) == "closed") ? RunState::Closed : RunState::Open;
     run.started_at_epoch_ms = j.value("started_at_epoch_ms", 0ULL);
     run.runtime_version = j.value("runtime_version", std::string());
+    // A build that is not whole is read as none, not as a run that cannot be read.
     if (j.contains("build") && j["build"].is_object()) {
         const auto& b = j["build"];
-        run.build = BuildInfo{b.value("version", std::string()), b.value("git_sha", std::string()),
-                              b.value("build_id", std::string()), b.value("dirty", true)};
+        const auto text = [&b](const char* key) {
+            return b.contains(key) && b[key].is_string() && !b[key].get<std::string>().empty();
+        };
+        if (text("version") && text("git_sha") && text("build_id") && b.contains("dirty") && b["dirty"].is_boolean()) {
+            run.build = BuildInfo{b["version"].get<std::string>(), b["git_sha"].get<std::string>(),
+                                  b["build_id"].get<std::string>(), b["dirty"].get<bool>()};
+        }
     }
     run.polling_interval_ms = j.value("polling_interval_ms", 0);
     if (j.contains("params") && j["params"].is_object()) run.params = j["params"];
