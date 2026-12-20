@@ -39,6 +39,7 @@ Rules:
   in a schema as in the runtime.
 - These are fixes, not breaking changes:
   - making the runtime do what a document already said;
+  - correcting a document to say what the runtime already does;
   - refusing a value or request that a document already ruled out;
   - refusing one that is unsafe, even if a document allowed it.
 - Before 1.0, breaking bumps MINOR (0.1.x to 0.2.0) and anything else bumps
