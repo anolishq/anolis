@@ -496,7 +496,6 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
     restored_reason_.reset();
-    found_only_ = false;
     LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
     // On disk before the ladder runs, so a crash or restart mid-ladder still
     // comes back latched (#482).
@@ -504,6 +503,8 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         std::string error;
         if (!latch_store_->save(*latched_at_ms_, reason, error)) {
             LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); a restart would come back unlatched");
+        } else {
+            found_only_ = false;
         }
     }
 
@@ -608,13 +609,14 @@ void SafeStateController::hold(const std::string &reason) {
             latched_.store(true, std::memory_order_release);
             latched_at_ms_ = now_epoch_ms();
             restored_reason_.reset();
-            found_only_ = false;
             LOG_WARN("[SafeState] E-stop latch held: " << reason << ". No safe-state calls are sent.");
             if (latch_store_ != nullptr) {
                 std::string error;
                 if (!latch_store_->save(*latched_at_ms_, reason, error)) {
                     LOG_ERROR("[SafeState] E-stop latch not persisted (" << error
                                                                          << "); a restart would come back unlatched");
+                } else {
+                    found_only_ = false;  // not before: the next hold() then tries again
                 }
             }
         }
@@ -647,6 +649,9 @@ void SafeStateController::attach_latch_store(std::unique_ptr<LatchStore> store) 
     // gets the time it was found.
     latched_at_ms_ = persisted.latched_at_epoch_ms.value_or(now_epoch_ms());
     restored_reason_ = std::format("started latched: {}", persisted.detail);
+    LOG_WARN("[SafeState] E-stop " << *restored_reason_
+                                   << "; clear it (POST /v0/estop/clear) once the machine is "
+                                      "safe");
     // Latched for another project's file: this one needs its own, since the
     // other may not latch it at the next start. hold() replaces it with a stop
     // of this project's when there is one.

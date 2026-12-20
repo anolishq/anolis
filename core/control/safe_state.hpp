@@ -265,7 +265,8 @@ public:
      * unpowered, and the hardware stop is what makes them safe. The latch
      * refuses the FAULT entry's actuating hook calls. A latch already held is
      * left as it is, its time and file unchanged, and FAULT is still entered
-     * (#547).
+     * (#547). One held only for another project's stop (#1013) becomes a stop
+     * of this project, with a time and file of its own.
      */
     void hold(const std::string &reason);
 

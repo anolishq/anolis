@@ -20,7 +20,8 @@
  * A file with a later latch time is a new stop and latches again. A runtime that
  * latches for another file writes its own at once, marked `found`
  * (attach_latch_store), so its latch no longer depends on that file. A file
- * marked `found` latches only its own project: nobody stopped that one.
+ * marked `found` latches only its own project: nobody stopped that one. It is
+ * reported when its directory is gone, in case that project moved here.
  *
  * A project's own file exists exactly while its latch is engaged. It is written with
  * write-temp, fsync and rename, then the directory is synced, and removed on a

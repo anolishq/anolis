@@ -280,6 +280,18 @@ TEST(LatchStoreTest, ProjectsHeldForOneStopAreClearedInAnyOrder) {
     }
 }
 
+// Its own stop file can be gone by then: cleared at the old path by a copy.
+TEST(LatchStoreTest, AProjectHeldForAnothersStopThatMovesIsReported) {
+    const auto dir = fresh_dir("latch-found-moved");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(7, "found earlier", error, true)) << error;
+    ASSERT_TRUE(LatchStore(dir, project(dir, "there")).save(7, "found earlier", error, true)) << error;
+    const auto loaded = LatchStore(dir, project(dir, "after")).load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Absent);
+    ASSERT_EQ(loaded.not_applied.size(), 1U);  // not the one whose project is still there
+    EXPECT_NE(loaded.not_applied[0].find("before"), std::string::npos) << loaded.not_applied[0];
+}
+
 TEST(LatchStoreTest, AStopFoundForAnotherProjectIsSaidToBeOnlyThat) {
     const auto dir = fresh_dir("latch-found-only");
     LatchStore store(dir, project(dir, "a"));
@@ -432,6 +444,16 @@ TEST(LatchStoreTest, AProjectReachedThroughALinkAtItsOldPathKeepsItsStop) {
     EXPECT_EQ(moved.load().state, PersistedLatch::State::Latched);
     ASSERT_TRUE(moved.remove(error)) << error;
     EXPECT_EQ(moved.load().state, PersistedLatch::State::Absent);
+}
+
+TEST(LatchStoreTest, AProjectReachedThroughALinkKeepsALatchForAnothersStop) {
+    const auto dir = fresh_dir("latch-linked-found");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, project(dir, "before")).save(1, "found", error, true)) << error;
+    std::filesystem::rename(dir / "projects" / "before", dir / "projects" / "after");
+    std::filesystem::create_directory_symlink(dir / "projects" / "after", dir / "projects" / "before");
+    const auto loaded = LatchStore(dir, (dir / "projects" / "after" / "config").string()).load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
 }
 
 // Permissions do not bind root.

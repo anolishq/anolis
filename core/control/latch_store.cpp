@@ -237,11 +237,6 @@ void LatchStore::load_others(PersistedLatch &result) {
         PersistedLatch found;
         found.state = PersistedLatch::State::Unreadable;
         const auto doc = read_record(path, found.detail);
-        // Written because another project was stopped, and that stop speaks for
-        // itself. Latching for it too would let projects latch each other for ever.
-        if (doc && recorded_found(*doc)) {
-            continue;
-        }
         std::optional<std::string> mark;
         if (written) {
             // The latch time says which stop this is, where there is one.
@@ -264,7 +259,18 @@ void LatchStore::load_others(PersistedLatch &result) {
                 const auto stop = std::format("the latch file {} records a software stop for {}{}", path.string(),
                                               *recorded, recorded_reason(*doc));
                 if (there && !same) {
-                    result.not_applied.push_back(stop + ", another project that is still there");
+                    if (!recorded_found(*doc)) {
+                        result.not_applied.push_back(stop + ", another project that is still there");
+                    }
+                    continue;
+                }
+                // Written because another project was stopped, and that stop
+                // speaks for itself. Latching for this file too would let
+                // projects latch each other for ever.
+                if (recorded_found(*doc) && !same) {
+                    result.not_applied.push_back(
+                        stop +
+                        ", which was latched only for another stop; if that project moved here, it was not cleared");
                     continue;
                 }
                 found.state = PersistedLatch::State::Latched;

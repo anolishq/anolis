@@ -14,6 +14,10 @@
 #include <string>
 #include <system_error>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 #include "control/latch_store.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
@@ -109,7 +113,10 @@ TEST(RuntimeLatchPersistenceTest, ARestartAfterAStopComesBackLatched) {
 
     anolis::runtime::Runtime restarted(config_at(root / "config", "runtime.yaml", root / "data", "rig"));
     std::string error;
-    ASSERT_TRUE(initialize_quietly(restarted, error)) << error;
+    std::string log;
+    ASSERT_TRUE(initialize_quietly(restarted, error, &log)) << error;
+    EXPECT_NE(log.find("started latched: the latch file"), std::string::npos) << log;
+    EXPECT_NE(log.find("clear it (POST /v0/estop/clear)"), std::string::npos) << log;
     const auto cap = restarted.get_safe_state().capability();
     EXPECT_TRUE(cap.latched);
     EXPECT_EQ(cap.latched_at_epoch_ms, latched_at);
@@ -291,6 +298,33 @@ TEST(RuntimeLatchPersistenceTest, AStopWhileLatchedForAnotherProjectOutlivesAMov
     ASSERT_TRUE(initialize_quietly(moved, error)) << error;
     EXPECT_TRUE(moved.get_safe_state().is_engaged());
 }
+
+#ifndef _WIN32
+// A stop that could not be written is written by the next one: until then the
+// file on disk says only that another project was stopped.
+TEST(RuntimeLatchPersistenceTest, AHoldThatCouldNotBeSavedIsSavedByTheNext) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "needs a user that permissions apply to";
+    }
+    namespace fs = std::filesystem;
+    const auto root = fresh_dir("anolis-1013-hold-retry");
+    const auto config = config_at(root / "b" / "config", "runtime.yaml", root / "data", "anolis-main");
+    std::string error;
+    ASSERT_TRUE(anolis::control::LatchStore(root / "data", (root / "gone").string()).save(1, "operator", error));
+    anolis::runtime::Runtime b(config);
+    ASSERT_TRUE(initialize_quietly(b, error)) << error;
+    ASSERT_TRUE(b.get_safe_state().is_engaged());
+    anolis::control::LatchStore own(root / "data", config.config_dir);
+    ASSERT_TRUE(own.load().found_only);
+
+    fs::permissions(root / "data" / "estop", fs::perms::owner_read | fs::perms::owner_exec);
+    b.get_safe_state().hold("stop chain");
+    fs::permissions(root / "data" / "estop", fs::perms::owner_all);
+    ASSERT_TRUE(own.load().found_only);
+    b.get_safe_state().hold("stop chain");
+    EXPECT_FALSE(own.load().found_only);
+}
+#endif
 
 // #562: with no runtime.data_dir, the data dir was ./anolis-data in whatever
 // directory the runtime started from, so a restart from elsewhere came back
