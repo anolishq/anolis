@@ -104,6 +104,7 @@ endif()
 if(BUILD_TESTING)
     enable_testing()
     add_subdirectory(tests/unit)
+    add_subdirectory(tests/recording)
 
     if(ANOLIS_ENABLE_PYTHON_CTEST)
         find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -142,6 +143,19 @@ if(BUILD_TESTING)
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 TIMEOUT 1200
                 LABELS "integration;python;compatibility;scenarios"
+            )
+
+            add_test(
+                NAME recording.pytest
+                COMMAND ${Python3_EXECUTABLE}
+                        -m pytest
+                        ${CMAKE_SOURCE_DIR}/tests/recording
+                        --runtime=$<TARGET_FILE:anolis-runtime>
+            )
+            set_tests_properties(recording.pytest PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                TIMEOUT 120
+                LABELS "integration;python;recording"
             )
         endif()
     endif()

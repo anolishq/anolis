@@ -1,0 +1,295 @@
+{
+ "events": {
+  "parameter_change": [
+   {
+    "new_value": "b",
+    "old_value": "a",
+    "parameter_name": "recipe",
+    "timestamp_ms": "<time>"
+   }
+  ]
+ },
+ "provider_calls": {},
+ "provider_requests": [
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "raw",
+     "label",
+     "total",
+     "count",
+     "on",
+     "temp"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing required argument: duty"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 101
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Argument 'duty': Value 101 above maximum 100"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "int64": -1,
+      "type": "int64"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Argument 'duty': -1 is negative but the parameter is uint64"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "string": "40",
+      "type": "string"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Argument 'duty': Type mismatch: expected uint64, got string"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 4
+     },
+     "extra": {
+      "bool": true,
+      "type": "bool"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unknown argument: extra"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "args": {
+     "gain": {
+      "double": 1.0,
+      "type": "double"
+     },
+     "mode": {
+      "string": "sideways",
+      "type": "string"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 2,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Argument 'mode': Value 'sideways' not in allowed values: slow, fast"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 99,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "NOT_FOUND",
+     "message": "Function ID not found: 99"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 404
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "absent",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "NOT_FOUND",
+     "message": "Device not found in registry"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 404
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "x",
+    "function_id": 1,
+    "provider_id": "absent"
+   },
+   "reply": {
+    "status": {
+     "code": "NOT_FOUND",
+     "message": "Provider not found: absent"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 404
+  },
+  {
+   "body": {
+    "device_id": "heater0"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Missing 'provider_id'"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 400
+  },
+  {
+   "body": {
+    "mode": "SIDEWAYS"
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Invalid mode: 'SIDEWAYS' (must be MANUAL, AUTO, IDLE, or FAULT)"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 400
+  },
+  {
+   "body": {
+    "name": "speed",
+    "value": 501.0
+   },
+   "reply": {
+    "status": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Value 501 exceeds maximum 500"
+    }
+   },
+   "request": "POST /v0/parameters",
+   "status": 400
+  },
+  {
+   "body": {
+    "name": "absent",
+    "value": 1
+   },
+   "reply": {
+    "status": {
+     "code": "NOT_FOUND",
+     "message": "Parameter 'absent' not found"
+    }
+   },
+   "request": "POST /v0/parameters",
+   "status": 404
+  },
+  {
+   "body": {
+    "name": "recipe",
+    "value": "b"
+   },
+   "reply": {
+    "parameter": {
+     "name": "recipe",
+     "value": "b"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/parameters",
+   "status": 200
+  }
+ ]
+}

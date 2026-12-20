@@ -1,0 +1,330 @@
+{
+ "events": {
+  "mode_change": [
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "IDLE",
+    "timestamp_ms": "<time>"
+   }
+  ]
+ },
+ "provider_calls": {
+  "heater0": [
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "40"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   },
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "41"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   },
+   {
+    "args": {
+     "gain": {
+      "doubleValue": 1.5,
+      "type": "VALUE_TYPE_DOUBLE"
+     },
+     "mode": {
+      "stringValue": "fast",
+      "type": "VALUE_TYPE_STRING"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 2,
+    "functionName": "configure"
+   },
+   {
+    "args": {
+     "gain": {
+      "doubleValue": 1,
+      "type": "VALUE_TYPE_DOUBLE"
+     },
+     "hold": {
+      "boolValue": true,
+      "type": "VALUE_TYPE_BOOL"
+     },
+     "mode": {
+      "stringValue": "slow",
+      "type": "VALUE_TYPE_STRING"
+     },
+     "offset": {
+      "int64Value": "-4",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 2,
+    "functionName": "configure"
+   },
+   {
+    "deviceId": "heater0",
+    "functionId": 3,
+    "functionName": "read_id"
+   },
+   {
+    "deviceId": "heater0",
+    "functionId": 4,
+    "functionName": "service"
+   },
+   {
+    "deviceId": "heater0",
+    "functionId": 6,
+    "functionName": "broken"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "raw",
+     "label",
+     "total",
+     "count",
+     "on",
+     "temp"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 40
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 1,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "int64": 41,
+      "type": "int64"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 1,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "gain": {
+      "double": 1.5,
+      "type": "double"
+     },
+     "mode": {
+      "string": "fast",
+      "type": "string"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 2,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 2,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "gain": {
+      "int64": 1,
+      "type": "int64"
+     },
+     "hold": {
+      "bool": true,
+      "type": "bool"
+     },
+     "mode": {
+      "string": "slow",
+      "type": "string"
+     },
+     "offset": {
+      "int64": -4,
+      "type": "int64"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 2,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 2,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 3,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 3,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 4,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 4,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "level": {
+      "int64": 1,
+      "type": "int64"
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 5,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "pulse may be called once every 600000 ms; retry in <time> ms"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 409
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 6,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "INTERNAL",
+     "message": "Provider call failed: Provider returned error: the part is broken"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 500
+  }
+ ]
+}

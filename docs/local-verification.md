@@ -85,3 +85,17 @@ ctest --test-dir build/dev-release --output-on-failure -R "ConfigTest|RuntimeOwn
 
 Covers runtime YAML parsing, restart-policy validation, automation config
 handling, and ownership-claim invariants.
+
+## Recorded behaviour
+
+```bash
+uv run pytest tests/recording --runtime build/ci-linux-release/core/anolis-runtime
+```
+
+Takes a scripted machine through one fixed run and compares every HTTP reply, the
+events a client sees and what the provider is asked for with the files in
+`tests/recording/golden/`. It needs the runtime and the `scripted_provider` target
+from the same build, and no provider-sim.
+
+A change that means to alter behaviour runs it once more with `--record` and
+commits the new files, so the review shows what changed for a client.
