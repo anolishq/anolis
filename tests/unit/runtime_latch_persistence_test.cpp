@@ -75,11 +75,14 @@ private:
     std::filesystem::path saved_;
 };
 
-bool initialize_quietly(anolis::runtime::Runtime &runtime, std::string &error) {
+bool initialize_quietly(anolis::runtime::Runtime &runtime, std::string &error, std::string *log = nullptr) {
     std::ostringstream captured;
     std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
     const bool ok = runtime.initialize(error);
     std::cerr.rdbuf(old);
+    if (log != nullptr) {
+        *log = captured.str();
+    }
     return ok;
 }
 
@@ -218,6 +221,45 @@ TEST(RuntimeLatchPersistenceTest, AProjectMovedWhileStoppedComesBackLatched) {
         ASSERT_TRUE(initialize_quietly(cleared, error)) << error;
         EXPECT_FALSE(cleared.get_safe_state().is_engaged());
     }
+}
+
+// A runtime latched for a stop whose project may come back needs a file of its
+// own: hold() does not write one while the latch is engaged, and the other stop
+// no longer latches this project once its directory is there again.
+TEST(RuntimeLatchPersistenceTest, AStopWhileLatchedForAnotherProjectOutlivesThatProjectsReturn) {
+    const auto root = fresh_dir("anolis-1013-own-stop");
+    const auto config_in = [&](const std::string &folder) {
+        return config_at(root / folder / "config", "runtime.yaml", root / "data", "anolis-main");
+    };
+    std::string error;
+    {
+        anolis::runtime::Runtime a(config_in("a"));
+        ASSERT_TRUE(initialize_quietly(a, error)) << error;
+        a.get_safe_state().trigger("operator");
+    }
+    std::filesystem::rename(root / "a", root / "unmounted");
+    {
+        anolis::runtime::Runtime b(config_in("b"));
+        ASSERT_TRUE(initialize_quietly(b, error)) << error;
+        ASSERT_TRUE(b.get_safe_state().is_engaged());
+        b.get_safe_state().hold("stop chain");
+    }
+    std::filesystem::rename(root / "unmounted", root / "a");
+
+    std::string log;
+    {
+        anolis::runtime::Runtime b(config_in("b"));
+        ASSERT_TRUE(initialize_quietly(b, error, &log)) << error;
+        EXPECT_TRUE(b.get_safe_state().is_engaged());
+        EXPECT_NE(log.find("Software stop not applied here: "), std::string::npos) << log;
+        EXPECT_FALSE(b.get_safe_state().clear().has_value());
+    }
+    anolis::runtime::Runtime b(config_in("b"));
+    ASSERT_TRUE(initialize_quietly(b, error)) << error;
+    EXPECT_FALSE(b.get_safe_state().is_engaged());
+    anolis::runtime::Runtime a(config_in("a"));
+    ASSERT_TRUE(initialize_quietly(a, error)) << error;
+    EXPECT_TRUE(a.get_safe_state().is_engaged());
 }
 
 // #562: with no runtime.data_dir, the data dir was ./anolis-data in whatever

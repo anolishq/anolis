@@ -179,6 +179,53 @@ TEST(LatchStoreTest, AParentFolderRenamedKeepsTheStoppedProjectStopped) {
     EXPECT_EQ(LatchStore(dir, (dir / "work" / "a" / "config").string()).load().state, PersistedLatch::State::Latched);
 }
 
+TEST(LatchStoreTest, AClearKeepsWhatEarlierClearsCovered) {
+    const auto dir = fresh_dir("latch-cleared-twice");
+    LatchStore first(dir, gone(dir, "first"));
+    LatchStore second(dir, gone(dir, "second"));
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(first.save(1, "operator", error)) << error;
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(store.remove(error)) << error;
+
+    // The same time and write time as the first: only the name differs.
+    ASSERT_TRUE(second.save(1, "operator", error)) << error;
+    std::filesystem::last_write_time(second.path(), std::filesystem::last_write_time(first.path()));
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
+    EXPECT_NE(loaded.detail.find("second"), std::string::npos) << loaded.detail;
+    ASSERT_TRUE(store.remove(error)) << error;
+
+    const auto cleared = store.load();
+    EXPECT_EQ(cleared.state, PersistedLatch::State::Absent) << cleared.detail;
+    EXPECT_EQ(cleared.not_applied.size(), 2U);  // still said, for a project moved to this path since
+}
+
+TEST(LatchStoreTest, ALaterStopWithTheSameWriteTimeLatchesAgain) {
+    const auto dir = fresh_dir("latch-same-write-time");
+    LatchStore before(dir, gone(dir, "before"));
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(before.save(1, "operator", error)) << error;
+    const auto written = std::filesystem::last_write_time(before.path());
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(store.remove(error)) << error;
+    ASSERT_TRUE(before.save(2, "operator", error)) << error;
+    std::filesystem::last_write_time(before.path(), written);
+    EXPECT_EQ(store.load().state, PersistedLatch::State::Latched);
+}
+
+TEST(LatchStoreTest, OnlyThisProjectsOwnFileCountsAsItsOwn) {
+    const auto dir = fresh_dir("latch-own-file");
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(1, "operator", error)) << error;
+    EXPECT_FALSE(store.load().own_file);
+    write_raw(store, "not json");
+    EXPECT_TRUE(store.load().own_file);
+}
+
 TEST(LatchStoreTest, AStopPressedAfterAClearLatchesAgain) {
     const auto dir = fresh_dir("latch-cleared-then-new");
     LatchStore before(dir, gone(dir, "before"));
@@ -261,7 +308,30 @@ TEST(LatchStoreTest, AListOfClearedStopsThatIsNotOursOrNotReadableClearsNothing)
     }
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+TEST(LatchStoreTest, AFolderRenamedOnlyInCaseKeepsItsStop) {
+    const auto dir = fresh_dir("latch-case");
+    const std::string before = project(dir, "rig");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, before).save(1, "operator", error)) << error;
+    std::filesystem::rename(dir / "projects" / "rig", dir / "projects" / "RIG");
+    const auto loaded = LatchStore(dir, (dir / "projects" / "RIG" / "config").string()).load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
+    EXPECT_NE(loaded.detail.find("under another name"), std::string::npos) << loaded.detail;
+}
+#else
+// A file whose write time cannot be read cannot be noted as cleared.
+TEST(LatchStoreTest, AClearThatCannotNameAStopSaysSo) {
+    const auto dir = fresh_dir("latch-dangling");
+    LatchStore store(dir, project(dir, "a"));
+    std::filesystem::create_directories(dir / "estop");
+    std::filesystem::create_symlink(dir / "nowhere", dir / "estop" / "0123456789abcdef.json");
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Unreadable);
+    std::string error;
+    EXPECT_FALSE(store.remove(error));
+    EXPECT_NE(error.find("0123456789abcdef.json"), std::string::npos) << error;
+}
+
 TEST(LatchStoreTest, AProjectReachedThroughALinkAtItsOldPathKeepsItsStop) {
     const auto dir = fresh_dir("latch-linked");
     const std::string before = project(dir, "before");
@@ -313,6 +383,16 @@ TEST(LatchStoreTest, WhatCannotBeCheckedFailsTowardHeld) {
     fs::permissions(dir / "estop", fs::perms::owner_all);
     EXPECT_FALSE(noted);
     EXPECT_EQ(store.load().state, PersistedLatch::State::Latched);
+
+    // So is an own file that cannot be removed, with both reasons.
+    ASSERT_TRUE(store.save(2, "operator", error)) << error;
+    ASSERT_EQ(store.load().latched_at_epoch_ms, 2);
+    fs::permissions(dir / "estop", fs::perms::owner_read | fs::perms::owner_exec);
+    const bool removed = store.remove(error);
+    fs::permissions(dir / "estop", fs::perms::owner_all);
+    EXPECT_FALSE(removed);
+    EXPECT_NE(error.find("cannot remove"), std::string::npos) << error;
+    EXPECT_NE(error.find("cannot write"), std::string::npos) << error;
 }
 #endif
 

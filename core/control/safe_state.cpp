@@ -634,7 +634,7 @@ void SafeStateController::attach_latch_store(std::unique_ptr<LatchStore> store) 
     }
     const PersistedLatch persisted = latch_store_->load();
     for (const auto &stop : persisted.not_applied) {
-        LOG_WARN("[SafeState] " << stop << "; that is another project's, so it is not applied here");
+        LOG_WARN("[SafeState] Software stop not applied here: " << stop);
     }
     if (persisted.state == PersistedLatch::State::Absent) {
         return;
@@ -644,6 +644,14 @@ void SafeStateController::attach_latch_store(std::unique_ptr<LatchStore> store) 
     // gets the time it was found.
     latched_at_ms_ = persisted.latched_at_epoch_ms.value_or(now_epoch_ms());
     restored_reason_ = std::format("started latched: {}", persisted.detail);
+    // Latched for another project's file: this one needs its own. The other may
+    // not latch it at the next start, and hold() writes none while engaged.
+    if (!persisted.own_file) {
+        std::string error;
+        if (!latch_store_->save(*latched_at_ms_, *restored_reason_, error)) {
+            LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); a restart may come back unlatched");
+        }
+    }
     LOG_WARN("[SafeState] E-stop " << *restored_reason_
                                    << "; clear it (POST /v0/estop/clear) once the machine is "
                                       "safe");

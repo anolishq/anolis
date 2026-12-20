@@ -207,10 +207,15 @@ Notes:
    the stop of another project in the same `data_dir` that moved, was deleted or
    is on a disk that is not mounted, so it starts latched for those too.
    `estop.restored_reason` names the file and the directory. A clear covers this
-   project only: the other project's stop stays, and that project still starts
-   latched. When the directory named in the file exists and is not this one, the
-   runtime takes the stop for another project's: it logs the stop and does not
-   apply it.
+   project only: the other project's file stays, so that project still starts
+   latched. Every project that uses the `data_dir` asks for one clear of its
+   own for such a file, new projects included. If the project it names is gone
+   for good, delete the file.
+
+   The same goes for a file that is not a latch record, or whose directory
+   cannot be checked or is this one under another name. A stop found and not
+   applied is logged: one whose directory exists and is not this one, which is
+   taken for another project's, and one already cleared here.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and

@@ -121,14 +121,20 @@ bool write_durably(const std::filesystem::path &path, const std::string &text, s
     return true;
 }
 
-// What tells one stop in `path` from a later one: the name and the write time.
-std::optional<std::string> mark_of(const std::filesystem::path &path) {
+// When `path` was written, as part of what tells one stop in it from a later one.
+std::optional<int64_t> write_time(const std::filesystem::path &path) {
     std::error_code ec;
     const auto written = std::filesystem::last_write_time(path, ec);
     if (ec) {
         return std::nullopt;
     }
-    return std::format("{}@{}", path.filename().string(), static_cast<int64_t>(written.time_since_epoch().count()));
+    return static_cast<int64_t>(written.time_since_epoch().count());
+}
+
+// A path that is not UTF-8 would make dump() throw. Replaced, it no longer
+// matches the directory, which fails toward held.
+std::string to_text(const nlohmann::json &doc) {
+    return doc.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 }  // namespace
@@ -159,11 +165,13 @@ PersistedLatch LatchStore::load_own() const {
     if (ec) {
         result.state = PersistedLatch::State::Unreadable;
         result.detail = std::format("the latch file {} could not be checked: {}", file_.string(), ec.message());
+        result.own_file = true;  // it may be there, so it is not written over
         return result;
     }
     if (!exists) {
         return result;
     }
+    result.own_file = true;
 
     const auto doc = read_record(file_, result.detail);
     if (!doc) {
@@ -210,14 +218,23 @@ void LatchStore::load_others(PersistedLatch &result) {
         if (path.extension() != ".json" || path.filename() == file_.filename()) {
             continue;
         }
-        const auto mark = mark_of(path);
+        // Before the record is read: a write in between then counts as later.
+        const auto written = write_time(path);
+        PersistedLatch found;
+        found.state = PersistedLatch::State::Unreadable;
+        const auto doc = read_record(path, found.detail);
+        std::optional<std::string> mark;
+        if (written) {
+            const auto latched_at = doc ? recorded_time(*doc) : std::nullopt;
+            mark = std::format("{}@{}@{}", path.filename().string(), *written, latched_at.value_or(0));
+        }
         if (mark && std::ranges::find(cleared, *mark) != cleared.end()) {
+            result.not_applied.push_back(std::format(
+                "the latch file {} was cleared here before; delete it if its project is gone for good", path.string()));
             others_.push_back({path, mark});
             continue;
         }
-        PersistedLatch found;
-        found.state = PersistedLatch::State::Unreadable;
-        if (const auto doc = read_record(path, found.detail)) {
+        if (doc) {
             if (const auto recorded = recorded_dir(*doc)) {
                 std::error_code dir_ec;
                 std::error_code same_ec;
@@ -226,7 +243,7 @@ void LatchStore::load_others(PersistedLatch &result) {
                 const auto stop =
                     std::format("the latch file {} records a software stop for {}", path.string(), *recorded);
                 if (there && !same) {
-                    result.not_applied.push_back(stop);
+                    result.not_applied.push_back(stop + ", another project that is still there");
                     continue;
                 }
                 found.state = PersistedLatch::State::Latched;
@@ -286,7 +303,7 @@ bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, st
                                 {"latched_at_epoch_ms", latched_at_epoch_ms},
                                 {"config_dir", config_dir_},
                                 {"reason", reason}};
-    return write_durably(file_, doc.dump(), error);
+    return write_durably(file_, to_text(doc), error);
 }
 
 bool LatchStore::note_others_cleared(std::string &error) {
@@ -307,7 +324,7 @@ bool LatchStore::note_others_cleared(std::string &error) {
         }
     }
     const nlohmann::json doc = {{"schema_version", kSchemaVersion}, {"config_dir", config_dir_}, {"cleared", marks}};
-    if (!write_durably(cleared_file(), doc.dump(), error)) {
+    if (!write_durably(cleared_file(), to_text(doc), error)) {
         return false;
     }
     if (!unmarked.empty()) {
