@@ -124,8 +124,9 @@ sudo anolis-bioreactor-dual-dosing-0.1.41-arm64/install.sh --local anolis-biorea
 
 Staging the same project with the same pins gives the same bytes, so two people
 can compare digests. The archive holds no user name, and its files are dated
-1980-01-01, or `SOURCE_DATE_EPOCH` when that is set. Another version of `gzip`
-can compress differently; compare the `checksums.sha256` inside then.
+1980-01-01 UTC, or `SOURCE_DATE_EPOCH` when that is set. Staging needs GNU tar
+and `gzip`. Another version of either can pack differently; compare the
+`checksums.sha256` inside then.
 
 Verify before installing — the sidecar is standard `sha256sum` output, so `-c`
 works directly.
