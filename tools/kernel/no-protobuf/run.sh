@@ -40,8 +40,11 @@ for name in "${controller[@]}"; do sources+=("${root}/core/${name}.cpp"); done
 used=0
 for name in "${tests[@]}"; do
     file="${root}/tests/unit/${name}_test.cpp"
-    if [[ ! -f "${file}" ]] || grep -q 'provider/provider_handle.hpp' "${file}"; then
-        echo "left out: ${name}_test.cpp"
+    if [[ ! -f "${file}" ]]; then
+        echo "not in this checkout: ${name}_test.cpp"
+        continue
+    elif grep -q 'provider/provider_handle.hpp' "${file}"; then
+        echo "left out, uses the real provider session: ${name}_test.cpp"
         continue
     fi
     sources+=("${file}")
@@ -59,8 +62,10 @@ printf '%s\0' "${sources[@]}" | xargs -0 -P "$(nproc)" -I{} bash -c 'compile "$1
 g++ "${work}"/objects/*.o "${installed}/lib/libgmock.a" "${installed}/lib/libgtest.a" -pthread -o "${work}/controller_tests"
 
 echo "${#controller[@]} source files of the controller, ${used} of its test files"
-if nm -C "${work}/controller_tests" | grep -q 'google::protobuf'; then
+# Counted, not grep -q: that stops reading early, and pipefail hides the match.
+linked=$(nm -C "${work}/controller_tests" | grep -c 'google::protobuf' || true)
+if [[ "${linked}" -ne 0 ]]; then
     echo "protobuf is linked in" >&2
     exit 1
 fi
-cd "${work}" && ./controller_tests --gtest_brief=1 2>/dev/null | tail -2
+cd "${work}" && ./controller_tests --gtest_brief=1 2>/dev/null | grep -E "^\[|Failure"

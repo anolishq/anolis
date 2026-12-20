@@ -138,12 +138,14 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
 int main() {
     Rules exact;
     exact.model_exact = true;
+    bool held = true;  // no invariant broken, and the states that TLC finds
     for (bool before : {true, false}) {
         auto [n, bad] = run(before, exact);
         std::printf("model rules, hook %-6s: %zu states, %s (TLC pins %d)\n", before ? "before" : "after", n,
                     bad ? bad : "ok", before ? 1113765 : 1187868);
         auto [m, worse] = run(before, Rules{});
         std::printf("code rules,  hook %-6s: %zu states, %s\n", before ? "before" : "after", m, worse ? worse : "ok");
+        held = held && !bad && !worse && n == (before ? 1113765U : 1187868U);
     }
     struct Mut {
         const char* name;
@@ -165,4 +167,5 @@ int main() {
         auto a = run(false, r).second;
         std::printf("drop %-22s: before=%s after=%s\n", m.name, b ? b : "ok", a ? a : "ok");
     }
+    return held ? 0 : 1;
 }

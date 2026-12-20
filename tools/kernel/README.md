@@ -1,8 +1,13 @@
 # Kernel RFC evidence
 
 The scripts behind the figures in
-[the kernel RFC](../../docs/rfcs/kernel.md). Its cost per call comes from
-`tests/benchmark`, which CI runs. CI does not run anything here.
+[the kernel RFC](../../docs/rfcs/kernel.md), except the counts it made by reading
+the router. CI does not run anything here.
+
+Its cost per call, 190 allocations with one device and 631 with 64, was measured
+at `5649cba` with an early form of `tests/benchmark`, which CI does run. That one
+expects 204 and 645 today: #1005 added two, and it has the event emitter that the
+runtime always has.
 
 **Status: non-normative.** Nothing in the runtime uses these files. They show what
 the code was like when the RFC was written, and that its central idea can be
@@ -30,19 +35,19 @@ files and not whether a dependency is needed.
 Whether the controller needs protobuf, or only uses its types as plain data.
 `protocol.pb.h` here is a hand-written header of plain structs with the accessors
 that the generated one has. `run.sh` builds 19 source files of the controller
-against it, unedited, with those of their unit tests that need nothing else, and
-runs them.
+against it, unedited, with up to 18 of their unit test files, and runs them.
 
 ```bash
 tools/kernel/no-protobuf/run.sh build/ci-linux-release [<checkout>]
 ```
 
 At `5649cba` that is 17 test files and 403 tests, and all pass. A test file that
-uses the real provider session is left out, and the script says which, so later
-commits give another number.
+uses the real provider session needs protobuf, so it is left out, and the script
+says which. Since #1005 that is the router's own, `call_router_test.cpp`, so a
+later commit runs fewer tests and tells less.
 
-It shows that the controller compiles and behaves the same without protobuf on
-this platform. It says nothing about another platform, or about speed.
+It shows that these files compile without protobuf and pass these tests. It says
+nothing about what the tests do not reach, another platform, or speed.
 
 ## explore
 
@@ -68,7 +73,9 @@ Under the code's rules, the invariant about a settled machine waits for the stop
 to finish as well, which the model does not ask. The program then drops nine rules
 one at a time: seven break an invariant, and two do not.
 
-The prototype has four kinds of caller, one provider, the modes and the stop. It
-has no device loss and no stop chain, and it takes a check and the send after it
-as one step, so it says nothing about what can happen between them. Step 9 of the
+The calls explored are the tree's and the hooks', with one provider, the modes and
+the stop. `authority.hpp` also judges an operator's call and a safe-state call,
+but the model has no action for either, so nothing here tests that. There is no
+device loss and no stop chain. A check and the send after it are one step, so it
+says nothing about what can happen between them. Step 9 of the
 RFC writes the real one, and has CI explore that.

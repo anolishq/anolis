@@ -58,6 +58,8 @@ def measure(root: pathlib.Path) -> dict[str, object]:
     code = 0
     edges: dict[str, set[str]] = collections.defaultdict(set)
     inversions, protobuf_files, protobuf_lines = [], 0, 0
+    if unplaced := set(module_of.values()) - set(LAYERS):
+        raise SystemExit(f"not a folder that LAYERS places: {', '.join(sorted(unplaced))}")
     for file in files:
         text = file.read_text(encoding="utf-8")
         module = module_of[file.resolve()]
