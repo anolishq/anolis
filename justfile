@@ -114,7 +114,7 @@ test-py provider="":
         echo "Then run: just test-py /path/to/anolis-provider-sim" >&2
         exit 1
     fi
-    uv run pytest tests/integration tests/scenarios --runtime build/{{preset}}/core/anolis-runtime --provider "${sim}"
+    uv run pytest tests/integration tests/scenarios tests/recording --runtime build/{{preset}}/core/anolis-runtime --provider "${sim}"
 
 # The dashboard query suite needs Docker, so `test` does not include it. It
 # starts a throwaway InfluxDB + Grafana (the dev stack's image pins, made

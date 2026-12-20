@@ -1,0 +1,156 @@
+{
+ "events": {
+  "mode_change": [
+   {
+    "new_mode": "AUTO",
+    "previous_mode": "MANUAL",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "AUTO",
+    "timestamp_ms": "<now>"
+   }
+  ]
+ },
+ "provider_calls": {
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 150,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 2,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "mode": "AUTO",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [],
+    "estop": {
+     "latched": false,
+     "latched_at_epoch_ms": null,
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "AUTO",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  }
+ ]
+}

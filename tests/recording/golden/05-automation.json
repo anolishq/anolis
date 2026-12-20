@@ -1,0 +1,236 @@
+{
+ "events": {
+  "mode_change": [
+   {
+    "new_mode": "AUTO",
+    "previous_mode": "MANUAL",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "AUTO",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "parameter_change": [
+   {
+    "new_value": "150",
+    "old_value": "120",
+    "parameter_name": "speed",
+    "timestamp_ms": "<now>"
+   }
+  ]
+ },
+ "provider_calls": {
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 120,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 150,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 2,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "mode": "AUTO",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 1
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "Manual call blocked in AUTO mode (policy: BLOCK)"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 409
+  },
+  {
+   "body": {
+    "name": "speed",
+    "value": 150.0
+   },
+   "reply": {
+    "parameter": {
+     "name": "speed",
+     "value": 150.0
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/parameters",
+   "status": 200
+  },
+  {
+   "reply": {
+    "automation_version": {
+     "digest": "a2a79159c59ced992179a4efd15d41ebd2d6ce6da552acf1890376fc84d49035",
+     "digest_scope": "top_level_file",
+     "engine_kind": "behavior_tree",
+     "id": "tree"
+    },
+    "call_failures": [],
+    "engine_diagnostics": {
+     "error_count": 0,
+     "stall_suspected": false,
+     "ticks_since_progress": "<short>",
+     "total_ticks": "<count>"
+    },
+    "execution_status": "running",
+    "last_error": null,
+    "last_evaluation_at_epoch_ms": "<now>",
+    "run_id": null,
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "GET /v0/automation/status",
+   "status": 200
+  },
+  {
+   "reply": {
+    "parameters": [
+     {
+      "allowed_values": [
+       "a",
+       "b"
+      ],
+      "name": "recipe",
+      "source": "operator",
+      "type": "string",
+      "value": "b"
+     },
+     {
+      "name": "marker",
+      "source": "operator",
+      "type": "int64",
+      "value": 4
+     },
+     {
+      "name": "enabled",
+      "source": "default",
+      "type": "bool",
+      "value": true
+     },
+     {
+      "name": "batch",
+      "source": "default",
+      "type": "int64",
+      "value": 3
+     },
+     {
+      "max": 500.0,
+      "min": 0.0,
+      "name": "speed",
+      "source": "operator",
+      "type": "double",
+      "value": 150.0
+     }
+    ],
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "GET /v0/parameters",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  }
+ ]
+}

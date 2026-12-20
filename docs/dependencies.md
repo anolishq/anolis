@@ -76,7 +76,7 @@ SDKs reach 1.0 separately, after they adopt controller-loss
 
 - **Required PR lanes**: the `ok` job in the CI workflow gates formatting, Python lint/type, UI/runtime contracts
   (runtime HTTP, machine profile, telemetry), shell tests, observability, docs, version-sync, clang-tidy on changed lines,
-  the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow), and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
+  the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow, and the recorded behaviour), and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
   no-automation runs on `main` only; a CI failure on `main` opens a `ci-main` issue like the extended lanes do.
 - **Advisory lanes**: optional non-blocking lanes may be added as needed.
 - **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan/TSan), valgrind and fuzz run on every PR
