@@ -32,25 +32,37 @@ Rules:
 - `anolis`, `anolis-provider-sim`, `fluxgraph`, and `anolis-protocol` version independently using **SemVer** (`MAJOR.MINOR.PATCH`).
 - Public contract/build-surface changes require version-bump decision + changelog note.
 - For anolis, a change is breaking when it changes a default, or removes or
-  changes a contract that an existing config, install or client relies on.
-  Refusing something that was already unsafe or invalid is a fix, not a
-  breaking change.
+  changes a contract.
+  - A contract is what the documentation, the published schemas or the OpenAPI
+    file state, observable behaviour included. Examples are config keys, HTTP
+    responses, when a behaviour tree restarts, and what an install leaves on
+    the machine.
+  - Refusing what the documentation already rules out, or what is unsafe, is a
+    fix. Refusing a value that the runtime loaded safely and no document ruled
+    out is breaking, and so is a schema that newly refuses such a value.
 - Before 1.0, breaking bumps MINOR (0.1.x to 0.2.0) and anything else bumps
   PATCH, new features and fields included. From 1.0, breaking bumps MAJOR,
   features bump MINOR and fixes bump PATCH.
 - Each release's upgrade notes name what changed for existing users, new
   refusals included.
+- Releases up to 0.18.0 used a broader rule: any change in behaviour, refused
+  request or new failure was breaking. Their changelog entries cite it.
 
 ### What anolis 1.0.0 requires
 
 anolis stays 0.x until all three are released or ship in 1.0.0 itself:
 
-1. The control kernel is extracted from the runtime.
+1. The control kernel is extracted from the runtime, as the kernel RFC
+   ([#1006](https://github.com/anolishq/anolis/pull/1006)) describes.
 2. Stage 3 of the [controller-loss RFC](rfcs/controller-loss.md) is in
    ([#989](https://github.com/anolishq/anolis/issues/989)), with
    `safety.on_shutdown`. Its default changes what an orderly stop does in
-   every project, so it lands before 1.0 rather than forcing a 2.0.
+   every project, so it lands before 1.0.
 3. The HTTP API is frozen as `/v1`.
+
+Stage 5 is not required. Once providers have adopted controller-loss, the
+default of `controller_loss.policy` moves from `observe` to `preferred`. If
+that happens after 1.0, it is a major release.
 
 The other repositories keep their own version lines. `anolis-protocol` stays
 1.x, since the controller-loss messages are additive. Providers and provider
