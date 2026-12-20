@@ -217,7 +217,12 @@ Notes:
    The same goes for a file that is not a latch record, or whose directory
    cannot be checked or is this one under another name. A stop found and not
    applied is logged: one whose directory exists and is not this one, which is
-   taken for another project's, and one already cleared here.
+   taken for another project's, one already cleared here, and one that another
+   project wrote only for someone else's stop and whose directory is gone.
+
+   A copy of a project put at its old path, with the same `data_dir`, takes the
+   stop for its own. Clearing the copy then clears the stop for the project that
+   moved as well, if that project moves again or has not started since it moved.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
