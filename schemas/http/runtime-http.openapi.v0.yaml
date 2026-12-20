@@ -991,7 +991,11 @@ components:
           description: >-
             Present only while the latch is one this runtime started with: it
             read the latch file under runtime.data_dir at startup, or found the
-            file present but unreadable, which also means latched. Says which.
+            file present but unreadable, which also means latched. It also
+            latches for another file there that is unreadable, or whose
+            directory is gone, cannot be checked or is this one under another
+            name: the project may have moved. Says which, with the reason
+            stored with the stop.
             Absent after a clear or a fresh software stop.
         uncovered_actuating_functions:
           type: integer

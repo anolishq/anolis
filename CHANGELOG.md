@@ -33,6 +33,13 @@ commit messages only.
   a backup made by this version: one an older `install.sh` wrote to is restored
   as before. An install names the binaries in `bin/` that its bundle no longer
   ships, and leaves them.
+- A project whose folder was moved or renamed after a software stop started
+  unlatched, without a word (#1013). It now starts latched until
+  `POST /v0/estop/clear`, and `estop.restored_reason` names the stop it found.
+  That text now also gives the reason stored with the stop, after any restart.
+  Other projects that share its `data_dir` ask for one clear each too, since the
+  stop could be theirs. No clear removes another project's stop. A stop that is
+  found and not applied is logged.
 - `install.sh` opens every spelling of a loopback `http.bind` to the network, not
   only an unquoted `127.0.0.1` (#525). This is a breaking change for a project
   that stayed on loopback by quoting the address, writing `localhost` or adding
