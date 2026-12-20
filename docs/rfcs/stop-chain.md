@@ -69,6 +69,9 @@ only increments 1 and 2 change behaviour.
    directory, so they share the latch. A corrupt or unreadable file, or one
    that names another config directory, starts the runtime latched. A default
    or relative `data_dir` resolves against the config file's directory (#631).
+   Since #1013 a project also starts latched for a stop in the same `data_dir`
+   whose directory is gone or cannot be checked, since that may be its own from
+   before a move. Its clear does not remove such a stop.
 3. `stop_chain.status` names a bool signal any provider publishes, as
    `provider/device/signal` (#490). It reads `in_force`, `clear` or `unknown`,
    and a reading that is stale, missing, not a bool or not `QUALITY_OK` is

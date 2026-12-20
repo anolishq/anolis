@@ -203,11 +203,14 @@ Notes:
 4. The latch survives a restart: it is a file under `runtime.data_dir`, kept
    for the directory the config file is in. A project moved or renamed while
    stopped still starts latched, because its file names a directory that no
-   longer exists. For the same reason, a project deleted while stopped latches
-   any other project that shares its `data_dir`, until a clear.
-   `estop.restored_reason` names the file and the directory. Before clearing,
-   check that the directory is gone for good: the clear removes that file, so a
-   project whose disk was only unmounted would then start unlatched.
+   longer exists. The runtime cannot tell its own stop from before a move from
+   the stop of another project in the same `data_dir` that moved, was deleted or
+   is on a disk that is not mounted, so it starts latched for those too.
+   `estop.restored_reason` names the file and the directory. A clear covers this
+   project only: the other project's stop stays, and that project still starts
+   latched. When the directory named in the file exists and is not this one, the
+   runtime takes the stop for another project's: it logs the stop and does not
+   apply it.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and

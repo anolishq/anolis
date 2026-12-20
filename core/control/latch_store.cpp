@@ -1,5 +1,6 @@
 #include "control/latch_store.hpp"
 
+#include <algorithm>
 #include <format>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -81,6 +82,55 @@ std::optional<int64_t> recorded_time(const nlohmann::json &doc) {
     return doc["latched_at_epoch_ms"].get<int64_t>();
 }
 
+// Write `text` to `path` with write-temp, fsync and rename, then sync the directory.
+bool write_durably(const std::filesystem::path &path, const std::string &text, std::string &error) {
+    const auto dir = path.parent_path();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) {
+        error = std::format("cannot create {}: {}", dir.string(), ec.message());
+        return false;
+    }
+    auto tmp = path;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << text << '\n';
+        out.flush();
+        if (!out) {
+            error = std::format("cannot write {}", tmp.string());
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+    }
+    if (!sync_path(tmp, false)) {
+        error = std::format("cannot sync {}", tmp.string());
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) {
+        error = std::format("cannot rename {} to {}: {}", tmp.string(), path.string(), ec.message());
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+    if (!sync_path(dir, true)) {
+        error = std::format("wrote {} but cannot sync {}", path.string(), dir.string());
+        return false;
+    }
+    return true;
+}
+
+// What tells one stop in `path` from a later one: the name and the write time.
+std::optional<std::string> mark_of(const std::filesystem::path &path) {
+    std::error_code ec;
+    const auto written = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return std::format("{}@{}", path.filename().string(), static_cast<int64_t>(written.time_since_epoch().count()));
+}
+
 }  // namespace
 
 LatchStore::LatchStore(const std::filesystem::path &data_dir, std::string config_dir)
@@ -97,7 +147,12 @@ std::filesystem::path LatchStore::path_for(const std::filesystem::path &data_dir
 }
 
 PersistedLatch LatchStore::load() {
-    moved_.clear();
+    PersistedLatch result = load_own();
+    load_others(result);
+    return result;
+}
+
+PersistedLatch LatchStore::load_own() const {
     PersistedLatch result;
     std::error_code ec;
     const bool exists = std::filesystem::exists(file_, ec);
@@ -107,7 +162,7 @@ PersistedLatch LatchStore::load() {
         return result;
     }
     if (!exists) {
-        return load_moved();
+        return result;
     }
 
     const auto doc = read_record(file_, result.detail);
@@ -129,127 +184,161 @@ PersistedLatch LatchStore::load() {
     return result;
 }
 
-PersistedLatch LatchStore::load_moved() {
-    PersistedLatch result;
+void LatchStore::load_others(PersistedLatch &result) {
+    others_.clear();
+    others_uncleared_ = false;
+    others_unread_.clear();
+    const auto add = [&result](const PersistedLatch &found) {
+        if (result.state == PersistedLatch::State::Absent) {
+            result.state = found.state;
+            result.latched_at_epoch_ms = found.latched_at_epoch_ms;
+            result.detail = found.detail;
+        } else {
+            result.detail += "; " + found.detail;
+        }
+    };
+
+    const auto cleared = cleared_marks();
     const auto dir = file_.parent_path();
     std::error_code ec;
     std::filesystem::directory_iterator it(dir, ec);
     if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory) {
-        return result;
+        return;
     }
     for (; !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
         const auto path = it->path();
-        if (path.extension() != ".json") {
+        if (path.extension() != ".json" || path.filename() == file_.filename()) {
+            continue;
+        }
+        const auto mark = mark_of(path);
+        if (mark && std::ranges::find(cleared, *mark) != cleared.end()) {
+            others_.push_back({path, mark});
             continue;
         }
         PersistedLatch found;
         found.state = PersistedLatch::State::Unreadable;
         if (const auto doc = read_record(path, found.detail)) {
             if (const auto recorded = recorded_dir(*doc)) {
-                // A directory that is there, or that this user cannot check,
-                // is another project's, and its stop is not this one's.
                 std::error_code dir_ec;
-                if (std::filesystem::exists(*recorded, dir_ec) || dir_ec) {
+                std::error_code same_ec;
+                const bool there = std::filesystem::exists(*recorded, dir_ec);
+                const bool same = there && std::filesystem::equivalent(*recorded, config_dir_, same_ec);
+                const auto stop =
+                    std::format("the latch file {} records a software stop for {}", path.string(), *recorded);
+                if (there && !same) {
+                    result.not_applied.push_back(stop);
                     continue;
                 }
                 found.state = PersistedLatch::State::Latched;
                 found.latched_at_epoch_ms = recorded_time(*doc);
-                found.detail = std::format("the latch file {} records a software stop for {}, which no longer exists",
-                                           path.string(), *recorded);
+                if (same) {
+                    found.detail = stop + ", which is this config directory under another name";
+                } else if (dir_ec) {
+                    found.detail = std::format("{}, which could not be checked: {}", stop, dir_ec.message());
+                } else {
+                    found.detail = stop + ", which no longer exists";
+                }
             } else {
                 found.detail = std::format("the latch file {} does not name a config directory", path.string());
             }
         }
-        if (moved_.empty()) {
-            result = found;
-        } else {
-            result.detail += "; " + found.detail;
-        }
-        moved_.push_back(path);
+        add(found);
+        others_.push_back({path, mark});
+        others_uncleared_ = true;
     }
     if (ec) {
-        result.state = PersistedLatch::State::Unreadable;
-        result.detail = std::format("the latch directory {} could not be read: {}", dir.string(), ec.message());
+        others_unread_ = std::format("the latch directory {} could not be read: {}", dir.string(), ec.message());
+        PersistedLatch found;
+        found.state = PersistedLatch::State::Unreadable;
+        found.detail = others_unread_;
+        add(found);
     }
-    return result;
 }
 
-bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error) {
-    const auto dir = file_.parent_path();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    if (ec) {
-        error = std::format("cannot create {}: {}", dir.string(), ec.message());
-        return false;
-    }
+std::filesystem::path LatchStore::cleared_file() const {
+    auto path = file_;
+    return path.replace_extension(".cleared");
+}
 
+std::vector<std::string> LatchStore::cleared_marks() const {
+    // Anything but this directory's own well-formed list means nothing was
+    // cleared, which fails toward held.
+    std::ifstream in(cleared_file(), std::ios::binary);
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    const auto doc = nlohmann::json::parse(buffer.str(), nullptr, false);
+    std::vector<std::string> marks;
+    if (doc.is_discarded() || !doc.is_object() || recorded_dir(doc) != config_dir_ || !doc.contains("cleared") ||
+        !doc["cleared"].is_array()) {
+        return marks;
+    }
+    for (const auto &mark : doc["cleared"]) {
+        if (mark.is_string()) {
+            marks.push_back(mark.get<std::string>());
+        }
+    }
+    return marks;
+}
+
+bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error) const {
     const nlohmann::json doc = {{"schema_version", kSchemaVersion},
                                 {"latched", true},
                                 {"latched_at_epoch_ms", latched_at_epoch_ms},
                                 {"config_dir", config_dir_},
                                 {"reason", reason}};
-    auto tmp = file_;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << doc.dump() << '\n';
-        out.flush();
-        if (!out) {
-            error = std::format("cannot write {}", tmp.string());
-            std::filesystem::remove(tmp, ec);
-            return false;
+    return write_durably(file_, doc.dump(), error);
+}
+
+bool LatchStore::note_others_cleared(std::string &error) {
+    if (!others_unread_.empty()) {
+        error = others_unread_;
+        return false;
+    }
+    if (!others_uncleared_) {
+        return true;
+    }
+    auto marks = nlohmann::json::array();
+    std::string unmarked;
+    for (const auto &other : others_) {
+        if (other.mark) {
+            marks.push_back(*other.mark);
+        } else {
+            unmarked = std::format("cannot read the write time of {}", other.file.string());
         }
     }
-    if (!sync_path(tmp, false)) {
-        error = std::format("cannot sync {}", tmp.string());
-        std::filesystem::remove(tmp, ec);
+    const nlohmann::json doc = {{"schema_version", kSchemaVersion}, {"config_dir", config_dir_}, {"cleared", marks}};
+    if (!write_durably(cleared_file(), doc.dump(), error)) {
         return false;
     }
-    std::filesystem::rename(tmp, file_, ec);
-    if (ec) {
-        error = std::format("cannot rename {} to {}: {}", tmp.string(), file_.string(), ec.message());
-        std::filesystem::remove(tmp, ec);
+    if (!unmarked.empty()) {
+        error = unmarked;
         return false;
     }
-    if (!sync_path(dir, true)) {
-        error = std::format("wrote {} but cannot sync {}", file_.string(), dir.string());
-        return false;
-    }
-    // This directory's own file now holds the stop. One that cannot be removed
-    // stays in moved_ for the clear.
-    std::string ignored;
-    const auto moved = moved_;  // remove_files() edits moved_
-    remove_files(moved, ignored);
+    others_uncleared_ = false;
     return true;
 }
 
 bool LatchStore::remove(std::string &error) {
-    auto files = moved_;
-    files.push_back(file_);
-    return remove_files(files, error);
-}
-
-bool LatchStore::remove_files(const std::vector<std::filesystem::path> &files, std::string &error) {
-    const auto dir = file_.parent_path();
-    bool ok = true;
-    bool any_removed = false;
-    for (const auto &file : files) {
-        std::error_code ec;
-        any_removed = std::filesystem::remove(file, ec) || any_removed;
-        if (ec) {
-            error = std::format("cannot remove {}: {}", file.string(), ec.message());
-            ok = false;
-        } else {
-            std::erase(moved_, file);
-        }
-    }
-    // With nothing removed there is nothing to make durable.
-    if (any_removed && !sync_path(dir, true)) {
-        // The files are gone from the namespace; only their durability is in doubt.
-        error = std::format("removed a latch file but cannot sync {}", dir.string());
+    std::string others_error;
+    const bool noted = note_others_cleared(others_error);
+    const auto fail = [&](const std::string &why) {
+        error = noted ? why : why + "; " + others_error;
         return false;
+    };
+    std::error_code ec;
+    const bool removed = std::filesystem::remove(file_, ec);
+    if (ec) {
+        return fail(std::format("cannot remove {}: {}", file_.string(), ec.message()));
     }
-    return ok;
+    // With no file on disk there is nothing to make durable.
+    if (removed && !sync_path(file_.parent_path(), true)) {
+        // The file is gone from the namespace; only its durability is in doubt.
+        return fail(std::format("removed {} but cannot sync {}", file_.string(), file_.parent_path().string()));
+    }
+    if (!noted) {
+        error = others_error;
+    }
+    return noted;
 }
 
 }  // namespace control

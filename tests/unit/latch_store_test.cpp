@@ -4,9 +4,16 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
+#include <sstream>
 #include <string>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 using anolis::control::LatchStore;
 using anolis::control::PersistedLatch;
@@ -29,6 +36,11 @@ std::string project(const std::filesystem::path &root, const std::string &name) 
     const auto dir = root / "projects" / name / "config";
     std::filesystem::create_directories(dir);
     return dir.string();
+}
+
+// The same for a project whose directory is not there.
+std::string gone(const std::filesystem::path &root, const std::string &name) {
+    return (root / "projects" / name / "config").string();
 }
 
 }  // namespace
@@ -107,27 +119,98 @@ TEST(LatchStoreTest, AStopOfAProjectThatMovedIsFoundAndClearedOnce) {
     EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
     EXPECT_EQ(loaded.latched_at_epoch_ms, 1700000000123);
     EXPECT_NE(loaded.detail.find(before), std::string::npos) << loaded.detail;
+    EXPECT_EQ(moved.load().state, PersistedLatch::State::Latched);  // until a clear
 
     ASSERT_TRUE(moved.remove(error)) << error;
-    EXPECT_TRUE(std::filesystem::is_empty(dir / "estop"));
     EXPECT_EQ(moved.load().state, PersistedLatch::State::Absent);
 }
 
-TEST(LatchStoreTest, AStopPressedAfterAMoveLeavesOneFileToClear) {
+TEST(LatchStoreTest, OneClearCoversAStopPressedAfterAMove) {
     const auto dir = fresh_dir("latch-moved-pressed");
     const std::string after = project(dir, "after");
     std::string error;
-    ASSERT_TRUE(LatchStore(dir, (dir / "projects" / "before").string()).save(1, "operator", error)) << error;
-    {
-        LatchStore moved(dir, after);
-        ASSERT_EQ(moved.load().state, PersistedLatch::State::Latched);
-        ASSERT_TRUE(moved.save(2, "operator", error)) << error;
-    }
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(1, "operator", error)) << error;
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "older")).save(1, "operator", error)) << error;
+    ASSERT_TRUE(LatchStore(dir, after).save(2, "operator", error)) << error;
 
-    LatchStore restarted(dir, after);
-    ASSERT_EQ(restarted.load().latched_at_epoch_ms, 2);
-    ASSERT_TRUE(restarted.remove(error)) << error;
-    EXPECT_EQ(restarted.load().state, PersistedLatch::State::Absent);
+    LatchStore store(dir, after);
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.latched_at_epoch_ms, 2);
+    EXPECT_NE(loaded.detail.find("before"), std::string::npos) << loaded.detail;
+    EXPECT_NE(loaded.detail.find("older"), std::string::npos) << loaded.detail;
+    ASSERT_TRUE(store.remove(error)) << error;
+    EXPECT_EQ(store.load().state, PersistedLatch::State::Absent);
+}
+
+// A directory that is gone can come back (a disk mounted again, a parent folder
+// renamed), so nothing another project does may remove its stop.
+TEST(LatchStoreTest, NoOtherProjectRemovesAStop) {
+    const auto dir = fresh_dir("latch-comes-back");
+    const std::string a_dir = project(dir, "a");
+    const auto a_path = dir / "projects" / "a";
+    LatchStore a(dir, a_dir);
+    std::string error;
+    ASSERT_TRUE(a.save(1, "operator", error)) << error;
+    std::filesystem::rename(a_path, dir / "away");
+
+    LatchStore b(dir, project(dir, "b"));
+    ASSERT_EQ(b.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(b.save(2, "operator", error)) << error;
+    EXPECT_TRUE(std::filesystem::exists(a.path()));
+    ASSERT_TRUE(b.remove(error)) << error;
+    EXPECT_EQ(b.load().state, PersistedLatch::State::Absent);
+
+    std::filesystem::rename(dir / "away", a_path);
+    EXPECT_EQ(a.load().state, PersistedLatch::State::Latched);
+}
+
+TEST(LatchStoreTest, AParentFolderRenamedKeepsTheStoppedProjectStopped) {
+    const auto dir = fresh_dir("latch-parent-renamed");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, project(dir, "a")).save(1, "operator", error)) << error;
+    project(dir, "b");
+    std::filesystem::rename(dir / "projects", dir / "work");
+
+    // b, never stopped, cannot tell a's stop from its own; clearing it is not clearing a.
+    LatchStore b(dir, (dir / "work" / "b" / "config").string());
+    EXPECT_EQ(b.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(b.remove(error)) << error;
+    EXPECT_EQ(b.load().state, PersistedLatch::State::Absent);
+    EXPECT_EQ(LatchStore(dir, (dir / "work" / "a" / "config").string()).load().state, PersistedLatch::State::Latched);
+}
+
+TEST(LatchStoreTest, AStopPressedAfterAClearLatchesAgain) {
+    const auto dir = fresh_dir("latch-cleared-then-new");
+    LatchStore before(dir, gone(dir, "before"));
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(before.save(1, "operator", error)) << error;
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(before.save(2, "operator", error)) << error;
+    // Set apart by hand: two writes in one test can share a clock tick.
+    std::filesystem::last_write_time(before.path(),
+                                     std::filesystem::last_write_time(before.path()) + std::chrono::seconds(1));
+    ASSERT_TRUE(store.remove(error)) << error;  // clears the stop that was read, not the later one
+
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
+    EXPECT_EQ(loaded.latched_at_epoch_ms, 2);
+}
+
+TEST(LatchStoreTest, AStopOfAProjectThatIsStillThereIsReportedNotApplied) {
+    const auto dir = fresh_dir("latch-neighbour");
+    LatchStore a(dir, project(dir, "a"));
+    LatchStore b(dir, project(dir, "b"));
+    std::string error;
+    ASSERT_TRUE(a.save(1, "operator", error)) << error;
+
+    const auto loaded = b.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Absent);
+    ASSERT_EQ(loaded.not_applied.size(), 1U);
+    EXPECT_NE(loaded.not_applied[0].find(a.path().string()), std::string::npos) << loaded.not_applied[0];
+    ASSERT_TRUE(b.remove(error)) << error;
+    EXPECT_EQ(a.load().state, PersistedLatch::State::Latched);
+    EXPECT_TRUE(a.load().not_applied.empty());
 }
 
 TEST(LatchStoreTest, AnotherFileThatIsNotALatchRecordFailsTowardHeld) {
@@ -136,8 +219,8 @@ TEST(LatchStoreTest, AnotherFileThatIsNotALatchRecordFailsTowardHeld) {
         const auto dir = fresh_dir("latch-other-corrupt");
         LatchStore store(dir, project(dir, "a"));
         std::filesystem::create_directories(dir / "estop");
-        std::ofstream(dir / "estop" / "0123456789abcdef.json") << body;
-        std::ofstream(dir / "estop" / "0123456789abcdef.json.tmp") << "left by a crash";
+        const auto other = dir / "estop" / "0123456789abcdef.json";
+        std::ofstream(other) << body;
 
         const auto loaded = store.load();
         EXPECT_EQ(loaded.state, PersistedLatch::State::Unreadable);
@@ -145,23 +228,93 @@ TEST(LatchStoreTest, AnotherFileThatIsNotALatchRecordFailsTowardHeld) {
 
         std::string error;
         ASSERT_TRUE(store.remove(error)) << error;
+        EXPECT_TRUE(std::filesystem::exists(other));
         EXPECT_EQ(store.load().state, PersistedLatch::State::Absent);
     }
 }
 
-TEST(LatchStoreTest, AClearLeavesAnotherProjectsStopAlone) {
-    const auto dir = fresh_dir("latch-neighbour");
-    LatchStore a(dir, project(dir, "a"));
-    LatchStore b(dir, project(dir, "b"));
-    std::string error;
-    ASSERT_TRUE(a.save(1, "operator", error)) << error;
-    ASSERT_TRUE(LatchStore(dir, (dir / "projects" / "gone").string()).save(2, "operator", error)) << error;
-
-    ASSERT_EQ(b.load().state, PersistedLatch::State::Latched);  // the stop of the project that is gone
-    ASSERT_TRUE(b.remove(error)) << error;
-    EXPECT_EQ(b.load().state, PersistedLatch::State::Absent);
-    EXPECT_EQ(a.load().state, PersistedLatch::State::Latched);
+TEST(LatchStoreTest, ATemporaryFileLeftByACrashIsNotALatch) {
+    const auto dir = fresh_dir("latch-tmp");
+    LatchStore store(dir, project(dir, "a"));
+    std::filesystem::create_directories(dir / "estop");
+    std::ofstream(dir / "estop" / "0123456789abcdef.json.tmp") << "half";
+    EXPECT_EQ(store.load().state, PersistedLatch::State::Absent);
 }
+
+TEST(LatchStoreTest, AListOfClearedStopsThatIsNotOursOrNotReadableClearsNothing) {
+    const auto dir = fresh_dir("latch-cleared-corrupt");
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(1, "operator", error)) << error;
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(store.remove(error)) << error;
+    auto list = store.path();
+    list.replace_extension(".cleared");
+    std::stringstream text;
+    text << std::ifstream(list).rdbuf();
+    auto doc = nlohmann::json::parse(text.str());
+    doc["config_dir"] = "/elsewhere";
+    for (const std::string &body : {doc.dump(), std::string("half")}) {
+        SCOPED_TRACE(body);
+        std::ofstream(list, std::ios::trunc) << body;
+        EXPECT_EQ(store.load().state, PersistedLatch::State::Latched);
+    }
+}
+
+#ifndef _WIN32
+TEST(LatchStoreTest, AProjectReachedThroughALinkAtItsOldPathKeepsItsStop) {
+    const auto dir = fresh_dir("latch-linked");
+    const std::string before = project(dir, "before");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, before).save(1, "operator", error)) << error;
+    std::filesystem::rename(dir / "projects" / "before", dir / "projects" / "after");
+    std::filesystem::create_directory_symlink(dir / "projects" / "after", dir / "projects" / "before");
+
+    LatchStore moved(dir, (dir / "projects" / "after" / "config").string());
+    EXPECT_EQ(moved.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(moved.remove(error)) << error;
+    EXPECT_EQ(moved.load().state, PersistedLatch::State::Absent);
+}
+
+// Permissions do not bind root.
+TEST(LatchStoreTest, WhatCannotBeCheckedFailsTowardHeld) {
+    if (::geteuid() == 0) {
+        GTEST_SKIP() << "needs a user that permissions apply to";
+    }
+    namespace fs = std::filesystem;
+    const auto dir = fresh_dir("latch-denied");
+    const std::string hidden = project(dir, "hidden");
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, hidden).save(1, "operator", error)) << error;
+
+    const auto closed = dir / "projects" / "hidden";
+    fs::permissions(closed, fs::perms::none);
+    const auto loaded = store.load();
+    fs::permissions(closed, fs::perms::owner_all);
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
+    EXPECT_NE(loaded.detail.find("could not be checked"), std::string::npos) << loaded.detail;
+
+    // A directory that cannot be listed: held, and a clear cannot say what it cleared.
+    fs::permissions(dir / "estop", fs::perms::owner_write | fs::perms::owner_exec);
+    const auto unlisted = store.load();
+    const bool cleared = store.remove(error);
+    fs::permissions(dir / "estop", fs::perms::owner_all);
+    EXPECT_EQ(unlisted.state, PersistedLatch::State::Unreadable);
+    EXPECT_FALSE(cleared);
+    EXPECT_NE(error.find("could not be read"), std::string::npos) << error;
+
+    // A clear that cannot be written down is reported too.
+    const auto there = dir / "projects" / "hidden";
+    fs::rename(there, dir / "away");
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Latched);
+    fs::permissions(dir / "estop", fs::perms::owner_read | fs::perms::owner_exec);
+    const bool noted = store.remove(error);
+    fs::permissions(dir / "estop", fs::perms::owner_all);
+    EXPECT_FALSE(noted);
+    EXPECT_EQ(store.load().state, PersistedLatch::State::Latched);
+}
+#endif
 
 TEST(LatchStoreTest, TheFileNameIsAStableHashOfTheConfigDirectory) {
     // Pinned: a build that hashed differently would not find the latch an

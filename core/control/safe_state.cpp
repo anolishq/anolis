@@ -578,9 +578,8 @@ std::optional<std::string> SafeStateController::clear() {
     if (latch_store_ != nullptr) {
         std::string error;
         if (!latch_store_->remove(error)) {
-            // Fails toward held: a file left behind latches the next start.
-            LOG_WARN("[SafeState] E-stop latch file not removed (" << error
-                                                                   << "); the next start will come back latched");
+            // Fails toward held: what is left behind latches the next start.
+            LOG_WARN("[SafeState] E-stop clear not stored (" << error << "); the next start will come back latched");
         }
     }
     return std::nullopt;
@@ -634,6 +633,9 @@ void SafeStateController::attach_latch_store(std::unique_ptr<LatchStore> store) 
         return;
     }
     const PersistedLatch persisted = latch_store_->load();
+    for (const auto &stop : persisted.not_applied) {
+        LOG_WARN("[SafeState] " << stop << "; that is another project's, so it is not applied here");
+    }
     if (persisted.state == PersistedLatch::State::Absent) {
         return;
     }
