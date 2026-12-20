@@ -26,6 +26,9 @@ commit messages only.
 
 ### Fixed
 
+- The validators in the runtime-config and runtime-http schema bundles run from
+  an extracted bundle (#899). They needed files that only the repository has. The
+  release now runs them from an extract, and CI runs the same steps.
 - `install.sh --stage` gives the same bytes for the same project and pins (#928).
   The archive recorded the name of the user who made it, file times and modes, so
   its digest changed at every run.

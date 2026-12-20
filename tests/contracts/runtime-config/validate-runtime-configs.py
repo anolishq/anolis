@@ -5,6 +5,9 @@ Runtime config contract validator.
 Runs two-layer checks:
 1) JSON Schema validation
 2) Runtime loader validation via `anolis-runtime --check-config`
+
+In an extracted release bundle, which has no core/, the repository's own configs
+are not there to check, and layer 2 runs only with --runtime-bin.
 """
 
 from __future__ import annotations
@@ -188,7 +191,7 @@ def _check_expected_schema_failures(
 
 def _check_expected_runtime_failures(
     validator: jsonschema.Validator,
-    runtime_bin: Path,
+    runtime_bin: Path | None,
     files: Iterable[Path],
     failures: list[Failure],
 ) -> None:
@@ -205,6 +208,8 @@ def _check_expected_runtime_failures(
                     ),
                 )
             )
+            continue
+        if runtime_bin is None:
             continue
         rc, output = _run_check_config(runtime_bin, path)
         if rc == 0:
@@ -227,7 +232,7 @@ def _check_expected_runtime_failures(
 
 def _check_expected_success(
     validator: jsonschema.Validator,
-    runtime_bin: Path,
+    runtime_bin: Path | None,
     files: Iterable[Path],
     failures: list[Failure],
 ) -> None:
@@ -241,6 +246,8 @@ def _check_expected_success(
                     message=_summarize_errors(errs),
                 )
             )
+            continue
+        if runtime_bin is None:
             continue
         rc, output = _run_check_config(runtime_bin, path)
         if rc != 0:
@@ -268,7 +275,8 @@ def main() -> int:
     parser.add_argument(
         "--runtime-bin",
         default=None,
-        help="Path to anolis-runtime binary. If omitted, common build paths are searched.",
+        help="Path to anolis-runtime binary. If omitted, common build paths are searched, "
+        "or, in an extracted release bundle, the runtime checks are skipped.",
     )
     args = parser.parse_args()
 
@@ -293,7 +301,8 @@ def main() -> int:
     invalid_schema_fixtures = _glob_paths(repo_root, ("tests/contracts/runtime-config/invalid/schema/*.yaml",))
     invalid_runtime_fixtures = _glob_paths(repo_root, ("tests/contracts/runtime-config/invalid/runtime/*.yaml",))
 
-    if not tracked_runtime_configs:
+    in_bundle = not (repo_root / "core").is_dir()
+    if not tracked_runtime_configs and not in_bundle:
         print(
             "ERROR: no runtime config files discovered from target patterns",
             file=sys.stderr,
@@ -315,7 +324,7 @@ def main() -> int:
         )
         return 1
 
-    runtime_bin = _resolve_runtime_binary(repo_root, args.runtime_bin)
+    runtime_bin = None if in_bundle and not args.runtime_bin else _resolve_runtime_binary(repo_root, args.runtime_bin)
 
     failures: list[Failure] = []
     _check_expected_success(validator, runtime_bin, [*tracked_runtime_configs, *valid_fixtures], failures)
@@ -327,7 +336,7 @@ def main() -> int:
     print(f"  valid fixtures checked: {len(valid_fixtures)}")
     print(f"  invalid/schema fixtures checked: {len(invalid_schema_fixtures)}")
     print(f"  invalid/runtime fixtures checked: {len(invalid_runtime_fixtures)}")
-    print(f"  runtime binary: {runtime_bin}")
+    print(f"  runtime binary: {runtime_bin or 'none, so --check-config was not run (pass --runtime-bin)'}")
 
     if failures:
         print("\nFAILURES:")

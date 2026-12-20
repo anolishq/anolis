@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""
+Run release.yml's contract bundle steps without a release (#899).
+
+The release job packs each contract's schema, fixtures and validators, then runs
+the bundled validators from an extract. A file missing from a bundle would show
+only after a tag, so CI runs the same steps, read from the workflow itself, on a
+copy of the tracked files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+BUNDLES = 4  # telemetry, runtime-config, machine-profile, runtime-http
+
+
+def _copy_tracked_files(dest: Path) -> None:
+    names = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    for name in filter(None, names.split("\0")):
+        if (ROOT / name).is_file():
+            (dest / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, dest / name)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--runtime-bin", required=True, type=Path)
+    parser.add_argument("--provider-bin", required=True, type=Path)
+    args = parser.parse_args()
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+    steps = [
+        step
+        for step in workflow["jobs"]["release-contracts"]["steps"]
+        if re.fullmatch(r"(Package|Verify) .* schema artifact", step.get("name", ""))
+    ]
+    packed = [s for s in steps if s["name"].startswith("Package")]
+    verified = [s for s in steps if s["name"].startswith("Verify")]
+    if len(packed) != BUNDLES or len(verified) != BUNDLES:
+        print(f"ERROR: expected {BUNDLES} Package and Verify steps, found {len(packed)} and {len(verified)}")
+        return 1
+
+    values = {
+        "steps.version.outputs.version": "0.0.0",
+        "steps.binaries.outputs.runtime": str(args.runtime_bin.resolve(strict=True)),
+        "steps.binaries.outputs.provider": str(args.provider_bin.resolve(strict=True)),
+    }
+    with tempfile.TemporaryDirectory(prefix="anolis-bundles-") as tmp:
+        work = Path(tmp) / "repo"
+        _copy_tracked_files(work)
+        output = Path(tmp) / "github-output"
+        for step in steps:
+            print(f"== {step['name']}", flush=True)
+            script = re.sub(r"\$\{\{ *(.*?) *\}\}", lambda m: values[m.group(1)], step["run"])
+            script = script.replace("uv run python", f'"{sys.executable}"')
+            output.write_text("", encoding="utf-8")
+            # The shell GitHub uses for a step that names none.
+            result = subprocess.run(
+                ["bash", "-e", "-c", script], cwd=work, env={**os.environ, "GITHUB_OUTPUT": str(output), "TMPDIR": tmp}
+            )
+            if result.returncode != 0:
+                print(f"ERROR: '{step['name']}' exited {result.returncode}")
+                return 1
+            for line in output.read_text(encoding="utf-8").splitlines():
+                key, _, value = line.partition("=")
+                values[f"steps.{step['id']}.outputs.{key}"] = value
+    print(f"\nAll {BUNDLES} contract bundles check out from an extract.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

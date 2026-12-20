@@ -91,6 +91,10 @@ Run both layers:
 
 CI must keep these green together.
 
+The release's runtime-config bundle holds the validator and its fixtures. Run
+from an extracted bundle, it checks the fixtures against the schema, and also
+runs `--check-config` on them when given `--runtime-bin <path>`.
+
 ## Drift Notes and Change Rule
 
 1. Do not change schema-only behavior without matching runtime loader semantics.
