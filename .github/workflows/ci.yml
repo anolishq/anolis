@@ -430,9 +430,9 @@ jobs:
             triplet: x64-windows
     steps: *core-build-test-steps
 
-  # A data race is the one kind of concurrency bug a tool finds by itself, and the
-  # code that decides who may actuate is threaded, so this one sanitizer blocks a
-  # merge (#766). The others are in extended.yml.
+  # The code that decides who may actuate is threaded, and a tool finds data races
+  # where a reader does not, so this one sanitizer blocks a merge (#766). The
+  # others are in extended.yml.
   tsan-linux:
     name: ThreadSanitizer
     needs: [changes]
@@ -472,7 +472,7 @@ jobs:
           set +e
           set -o pipefail
           export CTEST_PARALLEL_LEVEL=1
-          timeout 20m ctest --preset ci-tsan --timeout 300 -VV 2>&1 | tee tsan-output.log
+          timeout 20m ctest --preset ci-tsan --no-tests=error --timeout 300 -VV 2>&1 | tee tsan-output.log
           EXIT_CODE=${PIPESTATUS[0]}
 
           if ls tsan-report.* >/dev/null 2>&1; then

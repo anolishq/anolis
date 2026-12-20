@@ -1,6 +1,6 @@
 name: Hardening
 
-# Memory-safety hardening for anolis-runtime (TSAN lives in extended.yml).
+# Memory-safety hardening for anolis-runtime (TSAN lives in ci.yml).
 #   - valgrind: shared org leak-check over `--check-config`.
 #   - fuzz:     shared org libFuzzer runner over the YAML-config and ADPP-frame
 #               decoders (bounded regression run against the checked-in corpus).

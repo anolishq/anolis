@@ -812,7 +812,7 @@ See the [Sanitizers](#sanitizers) section for build and run instructions.
 
 - ✅ **Linux/macOS**: Full TSAN support via native toolchain
 - ⚠️ **Windows**: TSAN not supported by MSVC/clang-cl - use WSL or Linux for validation
-- ✅ **CI**: TSAN validation runs automatically via `.github/workflows/extended.yml` on push/PR to `main`
+- ✅ **CI**: TSAN runs in `.github/workflows/ci.yml` on push/PR to `main`, and a failure blocks the merge
 
 **TSAN builds** use a custom vcpkg triplet (`x64-linux-tsan`) that ensures **all dependencies**
 (protobuf, abseil, etc.) are instrumented with `-fsanitize=thread`.
