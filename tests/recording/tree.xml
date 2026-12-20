@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<root BTCPP_format="4">
+    <!-- Sets the pump to the "speed" parameter on every tick. -->
+    <BehaviorTree ID="Recorded">
+        <Sequence>
+            <GetParameter param="speed" value="{speed}"/>
+            <BuildArgsJson arg1_name="rpm" arg1_type="double" arg1_num="{speed}" json="{args}"/>
+            <CallDevice device_handle="rig/pump0" function_name="set_speed" args="{args}"
+                        success="{ok}" error="{error}"/>
+        </Sequence>
+    </BehaviorTree>
+</root>

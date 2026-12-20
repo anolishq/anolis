@@ -108,6 +108,7 @@ if(BUILD_TESTING)
     if(ANOLIS_BUILD_BENCHMARKS)
         add_subdirectory(tests/benchmark)
     endif()
+    add_subdirectory(tests/recording)
 
     if(ANOLIS_ENABLE_PYTHON_CTEST)
         find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -146,6 +147,22 @@ if(BUILD_TESTING)
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 TIMEOUT 1200
                 LABELS "integration;python;compatibility;scenarios"
+            )
+        endif()
+
+        # Needs no provider-sim: it brings its own provider.
+        if(Python3_Interpreter_FOUND AND ANOLIS_ENABLE_AUTOMATION)
+            add_test(
+                NAME recording.pytest
+                COMMAND ${Python3_EXECUTABLE}
+                        -m pytest
+                        ${CMAKE_SOURCE_DIR}/tests/recording
+                        --runtime=$<TARGET_FILE:anolis-runtime>
+            )
+            set_tests_properties(recording.pytest PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                TIMEOUT 300
+                LABELS "integration;python;recording"
             )
         endif()
     endif()

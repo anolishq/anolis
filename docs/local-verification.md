@@ -102,3 +102,17 @@ With `--check` it fails when an operation makes more or fewer allocations than
 `tests/benchmark/controller_benchmark.cpp` expects. The strict Linux lane runs
 that, and the counts hold for its toolchain. A change that moves one updates it in
 the same PR.
+
+## Recorded behaviour
+
+```bash
+uv run pytest tests/recording --runtime build/ci-linux-release/core/anolis-runtime
+```
+
+Takes a scripted machine through fixed runs, in about 13 s, and compares the HTTP
+replies, the events a client sees and what the provider is asked for with the
+files in `tests/recording/golden/`. CI runs it on Linux only. It needs the runtime
+and the `scripted_provider` target from the same build, and no provider-sim.
+
+A change that means to alter behaviour runs it once more with `--record` and
+commits the new files, so the review shows what changed for a client.
