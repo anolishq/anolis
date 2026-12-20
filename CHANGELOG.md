@@ -26,6 +26,7 @@ commit messages only.
 - A project whose folder was moved or renamed after a software stop started
   unlatched, without a word (#1013). It now starts latched until
   `POST /v0/estop/clear`, and `estop.restored_reason` names the stop it found.
+  That text now also gives the reason stored with the stop, after any restart.
   Other projects that share its `data_dir` ask for one clear each too, since the
   stop could be theirs. No clear removes another project's stop. A stop that is
   found and not applied is logged.

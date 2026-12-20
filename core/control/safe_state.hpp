@@ -347,6 +347,7 @@ private:
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_
+    bool found_only_ = false;                                  // latched for another project's stop; guarded by mutex_
     std::function<std::optional<std::string>()> clear_guard_;  // set once at startup
     std::function<bool(const std::string &)> unreachable_;     // set once at startup
     StartupSafeStateReport startup_report_;                    // guarded by mutex_

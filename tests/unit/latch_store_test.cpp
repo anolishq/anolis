@@ -8,8 +8,10 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <random>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -232,39 +234,61 @@ TEST(LatchStoreTest, AFileThatIsNotARecordLatchesAgainWhenWrittenAgain) {
     EXPECT_EQ(store.load().state, PersistedLatch::State::Unreadable);
 }
 
-// A runtime that latches for another file writes its own with that stop's time
-// (attach_latch_store). Two projects that cannot see each other's directory
-// must not take those files for new stops for ever.
-TEST(LatchStoreTest, ProjectsThatLatchEachOtherAreClearedForGood) {
-    const auto dir = fresh_dir("latch-each-other");
-    std::string error;
-    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(7, "operator", error)) << error;
-    // Neither directory exists, as seen from the other. A runtime clears what it
-    // read when it started, so each store lives from start to clear.
-    std::filesystem::file_time_type tick = std::filesystem::last_write_time(dir / "estop");
-    const auto start = [&](LatchStore &store) {
-        const auto loaded = store.load();
-        const bool latched = loaded.state != PersistedLatch::State::Absent;
-        if (latched && !loaded.own_file) {
-            EXPECT_TRUE(store.save(loaded.latched_at_epoch_ms.value_or(0), "started latched", error)) << error;
-            tick += std::chrono::seconds(1);  // never the write time of an earlier file
-            std::filesystem::last_write_time(store.path(), tick);
+// A runtime that latches for another file writes its own (attach_latch_store).
+// Projects that cannot see each other's directory must not latch each other
+// for those files, or some order of clears and restarts never ends.
+TEST(LatchStoreTest, ProjectsHeldForOneStopAreClearedInAnyOrder) {
+    const std::vector<std::string> names = {"b", "c", "d"};
+    for (unsigned seed = 0; seed < 50; ++seed) {
+        SCOPED_TRACE(seed);
+        const auto dir = fresh_dir("latch-each-other");
+        std::string error;
+        ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(7, "operator", error)) << error;
+        // None of the directories exists, as seen from the others. A runtime
+        // clears what it read when it started, so a store lives from start to clear.
+        std::vector<LatchStore> stores;
+        for (const auto &name : names) {
+            stores.emplace_back(dir, gone(dir, name));
         }
-        return latched;
-    };
-    LatchStore b(dir, gone(dir, "b"));
-    LatchStore c(dir, gone(dir, "c"));
-    ASSERT_TRUE(start(b));
-    ASSERT_TRUE(start(c));
-    // Cleared and restarted in turn, which is the order that kept them going.
-    int rounds = 0;
-    for (bool b_latched = true, c_latched = true; (b_latched || c_latched) && rounds < 10; ++rounds) {
-        EXPECT_TRUE(b.remove(error)) << error;
-        b_latched = start(b);
-        EXPECT_TRUE(c.remove(error)) << error;
-        c_latched = start(c);
+        std::vector<bool> latched(stores.size());
+        const auto start = [&](std::size_t i) {
+            const auto loaded = stores[i].load();
+            latched[i] = loaded.state != PersistedLatch::State::Absent;
+            if (latched[i] && !loaded.own_file) {
+                EXPECT_TRUE(stores[i].save(loaded.latched_at_epoch_ms.value_or(0), "found", error, true)) << error;
+            }
+        };
+        for (std::size_t i = 0; i < stores.size(); ++i) {
+            start(i);
+            ASSERT_TRUE(latched[i]);
+        }
+        std::mt19937 random(seed);
+        std::vector<int> clears(stores.size());
+        for (int step = 0; step < 60; ++step) {
+            const std::size_t i = random() % stores.size();
+            if (latched[i] && random() % 2 == 0) {
+                EXPECT_TRUE(stores[i].remove(error)) << error;
+                latched[i] = false;
+                ++clears[i];
+            } else {
+                start(i);
+            }
+        }
+        for (std::size_t i = 0; i < stores.size(); ++i) {
+            EXPECT_LE(clears[i], 1) << names[i];
+        }
     }
-    EXPECT_LE(rounds, 3);
+}
+
+TEST(LatchStoreTest, AStopFoundForAnotherProjectIsSaidToBeOnlyThat) {
+    const auto dir = fresh_dir("latch-found-only");
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(store.save(7, "found", error, true)) << error;
+    EXPECT_TRUE(store.load().found_only);
+    EXPECT_EQ(store.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(store.save(8, "operator", error)) << error;
+    EXPECT_FALSE(store.load().found_only);
 }
 
 TEST(LatchStoreTest, TheReasonGivenWithAStopIsReadBack) {
@@ -274,6 +298,10 @@ TEST(LatchStoreTest, TheReasonGivenWithAStopIsReadBack) {
     ASSERT_TRUE(store.save(1, "guard door open", error)) << error;
     const auto loaded = store.load();
     EXPECT_NE(loaded.detail.find("guard door open"), std::string::npos) << loaded.detail;
+
+    std::filesystem::rename(dir / "projects" / "a", dir / "projects" / "b");
+    const auto moved = LatchStore(dir, (dir / "projects" / "b" / "config").string()).load();
+    EXPECT_NE(moved.detail.find("guard door open"), std::string::npos) << moved.detail;
 }
 
 TEST(LatchStoreTest, OnlyThisProjectsOwnFileCountsAsItsOwn) {

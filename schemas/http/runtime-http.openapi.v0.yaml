@@ -994,7 +994,8 @@ components:
             file present but unreadable, which also means latched. It also
             latches for another file there that is unreadable, or whose
             directory is gone, cannot be checked or is this one under another
-            name: the project may have moved. Says which.
+            name: the project may have moved. Says which, with the reason
+            stored with the stop.
             Absent after a clear or a fresh software stop.
         uncovered_actuating_functions:
           type: integer

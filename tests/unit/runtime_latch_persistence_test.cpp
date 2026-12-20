@@ -262,6 +262,36 @@ TEST(RuntimeLatchPersistenceTest, AStopWhileLatchedForAnotherProjectOutlivesThat
     EXPECT_TRUE(a.get_safe_state().is_engaged());
 }
 
+// The stop chain holds a runtime that is already latched for another project's
+// stop: that is a stop of its own, which a move must not lose.
+TEST(RuntimeLatchPersistenceTest, AStopWhileLatchedForAnotherProjectOutlivesAMove) {
+    const auto root = fresh_dir("anolis-1013-own-stop-moved");
+    const auto config_in = [&](const std::string &folder) {
+        return config_at(root / folder / "config", "runtime.yaml", root / "data", "anolis-main");
+    };
+    std::string error;
+    {
+        anolis::runtime::Runtime a(config_in("a"));
+        ASSERT_TRUE(initialize_quietly(a, error)) << error;
+        a.get_safe_state().trigger("operator");
+    }
+    std::filesystem::rename(root / "a", root / "unmounted");
+    for (int start = 0; start < 2; ++start) {  // held at the second start, from its own file
+        anolis::runtime::Runtime b(config_in("b"));
+        ASSERT_TRUE(initialize_quietly(b, error)) << error;
+        ASSERT_TRUE(b.get_safe_state().is_engaged());
+        if (start == 1) {
+            b.get_safe_state().hold("stop chain");
+        }
+    }
+    std::filesystem::rename(root / "unmounted", root / "a");
+    std::filesystem::rename(root / "b", root / "moved");
+
+    anolis::runtime::Runtime moved(config_in("moved"));
+    ASSERT_TRUE(initialize_quietly(moved, error)) << error;
+    EXPECT_TRUE(moved.get_safe_state().is_engaged());
+}
+
 // #562: with no runtime.data_dir, the data dir was ./anolis-data in whatever
 // directory the runtime started from, so a restart from elsewhere came back
 // unlatched. It is now beside the config file.

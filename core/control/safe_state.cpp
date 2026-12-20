@@ -496,6 +496,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
     restored_reason_.reset();
+    found_only_ = false;
     LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
     // On disk before the ladder runs, so a crash or restart mid-ladder still
     // comes back latched (#482).
@@ -574,6 +575,7 @@ std::optional<std::string> SafeStateController::clear() {
     latched_.store(false, std::memory_order_release);
     latched_at_ms_.reset();
     restored_reason_.reset();
+    found_only_ = false;
     LOG_INFO("[SafeState] E-stop latch cleared");
     if (latch_store_ != nullptr) {
         std::string error;
@@ -598,7 +600,7 @@ void SafeStateController::set_unreachable_probe(std::function<bool(const std::st
 void SafeStateController::hold(const std::string &reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (latched_.load(std::memory_order_acquire)) {
+        if (latched_.load(std::memory_order_acquire) && !found_only_) {
             // Already held: the latch keeps the time and file of when it was
             // engaged, and the stop still enters FAULT below (#547).
             LOG_WARN("[SafeState] E-stop latch already held: " << reason << ". No safe-state calls are sent.");
@@ -606,6 +608,7 @@ void SafeStateController::hold(const std::string &reason) {
             latched_.store(true, std::memory_order_release);
             latched_at_ms_ = now_epoch_ms();
             restored_reason_.reset();
+            found_only_ = false;
             LOG_WARN("[SafeState] E-stop latch held: " << reason << ". No safe-state calls are sent.");
             if (latch_store_ != nullptr) {
                 std::string error;
@@ -644,17 +647,16 @@ void SafeStateController::attach_latch_store(std::unique_ptr<LatchStore> store) 
     // gets the time it was found.
     latched_at_ms_ = persisted.latched_at_epoch_ms.value_or(now_epoch_ms());
     restored_reason_ = std::format("started latched: {}", persisted.detail);
-    // Latched for another project's file: this one needs its own. The other may
-    // not latch it at the next start, and hold() writes none while engaged.
+    // Latched for another project's file: this one needs its own, since the
+    // other may not latch it at the next start. hold() replaces it with a stop
+    // of this project's when there is one.
+    found_only_ = !persisted.own_file || persisted.found_only;
     if (!persisted.own_file) {
         std::string error;
-        if (!latch_store_->save(*latched_at_ms_, *restored_reason_, error)) {
+        if (!latch_store_->save(*latched_at_ms_, *restored_reason_, error, true)) {
             LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); a restart may come back unlatched");
         }
     }
-    LOG_WARN("[SafeState] E-stop " << *restored_reason_
-                                   << "; clear it (POST /v0/estop/clear) once the machine is "
-                                      "safe");
 }
 
 EstopCapability SafeStateController::capability() const {

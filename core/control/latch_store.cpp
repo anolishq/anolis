@@ -75,6 +75,19 @@ std::optional<std::string> recorded_dir(const nlohmann::json &doc) {
     return doc["config_dir"].get<std::string>();
 }
 
+// Whether the record was written for a stop found in another file (save).
+bool recorded_found(const nlohmann::json &doc) {
+    return doc.contains("found") && doc["found"].is_boolean() && doc["found"].get<bool>();
+}
+
+// " (<reason>)", or nothing when the record gives none.
+std::string recorded_reason(const nlohmann::json &doc) {
+    if (!doc.contains("reason") || !doc["reason"].is_string() || doc["reason"].get<std::string>().empty()) {
+        return "";
+    }
+    return std::format(" ({})", doc["reason"].get<std::string>());
+}
+
 std::optional<int64_t> recorded_time(const nlohmann::json &doc) {
     if (!doc.contains("latched_at_epoch_ms") || !doc["latched_at_epoch_ms"].is_number_integer()) {
         return std::nullopt;
@@ -188,10 +201,8 @@ PersistedLatch LatchStore::load_own() const {
 
     result.state = PersistedLatch::State::Latched;
     result.latched_at_epoch_ms = recorded_time(*doc);
-    result.detail = std::format("the latch file {} records a software stop", file_.string());
-    if (doc->contains("reason") && (*doc)["reason"].is_string() && !(*doc)["reason"].get<std::string>().empty()) {
-        result.detail += std::format(" ({})", (*doc)["reason"].get<std::string>());
-    }
+    result.found_only = recorded_found(*doc);
+    result.detail = std::format("the latch file {} records a software stop{}", file_.string(), recorded_reason(*doc));
     return result;
 }
 
@@ -226,11 +237,14 @@ void LatchStore::load_others(PersistedLatch &result) {
         PersistedLatch found;
         found.state = PersistedLatch::State::Unreadable;
         const auto doc = read_record(path, found.detail);
+        // Written because another project was stopped, and that stop speaks for
+        // itself. Latching for it too would let projects latch each other for ever.
+        if (doc && recorded_found(*doc)) {
+            continue;
+        }
         std::optional<std::string> mark;
         if (written) {
-            // The latch time, where there is one, says which stop this is: a file
-            // written for a stop found in another keeps that stop's time, so two
-            // projects that latch each other do not take it for a new one.
+            // The latch time says which stop this is, where there is one.
             const auto latched_at = doc ? recorded_time(*doc) : std::nullopt;
             mark = latched_at ? std::format("{}@latched {}", path.filename().string(), *latched_at)
                               : std::format("{}@written {}", path.filename().string(), *written);
@@ -247,8 +261,8 @@ void LatchStore::load_others(PersistedLatch &result) {
                 std::error_code same_ec;
                 const bool there = std::filesystem::exists(*recorded, dir_ec);
                 const bool same = there && std::filesystem::equivalent(*recorded, config_dir_, same_ec);
-                const auto stop =
-                    std::format("the latch file {} records a software stop for {}", path.string(), *recorded);
+                const auto stop = std::format("the latch file {} records a software stop for {}{}", path.string(),
+                                              *recorded, recorded_reason(*doc));
                 if (there && !same) {
                     result.not_applied.push_back(stop + ", another project that is still there");
                     continue;
@@ -304,12 +318,15 @@ std::vector<std::string> LatchStore::cleared_marks() const {
     return marks;
 }
 
-bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error) const {
-    const nlohmann::json doc = {{"schema_version", kSchemaVersion},
-                                {"latched", true},
-                                {"latched_at_epoch_ms", latched_at_epoch_ms},
-                                {"config_dir", config_dir_},
-                                {"reason", reason}};
+bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error, bool found) const {
+    nlohmann::json doc = {{"schema_version", kSchemaVersion},
+                          {"latched", true},
+                          {"latched_at_epoch_ms", latched_at_epoch_ms},
+                          {"config_dir", config_dir_},
+                          {"reason", reason}};
+    if (found) {
+        doc["found"] = true;
+    }
     return write_durably(file_, to_text(doc), error);
 }
 
