@@ -91,6 +91,7 @@ PREFIX_EXPLICIT=0
 # inert default `manual`. install.sh only ever installs an inert variant.
 RUNTIME_VARIANT=""
 HEALTH_FAILED=0
+RUNTIME_CONFIG_NEW=0     # 1 when phase_config_runtime installed runtime.yaml from the project
 # `systemctl restart anolis-runtime` failed in phase_start.
 RUNTIME_RESTART_FAILED=0
 # Character classes spelled out: bash reads a bracket range such as [A-Za-z]
@@ -989,6 +990,7 @@ phase_config_runtime() {
         cp "${src}" "${dest}"
         chown "${ANOLIS_USER}:${ANOLIS_USER}" "${dest}"
         log_ok "config (runtime): replaced with variant '${variant}'"
+        RUNTIME_CONFIG_NEW=1
         _pin_runtime_data_dir "${dest}" new
     elif [[ -f "${dest}" ]]; then
         # Preserve an operator-edited/activated config across upgrades; only warn
@@ -1006,6 +1008,7 @@ phase_config_runtime() {
         cp "${src}" "${dest}"
         chown "${ANOLIS_USER}:${ANOLIS_USER}" "${dest}"
         log_ok "config (runtime): installed variant '${variant}'"
+        RUNTIME_CONFIG_NEW=1
         _pin_runtime_data_dir "${dest}" new
     fi
 
@@ -1256,17 +1259,42 @@ PY
     sed 's/^/    /' "${file}"
 }
 
-# Export the variables in a systemd environment file: NAME=value lines, the
-# value with one pair of quotes around it removed. Read as data, never as shell.
-_export_env_file() {
+# Export the two variables the runtime reads from the systemd environment file
+# $1, one pair of quotes around the value removed. Read as data, never as shell,
+# and no other name: it could be one this script uses.
+_export_runtime_tokens() {
     local line value
     [[ -f "$1" ]] || return 0
     while IFS= read -r line || [[ -n "${line}" ]]; do
-        [[ "${line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+        [[ "${line}" =~ ^(ANOLIS_API_TOKEN|INFLUXDB_TOKEN)= ]] || continue
         value="${line#*=}"
         if [[ "${value}" =~ ^\"(.*)\"$ || "${value}" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
         export "${line%%=*}=${value}"
     done < "$1"
+}
+
+# Why the runtime refused the config $1, from its output in $2 and $3 and its
+# exit status $4.
+_print_config_refusal() {
+    local cfg="$1" why at text
+    why=$(cat "$2" "$3" | grep -E '^ERROR' | tail -3) || true
+    [[ -n "${why}" ]] || why=$(cat "$2" "$3" | tail -5)
+    why="${why:-(it printed nothing)}"
+    printf '    %s\n' "${why//$'\n'/$'\n    '}"
+    log_info "  anolis-runtime --check-config exited $4"
+    # The file is put back or removed after this, and the installer may have
+    # added a line to it, so show the line itself. Never one that names a token.
+    if [[ "${why}" =~ line\ ([0-9]+) ]]; then
+        at="${BASH_REMATCH[1]}"
+        text=$(sed -n "${at}p" "${cfg}")
+        [[ "${text}" == *[Tt][Oo][Kk][Ee][Nn]* || -z "${text//[[:space:]]/}" ]] \
+            || log_info "  line ${at} as installed, which may be one higher than in your file: ${text}"
+    fi
+    if [[ ${RUNTIME_CONFIG_NEW} -eq 1 ]]; then
+        log_info "  The file came from the project's $(basename "${RESOLVED_VARIANT_SRC:-variant}"); fix it there."
+    else
+        log_info "  The file is the one this machine already had; fix it in ${cfg}, then install again."
+    fi
 }
 
 phase_host_preflight() {
@@ -1285,12 +1313,13 @@ phase_host_preflight() {
         local cfg="${PREFIX}/config/runtime.yaml"
         if [[ ! -f "${cfg}" ]]; then
             :
-        elif ( _export_env_file "${RUNTIME_ENV_FILE}"
+        elif ( _export_runtime_tokens "${RUNTIME_ENV_FILE}"
                _run_as_service "${PREFIX}/bin/anolis-runtime" --check-config "${cfg}" ) >"${out}" 2>"${err}"; then
             log_ok "host preflight: anolis-runtime loads ${cfg}"
         else
+            local refused=$?
             log_err "host preflight: anolis-runtime cannot load ${cfg}"
-            grep -hE 'ERROR|[Ee]rror' "${out}" "${err}" | tail -5 | sed 's/^/    /'
+            _print_config_refusal "${cfg}" "${out}" "${err}" "${refused}"
             failed=1
         fi
     else
@@ -4428,7 +4457,7 @@ main() {
             dry_run_phase "install runtime config, variant '${RUNTIME_VARIANT:-manual}' (verify inert; skip if exists)"
         fi
         dry_run_phase "generate runtime API token at ${RUNTIME_ENV_FILE} (reuse if exists)"
-        dry_run_phase "host preflight: run each binary and each provider's --check-host as ${ANOLIS_USER}"
+        dry_run_phase "host preflight: run each binary, the runtime's --check-config and each provider's --check-host as ${ANOLIS_USER}"
         dry_run_phase "write manifest.json"
         dry_run_phase "install systemd units"
         [[ ${WITH_TELEMETRY_EXPORT} -eq 1 ]] && dry_run_phase "provision telemetry-export service (venv + config + unit; inert until secrets)"
