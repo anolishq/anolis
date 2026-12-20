@@ -666,6 +666,16 @@ _copy_files() {
     done
 }
 
+# The checksum and name of each file in .prev.
+_prev_files() {
+    ( cd "${PREFIX}/.prev" && find . -maxdepth 1 -type f -exec sha256sum {} + | LC_ALL=C sort )
+}
+
+# True when .prev holds exactly the files that were in bin/ at one backup.
+_prev_is_one_version() {
+    [[ -s "${PREFIX}/.prev/meta/files" ]] && _prev_files | cmp -s - "${PREFIX}/.prev/meta/files"
+}
+
 phase_backup() {
     if [[ ! -f "${PREFIX}/bin/anolis-runtime" ]]; then
         log_skip "backup: no existing install"
@@ -704,6 +714,8 @@ phase_backup() {
     for file in "${PREFIX}"/.prev/*; do
         [[ -f "${file}" && ! -f "${incoming}/${file##*/}" ]] && stale+=("${file}")
     done
+    # From here until the record is written again, .prev describes no version.
+    rm -f "${PREFIX}/.prev/meta/runtime-version" "${PREFIX}/.prev/meta/manifest.json" "${PREFIX}/.prev/meta/files"
     mv -f "${incoming}"/* "${PREFIX}/.prev/"
     rmdir "${incoming}"
     [[ ${#stale[@]} -eq 0 ]] || rm -f "${stale[@]}"
@@ -716,12 +728,12 @@ phase_backup() {
 # Metadata from an older backup is removed first: a stale name is a wrong one.
 _record_prev_meta() {
     local meta="${PREFIX}/.prev/meta" ver
-    rm -f "${meta}/runtime-version" "${meta}/manifest.json" "${meta}/complete"
-    rm -rf "${meta}/removed"
+    rm -f "${meta}/runtime-version" "${meta}/manifest.json" "${meta}/files"
     mkdir -p "${meta}" || { log_warn "backup: cannot create ${meta}; --rollback will not name the version"; return 0; }
 
-    # This backup holds every file bin/ had, so a rollback may remove the others.
-    : > "${meta}/complete"
+    # What this backup holds. A rollback goes by it only while it still matches:
+    # an older install.sh adds files to .prev and knows nothing of this record.
+    _prev_files > "${meta}/files" || rm -f "${meta}/files"
 
     ver=$(timeout 10 "${PREFIX}/bin/anolis-runtime" --version 2>/dev/null | head -n1) || ver=""
     if [[ -n "${ver}" ]]; then
@@ -783,13 +795,13 @@ replace_binaries() {
 }
 
 # The binaries in ${PREFIX}/bin that a bundle can ship and the directory $1 does
-# not have, one per line. Other names there, a hand-made copy such as
-# anolis-provider-x.bak included, are the operator's own.
+# not have, one per line. Anything else there is the operator's own: another
+# name, such as anolis-provider-x.bak, or a symlink.
 _binaries_not_in() {
-    local file name
+    local LC_ALL=C file name
     for file in "${PREFIX}"/bin/anolis-*; do
         name=${file##*/}
-        [[ -f "${file}" && "${name}" =~ ^anolis-(runtime|provider-[a-z0-9-]+)$ && ! -f "$1/${name}" ]] \
+        [[ -f "${file}" && ! -L "${file}" && "${name}" =~ ^anolis-(runtime|provider-[a-z0-9-]+)$ && ! -f "$1/${name}" ]] \
             && printf '%s\n' "${name}"
     done
     return 0
@@ -3475,21 +3487,22 @@ do_rollback() {
 
     replace_binaries "${PREFIX}/.prev" "${PREFIX}/bin" \
         || die "rollback: failed to restore binaries from ${PREFIX}/.prev/"
-    local name
+    local name removed="${PREFIX}/.prev/meta/removed" known=0
+    ! _prev_is_one_version || known=1
     while IFS= read -r name; do
-        if [[ ! -f "${PREFIX}/.prev/meta/complete" ]]; then
-            log_warn "rollback: left ${name} in ${PREFIX}/bin: this backup, from an older install.sh, does not say whether the restored version had it"
+        if [[ ${known} -eq 0 ]]; then
+            log_warn "rollback: left ${name} in ${PREFIX}/bin: this backup does not record which files the restored version had (an older install.sh wrote to it, or it was interrupted)"
             continue
         fi
-        # Moved, not deleted: it may have been put there by hand since.
-        if ! mkdir -p "${PREFIX}/.prev/meta/removed" \
-            || ! mv -f -- "${PREFIX}/bin/${name}" "${PREFIX}/.prev/meta/removed/"; then
+        # Moved, not deleted, and never over an earlier one: it may have been
+        # put there by hand.
+        if ! mkdir -p "${removed}" || ! mv --backup=numbered -- "${PREFIX}/bin/${name}" "${removed}/"; then
             log_warn "rollback: could not move ${name} out of ${PREFIX}/bin"
             continue
         fi
-        log_info "rollback: moved ${name} to ${PREFIX}/.prev/meta/removed/; the restored version did not have it"
+        log_info "rollback: moved ${name} to ${removed}/; the restored version did not have it"
         if grep -qE "(^|[^A-Za-z0-9_-])${name}([^A-Za-z0-9_.-]|$)" "${PREFIX}/config/runtime.yaml" 2>/dev/null; then
-            log_warn "rollback: ${PREFIX}/config/runtime.yaml names ${name}; remove that provider from it, or install the newer version again"
+            log_warn "rollback: ${PREFIX}/config/runtime.yaml names ${name}; remove that provider from it, or copy the file back from ${removed}/"
         fi
     done < <(_binaries_not_in "${PREFIX}/.prev")
     chmod +x "${PREFIX}"/bin/* 2>/dev/null || true
@@ -4300,7 +4313,7 @@ main() {
     if [[ ${ROLLBACK} -eq 1 ]]; then
         if [[ ${DRY_RUN} -eq 1 ]]; then
             log_info "[dry-run] would roll back binaries and the saved manifest.json from ${PREFIX}/.prev"
-            if [[ -f "${PREFIX}/.prev/meta/complete" && -f "${PREFIX}/.prev/anolis-runtime" ]]; then
+            if [[ -f "${PREFIX}/.prev/anolis-runtime" ]] && _prev_is_one_version; then
                 local added
                 added=$(_binaries_not_in "${PREFIX}/.prev" | paste -sd ' ')
                 [[ -z "${added}" ]] || log_info "[dry-run] would move out of ${PREFIX}/bin, since the restored version did not have them: ${added}"

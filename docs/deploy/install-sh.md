@@ -230,9 +230,10 @@ the last *different* install.
 
 The backup holds the files that were in `bin/`, and replaces the one before it.
 A rollback moves a runtime or provider binary that was not in `bin/` then to
-`<prefix>/.prev/meta/removed/`, where it stays until the next backup. It leaves
-any other file alone, and moves nothing when the backup is from an older
-`install.sh`, which mixed the files of several versions.
+`<prefix>/.prev/meta/removed/`, where it stays until you delete it. It leaves
+any other file alone. It moves nothing, and says so, when the backup does not
+match the record made with it, such as after an older `install.sh` has added
+files to it.
 
 An install never removes a binary. It names those in `bin/` that its bundle
 does not ship, such as a dropped provider, so that you can delete them.

@@ -239,9 +239,32 @@ _setup_543() {
     [ "$(cat "${PREFIX}/.prev/meta/removed/anolis-provider-y")" = "anolis-provider-y@v2" ]
     [[ "${output}" == *"moved anolis-provider-y"* ]]
     [[ "${output}" != *"names anolis-provider-y"* ]]
-    # The next backup is of this install, so it starts with none set aside.
-    _install_bundle v3 anolis-runtime anolis-provider-x
-    [ ! -e "${PREFIX}/.prev/meta/removed" ]
+    # What was set aside stays, through installs and a second rollback.
+    _install_bundle v3 anolis-runtime anolis-provider-x anolis-provider-y
+    [ "$(cat "${PREFIX}/.prev/meta/removed/anolis-provider-y")" = "anolis-provider-y@v2" ]
+    run do_rollback
+    [ "$(cat "${PREFIX}"/.prev/meta/removed/anolis-provider-y* | sort | tr '\n' ' ')" = "anolis-provider-y@v2 anolis-provider-y@v3 " ]
+}
+
+@test "543: --dry-run --rollback names what it would move, and moves nothing" {
+    _setup_543
+    _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
+    run bash "${RUN_AS_ROOT}" "${INSTALL_SH}" --dry-run --rollback --prefix "${PREFIX}"
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"would move out of"*"anolis-provider-y"* ]]
+    [ -f "${PREFIX}/bin/anolis-provider-y" ]
+}
+
+@test "543: a binary that cannot be moved stays, and the rollback goes on" {
+    _setup_543
+    _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
+    mv() { [[ "$*" == *--backup* ]] && return 1; builtin command mv "$@"; }
+    run do_rollback
+    unset -f mv
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"could not move anolis-provider-y"* ]]
+    [[ "${output}" == *"rollback complete"* ]]
+    [ -f "${PREFIX}/bin/anolis-provider-y" ]
 }
 
 @test "543: a rollback warns when runtime.yaml names a provider it moved, in any form" {
@@ -273,14 +296,50 @@ _setup_543() {
     [ "$(cat "${PREFIX}/.prev/anolis-provider-x.bak-0.7.2")" = mine ]
 }
 
-@test "543: a rollback from a backup of an older install.sh moves nothing" {
+@test "543: a symlink and a file named meta in bin/ do not upset the backup or the rollback" {
     _setup_543
-    _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
-    rm "${PREFIX}/.prev/meta/complete"
+    _install_bundle v2 anolis-runtime anolis-provider-x
+    ln -s anolis-provider-x "${PREFIX}/bin/anolis-provider-link"
+    printf 'mine\n' > "${PREFIX}/bin/meta"
     run do_rollback
     [ "$status" -eq 0 ]
-    [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-provider-y anolis-runtime " ]
-    [[ "${output}" == *"left anolis-provider-y"* ]]
+    [ -L "${PREFIX}/bin/anolis-provider-link" ]
+    run _install_bundle v3 anolis-runtime
+    [ "$status" -eq 0 ]
+    [ -d "${PREFIX}/.prev/meta" ]
+    [ ! -e "${PREFIX}/.prev/.incoming" ]
+    _prev_is_one_version
+}
+
+@test "543: a rollback moves nothing on the word of a backup that is not one version" {
+    _setup_543
+    _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
+    command cp -r "${PREFIX}/.prev" "${BATS_TEST_TMPDIR}/whole"
+    local change
+    # No record; a file an older install.sh added; one it replaced; one missing.
+    for change in 'rm meta/files' ': > anolis-provider-old' 'echo v9 > anolis-runtime' 'rm anolis-provider-x'; do
+        rm -rf "${PREFIX}/.prev"; command cp -r "${BATS_TEST_TMPDIR}/whole" "${PREFIX}/.prev"
+        : > "${PREFIX}/bin/anolis-provider-y"
+        ( cd "${PREFIX}/.prev" && eval "${change}" )
+        run do_rollback
+        [ "$status" -eq 0 ]
+        [[ "${output}" == *"left anolis-provider-y"* ]]
+        [ -f "${PREFIX}/bin/anolis-provider-y" ]
+    done
+}
+
+@test "543: a backup stopped while its files are swapped names no version" {
+    _setup_543
+    printf '#!/bin/sh\necho "anolis-runtime 0.1.1"\n' > "${PREFIX}/bin/anolis-runtime"; chmod +x "${PREFIX}/bin/anolis-runtime"
+    _install_bundle v2 anolis-runtime anolis-provider-x
+    [ "$(cat "${PREFIX}/.prev/meta/runtime-version")" = "anolis-runtime 0.1.1" ]
+    printf 'v3\n' > "${BUNDLE_DIR}/bin/anolis-runtime"
+    rmdir() { exit 9; }  # right after the new files are in place
+    run phase_backup
+    unset -f rmdir
+    [ "$status" -eq 9 ]
+    [ ! -e "${PREFIX}/.prev/meta/runtime-version" ]
+    ! _prev_is_one_version
 }
 
 @test "543: a directory in bin/ does not stop the backup" {
