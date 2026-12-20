@@ -26,6 +26,11 @@ commit messages only.
 
 ### Fixed
 
+- A provider, device or signal id that is empty, or has nothing left after
+  escaping, no longer costs the whole telemetry batch it is in (#578). Its tag
+  is written as `(invalid)`. An identity string with nothing left is omitted.
+- A firmware or product label longer than 128 bytes is cut between characters in
+  telemetry, not inside one, which sent invalid UTF-8 (#574).
 - `install.sh --rollback` restores the installed project and `runtime.yaml` with
   the binaries (#225). It restored only binaries, so an older runtime could be
   left with the newer project and config. This is a breaking change for anyone

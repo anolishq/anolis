@@ -157,15 +157,21 @@ inline void append_allowlisted_metrics(std::ostringstream &line, const std::map<
     }
 }
 
+// A string field, left out when nothing of the value survives escaping.
+inline void append_nonempty_string(std::ostringstream &line, const char *key, const std::string &value) {
+    const std::string escaped = escape_field_string(value);
+    if (!escaped.empty()) {
+        line << "," << key << "=\"" << escaped << "\"";
+    }
+}
+
 inline void append_allowlisted_strings(std::ostringstream &line, const std::map<std::string, std::string> &metrics,
                                        const char *const *string_keys, size_t string_key_count) {
     for (size_t i = 0; i < string_key_count; ++i) {
         auto it = metrics.find(string_keys[i]);
-        if (it == metrics.end() || it->second.empty()) continue;
-        const std::string value = it->second.size() <= health_keys::kMaxStringFieldLen
-                                      ? it->second
-                                      : it->second.substr(0, health_keys::kMaxStringFieldLen);
-        line << "," << string_keys[i] << "=\"" << escape_field_string(value) << "\"";
+        if (it == metrics.end()) continue;
+        append_nonempty_string(line, string_keys[i],
+                               health::truncate_utf8(it->second, health_keys::kMaxStringFieldLen));
     }
 }
 
@@ -236,9 +242,7 @@ inline std::vector<std::string> format_health_lines(const health::ProviderHealth
         // through the allowlisted identity metrics below. The descriptor tag map
         // is deliberately not written here: those keys are provider-chosen and
         // unbounded, and line protocol keys must not be.
-        if (!ds.type_version.empty()) {
-            line << ",type_version=\"" << escape_field_string(ds.type_version) << "\"";
-        }
+        detail::append_nonempty_string(line, "type_version", ds.type_version);
 
         if (ds.reported) {
             detail::append_allowlisted_metrics(

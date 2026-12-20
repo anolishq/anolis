@@ -1429,7 +1429,7 @@ TEST_F(HttpHandlersProvidersHealthTest, MultibyteIdentityDoesNotBreakTheResponse
 
 TEST_F(HttpHandlersProvidersHealthTest, InvalidUtf8FromAProviderStillReturns200) {
     // Belt and braces for everything else a provider can put in this response:
-    // a lone continuation byte is not something clamp_identity can fix, and it
+    // a lone continuation byte is not something truncate_utf8 can fix, and it
     // must still not blank the operator's whole health view.
     EXPECT_CALL(*mock_provider, list_devices(_)).WillRepeatedly(Invoke([](std::vector<Device>& devices) {
         Device dev;
