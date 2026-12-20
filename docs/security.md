@@ -90,7 +90,7 @@ the bundle; an earlier one ignores the key and opens the bind. A config with no
 
 An upgrade keeps the machine's `<prefix>/config/runtime.yaml`, bind included,
 unless `--replace-config` is given. The install summary says who can reach the
-API. See [Decoupling](decoupling.md) for the topologies.
+API and whether they need the token. See [Decoupling](decoupling.md) for the topologies.
 
 ## Safety gate
 

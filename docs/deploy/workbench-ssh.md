@@ -112,9 +112,10 @@ ssh pi@192.168.1.50 'journalctl -u anolis-runtime -n 50'
 The install renders the config for the LAN: a config that sets
 `bind: 127.0.0.1` is served on `0.0.0.0` with auth on, so the API answers at
 `http://<host>:8080` from any machine on the network, over plain HTTP, to a
-client with the token. To keep it off the network, leave `bind` out of the
-config before provisioning; see [Security](../security.md#defaults). A loopback
-runtime is reached over a tunnel:
+client with the token. To keep it off the network, set `network: loopback` in
+the project's `machine-profile.yaml` before provisioning; see
+[Security](../security.md#defaults). A loopback runtime is reached over a
+tunnel:
 
 ```bash
 ssh -L 8080:127.0.0.1:8080 pi@192.168.1.50

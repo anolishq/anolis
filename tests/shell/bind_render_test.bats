@@ -144,15 +144,98 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])).get("http") or {}).get(sys.a
     INSTALLED_PROFILE=rig; ARCH=x86_64
     printf 'http:\n  bind: 0.0.0.0\n  auth_enabled: true\n' > "${PREFIX}/config/runtime.yaml"
     run phase_summary
-    [[ "${output}" == *"reachable from the network"*"0.0.0.0"* ]]
-    [[ "${output}" != *"--replace-config"* ]]
-    # A kept runtime.yaml from before the project asked for loopback.
-    printf 'network: loopback\n' > "${PREFIX}/projects/rig/machine-profile.yaml"
+    [[ "${output}" == *"reachable from the network, with the API token"*"'0.0.0.0'"* ]]
+    [[ "${output}" != *"network: loopback"* ]]
+    printf 'http:\n  bind: 0.0.0.0\n  allow_insecure_bind: true\n' > "${PREFIX}/config/runtime.yaml"
     run phase_summary
-    [[ "${output}" == *"network: loopback"*"--replace-config"* ]]
-    printf 'http:\n  bind: localhost\n' > "${PREFIX}/config/runtime.yaml"
+    [[ "${output}" == *"reachable from the network WITHOUT a token"* ]]
     ARCH=arm64
+    printf 'http:\n  bind: localhost\n' > "${PREFIX}/config/runtime.yaml"
     run phase_summary
     [[ "${output}" == *"this machine only"* ]]
     [[ "${output}" != *"Access:"* ]]
+    printf 'http:\n  enabled: false\n  bind: 0.0.0.0\n' > "${PREFIX}/config/runtime.yaml"
+    run phase_summary
+    [[ "${output}" == *"off (http.enabled is false)"* ]]
+    [[ "${output}" != *"reachable"* ]]
+    [[ "${output}" != *"Access:"* ]]
+}
+
+@test "525: the summary says why a project that asks for loopback is on the network" {
+    PREFIX="${TMP}/prefix"; mkdir -p "${PREFIX}/config" "${PREFIX}/projects/rig"
+    INSTALLED_PROFILE=rig; ARCH=x86_64
+    printf 'http:\n  bind: 0.0.0.0\n  auth_enabled: true\n' > "${PREFIX}/config/runtime.yaml"
+    for line in 'network: loopback' 'network: "loopback"' '"network": loopback'; do
+        printf '%s\n' "${line}" > "${PREFIX}/projects/rig/machine-profile.yaml"
+        RUNTIME_CONFIG_KEPT=1
+        run phase_summary
+        [[ "${output}" == *"kept its earlier runtime.yaml"*"--replace-config"* ]]
+        # Not kept: the bundle itself opened the bind, so installing it again would too.
+        RUNTIME_CONFIG_KEPT=0
+        run phase_summary
+        [[ "${output}" == *"bundle was made by an install.sh older than the key"*"Make the bundle again"* ]]
+        [[ "${output}" != *"kept its earlier"* ]]
+    done
+}
+
+@test "525: only a kept runtime.yaml counts as kept" {
+    PREFIX="${TMP}/prefix"; mkdir -p "${PREFIX}/config"
+    _stage $'http:\n  bind: 127.0.0.1'
+    BUNDLE_DIR=$(dirname "$(dirname "${OUT_CFG}")")
+    INSTALLED_PROFILE=stage-project
+    chown() { :; }
+    phase_config_runtime
+    [ "${RUNTIME_CONFIG_KEPT}" -eq 0 ]
+    phase_config_runtime
+    [ "${RUNTIME_CONFIG_KEPT}" -eq 1 ]
+    REPLACE_CONFIG=1
+    phase_config_runtime
+    [ "${RUNTIME_CONFIG_KEPT}" -eq 0 ]
+}
+
+@test "525: --project renders as --stage does" {
+    _stage $'http:\n  bind: localhost' "network: loopback"
+    ARCH=x86_64; LOCAL_PATH=""
+    phase_prepare_bundle
+    grep -qxF '  bind: localhost' "${BUNDLE_DIR}/config/runtime.yaml"
+    rm -rf "${BUNDLE_DIR}"; trap - EXIT
+}
+
+@test "525: the edit keeps the block's own indent, and leaves a lookalike name alone" {
+    _stage $'http:\n    port: 8080\n    bind: 127.0.0.1'
+    [ "$status" -eq 0 ]
+    grep -qxF '    auth_enabled: true' "${OUT_CFG}"
+    [ "$(_http "${OUT_CFG}" port)" = '8080' ]
+    for name in 127.example.net 127.0.0.1.example.net; do
+        _stage "http:
+  bind: ${name}
+  auth_enabled: true"
+        [ "$status" -eq 0 ]
+        [ "$(_http "${OUT_CFG}" bind)" = "\"${name}\"" ]
+    done
+}
+
+@test "525: a variant nobody picked is checked too, and an odd auth value becomes true" {
+    local f="${TMP}/p/stage-project/config"
+    mkdir -p "${TMP}/p"; cp -r "${PROJECT}" "${TMP}/p/stage-project"
+    printf 'http:\n  bind: 0.0.0.0\n' >> "${f}/anolis-runtime.telemetry.yaml"
+    PROJECT_DIR="${TMP}/p/stage-project"; STAGE_DIR="${TMP}/p/out"
+    run do_stage
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"anolis-runtime.telemetry.yaml"* ]]
+    _stage $'http:\n  bind: 127.0.0.1\n  auth_enabled: [true]'
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"http.auth_enabled set to true"* ]]
+    [ "$(_http "${OUT_CFG}" auth_enabled)" = 'true' ]
+}
+
+@test "525: a provider config's http block is not the runtime's" {
+    mkdir -p "${TMP}/p"; cp -r "${PROJECT}" "${TMP}/p/stage-project"
+    printf 'http:\n  bind: localhost\n' >> "${TMP}/p/stage-project/config/provider-foo.yaml"
+    PROJECT_DIR="${TMP}/p/stage-project"; STAGE_DIR="${TMP}/p/out"
+    run do_stage
+    [ "$status" -eq 0 ]
+    mkdir "${TMP}/x"; tar -xzf "${STAGE_DIR}"/*.tar.gz -C "${TMP}/x" --strip-components=1
+    grep -qxF '  bind: localhost' "${TMP}/x/projects/stage-project/config/provider-foo.yaml"
+    ! grep -q auth_enabled "${TMP}/x/projects/stage-project/config/provider-foo.yaml"
 }

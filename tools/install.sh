@@ -91,6 +91,7 @@ PREFIX_EXPLICIT=0
 # inert default `manual`. install.sh only ever installs an inert variant.
 RUNTIME_VARIANT=""
 HEALTH_FAILED=0
+RUNTIME_CONFIG_KEPT=0    # 1 when phase_config_runtime kept the machine's runtime.yaml (#525)
 # `systemctl restart anolis-runtime` failed in phase_start.
 RUNTIME_RESTART_FAILED=0
 # Character classes spelled out: bash reads a bracket range such as [A-Za-z]
@@ -926,6 +927,7 @@ phase_config_runtime() {
 
     _resolve_variant_src "${BUNDLE_DIR}/projects/${INSTALLED_PROFILE:-}"
     local src="${RESOLVED_VARIANT_SRC}"
+    RUNTIME_CONFIG_KEPT=0
 
     if [[ -f "${dest}" && ${REPLACE_CONFIG} -eq 1 ]]; then
         verify_inert_runtime_config "${src}" die
@@ -938,6 +940,7 @@ phase_config_runtime() {
         # Preserve an operator-edited/activated config across upgrades; only warn
         # if it is not inert (they may have activated automation from Operate).
         log_skip "config (runtime): ${dest} exists (preserved)"
+        RUNTIME_CONFIG_KEPT=1
         if [[ -n "${RUNTIME_VARIANT}" ]]; then
             log_warn "config (runtime): --variant '${RUNTIME_VARIANT}' NOT applied; ${dest} is preserved."
             log_info "To switch variants, re-run with --replace-config, which backs ${dest} up first, or edit it directly."
@@ -3033,13 +3036,27 @@ phase_summary() {
     if [[ -n "$(_yaml_block_value "${cfg}" http bind present)" ]]; then
         bind=$(_http_value "${cfg}" bind)
     fi
-    if _is_loopback_bind "${bind}"; then
-        log_info "API:      this machine only (http.bind ${bind})"
+    local on_network=0
+    if [[ "$(_yaml_bool "$(_http_value "${cfg}" enabled)")" == false ]]; then
+        log_info "API:      off (http.enabled is false)"
+    elif _is_loopback_bind "${bind}"; then
+        log_info "API:      this machine only (http.bind '${bind}')"
     else
-        log_info "API:      reachable from the network (http.bind ${bind})"
-        if grep -qE '^network:[[:space:]]*["'\'']?loopback' "${PREFIX}/projects/${INSTALLED_PROFILE:-unknown}/machine-profile.yaml" 2>/dev/null; then
-            log_warn "  The project sets network: loopback, but this machine kept its earlier runtime.yaml."
-            log_info "  Re-run with --replace-config and the --variant it runs (without one, manual is installed), or set http.bind to 127.0.0.1 in ${cfg} and restart anolis-runtime."
+        on_network=1
+        if [[ "$(_yaml_bool "$(_http_value "${cfg}" auth_enabled)")" == true ]]; then
+            log_info "API:      reachable from the network, with the API token (http.bind '${bind}')"
+        else
+            log_warn "API:      reachable from the network WITHOUT a token (http.bind '${bind}', http.auth_enabled is not true)"
+        fi
+        if grep -qE "^[\"']?network[\"']?[[:space:]]*:[[:space:]]*[\"']?loopback" "${PREFIX}/projects/${INSTALLED_PROFILE:-unknown}/machine-profile.yaml" 2>/dev/null; then
+            if [[ ${RUNTIME_CONFIG_KEPT} -eq 1 ]]; then
+                log_warn "  The project sets network: loopback, but this machine kept its earlier runtime.yaml."
+                log_info "  Re-run with --replace-config and the --variant it runs (without one, manual is installed),"
+            else
+                log_warn "  The project sets network: loopback, but its bundle was made by an install.sh older than the key."
+                log_info "  Make the bundle again with a current install.sh and install it with --replace-config,"
+            fi
+            log_info "  or set http.bind to 127.0.0.1 in ${cfg} and restart anolis-runtime."
         fi
     fi
     if [[ ${WITH_TELEMETRY_EXPORT} -eq 1 ]]; then
@@ -3075,7 +3092,7 @@ phase_summary() {
         local hostname_display
         hostname_display=$(hostname)
         log_info "Hostname: ${hostname_display}"
-        if ! _is_loopback_bind "${bind}"; then
+        if [[ ${on_network} -eq 1 ]]; then
             log_info "Access:   http://${hostname_display}.local:${port}"
         fi
     fi
@@ -3868,6 +3885,10 @@ def is_loopback(node):
     )
 
 
+def scalar(node):
+    return node.value if isinstance(node, yaml.ScalarNode) else None
+
+
 def http_pairs(text):
     """The (key, value) nodes of each top-level http mapping, with its style."""
     root = yaml.compose(text)
@@ -3901,11 +3922,11 @@ def render_bind(c, source):
         auth = [v for k, v in pairs if k.value == "auth_enabled"]
         insecure = [v for k, v in pairs if k.value == "allow_insecure_bind"]
         for v in auth:
-            if getattr(v, "value", None) not in YAML_TRUE:
+            if scalar(v) not in YAML_TRUE:
                 edits[v.start_mark.index, v.end_mark.index] = "true"
                 changed.add(f"{source}: http.auth_enabled set to true")
         for v in insecure:
-            if getattr(v, "value", None) not in YAML_FALSE:
+            if scalar(v) not in YAML_FALSE:
                 edits[v.start_mark.index, v.end_mark.index] = "false"
                 changed.add(f"{source}: http.allow_insecure_bind set to false")
         if not auth:
@@ -3921,12 +3942,12 @@ def render_bind(c, source):
     try:
         ok = all(
             not any(is_loopback(v) for k, v in pairs if k.value == "bind")
-            and [v.value for k, v in pairs if k.value == "auth_enabled"] != []
-            and all(v.value in YAML_TRUE for k, v in pairs if k.value == "auth_enabled")
+            and [k for k, _ in pairs if k.value == "auth_enabled"] != []
+            and all(scalar(v) in YAML_TRUE for k, v in pairs if k.value == "auth_enabled")
             for _, pairs in http_pairs(out_text)
             if any(k.value == "bind" for k, _ in pairs)
         )
-    except (yaml.YAMLError, AttributeError):
+    except yaml.YAMLError:
         ok = False
     if not ok:
         sys.exit(
@@ -3937,7 +3958,7 @@ def render_bind(c, source):
     return out_text
 
 
-def render(c, source):
+def render(c, source, runtime=True):
     # Every file rendered is checked, before the rewrites and again after them
     # (below): what ships is the text after, and that is what the runtime reads.
     check_token(c, source)
@@ -3961,7 +3982,8 @@ def render(c, source):
         return f"{prefix}/projects/{profile}/{rel}"
 
     c = ppath.sub(project_path, c)
-    c = render_bind(c, source)
+    if runtime:  # an http block in a provider's config is the provider's
+        c = render_bind(c, source)
     check_token(c, source)
     check_token_text(c, source)
     return c
@@ -4043,7 +4065,7 @@ if _auto.get("enabled") or "mode_transition_hooks" in _auto:
 # Provider configs ship once, under projects/, where the rendered runtime
 # configs point. A config/providers/ copy was written and never read (#515).
 for pc in pcs:
-    (pcfg / pc.name).write_text(render(read(pc), pc.name), encoding="utf-8")
+    (pcfg / pc.name).write_text(render(read(pc), pc.name, runtime=False), encoding="utf-8")
 for name in sorted(renamed):
     print(f"note: paths naming project '{name}' point at projects/{profile}/, where it installs", file=sys.stderr)
 for note in sorted(changed):
