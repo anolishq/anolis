@@ -65,7 +65,11 @@ TEST(InfluxEscapeTest, EscapeTagHandlesAllSpecialChars) {
     EXPECT_EQ(escape_tag(input), expected);
 }
 
-TEST(InfluxEscapeTest, EscapeTagHandlesEmptyString) { EXPECT_EQ(escape_tag(""), ""); }
+// #578: line protocol has no empty tag value; one such line loses its batch.
+TEST(InfluxEscapeTest, EscapeTagIsNeverEmpty) {
+    EXPECT_EQ(escape_tag(""), "(invalid)");
+    EXPECT_EQ(escape_tag("\x01\x7f"), "(invalid)");
+}
 
 TEST(InfluxEscapeTest, EscapeTagHandlesNoSpecialChars) {
     std::string input = "normalvalue123";
@@ -461,6 +465,23 @@ TEST(InfluxLineProtocolTest, FormatQualityFAULT) {
 // ============================================================================
 // Line Protocol Tag Escaping Tests
 // ============================================================================
+
+TEST(InfluxLineProtocolTest, AnIdWithNothingPrintableKeepsItsRow) {
+    for (const std::string id : {"", "\x01\x02"}) {
+        StateUpdateEvent event;
+        event.provider_id = id;
+        event.device_id = id;
+        event.signal_id = id;
+        event.value = 1.5;
+        event.quality = Quality::OK;
+        const std::string line = format_line_protocol(event, id);
+        EXPECT_EQ(line.rfind("anolis_signal,runtime_name=(invalid),provider_id=(invalid),device_id=(invalid),"
+                             "signal_id=(invalid) value_double=1.5,",
+                             0),
+                  0U)
+            << line;
+    }
+}
 
 TEST(InfluxLineProtocolTest, FormatTagsWithSpecialChars) {
     StateUpdateEvent event;

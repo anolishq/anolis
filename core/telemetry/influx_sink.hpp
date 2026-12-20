@@ -85,7 +85,13 @@ struct InfluxConfig {
  * ends the tag set. Control bytes are therefore neutralised the same way as in
  * field strings, and a literal backslash is escaped so it cannot consume the
  * delimiter that follows it.
+ *
+ * Line protocol has no empty tag value, and one costs the whole batch (#578).
+ * An id that is empty, or holds nothing but dropped bytes, becomes
+ * kInvalidTagValue, so its row is kept.
  */
+inline constexpr const char *kInvalidTagValue = "(invalid)";
+
 inline std::string escape_tag(const std::string &s) {
     std::string result;
     result.reserve(s.size() + 10);  // Reserve extra for escapes
@@ -116,7 +122,7 @@ inline std::string escape_tag(const std::string &s) {
         }
         result += c;
     }
-    return result;
+    return result.empty() ? kInvalidTagValue : result;
 }
 
 /**
