@@ -1,0 +1,543 @@
+{
+ "events": {
+  "device_availability": [
+   {
+    "available": false,
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "available": true,
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "mode_change": [
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "IDLE",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "FAULT",
+    "previous_mode": "MANUAL",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "FAULT",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "state_update": [
+   {
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "open",
+    "timestamp_ms": "<now>",
+    "value": {
+     "bool": true,
+     "type": "bool"
+    }
+   },
+   {
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "quality": "UNAVAILABLE",
+    "signal_id": "open",
+    "timestamp_ms": "<now>",
+    "value": {
+     "bool": false,
+     "type": "bool"
+    }
+   },
+   {
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "open",
+    "timestamp_ms": "<now>",
+    "value": {
+     "bool": false,
+     "type": "bool"
+    }
+   },
+   {
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "open",
+    "timestamp_ms": "<now>",
+    "value": {
+     "bool": false,
+     "type": "bool"
+    }
+   }
+  ],
+  "stop_chain_change": [
+   {
+    "new_state": "in_force",
+    "previous_state": "clear",
+    "reason": "rig/estop0/open reads true",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_state": "unknown",
+    "previous_state": "in_force",
+    "reason": "rig/estop0/open has quality QUALITY_UNSPECIFIED, not QUALITY_OK",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_state": "clear",
+    "previous_state": "unknown",
+    "reason": "rig/estop0/open reads false",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_state": "unknown",
+    "previous_state": "clear",
+    "reason": "rig/estop0/open has no reading (not registered, or not polled yet)",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_state": "clear",
+    "previous_state": "unknown",
+    "reason": "rig/estop0/open reads false",
+    "timestamp_ms": "<now>"
+   }
+  ]
+ },
+ "provider_calls": {
+  "heater0": [
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "0"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   },
+   {
+    "args": {
+     "level": {
+      "int64Value": "0",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 5,
+    "functionName": "pulse"
+   }
+  ],
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "describeDevice": {
+    "deviceId": "estop0"
+   }
+  },
+  {
+   "describeDevice": {
+    "deviceId": "heater0"
+   }
+  },
+  {
+   "describeDevice": {
+    "deviceId": "pump0"
+   }
+  },
+  {
+   "getHealth": {}
+  },
+  {
+   "hello": {
+    "clientName": "anolis-runtime",
+    "clientVersion": "<build>",
+    "protocolVersion": "v1"
+   }
+  },
+  {
+   "listDevices": {}
+  },
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  },
+  {
+   "waitReady": {
+    "maxWaitMsHint": 60000
+   }
+  }
+ ],
+ "replies": [
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [],
+    "estop": {
+     "latched": false,
+     "latched_at_epoch_ms": null,
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "IDLE",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "stop_chain": {
+     "devices": [
+      "rig/heater0"
+     ],
+     "expectations": {},
+     "expected_losses": [],
+     "mismatches": [],
+     "reason": "rig/estop0/open reads false",
+     "signal": "rig/estop0/open",
+     "since_epoch_ms": "<now>",
+     "state": "clear"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [],
+    "estop": {
+     "latched": true,
+     "latched_at_epoch_ms": "<now>",
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "FAULT",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "stop_chain": {
+     "devices": [
+      "rig/heater0"
+     ],
+     "expectations": {},
+     "expected_losses": [],
+     "mismatches": [],
+     "reason": "rig/estop0/open reads true",
+     "signal": "rig/estop0/open",
+     "since_epoch_ms": "<now>",
+     "state": "in_force"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {},
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "the emergency stop is in force (rig/estop0/open reads true); release it first"
+    }
+   },
+   "request": "POST /v0/estop/clear",
+   "status": 409
+  },
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [],
+    "estop": {
+     "latched": true,
+     "latched_at_epoch_ms": "<now>",
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "FAULT",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "stop_chain": {
+     "devices": [
+      "rig/heater0"
+     ],
+     "expectations": {},
+     "expected_losses": [],
+     "mismatches": [],
+     "reason": "rig/estop0/open has quality QUALITY_UNSPECIFIED, not QUALITY_OK",
+     "signal": "rig/estop0/open",
+     "since_epoch_ms": "<now>",
+     "state": "unknown"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {},
+   "reply": {
+    "latched": false,
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/estop/clear",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [
+     "rig/estop0"
+    ],
+    "estop": {
+     "latched": true,
+     "latched_at_epoch_ms": "<now>",
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "FAULT",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "stop_chain": {
+     "devices": [
+      "rig/heater0"
+     ],
+     "expectations": {},
+     "expected_losses": [],
+     "mismatches": [],
+     "reason": "rig/estop0/open has no reading (not registered, or not polled yet)",
+     "signal": "rig/estop0/open",
+     "since_epoch_ms": "<now>",
+     "state": "unknown"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {},
+   "reply": {
+    "latched": false,
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/estop/clear",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  }
+ ]
+}

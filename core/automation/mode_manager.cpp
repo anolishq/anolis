@@ -39,13 +39,19 @@ std::optional<RuntimeMode> string_to_mode(const std::string &str) {
     return std::nullopt;  // Strict validation - no silent defaults
 }
 
-ModeManager::ModeManager(RuntimeMode initial_mode) : current_mode_(initial_mode) {
+ModeManager::ModeManager(RuntimeMode initial_mode)
+    : current_mode_(initial_mode), auto_entries_(initial_mode == RuntimeMode::AUTO ? 1 : 0) {
     LOG_INFO("[ModeManager] Initialized in " << mode_to_string(initial_mode) << " mode");
 }
 
 RuntimeMode ModeManager::current_mode() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return current_mode_;
+}
+
+std::uint64_t ModeManager::auto_entries() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return auto_entries_;
 }
 
 bool ModeManager::is_idle() const {
@@ -304,6 +310,7 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error) {
         }
 
         current_mode_ = new_mode;
+        auto_entries_ += new_mode == RuntimeMode::AUTO ? 1 : 0;
         pending.end_locked();
         after_callbacks.begin_locked(previous_mode == RuntimeMode::AUTO);
     }
