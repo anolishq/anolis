@@ -270,13 +270,14 @@ alternatives to the larger ones are under Questions for reviewers.
     call and no decline are quarantined: readable, refused ordinary
     state-changing calls, with the reason in health. Stops still reach it: a
     stop plan on an enforce session, and on a legacy one the startup safe
-    state and the software-stop ladder, which pass quarantine as safe-state
-    paths do today. A device absent at arming is left out of the will and quarantined
-    only once it registers, until the runtime arms it. A valid will that is
-    replaced by an invalid one stays armed, and the rejection is reported.
-    Quarantine clears when the provider or device is armed, or when a
-    recovery completes. The installation
-    stays observable.
+    state, the software-stop ladder and the device-loss re-assert, which pass
+    quarantine as safe-state paths do today. The controller-loss latch still
+    refuses the re-assert (see Restart of one provider). A device absent at
+    arming is left out of the will and quarantined only once it registers,
+    until the runtime arms it. A valid will that is replaced by an invalid
+    one stays armed, and the rejection is reported. Quarantine clears when
+    the provider or device is armed, or when a recovery completes. The
+    installation stays observable.
 17. `controller_loss.policy` sets what a project requires of each provider:
     `disabled`, `observe`, `preferred` (enforce where supported, else legacy
     with the gap reported) or `required` (an unsupported or unarmable provider
