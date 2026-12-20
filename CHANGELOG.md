@@ -23,6 +23,15 @@ commit messages only.
 
 ### Fixed
 
+- The runtime and `install.sh` refuse a hostname that only starts with `127.`,
+  such as `127.example.net`, as `http.bind` with authentication off (#539). The
+  bind is looked up as a name, so it could have served the API without a token
+  on a routable address. Loopback is now a full address in `127.0.0.0/8`,
+  `::1`, or `localhost`. This is a breaking change for a config that binds,
+  with authentication off, a safe address written another way: `127.1`, or a
+  part with a leading zero or in hex (`127.0.0.01`). Write it as four plain
+  decimal numbers. A port belongs in `http.port`, not in the bind
+  (`127.0.0.1:8080`, which never started).
 - A call that waited behind a poll could reach its provider after the stop
   chain had latched, or after the machine had left AUTO (#1004). The latch, the
   mode and the device-loss checks now run again once the call has the provider
