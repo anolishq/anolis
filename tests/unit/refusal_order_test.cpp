@@ -1,10 +1,10 @@
 // Which refusal a caller is given when several apply (docs/rfcs/kernel.md, D4).
 //
 // The order is behaviour: it decides between HTTP 409 and 400 or 404, what the
-// operator reads, and whether the behaviour tree counts a failed call. Each test
-// starts from a call that breaks several rules and mends one at a time, so the
-// next refusal in line has to appear. A reordering then names the two rules that
-// changed places.
+// operator reads, and whether the behaviour tree counts a failed call. Most of
+// these tests start from a call that breaks several rules and mend one at a time,
+// so the next refusal in line has to appear. A reordering then names the two
+// rules that changed places.
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
