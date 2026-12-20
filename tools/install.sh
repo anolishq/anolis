@@ -544,6 +544,10 @@ _install_txn_refuse_stale() {
             die "refusing to install over a symlinked ${PREFIX}/${d}"
         fi
     done
+    # A rollback that was stopped has restored some of the older install and not
+    # the rest, and a backup taken now would record that mix as one version.
+    [[ ! -e "${PREFIX}/.rollback" ]] \
+        || die "install: a --rollback of ${PREFIX} did not finish; run --rollback again first. To install over what is there instead, delete ${PREFIX}/.rollback, which holds only copies. Nothing was changed"
     if [[ -e "${txn}.done" || -L "${txn}.done" ]]; then
         log_info "install: removing ${txn}.done, the copy an earlier install took and no longer needed: that install had committed"
         rm -rf "${txn}.done" || die "install: cannot remove ${txn}.done; remove it: sudo rm -rf ${txn}.done"
@@ -692,7 +696,7 @@ _save_state() {
     mkdir -p "${dest}/projects" || return 1
     project=$(_incoming_project)
     project="${PREFIX}/projects/${project##*/}"
-    if [[ "${project}" != "${PREFIX}/projects/" && -e "${project}" ]]; then
+    if [[ "${project}" != "${PREFIX}/projects/" && ( -e "${project}" || -L "${project}" ) ]]; then
         cp -a "${project}" "${dest}/projects/" || return 1
     fi
     # The contents, also when it is a symlink.
@@ -1003,9 +1007,11 @@ _set_runtime_data_dir() {
         /^runtime:/ && !done && !has_dd { print indent "data_dir: " want; done = 1 }
         END { if (!has_blk) { print "runtime:"; print indent "data_dir: " want } }
     ' has_dd="${current:+1}" "${cfg}" has_dd="${current:+1}" "${cfg}" > "${tmp}" || { rm -f "${tmp}"; die "config (runtime): could not edit ${cfg}"; }
-    chown --reference="${cfg}" "${tmp}"
-    chmod --reference="${cfg}" "${tmp}"
-    mv "${tmp}" "${cfg}"
+    # Callers test this function, which turns errexit off in it.
+    if ! chown --reference="${cfg}" "${tmp}" || ! chmod --reference="${cfg}" "${tmp}" || ! mv "${tmp}" "${cfg}"; then
+        rm -f "${tmp}"
+        die "config (runtime): could not edit ${cfg}"
+    fi
 }
 
 _pin_runtime_data_dir() {
@@ -3533,7 +3539,7 @@ do_uninstall() {
 _restore_state() {
     local staged="$1" removed="$2" cfg="${PREFIX}/config/runtime.yaml" project current
     for project in "${staged}"/projects/*; do
-        [[ -e "${project}" ]] || continue
+        [[ -e "${project}" || -L "${project}" ]] || continue
         current="${PREFIX}/projects/${project##*/}"
         if [[ -e "${current}" || -L "${current}" ]]; then
             if diff -rq --no-dereference "${project}" "${current}" >/dev/null 2>&1; then
@@ -3551,24 +3557,48 @@ _restore_state() {
     if [[ ! -f "${staged}/runtime.yaml" ]]; then
         log_warn "rollback: this backup holds no runtime.yaml; ${cfg} is left as it is"
     elif ! cmp -s "${staged}/runtime.yaml" "${cfg}"; then
-        [[ ! -f "${cfg}" ]] || _backup_replaced_config "${cfg}"
-        mv -- "${staged}/runtime.yaml" "${cfg}" || die "rollback: binaries and project restored, but could not put ${cfg} back; run --rollback again"
+        # A copy, then a rename over it: a rollback that is stopped here must
+        # still find the newer file, to know where the data is.
+        if [[ -f "${cfg}" ]]; then
+            local aside; aside="${cfg}.replaced-$(date -u +%Y%m%dT%H%M%SZ)"
+            cp -pL --backup=numbered -- "${cfg}" "${aside}" || die "rollback: binaries and project restored, but could not set ${cfg} aside; run --rollback again"
+            log_info "config: replacing ${cfg}; the previous file is at ${aside}"
+        fi
+        mv -f -- "${staged}/runtime.yaml" "${cfg}" || die "rollback: binaries and project restored, but could not put ${cfg} back; run --rollback again"
         log_ok "restored ${cfg} from .prev/"
     fi
 }
 
-# Keep the data where the runtime has it now: the run history, and a software
-# stop that is latched, are in runtime.data_dir, and a restored config that names
-# another place would start without them.
+# Where a runtime reading ${PREFIX}/config/runtime.yaml with the data_dir $1
+# keeps its data: beside that file when it is absent or relative.
+_effective_data_dir() {
+    [[ "$1" == /* ]] && { printf '%s' "$1"; return; }
+    _relative_data_dir "${PREFIX}/config/runtime.yaml" "${1:-anolis-data}" preserved
+}
+
+# The run history, and a software stop that is latched, are in the data
+# directory, so a restored config ($1) that names another one would start the
+# runtime without them. Keep the directory in use unless only the saved one
+# holds data, and say so whenever the runtime will no longer read the one in use.
 _keep_data_dir() {
-    local cfg="$1" now saved
-    now=$(_yaml_block_value "${PREFIX}/config/runtime.yaml" runtime data_dir)
-    saved=$(_yaml_block_value "${cfg}" runtime data_dir)
-    [[ "${now}" == /* && "${now}" != "${saved}" ]] || return 0
-    if _set_runtime_data_dir "${cfg}" "${now}"; then
-        log_info "rollback: keeping runtime.data_dir at ${now}, where the data is; the saved config had ${saved:-none}"
+    local cfg="$1" now saved text
+    [[ -f "${PREFIX}/config/runtime.yaml" ]] || return 0
+    now=$(_effective_data_dir "$(_yaml_block_value "${PREFIX}/config/runtime.yaml" runtime data_dir)")
+    saved=$(_effective_data_dir "$(_yaml_block_value "${cfg}" runtime data_dir)")
+    [[ "${now}" != "${saved}" ]] || return 0
+    if ! _holds_runtime_data "${now}" && _holds_runtime_data "${saved}"; then
+        log_warn "rollback: the restored runtime.yaml uses the data in ${saved}; ${now}, which the newer one named, holds none that can be read now. If it is on a disk that is not mounted, its run history and any latched stop are not used"
+        return 0
+    fi
+    text="${now}"
+    [[ "${now}" =~ ^[A-Za-z0-9/._-]+$ ]] || text="'${now//\'/\'\'}'"
+    if ! _set_runtime_data_dir "${cfg}" "${text}" \
+        || [[ "$(_yaml_block_value "${cfg}" runtime data_dir)" != "${now}" ]]; then
+        log_warn "rollback: could not set runtime.data_dir in the restored runtime.yaml, which uses ${saved}; the newer one used ${now}. Set it by hand, or the runtime starts without that run history and any latched stop there"
+    elif _holds_runtime_data "${saved}"; then
+        log_warn "rollback: keeping runtime.data_dir at ${now}; ${saved}, which the saved runtime.yaml named, also holds data, and is not used"
     else
-        log_warn "rollback: the restored runtime.yaml has a one-line runtime block, so its runtime.data_dir stays ${saved:-unset}; the run history and any latched stop are in ${now}"
+        log_info "rollback: keeping runtime.data_dir at ${now}; the saved runtime.yaml named ${saved}"
     fi
 }
 
@@ -3599,6 +3629,7 @@ do_rollback() {
         rm -rf "${staged}"
         die "rollback: could not copy the backup in ${PREFIX}/.prev. Nothing was changed"
     fi
+    chmod 700 "${staged}"  # cp -a gave it the mode of state/
     [[ ! -f "${staged}/runtime.yaml" ]] || _keep_data_dir "${staged}/runtime.yaml"
 
     mkdir -p "${PREFIX}/bin"

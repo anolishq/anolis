@@ -222,20 +222,27 @@ Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.m
 
 `--rollback` restores the binaries, the installed project under `projects/`,
 `config/runtime.yaml` and `manifest.json` together, as they were before the last
-install that changed something. It deletes nothing: the project it replaces goes
-to `<prefix>/.prev/meta/removed/projects/`, and the `runtime.yaml` to
+install that changed something. The project it replaces goes to
+`<prefix>/.prev/meta/removed/projects/`, and the `runtime.yaml` to
 `config/runtime.yaml.replaced-<time>`, edits included. Other projects, run
 history and other recorded data, the systemd units and the tokens in
-`/etc/anolis` are not touched. If `runtime.data_dir` has changed since, the
-restored `runtime.yaml` gets the current one, where the run history and a
-latched software stop are.
+`/etc/anolis` are not touched.
+
+The run history and a latched software stop are in `runtime.data_dir`. If it has
+changed since the backup, the restored `runtime.yaml` gets the one in use now. If
+only the earlier directory holds data that can be read, that one is used, with a
+warning that names both: a disk that is not mounted looks the same as an empty
+directory.
+
+If a rollback is stopped half way, run it again. An install refuses until then.
 
 The backup is taken on each install that changes a binary, the project, or
 `runtime.yaml` through `--replace-config`. An install that changes none of them
-keeps the earlier backup. So after an install that changed only the project or
-the config, `--rollback` undoes that, and does not go back to the runtime
-version before it. A file added by hand under the installed project counts as a
-change, since an install removes it.
+keeps the earlier backup, and so does one that changes only `runtime.data_dir`.
+So after an install that changed only the project or the config, `--rollback`
+undoes that, and does not go back to the runtime version before it. A file added
+by hand under the installed project counts as a change, since an install removes
+it.
 
 The project and `runtime.yaml` go back only with the binaries they were saved
 with. When the backup holds binaries only, or does not match the record made

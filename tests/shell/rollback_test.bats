@@ -524,15 +524,114 @@ _is() {
     [ -d "${PREFIX}/projects/rig" ]
 }
 
-@test "225: a rollback keeps runtime.data_dir where the data is" {
+# _data_in <dir>: a data dir with a run in it, as _holds_runtime_data looks for.
+_data_in() { mkdir -p "$1/estop" "$1/runs"; : > "$1/estop/x.json"; : > "$1/runs/x.json"; _holds_runtime_data "$1"; }
+
+@test "225: a rollback keeps the data directory in use, however it is written" {
     _setup_225
+    rm -rf "${PREFIX}/anolis-data"
+    local other="${BATS_TEST_TMPDIR}/data 2" c="${PREFIX}/config/runtime.yaml" line want
+    _data_in "${other}"; _data_in "${PREFIX}/data3"; _data_in "${PREFIX}/config/anolis-data"
+    for line in "  data_dir: \"${other}\"|${other}" "  data_dir: ../data3|${PREFIX}/data3" "|${PREFIX}/config/anolis-data"; do
+        want="${line#*|}"; line="${line%%|*}"
+        _install_rig v2 p2
+        sed -i "s|^  data_dir: .*|${line}|" "${c}"
+        run do_rollback
+        [ "$status" -eq 0 ]
+        _is v1 p1 p1
+        [ "$(_effective_data_dir "$(_yaml_block_value "${c}" runtime data_dir)")" = "${want}" ]
+        [[ "${output}" == *"keeping runtime.data_dir at ${want}"* ]]
+    done
+}
+
+@test "225: a rollback uses the saved data directory when only that one holds data, and warns" {
+    _setup_225
+    _data_in "${PREFIX}/anolis-data"
     _install_rig v2 p2
-    sed -i "s|data_dir: .*|data_dir: /mnt/data2|" "${PREFIX}/config/runtime.yaml"
+    sed -i "s|^  data_dir: .*|  data_dir: /mnt/not-mounted|" "${PREFIX}/config/runtime.yaml"
+    run do_rollback
+    grep -qx "  data_dir: ${PREFIX}/anolis-data" "${PREFIX}/config/runtime.yaml"
+    [[ "${output}" == *"/mnt/not-mounted"*"not mounted"* ]]
+}
+
+@test "225: a rollback names both data directories when both hold data" {
+    _setup_225
+    _data_in "${PREFIX}/anolis-data"; _data_in "${PREFIX}/data3"
+    _install_rig v2 p2
+    sed -i "s|^  data_dir: .*|  data_dir: ${PREFIX}/data3|" "${PREFIX}/config/runtime.yaml"
+    run do_rollback
+    grep -qx "  data_dir: ${PREFIX}/data3" "${PREFIX}/config/runtime.yaml"
+    [[ "${output}" == *"keeping runtime.data_dir at ${PREFIX}/data3; ${PREFIX}/anolis-data"*"not used"* ]]
+}
+
+@test "225: a data directory that cannot be written into the saved config is a warning" {
+    _setup_225
+    rm -rf "${PREFIX}/anolis-data"; _data_in "${PREFIX}/data3"
+    printf 'runtime: {name: rig, data_dir: %s/anolis-data}\n# p1\n' "${PREFIX}" > "${PREFIX}/config/runtime.yaml"
+    _install_rig v2 p2
+    printf 'runtime:\n  data_dir: %s/data3\n' "${PREFIX}" > "${PREFIX}/config/runtime.yaml"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"could not set runtime.data_dir"*"${PREFIX}/data3"* ]]
+}
+
+@test "225: a rollback stopped at runtime.yaml still knows where the data is" {
+    _setup_225
+    rm -rf "${PREFIX}/anolis-data"; _data_in "${PREFIX}/data3"
+    _install_rig v2 p2
+    sed -i "s|^  data_dir: .*|  data_dir: ${PREFIX}/data3|" "${PREFIX}/config/runtime.yaml"
+    printf '# newer\n' >> "${PREFIX}/config/runtime.yaml"
+    mv() { [[ "$*" == *"/.rollback/runtime.yaml "* ]] && exit 9; builtin command mv "$@"; }
+    run do_rollback
+    unset -f mv
+    [ "$status" -eq 9 ]
+    [ -f "${PREFIX}/config/runtime.yaml" ]
+    # An install would record the half-restored prefix as one version.
+    run _install_txn_refuse_stale
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"run --rollback again first"* ]]
     run do_rollback
     [ "$status" -eq 0 ]
     _is v1 p1 p1
-    grep -qx '  data_dir: /mnt/data2' "${PREFIX}/config/runtime.yaml"
-    [[ "${output}" == *"keeping runtime.data_dir at /mnt/data2"* ]]
+    grep -qx "  data_dir: ${PREFIX}/data3" "${PREFIX}/config/runtime.yaml"
+    run _install_txn_refuse_stale
+    [ "$status" -eq 0 ]
+}
+
+@test "225: a project that is a relative symlink is restored as one" {
+    _setup_225
+    command mv "${PREFIX}/projects/rig" "${PREFIX}/real-rig"
+    ln -s ../real-rig "${PREFIX}/projects/rig"
+    _install_rig v2 p2
+    [ ! -L "${PREFIX}/projects/rig" ]
+    run do_rollback
+    [ "$status" -eq 0 ]
+    [ -L "${PREFIX}/projects/rig" ]
+    _is v1 p1 p1
+}
+
+@test "225: a rollback leaves an unchanged project alone, and says when no runtime.yaml was saved" {
+    _setup_225
+    ln -s nowhere "${PREFIX}/projects/rig/config/dangling"
+    ln -s nowhere "${BATS_TEST_TMPDIR}/dangling"
+    _install_rig v2 p1
+    ln -sfn nowhere "${PREFIX}/projects/rig/config/dangling"
+    rm "${PREFIX}/.prev/state/runtime.yaml"; _prev_files > "${PREFIX}/.prev/meta/files"
+    run do_rollback
+    [ "$status" -eq 0 ]
+    [ ! -e "${PREFIX}/.prev/meta/removed/projects" ]
+    [[ "${output}" == *"holds no runtime.yaml"* ]]
+}
+
+@test "225: an install stops when runtime.data_dir cannot be written" {
+    _setup_225
+    printf 'runtime:\n  name: rig\n' > "${PREFIX}/config/runtime.yaml"
+    mv() { return 1; }
+    run _pin_runtime_data_dir "${PREFIX}/config/runtime.yaml" preserved
+    unset -f mv
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"could not edit"* ]]
+    [ -z "$(ls "${PREFIX}"/config/*.data-dir.* 2>/dev/null)" ]
 }
 
 @test "225: a runtime.yaml that is a symlink is saved by its contents" {
