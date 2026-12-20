@@ -194,7 +194,13 @@ def config(
                 "command": provider.as_posix(),
                 "args": ["--script", script.as_posix(), "--log", log.as_posix()],
                 "timeout_ms": 5000,
-                "restart_policy": {"enabled": True, "max_attempts": 3, "backoff_ms": [100, 100, 100]},
+                # A restart stays "recovering" for as long as a run takes.
+                "restart_policy": {
+                    "enabled": True,
+                    "max_attempts": 3,
+                    "backoff_ms": [100, 100, 100],
+                    "success_reset_ms": 600_000,
+                },
             }
         ],
         "polling": {"interval_ms": 100},

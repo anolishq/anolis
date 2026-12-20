@@ -1,15 +1,16 @@
 """Holds still what the runtime says over HTTP and sends to a provider.
 
-A scripted machine goes through one fixed run. Every reply is recorded, with what
-the provider was asked for and the events a client saw, and compared with the
-files in golden/. Work that is meant to change nothing (docs/rfcs/kernel.md)
-leaves them as they are; work that changes behaviour changes them in the same PR.
+A scripted machine goes through fixed runs, each one life of the runtime. Every
+reply is recorded, with what the provider was asked for and the events a client
+saw, and compared with the files in golden/. Work that is meant to change nothing
+(docs/rfcs/kernel.md) leaves them as they are; work that changes behaviour
+changes them in the same PR.
 
     uv run pytest tests/recording --runtime build/<preset>/core/anolis-runtime
     uv run pytest tests/recording --runtime ... --record    # write golden/ again
 
-What a run cannot repeat is replaced by a placeholder (times, ids, paths, tick
-counts), and a poll or a call that the behaviour tree makes on every tick is
+What a run cannot repeat is replaced by a placeholder (times, paths, the
+version, tick counts), and a poll or a call that the behaviour tree makes on every tick is
 recorded once. Nothing here sleeps for a fixed time and hopes: each step waits
 until what it caused has shown up, so a busy host makes the run slower and not
 different.
@@ -85,6 +86,7 @@ class Recorder:
         self.events: list[tuple[str, Any]] = []
         self.phases: dict[str, dict[str, Any]] = {}
         self._stream = requests.get(f"{base_url}/v0/events", stream=True, timeout=(5, None))
+        self._stream.encoding = "utf-8"  # as a browser reads it, whatever the header says
         self._listener = threading.Thread(target=self._listen, daemon=True)
         self._listener.start()
 
@@ -359,12 +361,15 @@ def drive(record: Recorder, script: Script) -> None:
     record.until("its return", pump, quality("OK"))
     record.get("/v0/automation/status")
     record.mode("MANUAL")
+    record.end("07-device-loss", tree=True)
+
     start = record.log_end()
     record.mode("AUTO")  # which lets the tree drive it again
     record.until_called("pump0", "set_speed", start, rpm=150.0)
     record.get("/v0/runtime/status")
     record.mode("MANUAL")
-    record.end("07-device-loss", tree=True)
+    # A tick between entering AUTO and the release of the loss is refused, and counted.
+    record.end("07-device-rearmed", tree=True, unsteady=("automation_call_failed",))
 
 
 def drive_provider_restart(record: Recorder, script: Script, kill_provider: Callable[[], None]) -> None:
@@ -389,7 +394,7 @@ def drive_provider_restart(record: Recorder, script: Script, kill_provider: Call
 
 def drive_stop_chain(record: Recorder, script: Script) -> None:
     def latched(status: Any) -> bool:
-        return status["estop"]["latched"] is True
+        return status["estop"]["latched"] is True and status["mode"] == "FAULT"
 
     def chain(wanted: str) -> Callable[[Any], bool]:
         return lambda status: status["stop_chain"]["state"] == wanted

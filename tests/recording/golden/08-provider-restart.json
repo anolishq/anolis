@@ -98,7 +98,7 @@
     "signal_id": "label",
     "timestamp_ms": "<now>",
     "value": {
-     "string": "idle Â°C",
+     "string": "idle °C",
      "type": "string"
     }
    },
