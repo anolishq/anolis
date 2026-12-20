@@ -1,10 +1,10 @@
 # RFC: a kernel for the runtime
 
 **Status:** accepted. Tracked under anolishq/anolis#1009, in the steps below;
-only step 0, the fix for #1004, is implemented. Measured at anolis `5649cba`,
-before that fix. Each item is **Decided** (a choice I have made), **Proposed**
-(with its evidence; the steps test it) or **Open** (with what would settle it).
-The scripts behind the figures come into the repository with step 1.
+steps 0 and 1 are done. Measured at anolis `5649cba`, before either. Each item is
+**Decided** (a choice I have made), **Proposed** (with its evidence; the steps
+test it) or **Open** (with what would settle it). The scripts behind the figures
+are in [tools/kernel](../../tools/kernel/README.md) and `tests/benchmark`.
 
 ## The problem
 

@@ -1,0 +1,74 @@
+# Kernel RFC evidence
+
+The scripts behind the figures in
+[the kernel RFC](../../docs/rfcs/kernel.md). Its cost per call comes from
+`tests/benchmark`, which CI runs. CI does not run anything here.
+
+**Status: non-normative.** Nothing in the runtime uses these files. They show what
+the code was like when the RFC was written, and that its central idea can be
+checked. The RFC measured anolis at `5649cba`.
+
+## structure.py
+
+How the folders of `core/` depend on each other, from their includes.
+
+```bash
+python3 tools/kernel/structure.py              # this checkout
+python3 tools/kernel/structure.py <checkout>   # another one, at another commit
+```
+
+At `5649cba` it gives 87 files, 23,789 lines, one loop through 9 of 13 folders
+that holds 21,585 lines, and 9 includes that point the wrong way. The order of the
+folders that decides "wrong" is `LAYERS` in the script. Step 3 of the RFC removes
+those nine.
+
+It reads includes, not what the code does with them, so it shows coupling between
+files and not whether a dependency is needed.
+
+## no-protobuf
+
+Whether the controller needs protobuf, or only uses its types as plain data.
+`protocol.pb.h` here is a hand-written header of plain structs with the accessors
+that the generated one has. `run.sh` builds 19 source files of the controller
+against it, unedited, with those of their unit tests that need nothing else, and
+runs them.
+
+```bash
+tools/kernel/no-protobuf/run.sh build/ci-linux-release [<checkout>]
+```
+
+At `5649cba` that is 17 test files and 403 tests, and all pass. A test file that
+uses the real provider session is left out, and the script says which, so later
+commits give another number.
+
+It shows that the controller compiles and behaves the same without protobuf on
+this platform. It says nothing about another platform, or about speed.
+
+## explore
+
+Whether the authority the RFC proposes (D4) can be checked as the C++ that ships
+(D5). `authority.hpp` is a prototype of it, and `explore.cpp` takes it through
+every state it can reach by the actions of `tla/ModeDispatch.tla`, checking that
+model's invariants. It takes about 40 s.
+
+```bash
+cd tools/kernel/explore
+g++ -std=c++20 -O2 explore.cpp -o explore && ./explore
+```
+
+| Rules | Hook before the commit | Hook after it | Invariants |
+| --- | --- | --- | --- |
+| The model's | 1,113,765 states | 1,187,868 states | hold |
+| The code's, which are stricter | 2,246,082 states | 2,299,170 states | hold |
+
+The first row is what TLC finds for the model, as pinned in `tla/check.py`. Equal
+counts are strong evidence that the two agree, not a proof.
+
+Under the code's rules, the invariant about a settled machine waits for the stop
+to finish as well, which the model does not ask. The program then drops nine rules
+one at a time: seven break an invariant, and two do not.
+
+The prototype has four kinds of caller, one provider, the modes and the stop. It
+has no device loss and no stop chain, and it takes a check and the send after it
+as one step, so it says nothing about what can happen between them. Step 9 of the
+RFC writes the real one, and has CI explore that.
