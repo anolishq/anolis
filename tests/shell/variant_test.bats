@@ -256,6 +256,18 @@ _workbench_shows() { grep -E '(⚠|→).*config \(runtime\):.*preserved' <<< "${
     [ "${output}" = "token=abc123 args=--check-config ${PREFIX}/config/runtime.yaml" ]
 }
 
+@test "743: phase_config_runtime says whether runtime.yaml came from the project" {
+    _make_bundle _write_profile
+    phase_config_runtime > /dev/null
+    [ "${RUNTIME_CONFIG_NEW}" -eq 1 ]
+    RUNTIME_CONFIG_NEW=0
+    phase_config_runtime > /dev/null
+    [ "${RUNTIME_CONFIG_NEW}" -eq 0 ]
+    REPLACE_CONFIG=1
+    phase_config_runtime > /dev/null
+    [ "${RUNTIME_CONFIG_NEW}" -eq 1 ]
+}
+
 @test "1003: a project whose name starts with this one's is another project" {
     _make_bundle _write_profile
     _kept_runtime_yaml proj-2
