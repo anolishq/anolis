@@ -212,6 +212,68 @@ _kept_runtime_yaml() {  # <project of bread0 and ezo0>
     cmp "${TMP}/before.yaml" "${PREFIX}/config/runtime.yaml"
 }
 
+# What the workbench shows of an install's output (preserved_lines in its
+# core/deploy.py): the warnings about a preserved runtime.yaml.
+_workbench_shows() { grep -E '(⚠|→).*config \(runtime\):.*preserved' <<< "${output}"; }
+
+# #1003: the behaviour tree of the old project is never refreshed either.
+@test "1003: warns when the kept behaviour tree is another project's, and says how to switch" {
+    _make_bundle _write_profile
+    local old="${PREFIX}/projects/old-proj" key value shown
+    for key in behavior_tree behavior_tree_path; do
+        for value in "${old}/behaviors/main.xml" "\"${old}/behaviors/main.xml\"  # the tree"; do
+            printf 'automation:\n  enabled: true\n  %s: %s\n' "${key}" "${value}" > "${PREFIX}/config/runtime.yaml"
+            run phase_config_runtime
+            [ "$status" -eq 0 ]
+            shown=$(_workbench_shows)
+            [[ "${shown}" == *"behaviour tree is still ${old}/behaviors/main.xml from project 'old-proj'"* ]]
+            [[ "${shown}" == *"replace ${old}/ with ${PREFIX}/projects/proj/ in it"* ]]
+            [[ "${shown}" == *"--replace-config"*"'manual'"*"--variant"*"does not start automation"*"telemetry"* ]]
+        done
+    done
+}
+
+@test "1003: says once how to switch, and which of this project's files are not there" {
+    _make_bundle _write_profile
+    _kept_runtime_yaml old-proj
+    mkdir -p "${PREFIX}/projects/proj/config"; : > "${PREFIX}/projects/proj/config/provider-bread.yaml"
+    run phase_config_runtime
+    [ "$(grep -c 'to switch, replace' <<< "${output}")" -eq 1 ]
+    [ "$(grep -c -- '--replace-config' <<< "${output}")" -eq 1 ]
+    [[ "${output}" == *"proj/config/provider-ezo.yaml (which is not there);"* ]]
+    [[ "${output}" == *"proj/config/provider-bread.yaml; "* ]]
+}
+
+@test "1003: the command to check the file loads the API token and names the installed runtime" {
+    _make_bundle _write_profile
+    _kept_runtime_yaml old-proj
+    run phase_config_runtime
+    local cmd; cmd=$(sed -n "s/.*after an edit: sudo \(sh -c .*\)$/\1/p" <<< "${output}")
+    mkdir -p "${PREFIX}/bin"
+    printf '#!/bin/sh\necho "token=$ANOLIS_API_TOKEN args=$*"\n' > "${PREFIX}/bin/anolis-runtime"; chmod +x "${PREFIX}/bin/anolis-runtime"
+    printf 'ANOLIS_API_TOKEN=abc123\n' > "${TMP}/runtime.env"
+    run bash -c "${cmd//"${RUNTIME_ENV_FILE}"/"${TMP}/runtime.env"}"
+    [ "${output}" = "token=abc123 args=--check-config ${PREFIX}/config/runtime.yaml" ]
+}
+
+@test "1003: a project whose name starts with this one's is another project" {
+    _make_bundle _write_profile
+    _kept_runtime_yaml proj-2
+    run phase_config_runtime
+    [[ "${output}" == *"from project 'proj-2'"* ]]
+}
+
+@test "1003: no tree warning for this project's tree, one outside any project, or none" {
+    _make_bundle _write_profile
+    for tree in "${PREFIX}/projects/proj/behaviors/main.xml" "/srv/trees/main.xml" "\"\""; do
+        printf 'automation:\n  enabled: false\n  behavior_tree: %s\n' "${tree}" > "${PREFIX}/config/runtime.yaml"
+        run phase_config_runtime
+        [ "$status" -eq 0 ]
+        [[ "${output}" != *"behaviour tree is still"* ]]
+        [[ "${output}" != *"--replace-config"* ]]
+    done
+}
+
 @test "phase_config_runtime: no provider warning when the kept --config paths are this project's" {
     _make_bundle _write_profile
     _kept_runtime_yaml proj

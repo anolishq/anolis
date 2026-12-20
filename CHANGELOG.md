@@ -26,6 +26,11 @@ commit messages only.
 
 ### Fixed
 
+- `install.sh` warns when a kept `runtime.yaml` still runs the behaviour tree of a
+  project that was installed under another name (#1003). Later installs do not
+  update that tree. The warning, and the one for provider configs, now say how to
+  switch in place, and that `--replace-config` can turn automation and telemetry
+  off.
 - `install.sh --rollback` no longer brings back a provider that the restored
   version never had (#543). The backup in `.prev` collected files from every
   earlier version. It now holds what `bin/` held, and a rollback moves a runtime
