@@ -206,14 +206,10 @@ _setup_543() {
     _install_bundle v1 anolis-runtime anolis-provider-x
 }
 
-@test "543: a binary dropped between two versions leaves bin/, and a rollback brings it back" {
+@test "543: a backup holds what bin/ held, not what earlier backups left" {
     _setup_543
-    run _install_bundle v2 anolis-runtime
-    [ "$status" -eq 0 ]
-    [[ "${output}" == *"removed anolis-provider-x"* ]]
-    [ "$(_names "${PREFIX}/bin")" = "anolis-runtime " ]
-    [ "$(_names "${PREFIX}/.prev")" = "anolis-provider-x anolis-runtime " ]
-
+    _install_bundle v2 anolis-runtime
+    rm "${PREFIX}/bin/anolis-provider-x"  # cleaned up by hand, as in the issue
     _install_bundle v3 anolis-runtime
     [ "$(_names "${PREFIX}/.prev")" = "anolis-runtime " ]
     run do_rollback
@@ -222,74 +218,97 @@ _setup_543() {
     [ "$(cat "${PREFIX}/bin/anolis-runtime")" = "anolis-runtime@v2" ]
 }
 
-@test "543: a rollback removes a binary the newer version added" {
+@test "543: an install names a binary its bundle no longer ships, and leaves it" {
+    _setup_543
+    run _install_bundle v2 anolis-runtime
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"does not ship them: anolis-provider-x."* ]]
+    [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-runtime " ]
+    # It is not a change by itself: the same bundle again keeps the rollback point (#184).
+    run _install_bundle v2 anolis-runtime
+    [[ "${output}" == *".prev preserved"* ]]
+    [ "$(cat "${PREFIX}/.prev/anolis-runtime")" = "anolis-runtime@v1" ]
+}
+
+@test "543: a rollback moves aside a binary the newer version added" {
     _setup_543
     _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
     run do_rollback
     [ "$status" -eq 0 ]
-    [[ "${output}" == *"removed anolis-provider-y"* ]]
     [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-runtime " ]
+    [ "$(cat "${PREFIX}/.prev/meta/removed/anolis-provider-y")" = "anolis-provider-y@v2" ]
+    [[ "${output}" == *"moved anolis-provider-y"* ]]
+    [[ "${output}" != *"names anolis-provider-y"* ]]
+    # The next backup is of this install, so it starts with none set aside.
+    _install_bundle v3 anolis-runtime anolis-provider-x
+    [ ! -e "${PREFIX}/.prev/meta/removed" ]
 }
 
-@test "543: dropping a binary is a change, so it is backed up even when the rest is identical" {
-    _setup_543
-    _install_bundle v1 anolis-runtime
-    [ "$(_names "${PREFIX}/.prev")" = "anolis-provider-x anolis-runtime " ]
-    # Run again: nothing to do, and the rollback point stays (#184).
-    run _install_bundle v1 anolis-runtime
-    [[ "${output}" == *".prev preserved"* ]]
-    [ "$(_names "${PREFIX}/.prev")" = "anolis-provider-x anolis-runtime " ]
-}
-
-@test "543: a dropped provider that the kept runtime.yaml still runs stays, with a warning" {
-    _setup_543
-    printf 'providers:\n  - id: x0\n    command: %s/bin/anolis-provider-x\n' "${PREFIX}" > "${PREFIX}/config/runtime.yaml"
-    run _install_bundle v2 anolis-runtime
-    [ "$status" -eq 0 ]
-    [[ "${output}" == *"kept anolis-provider-x"*"runtime.yaml"* ]]
-    [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-runtime " ]
-    # It is not a pending change: the same bundle again keeps the rollback point.
-    cp "${PREFIX}/.prev/anolis-runtime" "${BATS_TEST_TMPDIR}/saved"
-    run _install_bundle v2 anolis-runtime
-    [[ "${output}" == *".prev preserved"* ]]
-    cmp "${PREFIX}/.prev/anolis-runtime" "${BATS_TEST_TMPDIR}/saved"
-    # Replaced, the config no longer needs it.
-    REPLACE_CONFIG=1
-    _install_bundle v2 anolis-runtime
-    [ "$(_names "${PREFIX}/bin")" = "anolis-runtime " ]
-}
-
-@test "543: a rollback warns when runtime.yaml runs a provider it removed" {
+@test "543: a rollback warns when runtime.yaml names a provider it moved, in any form" {
     _setup_543
     _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
-    printf 'providers:\n  - id: y0\n    command: %s/bin/anolis-provider-y\n' "${PREFIX}" > "${PREFIX}/config/runtime.yaml"
+    local warned="names anolis-provider-y" form
+    for form in "    command: ${PREFIX}/bin/anolis-provider-y" "  - {id: y0, command: '${PREFIX}/bin/anolis-provider-y'}" "    command: bin/anolis-provider-y --flag"; do
+        printf 'providers:\n  - args: [a]\n%s\n' "${form}" > "${PREFIX}/config/runtime.yaml"
+        : > "${PREFIX}/bin/anolis-provider-y"
+        run do_rollback
+        [[ "${output}" == *"${warned}"* ]]
+    done
+    printf 'providers:\n  - id: y0\n    command: bin/anolis-provider-y-two\n' > "${PREFIX}/config/runtime.yaml"
+    : > "${PREFIX}/bin/anolis-provider-y"
+    run do_rollback
+    [[ "${output}" == *"moved anolis-provider-y"* ]]
+    [[ "${output}" != *"${warned}"* ]]
+}
+
+@test "543: a file no bundle ships is backed up, and never moved" {
+    _setup_543
+    _install_bundle v2 anolis-runtime anolis-provider-x
+    for f in notes.sh anolis-provider-x.bak-0.7.2 "anolis-provider-x " anolis-runtime.old; do printf 'mine\n' > "${PREFIX}/bin/${f}"; done
     run do_rollback
     [ "$status" -eq 0 ]
-    [[ "${output}" == *"runtime.yaml"*"anolis-provider-y"* ]]
-    [ ! -e "${PREFIX}/bin/anolis-provider-y" ]
+    for f in notes.sh anolis-provider-x.bak-0.7.2 "anolis-provider-x " anolis-runtime.old; do [ "$(cat "${PREFIX}/bin/${f}")" = mine ]; done
+    [ "$(cat "${PREFIX}/bin/anolis-provider-x")" = "anolis-provider-x@v1" ]
+    _install_bundle v3 anolis-runtime
+    [ "$(cat "${PREFIX}/.prev/anolis-provider-x.bak-0.7.2")" = mine ]
 }
 
-@test "543: a file in bin/ that is not anolis's is backed up and never removed" {
+@test "543: a rollback from a backup of an older install.sh moves nothing" {
     _setup_543
-    printf 'mine\n' > "${PREFIX}/bin/notes.sh"
-    _install_bundle v2 anolis-runtime
-    [ "$(_names "${PREFIX}/bin")" = "anolis-runtime notes.sh " ]
+    _install_bundle v2 anolis-runtime anolis-provider-x anolis-provider-y
+    rm "${PREFIX}/.prev/meta/complete"
     run do_rollback
-    [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-runtime notes.sh " ]
+    [ "$status" -eq 0 ]
+    [ "$(_names "${PREFIX}/bin")" = "anolis-provider-x anolis-provider-y anolis-runtime " ]
+    [[ "${output}" == *"left anolis-provider-y"* ]]
 }
 
-@test "543: a backup that cannot be copied leaves the earlier one whole" {
+@test "543: a directory in bin/ does not stop the backup" {
+    _setup_543
+    mkdir "${PREFIX}/bin/old" "${PREFIX}/.prev/.incoming"  # and a kill left this one
+    : > "${PREFIX}/.prev/.incoming/anolis-provider-left"
+    run _install_bundle v2 anolis-runtime anolis-provider-x
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"saved to .prev"* ]]
+    [ "$(_names "${PREFIX}/.prev")" = "anolis-provider-x anolis-runtime " ]
+    [ "$(cat "${PREFIX}/.prev/anolis-runtime")" = "anolis-runtime@v1" ]
+}
+
+@test "543: a backup that cannot be copied leaves the earlier one whole, and bin/ too" {
     _setup_543
     _install_bundle v2 anolis-runtime anolis-provider-x
     rm -rf "${BUNDLE_DIR}/bin"; mkdir -p "${BUNDLE_DIR}/bin"; printf 'v3\n' > "${BUNDLE_DIR}/bin/anolis-runtime"
-    cp() { [[ "$*" == *anolis-runtime* ]] && return 1; command cp "$@"; }
+    # The second file fails, so the first is already copied.
+    cp() { [[ "$*" == *anolis-runtime* ]] && return 1; builtin command cp "$@"; }
     run phase_backup
     unset -f cp
     [ "$status" -eq 0 ]
     [[ "${output}" == *"failed to copy"* ]]
     [ "$(_names "${PREFIX}/.prev")" = "anolis-provider-x anolis-runtime " ]
     [ "$(cat "${PREFIX}/.prev/anolis-runtime")" = "anolis-runtime@v1" ]
-    [ "$(find "${PREFIX}/.prev" -name '.*' -mindepth 1 | wc -l)" -eq 0 ]
+    [ ! -e "${PREFIX}/.prev/.incoming" ]
+    phase_install_binaries
+    [ -f "${PREFIX}/bin/anolis-provider-x" ]
 }
 
 @test "phase_backup records the saved runtime version and manifest in .prev/meta (#315)" {

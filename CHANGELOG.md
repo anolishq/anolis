@@ -26,11 +26,11 @@ commit messages only.
 
 ### Fixed
 
-- `install.sh --rollback` restores exactly the binaries the earlier version had
-  (#543). The backup in `.prev` collected files from every earlier version, and
-  a rollback could bring back a provider that the restored version never
-  shipped. An install also removes a binary its bundle no longer ships, and
-  names it, unless the machine's kept `runtime.yaml` still runs it.
+- `install.sh --rollback` no longer brings back a provider that the restored
+  version never had (#543). The backup in `.prev` collected files from every
+  earlier version. It now holds what `bin/` held, and a rollback moves a runtime
+  or provider binary that was not there then to `.prev/meta/removed/`. An install
+  names the binaries in `bin/` that its bundle no longer ships, and leaves them.
 - `install.sh` opens every spelling of a loopback `http.bind` to the network, not
   only an unquoted `127.0.0.1` (#525). This is a breaking change for a project
   that stayed on loopback by quoting the address, writing `localhost` or adding

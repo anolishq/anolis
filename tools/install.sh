@@ -656,6 +656,16 @@ _install_txn_restore() {
 # Phase 10: Backup existing binaries
 # =============================================================================
 
+# Copy the regular files in $1 to $2, and nothing else: a directory there would
+# make a plain cp of them all report failure. `meta` names .prev's own record.
+_copy_files() {
+    local file
+    for file in "$1"/*; do
+        [[ -f "${file}" && "${file##*/}" != meta ]] || continue
+        cp -- "${file}" "$2/" || return 1
+    done
+}
+
 phase_backup() {
     if [[ ! -f "${PREFIX}/bin/anolis-runtime" ]]; then
         log_skip "backup: no existing install"
@@ -676,26 +686,27 @@ phase_backup() {
                 break
             fi
         done
-        # A binary this install will remove is a change too (#543).
-        [[ -z "$(_dropped_binaries)" ]] || identical=0
         if [[ ${identical} -eq 1 ]]; then
             log_skip "backup: incoming binaries identical to installed — .prev preserved for rollback"
             return
         fi
     fi
 
-    # .prev holds exactly what bin/ held: an earlier backup's files go first
-    # (#543), once the new copy is complete. .prev/meta is kept.
-    local incoming="${PREFIX}/.prev/.incoming"
+    # .prev holds the files bin/ held and no others: an earlier backup's go
+    # (#543), but only once the new copy is complete and in place.
+    local incoming="${PREFIX}/.prev/.incoming" file stale=()
     rm -rf "${incoming}"
-    if ! mkdir "${incoming}" || ! cp "${PREFIX}"/bin/* "${incoming}/" 2>/dev/null; then
+    if ! mkdir "${incoming}" || ! _copy_files "${PREFIX}/bin" "${incoming}"; then
         rm -rf "${incoming}"
         log_warn "backup: failed to copy binaries to .prev/; the earlier backup is kept"
         return
     fi
-    find "${PREFIX}/.prev" -mindepth 1 -maxdepth 1 -type f -delete
-    mv "${incoming}"/* "${PREFIX}/.prev/"
+    for file in "${PREFIX}"/.prev/*; do
+        [[ -f "${file}" && ! -f "${incoming}/${file##*/}" ]] && stale+=("${file}")
+    done
+    mv -f "${incoming}"/* "${PREFIX}/.prev/"
     rmdir "${incoming}"
+    [[ ${#stale[@]} -eq 0 ]] || rm -f "${stale[@]}"
     _record_prev_meta
     log_ok "backup: existing binaries saved to .prev/"
 }
@@ -705,8 +716,12 @@ phase_backup() {
 # Metadata from an older backup is removed first: a stale name is a wrong one.
 _record_prev_meta() {
     local meta="${PREFIX}/.prev/meta" ver
-    rm -f "${meta}/runtime-version" "${meta}/manifest.json"
+    rm -f "${meta}/runtime-version" "${meta}/manifest.json" "${meta}/complete"
+    rm -rf "${meta}/removed"
     mkdir -p "${meta}" || { log_warn "backup: cannot create ${meta}; --rollback will not name the version"; return 0; }
+
+    # This backup holds every file bin/ had, so a rollback may remove the others.
+    : > "${meta}/complete"
 
     ver=$(timeout 10 "${PREFIX}/bin/anolis-runtime" --version 2>/dev/null | head -n1) || ver=""
     if [[ -n "${ver}" ]]; then
@@ -767,34 +782,17 @@ replace_binaries() {
     done
 }
 
-# The anolis binaries in ${PREFIX}/bin that the directory $1 does not have, one
-# per line. A file there that is not named anolis-* is the operator's own.
+# The binaries in ${PREFIX}/bin that a bundle can ship and the directory $1 does
+# not have, one per line. Other names there, a hand-made copy such as
+# anolis-provider-x.bak included, are the operator's own.
 _binaries_not_in() {
-    local other="$1" file name
+    local file name
     for file in "${PREFIX}"/bin/anolis-*; do
-        name=$(basename "${file}")
-        [[ -f "${file}" && ! -f "${other}/${name}" ]] && printf '%s\n' "${name}"
+        name=${file##*/}
+        [[ -f "${file}" && "${name}" =~ ^anolis-(runtime|provider-[a-z0-9-]+)$ && ! -f "$1/${name}" ]] \
+            && printf '%s\n' "${name}"
     done
     return 0
-}
-
-# True when the machine's runtime.yaml starts the binary $1 in ${PREFIX}/bin.
-_runtime_config_runs() {
-    local id command conf
-    while IFS=$'\t' read -r id command conf; do
-        [[ "${command}" == "${PREFIX}/bin/$1" ]] && return 0
-    done < <(_runtime_providers "${PREFIX}/config/runtime.yaml")
-    return 1
-}
-
-# The binaries this install removes: the bundle no longer ships them, and no
-# runtime.yaml that the install keeps still runs them (#543).
-_dropped_binaries() {
-    local name
-    while read -r name; do
-        [[ ${REPLACE_CONFIG} -eq 0 ]] && _runtime_config_runs "${name}" && continue
-        printf '%s\n' "${name}"
-    done < <(_binaries_not_in "${BUNDLE_DIR}/bin")
 }
 
 phase_install_binaries() {
@@ -804,17 +802,11 @@ phase_install_binaries() {
 
     replace_binaries "${BUNDLE_DIR}/bin" "${PREFIX}/bin" \
         || die "install binaries: failed to replace binaries in ${PREFIX}/bin"
-    local name dropped
-    dropped=$(_dropped_binaries)
-    while read -r name; do
-        [[ -n "${name}" ]] || continue
-        if grep -qxF "${name}" <<< "${dropped}"; then
-            rm -f "${PREFIX}/bin/${name}"
-            log_info "install binaries: removed ${name}, which this version does not ship (--rollback restores it)"
-        else
-            log_warn "install binaries: kept ${name}: this version does not ship it, but ${PREFIX}/config/runtime.yaml still runs it"
-        fi
-    done < <(_binaries_not_in "${BUNDLE_DIR}/bin")
+    # Named, not removed: this runs as root, and a kept runtime.yaml may use one
+    # in a form the installer cannot read (#543).
+    local extra
+    extra=$(_binaries_not_in "${BUNDLE_DIR}/bin" | paste -sd ' ')
+    [[ -z "${extra}" ]] || log_warn "install binaries: left in ${PREFIX}/bin, though this version does not ship them: ${extra}. Delete them if nothing uses them"
     chmod +x "${PREFIX}"/bin/*
     chown "${ANOLIS_USER}:${ANOLIS_USER}" "${PREFIX}"/bin/*
     log_ok "install binaries: $(find "${BUNDLE_DIR}/bin/" -maxdepth 1 -type f -printf '%f ' 2>/dev/null || ls "${BUNDLE_DIR}/bin/")"
@@ -3484,12 +3476,20 @@ do_rollback() {
     replace_binaries "${PREFIX}/.prev" "${PREFIX}/bin" \
         || die "rollback: failed to restore binaries from ${PREFIX}/.prev/"
     local name
-    while read -r name; do
-        [[ -n "${name}" ]] || continue
-        rm -f "${PREFIX}/bin/${name}"
-        log_info "rollback: removed ${name}, which the restored version did not have"
-        if _runtime_config_runs "${name}"; then
-            log_warn "rollback: ${PREFIX}/config/runtime.yaml still runs ${name}; remove that provider from it, or install the newer version again"
+    while IFS= read -r name; do
+        if [[ ! -f "${PREFIX}/.prev/meta/complete" ]]; then
+            log_warn "rollback: left ${name} in ${PREFIX}/bin: this backup, from an older install.sh, does not say whether the restored version had it"
+            continue
+        fi
+        # Moved, not deleted: it may have been put there by hand since.
+        if ! mkdir -p "${PREFIX}/.prev/meta/removed" \
+            || ! mv -f -- "${PREFIX}/bin/${name}" "${PREFIX}/.prev/meta/removed/"; then
+            log_warn "rollback: could not move ${name} out of ${PREFIX}/bin"
+            continue
+        fi
+        log_info "rollback: moved ${name} to ${PREFIX}/.prev/meta/removed/; the restored version did not have it"
+        if grep -qE "(^|[^A-Za-z0-9_-])${name}([^A-Za-z0-9_.-]|$)" "${PREFIX}/config/runtime.yaml" 2>/dev/null; then
+            log_warn "rollback: ${PREFIX}/config/runtime.yaml names ${name}; remove that provider from it, or install the newer version again"
         fi
     done < <(_binaries_not_in "${PREFIX}/.prev")
     chmod +x "${PREFIX}"/bin/* 2>/dev/null || true
@@ -4300,6 +4300,11 @@ main() {
     if [[ ${ROLLBACK} -eq 1 ]]; then
         if [[ ${DRY_RUN} -eq 1 ]]; then
             log_info "[dry-run] would roll back binaries and the saved manifest.json from ${PREFIX}/.prev"
+            if [[ -f "${PREFIX}/.prev/meta/complete" && -f "${PREFIX}/.prev/anolis-runtime" ]]; then
+                local added
+                added=$(_binaries_not_in "${PREFIX}/.prev" | paste -sd ' ')
+                [[ -z "${added}" ]] || log_info "[dry-run] would move out of ${PREFIX}/bin, since the restored version did not have them: ${added}"
+            fi
             _print_rollback_target
             exit 0
         fi
