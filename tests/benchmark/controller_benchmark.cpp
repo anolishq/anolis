@@ -4,7 +4,7 @@
 //
 //   controller_benchmark           print one JSON line per operation
 //   controller_benchmark --check   only count allocations, and fail when an
-//                                  operation makes more than its limit
+//                                  operation makes more or fewer than expected
 //
 // The counts repeat exactly for one build, so CI checks them (#98). The times
 // depend on the machine and its load: compare them only between runs on the
@@ -26,6 +26,7 @@
 #include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
 #include "control/safe_state.hpp"
+#include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
@@ -118,22 +119,22 @@ struct Provider : provider::IProviderHandle {
     const std::string &provider_id() const override { return id; }
 };
 
-// The most allocations each operation may make, by number of devices. A change
-// that needs fewer lowers its limit in the same PR; one that needs more says
-// why. Measured with the CI preset (GCC, libstdc++, protobuf from vcpkg): a
-// toolchain or dependency update can move them too.
+// The allocations each operation makes, by number of devices. A change that
+// moves one updates it in the same PR, and says why when it goes up. They hold
+// for the toolchain of the strict Linux lane: a compiler, standard library or
+// protobuf update can move them too.
 //
 // execute_call grows with the number of devices because the read after a call
 // copies every device's poll plan to find one (docs/rfcs/kernel.md, D7).
-struct Limit {
+struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
-constexpr std::array kLimits = {
-    Limit{"execute_call", 1, 192}, Limit{"refused_call", 1, 106},  Limit{"read_signal", 1, 1},
-    Limit{"poll_once", 1, 80},     Limit{"execute_call", 64, 633}, Limit{"refused_call", 64, 106},
-    Limit{"read_signal", 64, 1},   Limit{"poll_once", 64, 4874},
+constexpr std::array kExpected = {
+    Expected{"execute_call", 1, 204}, Expected{"refused_call", 1, 106},  Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 92},     Expected{"execute_call", 64, 645}, Expected{"refused_call", 64, 106},
+    Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 5642},
 };
 
 class Bench {
@@ -179,15 +180,15 @@ public:
 
 private:
     void check(std::string_view name, int devices, double allocations) {
-        for (const auto &limit : kLimits) {
-            if (limit.operation != name || limit.devices != devices) {
+        for (const auto &expected : kExpected) {
+            if (expected.operation != name || expected.devices != devices) {
                 continue;
             }
             ++checked_;
-            const bool over = allocations > limit.allocations;
-            failures_ += over ? 1 : 0;
-            std::printf("%s %s, %d device(s): %.1f allocations, limit %.0f\n", over ? "FAIL" : "ok  ", limit.operation,
-                        devices, allocations, limit.allocations);
+            const bool same = allocations == expected.allocations;
+            failures_ += same ? 0 : 1;
+            std::printf("%s %s, %d device(s): %.2f allocations, expected %.0f\n", same ? "ok  " : "FAIL",
+                        expected.operation, devices, allocations, expected.allocations);
         }
     }
 
@@ -201,7 +202,10 @@ bool run(Bench &bench, int devices) {
     auto provider = std::make_shared<Provider>(devices);
     provider::ProviderRegistry providers;
     registry::DeviceRegistry registry;
+    // The runtime always attaches one. Here nobody is subscribed to it.
+    const auto events = std::make_shared<events::EventEmitter>();
     state::StateCache cache(registry);
+    cache.set_event_emitter(events);
     control::CallRouter router(registry, cache);
     automation::ModeManager modes;
     const runtime::SafetyConfig safety;
@@ -258,8 +262,8 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
-    if (check && bench.checked() != kLimits.size()) {
-        std::fprintf(stderr, "checked %zu of %zu limits\n", bench.checked(), kLimits.size());
+    if (check && bench.checked() != kExpected.size()) {
+        std::fprintf(stderr, "checked %zu of %zu counts\n", bench.checked(), kExpected.size());
         return 2;
     }
     return bench.failures() == 0 ? 0 : 1;

@@ -98,6 +98,7 @@ Prints what a call, a refused call, a read and a poll cost the controller itself
 in allocations, bytes and time, with 1, 16 and 64 devices and no I/O. Compare the
 times only between runs on the same idle machine.
 
-With `--check` it fails when an operation makes more allocations than its limit in
-`tests/benchmark/controller_benchmark.cpp`. The strict Linux lane runs that. A
-change that needs fewer allocations lowers the limit in the same PR.
+With `--check` it fails when an operation makes more or fewer allocations than
+`tests/benchmark/controller_benchmark.cpp` expects. The strict Linux lane runs
+that, and the counts hold for its toolchain. A change that moves one updates it in
+the same PR.
