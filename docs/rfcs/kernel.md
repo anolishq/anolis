@@ -4,9 +4,9 @@
 steps 0 and 1 are done. Measured at anolis `5649cba`, before either. Each item is
 **Decided** (a choice I have made), **Proposed** (with its evidence; the steps
 test it) or **Open** (with what would settle it). The sizes and loops of `core/`,
-the tests that pass without protobuf and the state counts come from
-[tools/kernel](../../tools/kernel/README.md), and the allocations from
-`tests/benchmark`. The other figures were counted by hand.
+the files that name protobuf types, the tests that pass without protobuf and the
+state counts come from [tools/kernel](../../tools/kernel/README.md), and the
+allocations from `tests/benchmark`. The other figures were counted by hand.
 
 ## The problem
 
