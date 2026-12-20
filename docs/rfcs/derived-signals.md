@@ -736,8 +736,8 @@ the only judge of an old sample.
 Read from the code of the runtime, the protocol, both SDKs, the
 providers, the exporter, the workbench and the operator UI. Nothing was
 run for it. The account of the tree's nodes, here and above, is of
-runtime v0.18.0; it was of v0.16.0 until five fixes changed both nodes
-(#887, #888, #902, #913, #822).
+runtime v0.18.0; it was of v0.16.0, and five changes to one or both nodes
+came between (#887, #888, #902, #913, #945).
 
 There are two vocabularies. ADPP has `OK`, `STALE`, `FAULT` and
 `UNKNOWN`, and `UNSPECIFIED` for a provider that set none. HTTP, the
@@ -762,7 +762,7 @@ Read by:
 | HTTP, a device's own quality | the worst of its signals, by the number of the ADPP enum | a number above the enum's wins: the device reads `UNAVAILABLE`, over a `FAULT`. A signal with none set loses to `OK` |
 | Event stream and telemetry rows (`core/state/state_cache.cpp`) | `STALE` | `UNAVAILABLE` |
 | Tree, `ReadSignal` (`core/automation/bt_nodes.cpp:226-238`) | gives the value, and `STALE` beside it | gives the value, and `UNAVAILABLE`. With any quality, a signal with no number or bool to give fails and leaves `value` alone |
-| Tree, `CheckQuality` | fails unless `STALE` is what it expects | fails unless `UNAVAILABLE` or `UNKNOWN` is what it expects. A name it does not know, given as what to expect, refuses the tree at load (`:459-467`), or fails the check when it comes from the blackboard (`:508-513`) |
+| Tree, `CheckQuality` | fails unless `STALE` is what it expects | fails unless `UNAVAILABLE` or `UNKNOWN` is what it expects. A name it does not know, given as what to expect, refuses the tree at load (`:459-467`), or fails the check when it comes from the blackboard (`:508-513`), as does a blackboard entry that nothing wrote |
 | Stop chain status (`core/control/stop_chain.cpp`) | not known: only `OK` is judged | not known |
 | Stop chain, "does the device still answer" | does not answer | answers |
 | Device health (`core/health/health_snapshot.cpp`) | the device is `STALE` | healthy, unless old |

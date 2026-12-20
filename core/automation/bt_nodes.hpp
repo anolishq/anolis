@@ -36,12 +36,13 @@ class ParameterManager;
  * XML Port Configuration:
  * - device_handle (input): "provider_id/device_id"
  * - signal_id (input): Signal identifier
- * - value (output): Signal value (double/int/bool/string)
+ * - value (output): Signal value as a double; written only on SUCCESS
  * - quality (output): Signal quality ("OK", "STALE", "UNAVAILABLE", "FAULT")
  *
  * Returns:
  * - SUCCESS: Signal read successfully, value/quality written to outputs
- * - FAILURE: Signal not found or StateCache unavailable
+ * - FAILURE: Signal not found, or with no number or bool to give, or
+ *   StateCache unavailable; quality is written then too
  *
  * Example XML:
  * <ReadSignal device_handle="sim/tempctl0" signal_id="tc1_temp"
@@ -77,7 +78,7 @@ private:
  *
  * Example XML:
  * <CallDevice device_handle="sim/tempctl0" function_name="set_target_temp"
- *             args='{"target":25.0}' success="{call_success}" error="{call_error}"/>
+ *             args='json:{"target":25.0}' success="{call_success}" error="{call_error}"/>
  *
  * Note: This node may BLOCK during device call execution. Design BTs accordingly.
  */
@@ -115,7 +116,7 @@ private:
  * <Sequence>
  *   <CheckQuality device_handle="sim/tempctl0" signal_id="tc1_temp"/>
  *   <CallDevice device_handle="sim/tempctl0" function_name="set_target_temp"
- *               args='{"target":30.0}'/>
+ *               args='json:{"target":30.0}'/>
  * </Sequence>
  */
 class CheckQualityNode : public BT::ConditionNode {
