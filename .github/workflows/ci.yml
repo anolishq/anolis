@@ -220,7 +220,7 @@ jobs:
       - name: ShellCheck
         # shellcheck is static analysis (arch-independent) — run it once, on x64.
         if: matrix.os == 'ubuntu-24.04'
-        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh
+        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh .ci/check-minimum-os.sh
 
       - name: BATS smoke tests
         run: bats tests/shell/
@@ -398,6 +398,7 @@ jobs:
             echo "ERROR: binary not found at ${BINARY}" >&2
             exit 1
           fi
+          .ci/check-minimum-os.sh "${BINARY}"
           mkdir -p staging/bin
           cp "${BINARY}" staging/bin/
           tar -czf "${NAME}.tar.gz" -C staging .

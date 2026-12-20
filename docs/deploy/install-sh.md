@@ -7,6 +7,11 @@ staged bundle carries its own copy inside it.
 `install.sh` needs root, except `--stage`, which builds a bundle and installs
 nothing.
 
+**The target must run Debian 13, Raspberry Pi OS based on it, Ubuntu 24.04, or a
+newer release of these.** The release binaries, on x86_64 and arm64, need glibc
+2.38 and a libstdc++ with `GLIBCXX_3.4.32` (GCC 13.2). On an older system, Debian 12 for
+one, the install stops at the host preflight and restores what was there.
+
 ## Online: install from a config
 
 ```bash
