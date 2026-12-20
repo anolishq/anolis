@@ -76,6 +76,7 @@ jobs:
             echo "ERROR: binary not found at ${BINARY}" >&2
             exit 1
           fi
+          .ci/check-minimum-os.sh "${BINARY}"
           mkdir -p staging/bin
           cp "${BINARY}" staging/bin/
           tar -czf "${ARTIFACT}" -C staging .
@@ -177,6 +178,7 @@ jobs:
             echo "ERROR: binary not found at ${BINARY}" >&2
             exit 1
           fi
+          .ci/check-minimum-os.sh "${BINARY}"
           mkdir -p staging/bin
           cp "${BINARY}" staging/bin/
           tar -czf "${ARTIFACT}" -C staging .

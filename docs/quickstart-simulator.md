@@ -5,7 +5,9 @@ hardware, and control a simulated device over the HTTP API. This takes about
 five minutes and installs nothing system-wide.
 
 You need a Linux x86_64 or arm64 machine with `curl`, `tar` and
-`sha256sum`. `python3` is used below only to pretty-print JSON.
+`sha256sum`, running Debian 13, Raspberry Pi OS based on it, Ubuntu 24.04, or
+another distribution with at least glibc 2.38 and the libstdc++ of GCC 13.2.
+`python3` is used below only to pretty-print JSON.
 
 ## 1. Download the runtime and the simulation provider
 
