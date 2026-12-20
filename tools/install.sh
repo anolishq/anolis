@@ -1256,6 +1256,19 @@ PY
     sed 's/^/    /' "${file}"
 }
 
+# Export the variables in a systemd environment file: NAME=value lines, the
+# value with one pair of quotes around it removed. Read as data, never as shell.
+_export_env_file() {
+    local line value
+    [[ -f "$1" ]] || return 0
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ "${line}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue
+        value="${line#*=}"
+        if [[ "${value}" =~ ^\"(.*)\"$ || "${value}" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+        export "${line%%=*}=${value}"
+    done < "$1"
+}
+
 phase_host_preflight() {
     local tmp out err
     tmp=$(mktemp -d) || die "host preflight: cannot create a temp dir"
@@ -1265,6 +1278,21 @@ phase_host_preflight() {
 
     if _run_as_service "${PREFIX}/bin/anolis-runtime" --version >"${out}" 2>"${err}"; then
         log_ok "host preflight: anolis-runtime runs as ${ANOLIS_USER}"
+        # The preflight of the config reads a subset of YAML, and passes some
+        # files the runtime cannot parse (#743). Ask the runtime itself, with the
+        # tokens the service gives it, which a config with auth on needs. They
+        # go through the environment, so no argument list shows them.
+        local cfg="${PREFIX}/config/runtime.yaml"
+        if [[ ! -f "${cfg}" ]]; then
+            :
+        elif ( _export_env_file "${RUNTIME_ENV_FILE}"
+               _run_as_service "${PREFIX}/bin/anolis-runtime" --check-config "${cfg}" ) >"${out}" 2>"${err}"; then
+            log_ok "host preflight: anolis-runtime loads ${cfg}"
+        else
+            log_err "host preflight: anolis-runtime cannot load ${cfg}"
+            grep -hE 'ERROR|[Ee]rror' "${out}" "${err}" | tail -5 | sed 's/^/    /'
+            failed=1
+        fi
     else
         log_err "host preflight: anolis-runtime cannot run on this host as ${ANOLIS_USER}"
         sed 's/^/    /' "${err}" | head -5

@@ -26,6 +26,10 @@ commit messages only.
 
 ### Fixed
 
+- An install stops, and puts the previous one back, when the new runtime cannot
+  load the machine's `runtime.yaml` (#743). The installer's own reader passed
+  some files with YAML errors, and the service then did not come up. The host
+  preflight now runs the runtime's `--check-config` and prints its error.
 - `install.sh` warns when a kept `runtime.yaml` still runs the behaviour tree of a
   project that was installed under another name (#1003). Later installs do not
   update that tree. The warning, and the one for provider configs, now say how to

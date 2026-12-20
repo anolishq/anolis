@@ -179,6 +179,61 @@ esac'
     [[ "${output}" == *"anolis-runtime cannot run on this host"* ]]
 }
 
+# #743: the installer's own reader passes some configs that yaml-cpp cannot
+# parse, so the runtime that was just installed says whether it can load the file.
+_checking_runtime() {  # <exit status of --check-config> <what it prints>
+    _fake_bin anolis-runtime "case \"\$1\" in
+  --version) echo 'anolis-runtime 0.19.0' ;;
+  --check-config) echo \"\$2 token=\${ANOLIS_API_TOKEN:-none}\" >> '${BATS_TEST_TMPDIR}/checked'; echo '$2' >&2; exit $1 ;;
+esac"
+}
+
+@test "743: a config the runtime cannot load fails the install, even with --allow-unmet-host" {
+    _provider bread "${MET}" 0
+    _runtime_yaml bread
+    _checking_runtime 1 "ERROR: yaml-cpp: error at line 7, column 5: end of map not found"
+    for ALLOW_UNMET_HOST in 0 1; do
+        run phase_host_preflight
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"cannot load ${PREFIX}/config/runtime.yaml"* ]]
+        [[ "${output}" == *"line 7, column 5"* ]]
+    done
+}
+
+@test "743: a config the runtime loads passes, checked as the service user" {
+    _provider bread "${MET}" 0
+    _runtime_yaml bread
+    _checking_runtime 0 "Config valid"
+    run phase_host_preflight
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"loads ${PREFIX}/config/runtime.yaml"* ]]
+    grep -q "^${PREFIX}/config/runtime.yaml " "${BATS_TEST_TMPDIR}/checked"
+    [ "$(sort -u "${BATS_TEST_TMPDIR}/runuser.log")" = anolis ]
+}
+
+@test "743: a runtime that cannot run is not asked about the config too" {
+    _runtime_yaml
+    _fake_bin anolis-runtime 'exit 126'
+    run phase_host_preflight
+    [ "$status" -ne 0 ]
+    [[ "${output}" != *"cannot load"* ]]
+}
+
+@test "743: the service's environment is read as data, not run" {
+    local f="${BATS_TEST_TMPDIR}/runtime.env"
+    printf '%s\n' '# a comment' 'ANOLIS_API_TOKEN=abc123' 'INFLUXDB_TOKEN="q $(touch '"${BATS_TEST_TMPDIR}"'/ran) =="' \
+        "SINGLE='s'" 'not a variable; touch '"${BATS_TEST_TMPDIR}"'/ran' '' > "${f}"
+    (
+        _export_env_file "${f}"
+        [ "${ANOLIS_API_TOKEN}" = abc123 ]
+        [ "${INFLUXDB_TOKEN}" = 'q $(touch '"${BATS_TEST_TMPDIR}"'/ran) ==' ]
+        [ "${SINGLE}" = s ]
+        bash -c '[ "$ANOLIS_API_TOKEN" = abc123 ]'
+    )
+    [ ! -e "${BATS_TEST_TMPDIR}/ran" ]
+    _export_env_file "${BATS_TEST_TMPDIR}/none"  # no file yet is no error
+}
+
 @test "preflight: every provider is checked, and one unmet fails the install" {
     _provider bread "${MET}" 0
     _provider ezo "${UNMET}" 1
