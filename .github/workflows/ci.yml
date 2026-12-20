@@ -116,7 +116,7 @@ jobs:
     name: Docs
     needs: [changes]
     if: needs.changes.outputs.docs == 'true'
-    uses: anolishq/.github/.github/workflows/docs-check.yml@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3
+    uses: anolishq/.github/.github/workflows/docs-check.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
 
   format-check:
     name: C++ Formatting (clang-format)
@@ -355,7 +355,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3.5
+        uses: anolishq/.github/.github/actions/setup-vcpkg@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -430,6 +430,70 @@ jobs:
             triplet: x64-windows
     steps: *core-build-test-steps
 
+  # The code that decides who may actuate is threaded, and a tool finds data races
+  # where a reader does not, so this one sanitizer blocks a merge (#766). The
+  # others are in extended.yml.
+  tsan-linux:
+    name: ThreadSanitizer
+    needs: [changes]
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++
+
+      - name: Setup vcpkg
+        uses: anolishq/.github/.github/actions/setup-vcpkg@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
+        with:
+          r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
+          r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
+          r2-read-access-key-id: ${{ secrets.VCPKG_R2_READ_ACCESS_KEY_ID }}
+          r2-read-secret-access-key: ${{ secrets.VCPKG_R2_READ_SECRET_ACCESS_KEY }}
+          r2-write-access-key-id: ${{ secrets.VCPKG_R2_WRITE_ACCESS_KEY_ID }}
+          r2-write-secret-access-key: ${{ secrets.VCPKG_R2_WRITE_SECRET_ACCESS_KEY }}
+
+      - name: Configure
+        run: cmake --preset ci-tsan
+
+      - name: Build
+        run: cmake --build --preset ci-tsan --parallel
+
+      - name: Run tests with TSAN
+        env:
+          ANOLIS_TSAN: "1"
+          TSAN_OPTIONS: "second_deadlock_stack=1 detect_deadlocks=1 history_size=7 log_path=${{ github.workspace }}/tsan-report"
+        run: |
+          set +e
+          set -o pipefail
+          export CTEST_PARALLEL_LEVEL=1
+          timeout 20m ctest --preset ci-tsan --no-tests=error --timeout 300 -VV 2>&1 | tee tsan-output.log
+          EXIT_CODE=${PIPESTATUS[0]}
+
+          if ls tsan-report.* >/dev/null 2>&1; then
+            echo "ThreadSanitizer detected data races"
+            exit 1
+          fi
+
+          exit $EXIT_CODE
+
+      - name: Upload TSAN logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tsan-logs-${{ github.run_number }}
+          path: |
+            tsan-report.*
+            tsan-output.log
+            build/ci-tsan/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+          retention-days: 14
+
   anolis-provider-compat:
     name: anolis-provider-compat
     needs: [changes]
@@ -461,7 +525,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3.5
+        uses: anolishq/.github/.github/actions/setup-vcpkg@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -505,7 +569,7 @@ jobs:
   version-sync:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
-    uses: anolishq/.github/.github/workflows/version-sync.yml@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3
+    uses: anolishq/.github/.github/workflows/version-sync.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
     with:
       python-version: '3.12'
       working-directory: '.'
@@ -516,7 +580,7 @@ jobs:
     if: needs.changes.outputs.cpp == 'true'
     permissions:
       contents: read
-    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3.5
+    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
     secrets: inherit
     with:
       configure-preset: ci-linux-release
@@ -561,6 +625,7 @@ jobs:
       - ui-contracts
       - core-build-test
       - core-build-test-main
+      - tsan-linux
       - anolis-provider-compat
       - clang-tidy
       - version-sync
@@ -572,7 +637,7 @@ jobs:
       - name: Evaluate job results
         run: |
           echo "Job results: ${{ toJSON(needs.*.result) }}"
-      - uses: anolishq/.github/.github/actions/require-needs-passed@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3
+      - uses: anolishq/.github/.github/actions/require-needs-passed@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
         with:
           results: ${{ join(needs.*.result, ' ') }}
 

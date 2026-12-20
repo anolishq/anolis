@@ -3029,6 +3029,32 @@ phase_summary() {
     log_info "Prefix:   ${PREFIX}"
     log_info "Profile:  ${INSTALLED_PROFILE:-unknown}"
     log_info "Port:     ${port}"
+    local cfg="${PREFIX}/config/runtime.yaml" bind="127.0.0.1"
+    if [[ -n "$(_yaml_block_value "${cfg}" http bind present)" ]]; then
+        bind=$(_http_value "${cfg}" bind)
+    fi
+    local on_network=0
+    if [[ "$(_yaml_bool "$(_http_value "${cfg}" enabled)")" == false ]]; then
+        log_info "API:      off (http.enabled is false)"
+    elif _is_loopback_bind "${bind}"; then
+        log_info "API:      this machine only (http.bind '${bind}')"
+    else
+        on_network=1
+        if [[ "$(_yaml_bool "$(_http_value "${cfg}" auth_enabled)")" == true ]]; then
+            log_info "API:      reachable from the network, with the API token (http.bind '${bind}')"
+        else
+            log_warn "API:      reachable from the network WITHOUT a token (http.bind '${bind}', http.auth_enabled is not true)"
+        fi
+        if grep -qE "^[\"']?network[\"']?[[:space:]]*:[[:space:]]*[\"']?loopback" "${PREFIX}/projects/${INSTALLED_PROFILE:-unknown}/machine-profile.yaml" 2>/dev/null; then
+            log_warn "  The project sets network: loopback, but ${cfg} opens the API."
+            log_info "  It was kept from an earlier install, or its bundle was made by an install.sh older than 0.19.0."
+            log_info "  Install a bundle made by 0.19.0 or later with --replace-config and the --variant this machine"
+            log_info "  runs (without one, manual is installed), or set http.bind to 127.0.0.1 there and restart anolis-runtime."
+        fi
+    fi
+    if [[ ${NO_START} -eq 1 ]]; then
+        log_info "          A runtime that is already running keeps its earlier settings until it is restarted."
+    fi
     if [[ ${WITH_TELEMETRY_EXPORT} -eq 1 ]]; then
         log_info "Telemetry: anolis-telemetry-export (secrets: ${TELEMETRY_ENV_FILE})"
     fi
@@ -3062,7 +3088,9 @@ phase_summary() {
         local hostname_display
         hostname_display=$(hostname)
         log_info "Hostname: ${hostname_display}"
-        log_info "Access:   http://${hostname_display}.local:${port}"
+        if [[ ${on_network} -eq 1 ]]; then
+            log_info "Access:   http://${hostname_display}.local:${port}"
+        fi
     fi
 
     # Deliberately prints the path, never the token — installs are routinely piped
@@ -3658,7 +3686,8 @@ PY
         cp "${dl}/p-${n}/bin/anolis-provider-${n}" "${dest}/bin/"
     done
 
-    # Render production configs (dev-relative → ${PREFIX} absolute; bind 0.0.0.0).
+    # Render production configs (dev-relative → ${PREFIX} absolute; a loopback
+    # bind opened to the network unless the profile keeps it).
     if ! python3 - "${PROJECT_DIR}" "${dest}" "${profile}" "${PREFIX}" <<'PY'
 import re, shutil, sys
 import yaml
@@ -3833,7 +3862,99 @@ def in_comment(text, start):
     return False
 
 
-def render(c, source):
+# A loopback http.bind is opened to the network, where the appliance is used
+# from, with auth on: the runtime refuses such a bind without auth (#172).
+# auth_enabled is policy, not a secret, so it may ship in a bundle; the token
+# is generated per device into /etc/anolis/runtime.env. `network: loopback` in
+# the machine profile keeps the bind instead (#525). The keys are found with the
+# YAML parser, so quoting, a comment or another block's keys change nothing, and
+# the text is edited in place, so the rest of the file ships as written.
+LOOPBACK_V4 = re.compile(r"127(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}")
+YAML_TRUE = {"y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"}
+YAML_FALSE = {"n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF"}
+
+
+# Matches is_loopback_bind() in core/runtime/config.cpp.
+def is_loopback(node):
+    return isinstance(node, yaml.ScalarNode) and (
+        node.value in ("::1", "localhost") or LOOPBACK_V4.fullmatch(node.value) is not None
+    )
+
+
+def scalar(node):
+    return node.value if isinstance(node, yaml.ScalarNode) else None
+
+
+def http_pairs(text):
+    """The (key, value) nodes of each top-level http mapping, with its style."""
+    root = yaml.compose(text)
+    if not isinstance(root, yaml.MappingNode):
+        return []
+    return [
+        (h.flow_style, [(k, v) for k, v in merged(h) if isinstance(k, yaml.ScalarNode)])
+        for h in keyed(root, "http")
+        if isinstance(h, yaml.MappingNode)
+    ]
+
+
+def render_bind(c, source):
+    edits = {}
+    for flow, pairs in http_pairs(c):
+        binds = [(k, v) for k, v in pairs if k.value == "bind"]
+        if network == "loopback":
+            for _, v in binds:
+                if not is_loopback(v):
+                    sys.exit(
+                        f"{source}: http.bind '{getattr(v, 'value', '?')}' is not a loopback address, but "
+                        f"machine-profile.yaml sets network: loopback. Change one of them"
+                    )
+            continue
+        opened = [(k, v) for k, v in binds if is_loopback(v)]
+        if not opened:
+            continue
+        for _, v in opened:
+            edits[v.start_mark.index, v.end_mark.index] = "0.0.0.0"
+        # Never an address the renderer opened with auth off.
+        auth = [v for k, v in pairs if k.value == "auth_enabled"]
+        insecure = [v for k, v in pairs if k.value == "allow_insecure_bind"]
+        for v in auth:
+            if scalar(v) not in YAML_TRUE:
+                edits[v.start_mark.index, v.end_mark.index] = "true"
+                changed.add(f"{source}: http.auth_enabled set to true")
+        for v in insecure:
+            if scalar(v) not in YAML_FALSE:
+                edits[v.start_mark.index, v.end_mark.index] = "false"
+                changed.add(f"{source}: http.allow_insecure_bind set to false")
+        if not auth:
+            at = opened[0][0].start_mark
+            edits[at.index, at.index] = "auth_enabled: true" + (", " if flow else "\n" + " " * at.column)
+    if not edits:
+        return c
+    out_text = c
+    for (start, end), new in sorted(edits.items(), reverse=True):
+        out_text = out_text[:start] + new + out_text[end:]
+    # An anchor, an alias or an unusual key can make an edit miss: check what
+    # the result says rather than trust it.
+    try:
+        ok = all(
+            not any(is_loopback(v) for k, v in pairs if k.value == "bind")
+            and [k for k, _ in pairs if k.value == "auth_enabled"] != []
+            and all(scalar(v) in YAML_TRUE for k, v in pairs if k.value == "auth_enabled")
+            for _, pairs in http_pairs(out_text)
+            if any(k.value == "bind" for k, _ in pairs)
+        )
+    except yaml.YAMLError:
+        ok = False
+    if not ok:
+        sys.exit(
+            f"{source}: cannot open http.bind to the network as written. Write http.bind and "
+            f"http.auth_enabled as plain values in the http block, or set network: loopback in "
+            f"machine-profile.yaml to keep it on this machine"
+        )
+    return out_text
+
+
+def render(c, source, runtime=True):
     # Every file rendered is checked, before the rewrites and again after them
     # (below): what ships is the text after, and that is what the runtime reads.
     check_token(c, source)
@@ -3857,26 +3978,15 @@ def render(c, source):
         return f"{prefix}/projects/{profile}/{rel}"
 
     c = ppath.sub(project_path, c)
-    # The appliance is LAN-reachable, and the runtime refuses a non-loopback bind
-    # when auth is off (the startup guard in core/runtime/config.cpp). Emit the two
-    # together — never the bind without the auth, or the runtime will not start
-    # (#172). auth_enabled is policy, not a secret, so it is safe to ship in a
-    # redistributable bundle; the per-device token is generated at install time
-    # into /etc/anolis/runtime.env and injected via systemd.
-    has_auth = re.search(r"^[ \t]*auth_enabled:", c, flags=re.M) is not None
-
-    def expose(m):
-        indent = m.group(1)
-        bind = f"{indent}bind: 0.0.0.0"
-        return bind if has_auth else f"{bind}\n{indent}auth_enabled: true"
-
-    c = re.sub(r"^([ \t]*)bind:[ \t]*127\.0\.0\.1[ \t]*$", expose, c, flags=re.M)
+    if runtime:  # an http block in a provider's config is the provider's
+        c = render_bind(c, source)
     check_token(c, source)
     check_token_text(c, source)
     return c
 
 
 renamed = set()
+changed = set()
 (out / "config").mkdir(parents=True, exist_ok=True)
 pcfg = out / "projects" / profile / "config"
 pcfg.mkdir(parents=True, exist_ok=True)
@@ -3898,6 +4008,13 @@ mp_text = read(mp_src)
 check_token(mp_text, mp_src.name)
 check_token_text(mp_text, mp_src.name)
 mp_data = yaml.safe_load(mp_text) or {}
+# PyYAML keeps the last of a duplicate key, which could open a project whose
+# author reads the first.
+if len(keyed(yaml.compose(mp_text), "network")) > 1:
+    sys.exit(f"{mp_src.name}: sets network more than once; keep one")
+network = mp_data.get("network", "lan")
+if network not in ("lan", "loopback"):
+    sys.exit(f"{mp_src.name}: network is '{network}'; it must be lan or loopback")
 pinned = set((mp_data.get("components") or {}).get("providers") or {})
 prov_cmd = re.compile(re.escape(prefix) + r"/bin/anolis-provider-([a-z0-9-]+)$")
 referenced = set()
@@ -3948,9 +4065,11 @@ if _auto.get("enabled") or "mode_transition_hooks" in _auto:
 # Provider configs ship once, under projects/, where the rendered runtime
 # configs point. A config/providers/ copy was written and never read (#515).
 for pc in pcs:
-    (pcfg / pc.name).write_text(render(read(pc), pc.name), encoding="utf-8")
+    (pcfg / pc.name).write_text(render(read(pc), pc.name, runtime=False), encoding="utf-8")
 for name in sorted(renamed):
     print(f"note: paths naming project '{name}' point at projects/{profile}/, where it installs", file=sys.stderr)
+for note in sorted(changed):
+    print(f"note: {note}, because the bundle opens http.bind to the network", file=sys.stderr)
 mp = pd / "machine-profile.yaml"
 if mp.exists():
     shutil.copy2(mp, out / "projects" / profile / "machine-profile.yaml")
@@ -3958,6 +4077,15 @@ PY
     then
         die "config render failed"
     fi
+    # What the install preflight would refuse is refused here, before a bundle
+    # carries it to a machine (#531).
+    local rendered refusal
+    for rendered in "${dest}/config/runtime.yaml" "${dest}/projects/${profile}/config/"anolis-runtime.*.yaml; do
+        if ! refusal=$(preflight_runtime_config "${rendered}" 2>&1); then
+            printf '%s\n' "${refusal//"${dest}/"/}" >&2
+            die "no bundle was made: the install would refuse ${rendered#"${dest}/"}"
+        fi
+    done
 
     emit_systemd_unit > "${dest}/systemd/anolis-runtime.service"
 

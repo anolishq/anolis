@@ -265,7 +265,8 @@ systemctl status anolis-runtime
 journalctl -u anolis-runtime -f
 ```
 
-A config that sets `bind: 127.0.0.1` is installed with auth on (see
+A config that sets a loopback `bind` is installed open to the network with auth
+on, unless the project sets `network: loopback` (see
 [Security](../security.md#defaults)). With auth on, an HTTP request needs the
 API token, even on the device itself. This reads it from the root-only
 `runtime.env` and passes it to curl on stdin, so it does not appear on the

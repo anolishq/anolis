@@ -51,17 +51,16 @@ either.
 Critically, **no-internet is not no-network.** A facility typically has an
 internal LAN, and the `/v0` API is fully functional over it. So three operate
 topologies are first-class and composable; the system supports all three. The
-installer renders every bundle, staged ones included, for the LAN topology: an
-unquoted `bind: 127.0.0.1` becomes `bind: 0.0.0.0`, and `auth_enabled: true` is
-added unless the config already sets `auth_enabled`. To keep a loopback bind,
-leave `bind` out (the runtime default is `127.0.0.1`) or edit `runtime.yaml`
-after install:
+installer renders every bundle, staged ones included, for the LAN topology: a
+loopback `http.bind` becomes `0.0.0.0`, with auth on. `network: loopback` in
+`machine-profile.yaml` keeps the bind for the other two (see
+[Security](security.md#defaults)):
 
 | Topology | Bind and auth | Deploy artifact |
 | --- | --- | --- |
-| **Loopback on-device** | `127.0.0.1` (the runtime default); with auth on, local clients send the token | `--project` online, or `--local` offline |
+| **Loopback on-device** | `127.0.0.1`, with `network: loopback`; with auth on, local clients send the token | `--project` online, or `--local` offline |
 | **LAN with auth** | non-loopback with a generated token | either |
-| **Fully air-gapped** | loopback | staged bundle (`--stage`), carried to the target and installed with `--local` |
+| **Fully air-gapped** | loopback, with `network: loopback` | staged bundle (`--stage`), carried to the target and installed with `--local` |
 
 ### The LAN topology is guarded at two layers
 
