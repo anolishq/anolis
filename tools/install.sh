@@ -1024,35 +1024,40 @@ _other_project() {
 # run its behaviour tree: an upgrade under a new project name writes
 # ${PREFIX}/projects/<new>/ next to the old project, which stays on disk, so the
 # old paths keep resolving and nothing fails (#439, #1003). Name each one, say
-# how to switch, and leave the file as it is.
+# how to switch, and leave the file as it is. The workbench shows only warnings
+# that start with "config (runtime):" and say "preserved", so the advice does.
 warn_kept_project_paths() {
     local cfg="$1"
     [[ -n "${INSTALLED_PROFILE:-}" ]] || return 0
     local root="${PREFIX}/projects/"
-    local id conf tree project others=""
+    local id conf tree project target others=""
     while IFS=$'\t' read -r id _ conf; do
         project=$(_other_project "${conf}")
         [[ -n "${project}" ]] || continue
         others+="${project}"$'\n'
-        log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${root}${INSTALLED_PROFILE}/${conf#"${root}${project}/"}; ${cfg} is preserved"
+        target="${root}${INSTALLED_PROFILE}/${conf#"${root}${project}/"}"
+        log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${target}$(_if_missing "${target}"); ${cfg} is preserved"
     done < <(_runtime_providers "${cfg}")
     tree=$(_yaml_block_value "${cfg}" automation behavior_tree)
     [[ -n "${tree}" ]] || tree=$(_yaml_block_value "${cfg}" automation behavior_tree_path)
     project=$(_other_project "${tree}")
     if [[ -n "${project}" ]]; then
         others+="${project}"$'\n'
-        log_warn "config (runtime): the behaviour tree is still ${tree} from project '${project}', which installs of '${INSTALLED_PROFILE}' do not update; ${cfg} is preserved"
+        target="${root}${INSTALLED_PROFILE}/${tree#"${root}${project}/"}"
+        log_warn "config (runtime): the behaviour tree is still ${tree} from project '${project}', not ${target}$(_if_missing "${target}"); installs of '${INSTALLED_PROFILE}' do not update it, and ${cfg} is preserved"
     fi
     [[ -n "${others}" ]] || return 0
 
     while read -r project; do
-        log_info "  To switch, replace ${root}${project}/ with ${root}${INSTALLED_PROFILE}/ in ${cfg}, check it with anolis-runtime --check-config, and restart anolis-runtime."
+        log_warn "config (runtime): ${cfg} is preserved; to switch, replace ${root}${project}/ with ${root}${INSTALLED_PROFILE}/ in it and restart anolis-runtime. Nothing else on the machine changes"
     done < <(printf '%s' "${others}" | sort -u)
-    if [[ -n "$(_automation_inert_violation "${cfg}")" ]]; then
-        log_info "  --replace-config would switch too, but it turns automation off: it installs only a variant that does not start it."
-    else
-        log_info "  Or re-run with --replace-config and the --variant this machine runs; without --variant it installs manual."
-    fi
+    log_warn "config (runtime): --replace-config switches too, but the file is not preserved: it is set aside, and replaced by 'manual' or the --variant you name, which must be one that does not start automation. Automation or telemetry that this machine runs now stops if that variant does not have it"
+    log_info "  To check the file after an edit: sudo sh -c 'set -a; . ${RUNTIME_ENV_FILE}; ${PREFIX}/bin/anolis-runtime --check-config ${cfg}'"
+}
+
+# " (which is not there)" when the file $1 is missing.
+_if_missing() {
+    [[ -e "$1" ]] || printf ' (which is not there)'
 }
 
 # Matches is_loopback_bind() in core/runtime/config.cpp: an address, not a name
