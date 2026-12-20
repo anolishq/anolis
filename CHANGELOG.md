@@ -26,6 +26,9 @@ commit messages only.
 
 ### Fixed
 
+- The OpenAPI document no longer names a `quality_change` event (#564). No release
+  sent it: a quality change arrives as a `state_update`, as `docs/http-api.md`
+  says.
 - `install.sh --stage` gives the same bytes for the same project and pins (#928).
   The archive recorded the name of the user who made it, file times and modes, so
   its digest changed at every run.

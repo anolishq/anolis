@@ -636,7 +636,7 @@ paths:
         Initial contract depth is provisional and validates endpoint presence
         plus top-level streaming media type.
 
-        Event types: state_update, quality_change, device_availability,
+        Event types: state_update, device_availability,
         device_removed, mode_change, parameter_change, automation_fault,
         automation_call_failed, stop_chain_change and stop_chain_mismatch.
         `automation_call_failed` carries device_handle, function, error,

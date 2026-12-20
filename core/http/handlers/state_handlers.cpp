@@ -268,17 +268,6 @@ std::string HttpServer::format_sse_event(const events::Event &event) {
                     },
                     e.value);
 
-            } else if constexpr (std::is_same_v<T, events::QualityChangeEvent>) {
-                result = "event: quality_change\n";
-                result += "id: " + std::to_string(e.event_id) + "\n";
-
-                data["provider_id"] = e.provider_id;
-                data["device_id"] = e.device_id;
-                data["signal_id"] = e.signal_id;
-                data["old_quality"] = events::quality_to_string(e.old_quality);
-                data["new_quality"] = events::quality_to_string(e.new_quality);
-                data["timestamp_ms"] = e.timestamp_ms;
-
             } else if constexpr (std::is_same_v<T, events::DeviceAvailabilityEvent>) {
                 result = "event: device_availability\n";
                 result += "id: " + std::to_string(e.event_id) + "\n";

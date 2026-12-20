@@ -357,8 +357,8 @@ Current event names:
 8. `stop_chain_change`
 9. `stop_chain_mismatch`
 
-`quality_change` is defined in the wire format, but the runtime does not emit
-it.
+Up to 0.18.0 the OpenAPI document also named `quality_change`. No release sent
+it: a quality change without a new value is a `state_update` too.
 
 `state_update`'s `value` uses the [typed value encoding](#typed-value-encoding)
 of the REST API, so a `bytes` value is `{"type":"bytes","base64":"..."}`.
