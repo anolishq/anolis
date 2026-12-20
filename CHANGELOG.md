@@ -25,9 +25,19 @@ commit messages only.
 
 - A project whose folder was moved or renamed after a software stop started
   unlatched, without a word (#1013). It now starts latched, and
-  `estop.restored_reason` names the stop it found. A project deleted while
-  stopped also latches another project that shares its `data_dir`, once, until
-  `POST /v0/estop/clear`.
+  `estop.restored_reason` names the stop it found. A project that shares its
+  `data_dir` with one that moved or was deleted while stopped is latched too,
+  once, until `POST /v0/estop/clear`. Its clear leaves the other project's stop
+  in place. A stop found for another project that is still there is logged.
+- The runtime and `install.sh` refuse a hostname that only starts with `127.`,
+  such as `127.example.net`, as `http.bind` with authentication off (#539). The
+  bind is looked up as a name, so it could have served the API without a token
+  on a routable address. Loopback is now a full address in `127.0.0.0/8`,
+  `::1`, or `localhost`. This is a breaking change for a config that binds,
+  with authentication off, a safe address written another way: `127.1`, or a
+  part with a leading zero or in hex (`127.0.0.01`). Write it as four plain
+  decimal numbers. A port belongs in `http.port`, not in the bind
+  (`127.0.0.1:8080`, which never started).
 - A call that waited behind a poll could reach its provider after the stop
   chain had latched, or after the machine had left AUTO (#1004). The latch, the
   mode and the device-loss checks now run again once the call has the provider
