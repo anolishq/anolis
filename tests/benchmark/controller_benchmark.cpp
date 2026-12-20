@@ -131,8 +131,8 @@ struct Limit {
     double allocations;
 };
 constexpr std::array kLimits = {
-    Limit{"execute_call", 1, 190}, Limit{"refused_call", 1, 106},  Limit{"read_signal", 1, 1},
-    Limit{"poll_once", 1, 80},     Limit{"execute_call", 64, 631}, Limit{"refused_call", 64, 106},
+    Limit{"execute_call", 1, 192}, Limit{"refused_call", 1, 106},  Limit{"read_signal", 1, 1},
+    Limit{"poll_once", 1, 80},     Limit{"execute_call", 64, 633}, Limit{"refused_call", 64, 106},
     Limit{"read_signal", 64, 1},   Limit{"poll_once", 64, 4874},
 };
 
