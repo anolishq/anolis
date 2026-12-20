@@ -100,6 +100,115 @@ teardown() {
     rm -rf "${x}"
 }
 
+# --- #928: the same project and pins give the same bytes ----------------------
+
+@test "928: two stages of one project are identical, whoever makes them and when" {
+    local one="${OUT}/one" two="${OUT}/two" copy
+    # Names whose order depends on the locale.
+    copy="$(_copy_fixture)"; mkdir -p "${copy}/behaviors"
+    : > "${copy}/behaviors/b.xml"; : > "${copy}/behaviors/B.xml"; : > "${copy}/behaviors/_a.xml"; : > "${copy}/behaviors/a-b.xml"
+    PROJECT_DIR="${copy}"
+    ( umask 022; export LC_ALL=C TZ=UTC; STAGE_DIR="${one}"; do_stage > /dev/null )
+    # Another machine: other modes, times, locale and tool options, and a temp
+    # dir whose entries inherit its group.
+    find "${copy}" -type f -exec chmod 700 {} + -exec touch -d '2001-02-03' {} +
+    mkdir "${OUT}/tmp"; chmod g+s "${OUT}/tmp"
+    ( umask 077; export GZIP=-9 TAR_OPTIONS=--exclude=tree.xml TMPDIR="${OUT}/tmp" TZ=Asia/Tokyo; LC_ALL=$(locale -a | grep -iE '^en_US\.utf-?8$' | head -1); export LC_ALL="${LC_ALL:-C}"
+      STAGE_DIR="${two}"; do_stage > /dev/null )
+    cmp "${one}/anolis-stage-project-9.9.9-x86_64.tar.gz" "${two}/anolis-stage-project-9.9.9-x86_64.tar.gz"
+    cmp "${one}"/*.sha256 "${two}"/*.sha256
+}
+
+@test "928: a bundle records no user, and one time for every entry" {
+    STAGE_DIR="${OUT}"
+    run do_stage
+    [ "$status" -eq 0 ]
+    local t="${OUT}/anolis-stage-project-9.9.9-x86_64.tar.gz" list
+    list=$(TZ=UTC tar --numeric-owner -tvzf "${t}")
+    [ "$(awk '{print $2}' <<< "${list}" | sort -u)" = "0/0" ]
+    [ "$(awk '{print $4, $5}' <<< "${list}" | sort -u)" = "1980-01-01 00:00" ]
+    # No user or group name either, which tar would show instead of the numbers.
+    [ "$(python3 -c 'import sys, tarfile; print(sorted({(m.uname, m.gname) for m in tarfile.open(sys.argv[1])}))' "${t}")" = "[('', '')]" ]
+    # gzip's own header holds no time (bytes 4 to 7) and no name (flag 8 of byte 3).
+    [ "$(od -An -tu1 -j3 -N5 "${t}" | tr -s ' ')" = " 0 0 0 0 0" ]
+    SOURCE_DATE_EPOCH=1700000000
+    run do_stage
+    [ "$(TZ=UTC tar -tvzf "${t}" | awk '{print $4, $5}' | sort -u)" = "2023-11-14 22:13" ]
+}
+
+@test "928: the entries of a bundle are in one order, whatever order the directory has" {
+    local copy n; copy="$(_copy_fixture)"; mkdir -p "${copy}/behaviors"
+    for n in $(seq 1 40 | shuf --random-source=/dev/zero); do : > "${copy}/behaviors/order ${n}.xml"; done
+    PROJECT_DIR="${copy}"; STAGE_DIR="${OUT}"
+    run do_stage
+    [ "$status" -eq 0 ]
+    tar -tzf "${OUT}"/*.tar.gz | grep '/behaviors/order ' > "${OUT}/list"
+    [ "$(wc -l < "${OUT}/list")" -eq 40 ]
+    LC_ALL=C sort -c "${OUT}/list"
+    # Everything is under the name that the printed commands use.
+    [ "$(tar -tzf "${OUT}"/*.tar.gz | cut -d/ -f1 | sort -u)" = "anolis-stage-project-9.9.9-x86_64" ]
+    mkdir "${OUT}/x"; tar -xzf "${OUT}"/*.tar.gz -C "${OUT}/x" --strip-components=1
+    ( cd "${OUT}/x" && sha256sum --quiet -c checksums.sha256 )
+    [ "$(wc -l < "${OUT}/x/checksums.sha256")" -eq "$(find "${OUT}/x" -type f ! -name checksums.sha256 | wc -l)" ]
+}
+
+@test "928: a pack that fails keeps the tarball of an earlier run, and leaves no other" {
+    STAGE_DIR="${OUT}"
+    run do_stage
+    [ "$status" -eq 0 ]
+    local t="${OUT}/anolis-stage-project-9.9.9-x86_64.tar.gz" before tool
+    before=$(sha256sum < "${t}")
+    mkdir "${BATS_TEST_TMPDIR}/fail"
+    for tool in tar gzip; do
+        rm -f "${BATS_TEST_TMPDIR}"/fail/*
+        printf '#!/bin/sh\n[ "$1" = --version ] && echo "tar (GNU tar) 1"\ncase "$*" in --create*|-n) printf x; exit 2 ;; esac\nexec /usr/bin/env -i PATH=/usr/bin:/bin %s "$@"\n' "${tool}" > "${BATS_TEST_TMPDIR}/fail/${tool}"
+        chmod +x "${BATS_TEST_TMPDIR}/fail/${tool}"
+        PATH="${BATS_TEST_TMPDIR}/fail:${PATH}" run do_stage
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"could not write"* ]]
+        [ "$(sha256sum < "${t}")" = "${before}" ]
+        [ "$(ls -A "${OUT}" | wc -l)" -eq 2 ]
+    done
+}
+
+@test "928: what packing needs is checked before anything is downloaded" {
+    STAGE_DIR="${OUT}"
+    _stage_fetch() { echo DOWNLOADED; }
+    for SOURCE_DATE_EPOCH in abc "1 day" 1e9 1.5 -1; do
+        run do_stage
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"SOURCE_DATE_EPOCH is '${SOURCE_DATE_EPOCH}'"* ]]
+        [[ "${output}" != *DOWNLOADED* ]]
+    done
+    unset SOURCE_DATE_EPOCH
+    tar() { echo "BusyBox v1.36"; }
+    run do_stage
+    unset -f tar
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"needs GNU tar"* ]]
+    [[ "${output}" != *DOWNLOADED* ]]
+    command() { [[ "$2" != gzip ]] && builtin command "$@"; }
+    run do_stage
+    unset -f command
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"needs gzip"* ]]
+    [[ "${output}" != *DOWNLOADED* ]]
+}
+
+@test "928: an unpacked bundle can be read and run by others, whatever the project's modes" {
+    local copy x; copy="$(_copy_fixture)"; x="$(mktemp -d -p "${FIXTURES}")"
+    find "${copy}" -type f -exec chmod 700 {} +
+    PROJECT_DIR="${copy}"; STAGE_DIR="${OUT}"
+    run do_stage
+    [ "$status" -eq 0 ]
+    ( umask 022; tar -xzf "${OUT}"/*.tar.gz -C "${x}" --strip-components=1 )
+    [ "$(stat -c %a "${x}/install.sh")" = 755 ]
+    [ "$(stat -c %a "${x}/bin/anolis-runtime")" = 755 ]
+    [ "$(stat -c %a "${x}/config/runtime.yaml")" = 644 ]
+    [ "$(stat -c %a "${x}/projects/stage-project/machine-profile.yaml")" = 644 ]
+    [ "$(stat -c %a "${x}/projects")" = 755 ]
+}
+
 # Copy the fixture project into a writable temp dir so a test can mutate it.
 # Keeps the "stage-project" basename so the produced bundle name is stable
 # (the profile is derived from the project dir's basename).

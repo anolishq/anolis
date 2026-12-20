@@ -91,6 +91,7 @@ PREFIX_EXPLICIT=0
 # inert default `manual`. install.sh only ever installs an inert variant.
 RUNTIME_VARIANT=""
 HEALTH_FAILED=0
+RUNTIME_CONFIG_NEW=0     # 1 when phase_config_runtime installed runtime.yaml from the project
 # `systemctl restart anolis-runtime` failed in phase_start.
 RUNTIME_RESTART_FAILED=0
 # Character classes spelled out: bash reads a bracket range such as [A-Za-z]
@@ -1051,6 +1052,7 @@ phase_config_runtime() {
         cp "${src}" "${dest}"
         chown "${ANOLIS_USER}:${ANOLIS_USER}" "${dest}"
         log_ok "config (runtime): replaced with variant '${variant}'"
+        RUNTIME_CONFIG_NEW=1
         _pin_runtime_data_dir "${dest}" new
     elif [[ -f "${dest}" ]]; then
         # Preserve an operator-edited/activated config across upgrades; only warn
@@ -1068,6 +1070,7 @@ phase_config_runtime() {
         cp "${src}" "${dest}"
         chown "${ANOLIS_USER}:${ANOLIS_USER}" "${dest}"
         log_ok "config (runtime): installed variant '${variant}'"
+        RUNTIME_CONFIG_NEW=1
         _pin_runtime_data_dir "${dest}" new
     fi
 
@@ -1318,6 +1321,40 @@ PY
     sed 's/^/    /' "${file}"
 }
 
+# Export the two variables the runtime reads from the systemd environment file
+# $1, one pair of quotes around the value removed. Read as data, never as shell,
+# and no other name: it could be one this script uses.
+_export_runtime_tokens() {
+    local line value
+    [[ -f "$1" ]] || return 0
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ "${line}" =~ ^(ANOLIS_API_TOKEN|INFLUXDB_TOKEN)= ]] || continue
+        value="${line#*=}"
+        if [[ "${value}" =~ ^\"(.*)\"$ || "${value}" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+        export "${line%%=*}=${value}"
+    done < "$1"
+}
+
+# Why the runtime refused the config $1, from its output in $2 and $3 and its
+# exit status $4. Never the text of the config: a token can be on any line of it,
+# and this output is often piped to a log.
+_print_config_refusal() {
+    local cfg="$1" why
+    why=$(cat "$2" "$3" | grep -E '^ERROR' | tail -3) || true
+    [[ -n "${why}" ]] || why=$(cat "$2" "$3" | tail -5)
+    why="${why:-(it printed nothing)}"
+    printf '    %s\n' "${why//$'\n'/$'\n    '}"
+    log_info "  anolis-runtime --check-config exited $4"
+    [[ "${why}" != *automation.behavior_tree* ]] || return 0  # that names the tree, not this file
+    if [[ ${RUNTIME_CONFIG_NEW} -eq 1 ]]; then
+        log_info "  The file came from the project's $(basename "${RESOLVED_VARIANT_SRC:-variant}"); fix it there."
+    else
+        log_info "  The file is the one this machine already had; fix it in ${cfg}, then install again."
+    fi
+    [[ "${why}" != *"yaml-cpp: error at line "* ]] \
+        || log_info "  The installer can have added a line or two above, so look a little higher than the line named."
+}
+
 phase_host_preflight() {
     local tmp out err
     tmp=$(mktemp -d) || die "host preflight: cannot create a temp dir"
@@ -1327,6 +1364,22 @@ phase_host_preflight() {
 
     if _run_as_service "${PREFIX}/bin/anolis-runtime" --version >"${out}" 2>"${err}"; then
         log_ok "host preflight: anolis-runtime runs as ${ANOLIS_USER}"
+        # The preflight of the config reads a subset of YAML, and passes some
+        # files the runtime cannot parse (#743). Ask the runtime itself, with the
+        # tokens the service gives it, which a config with auth on needs. They
+        # go through the environment, so no argument list shows them.
+        local cfg="${PREFIX}/config/runtime.yaml"
+        if [[ ! -f "${cfg}" ]]; then
+            :
+        elif ( _export_runtime_tokens "${RUNTIME_ENV_FILE}"
+               _run_as_service "${PREFIX}/bin/anolis-runtime" --check-config "${cfg}" ) >"${out}" 2>"${err}"; then
+            log_ok "host preflight: anolis-runtime loads ${cfg}"
+        else
+            local refused=$?
+            log_err "host preflight: anolis-runtime cannot load ${cfg}"
+            _print_config_refusal "${cfg}" "${out}" "${err}" "${refused}"
+            failed=1
+        fi
     else
         log_err "host preflight: anolis-runtime cannot run on this host as ${ANOLIS_USER}"
         sed 's/^/    /' "${err}" | head -5
@@ -4412,8 +4465,8 @@ Verify:
 See manifest.json for component versions.
 EOF
 
-    ( cd "${dest}" && find . -type f -not -name 'checksums.sha256' | sort \
-        | xargs sha256sum > checksums.sha256 )
+    ( cd "${dest}" && find . -type f -not -name 'checksums.sha256' -print0 | LC_ALL=C sort -z \
+        | xargs -0 sha256sum > checksums.sha256 )
 
     rm -rf "${dl}"
 }
@@ -4440,9 +4493,42 @@ resolve_target_arch() {
     printf '%s' "${arch}"
 }
 
+# Pack the directory $1 as the tarball $3, under the top-level name $2.
+#
+# The same project and pins give the same bytes on any machine, so the digest
+# vouches for the contents, and nothing of the machine goes to the target (#928):
+# entries in one order, owned by 0:0, with one time and fixed modes, whatever the
+# project's clone and the temp dir gave them, and no time or name in the gzip
+# header. The time is SOURCE_DATE_EPOCH when it is set, and 1980-01-01 UTC
+# otherwise: tar warns about 1970.
+_pack_bundle() {
+    local dir="$1" name="$2" dest="$3" tmp="$3.tmp.$$"
+    find "${dir}" -type f -exec chmod 644 {} +
+    chmod 755 "${dir}"/bin/* "${dir}/install.sh"
+    if ! env -u TAR_OPTIONS tar --create --directory="$(dirname "${dir}")" --format=gnu --sort=name \
+        --owner=0 --group=0 --numeric-owner --mode='a-s,u=rwX,go=rX' --mtime="@${SOURCE_DATE_EPOCH:-315532800}" \
+        --transform="flags=r;s|^$(basename "${dir}")|${name}|" "$(basename "${dir}")" \
+        | env -u GZIP gzip -n > "${tmp}" || ! mv -f "${tmp}" "${dest}"; then
+        rm -f "${tmp}"
+        die "stage: could not write ${dest}"
+    fi
+}
+
+# What packing needs, checked before anything is downloaded.
+_check_pack_deps() {
+    # Not a pipe into grep -q: that closes it early, and pipefail then reports
+    # tar's SIGPIPE as a missing GNU tar.
+    [[ "$(tar --version 2>/dev/null)" == *"GNU tar"* ]] \
+        || die "--stage needs GNU tar, for a bundle that is the same wherever it is made; this machine's tar is another one"
+    command -v gzip >/dev/null 2>&1 || die "--stage needs gzip"
+    [[ "${SOURCE_DATE_EPOCH:-0}" =~ ^[0-9]{1,11}$ ]] \
+        || die "SOURCE_DATE_EPOCH is '${SOURCE_DATE_EPOCH}'; it must be a whole number of seconds since 1970"
+}
+
 # --stage: build an offline bundle from a config and tar it (no install).
 do_stage() {
     stage_check_deps
+    _check_pack_deps
     local arch
     arch=$(resolve_target_arch)
 
@@ -4458,10 +4544,7 @@ do_stage() {
     mkdir -p "${STAGE_DIR}"
     local abs_out
     abs_out=$(cd "${STAGE_DIR}" && pwd)
-    ( cd "$(dirname "${staging}")" \
-        && cp -r "$(basename "${staging}")" "${bundle}" \
-        && tar -czf "${abs_out}/${bundle}.tar.gz" "${bundle}" \
-        && rm -rf "${bundle}" )
+    _pack_bundle "${staging}" "${bundle}" "${abs_out}/${bundle}.tar.gz"
     # Standard `sha256sum` output — digest plus a *bare* filename — so the
     # air-gap operator's `sha256sum -c` works from whatever directory they
     # carried both files into (#268). Staging an absolute path here would name a
@@ -4581,7 +4664,7 @@ main() {
             dry_run_phase "install runtime config, variant '${RUNTIME_VARIANT:-manual}' (verify inert; skip if exists)"
         fi
         dry_run_phase "generate runtime API token at ${RUNTIME_ENV_FILE} (reuse if exists)"
-        dry_run_phase "host preflight: run each binary and each provider's --check-host as ${ANOLIS_USER}"
+        dry_run_phase "host preflight: run each binary, the runtime's --check-config and each provider's --check-host as ${ANOLIS_USER}"
         dry_run_phase "write manifest.json"
         dry_run_phase "install systemd units"
         [[ ${WITH_TELEMETRY_EXPORT} -eq 1 ]] && dry_run_phase "provision telemetry-export service (venv + config + unit; inert until secrets)"

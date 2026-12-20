@@ -122,6 +122,12 @@ tar xzf anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz
 sudo anolis-bioreactor-dual-dosing-0.1.41-arm64/install.sh --local anolis-bioreactor-dual-dosing-0.1.41-arm64.tar.gz
 ```
 
+Staging the same project with the same pins gives the same bytes, so two people
+can compare digests. The archive holds no user name, and its files are dated
+1980-01-01 UTC, or `SOURCE_DATE_EPOCH` when that is set. Staging needs GNU tar
+and `gzip`. Another version of either can pack differently; compare the
+`checksums.sha256` inside then.
+
 Verify before installing — the sidecar is standard `sha256sum` output, so `-c`
 works directly.
 
@@ -426,6 +432,9 @@ install prefix, it runs:
 - every binary's `--version`. A binary the host cannot load (its glibc or
   libstdc++ is too old) fails here, with the loader's message naming the missing
   version.
+- the runtime's `--check-config` on the installed `runtime.yaml`, with the tokens
+  from `/etc/anolis/runtime.env`. A file the runtime cannot load stops the
+  install, also with `--allow-unmet-host`;
 - each provider's `--check-host <its config>` (executable profile v1 §6), and
   prints what the provider reports: each unmet requirement with its fix, and any
   the provider could not determine.
