@@ -2,9 +2,9 @@
 //
 // The order is behaviour: it decides between HTTP 409 and 400 or 404, what the
 // operator reads, and whether the behaviour tree counts a failed call. Each test
-// starts from a call that breaks every rule it can and mends one at a time, so
-// the next refusal in line has to appear. A reordering then names the two rules
-// that changed places.
+// starts from a call that breaks several rules and mends one at a time, so the
+// next refusal in line has to appear. A reordering then names the two rules that
+// changed places.
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -55,7 +55,19 @@ constexpr const char *kTooSoon = "may be called once every";
 
 struct StopLatch : control::IActuationLatch {
     std::atomic<bool> engaged{false};
-    bool is_engaged() const override { return engaged.load(); }
+    bool admits_hooks = false;
+    // Run when the router asks for the second time: the first question it has
+    // for a call that has just got its provider's lock.
+    std::function<void()> while_waiting_for_the_lock;
+    mutable int asked = 0;
+
+    bool is_engaged() const override {
+        if (++asked == 2 && while_waiting_for_the_lock) {
+            while_waiting_for_the_lock();
+        }
+        return engaged.load();
+    }
+    bool admits_fault_entry_hooks() const override { return admits_hooks; }
 };
 
 struct LossLatch : control::IDeviceLossLatch {
@@ -69,12 +81,17 @@ protected:
     void SetUp() override {
         mock->_id = "sim0";
         ON_CALL(*mock, provider_id()).WillByDefault(ReturnRef(mock->_id));
-        ON_CALL(*mock, is_available()).WillByDefault(Invoke([this] { return available; }));
+        ON_CALL(*mock, is_available()).WillByDefault(Invoke([this] {
+            if (while_looking_it_up) {
+                while_looking_it_up();
+            }
+            return available;
+        }));
         ON_CALL(*mock, list_devices(_)).WillByDefault(Invoke([](std::vector<Device> &devices) {
             devices.emplace_back().set_device_id("dev1");
             return true;
         }));
-        // "free" runs in any mode; "manual_only" and "fault_only" do not. Each
+        // "free" runs in any mode, and the others only in the one they name. Each
         // takes one required argument, and "free" has a minimum interval that no
         // test outlasts.
         ON_CALL(*mock, describe_device("dev1", _))
@@ -97,6 +114,7 @@ protected:
                 add("free", 1, nullptr, 600000);
                 add("manual_only", 2, "MANUAL", 0);
                 add("fault_only", 3, "FAULT", 0);
+                add("auto_only", 4, "AUTO", 0);
                 return true;
             }));
         ON_CALL(*mock, call(_, _, _, _, _)).WillByDefault(Invoke([this](auto &&...) {
@@ -134,6 +152,11 @@ protected:
         return req;
     }
 
+    static control::CallRequest from_hook(control::CallRequest req) {
+        req.is_automated = true;
+        return req;
+    }
+
     // Returns the result, for what else a test wants to ask of it.
     control::CallResult expect_refused(const control::CallRequest &req, adpp::Status_Code code, const char *text) {
         const int before = sent;
@@ -155,6 +178,8 @@ protected:
     LossLatch loss;
     std::shared_ptr<NiceMock<MockProviderHandle>> mock = std::make_shared<NiceMock<MockProviderHandle>>();
     bool available = true;
+    // Run between the checks of the mode and those of the function.
+    std::function<void()> while_looking_it_up;
     int sent = 0;
 };
 
@@ -209,18 +234,44 @@ TEST_F(RefusalOrderTest, ATreesCallOnArrival) {
 }
 
 // A hook of a transition toward actuation hears of a FAULT before anything else
-// (#775).
+// (#775). Otherwise a hook is judged as an operator is, except that AUTO does
+// not refuse it.
 TEST_F(RefusalOrderTest, AHooksCallOnArrival) {
-    auto hook = request("no-slash", "x");
-    hook.is_automated = true;
-    expect_refused(hook, kPrecondition, kIdle);
-
-    hook.fault_requests_at_transition = 0;
+    stop.engaged = true;
+    auto stamped = from_hook(request("no-slash", "x"));
+    expect_refused(stamped, kPrecondition, kIdle);
+    stamped.fault_requests_at_transition = 0;
     set_mode(RuntimeMode::MANUAL);
     set_mode(RuntimeMode::FAULT);
     set_mode(RuntimeMode::MANUAL);
     set_mode(RuntimeMode::IDLE);
-    expect_refused(hook, kPrecondition, kFaultDuring);
+    expect_refused(stamped, kPrecondition, kFaultDuring);
+
+    set_mode(RuntimeMode::MANUAL);
+    set_mode(RuntimeMode::AUTO);
+    expect_refused(from_hook(request("no-slash", "x")), kInvalid, "Invalid device handle");
+    expect_refused(from_hook(request("sim0/dev1", "manual_only")), kPrecondition, kAllowedOnly);
+    expect_refused(from_hook(request("sim0/dev1", "free")), kPrecondition, kLatched);
+    stop.engaged = false;
+    expect_refused(from_hook(request("sim0/dev1", "free")), kInvalid, "level");
+}
+
+// The stop lets a hook on an entry to FAULT past its latch only when it says so
+// (#251). Every other rule still applies to that hook.
+TEST_F(RefusalOrderTest, AFaultEntryHooksCallPassesOnlyTheLatch) {
+    stop.engaged = true;
+    const auto entry = [](control::CallRequest req) {
+        req.is_automated = true;
+        req.fault_entry_hook = true;
+        return req;
+    };
+    stop.admits_hooks = true;
+    expect_refused(entry(with_level(request("sim0/dev1", "free"))), kPrecondition, kIdle);
+    set_mode(RuntimeMode::MANUAL);
+    expect_refused(entry(request("sim0/dev1", "fault_only")), kPrecondition, kAllowedOnly);
+    expect_refused(entry(request("sim0/dev1", "free")), kInvalid, "level");
+    stop.admits_hooks = false;
+    expect_refused(entry(request("sim0/dev1", "free")), kPrecondition, kLatched);
 }
 
 // After a wait the stop latch is asked first, ahead of the mode: the one way
@@ -279,6 +330,54 @@ TEST_F(RefusalOrderTest, ATreesCallAfterAWait) {
     EXPECT_FALSE(expect_refused(req, kPrecondition, kLost).automation_stopped);
 }
 
+// Once AUTO has ended, that is what the tree is told, not that the mode it
+// ended in refuses the call. Otherwise it is charged a failed call (#762).
+TEST_F(RefusalOrderTest, ATreesCallHearsThatAutoEndedBeforeTheModeThatFollowed) {
+    set_mode(RuntimeMode::MANUAL);
+    set_mode(RuntimeMode::AUTO);
+    mock->while_waiting_for_session = [this] {
+        set_mode(RuntimeMode::MANUAL);
+        set_mode(RuntimeMode::IDLE);
+    };
+    EXPECT_TRUE(expect_refused(from_tree(with_level(request("sim0/dev1", "free"))), kPrecondition, kAutoEnded)
+                    .automation_stopped);
+
+    set_mode(RuntimeMode::MANUAL);
+    set_mode(RuntimeMode::AUTO);
+    mock->while_waiting_for_session = [this] { set_mode(RuntimeMode::MANUAL); };
+    EXPECT_TRUE(expect_refused(from_tree(with_level(request("sim0/dev1", "auto_only"))), kPrecondition, kAutoEnded)
+                    .automation_stopped);
+
+    // The same when AUTO ends while the call is being looked up.
+    set_mode(RuntimeMode::AUTO);
+    stop.engaged = true;
+    while_looking_it_up = [this] { set_mode(RuntimeMode::MANUAL); };
+    EXPECT_TRUE(expect_refused(from_tree(with_level(request("sim0/dev1", "auto_only"))), kPrecondition, kAutoEnded)
+                    .automation_stopped);
+}
+
+// The minimum interval is asked between the two waits: after what may have
+// changed while the call waited for its provider's lock, and before it waits for
+// the session.
+TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedBetweenTheWaits) {
+    set_mode(RuntimeMode::MANUAL);
+    set_mode(RuntimeMode::AUTO);
+    const auto req = from_tree(with_level(request("sim0/dev1", "free")));
+    ASSERT_TRUE(router.execute_call(req, providers).success);
+
+    bool waited = false;
+    mock->while_waiting_for_session = [this, &waited] {
+        waited = true;
+        set_mode(RuntimeMode::MANUAL);
+    };
+    EXPECT_FALSE(expect_refused(req, kPrecondition, kTooSoon).automation_stopped);
+    EXPECT_FALSE(waited);
+
+    stop.asked = 0;
+    stop.while_waiting_for_the_lock = [this] { set_mode(RuntimeMode::MANUAL); };
+    EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);
+}
+
 TEST_F(RefusalOrderTest, AHooksCallAfterAWait) {
     set_mode(RuntimeMode::MANUAL);
     auto hook = with_level(request("sim0/dev1", "manual_only"));
@@ -294,15 +393,23 @@ TEST_F(RefusalOrderTest, AHooksCallAfterAWait) {
     stop.engaged = false;
     set_mode(RuntimeMode::MANUAL);
     hook.fault_requests_at_transition = 1;
-    mock->while_waiting_for_session = [this] { set_mode(RuntimeMode::FAULT); };
+    mock->while_waiting_for_session = [this] {
+        set_mode(RuntimeMode::FAULT);
+        set_mode(RuntimeMode::MANUAL);
+        set_mode(RuntimeMode::IDLE);
+    };
     expect_refused(hook, kPrecondition, kFaultDuring);
+
+    set_mode(RuntimeMode::MANUAL);
+    hook.fault_requests_at_transition.reset();
+    mock->while_waiting_for_session = [this] { set_mode(RuntimeMode::IDLE); };
+    expect_refused(hook, kPrecondition, kIdle);
 }
 
-// A safe-state call is asked none of it, only whether it names something real
-// and its arguments fit.
-TEST_F(RefusalOrderTest, ASafeStateCallIsStoppedOnlyByWhatItNamesAndItsArguments) {
+// A safe-state call is asked only whether what it names is there and whether its
+// arguments fit.
+TEST_F(RefusalOrderTest, ASafeStateCallIsRefusedOnlyForWhatItNamesOrItsArguments) {
     stop.engaged = true;
-    loss.handles.insert("sim0/dev1");
     const auto safe = [](control::CallRequest req) {
         req.safe_state = true;
         return req;
@@ -310,6 +417,9 @@ TEST_F(RefusalOrderTest, ASafeStateCallIsStoppedOnlyByWhatItNamesAndItsArguments
     ASSERT_EQ(mode.current_mode(), RuntimeMode::IDLE);
 
     expect_refused(safe(request("no-slash", "x")), kInvalid, "Invalid device handle");
+    available = false;
+    expect_refused(safe(request("sim0/dev1", "fault_only")), kUnavailable, "Provider not available");
+    available = true;
     expect_refused(safe(request("sim0/dev1", "fault_only")), kInvalid, "level");
     EXPECT_TRUE(router.execute_call(safe(with_level(request("sim0/dev1", "fault_only"))), providers).success);
     EXPECT_TRUE(router.execute_call(safe(with_level(request("sim0/dev1", "free"))), providers).success);
