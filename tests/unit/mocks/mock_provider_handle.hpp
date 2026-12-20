@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -69,7 +70,14 @@ public:
         return ok;
     }
     bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
-              const ValueMap &args, CallResponse &response, provider::ExchangeError &error) override {
+              const ValueMap &args, CallResponse &response, provider::ExchangeError &error,
+              const provider::DispatchCheck &may_dispatch) override {
+        if (while_waiting_for_session) {
+            while_waiting_for_session();
+        }
+        if (!may_dispatch()) {
+            return false;
+        }
         const bool ok = call(device_id, function_id, function_name, args, response);
         if (!ok) {
             if (own_failure) {
@@ -81,6 +89,10 @@ public:
         }
         return ok;
     }
+
+    // Run while a call waits its turn behind another exchange, before its last
+    // check, so a test can change what allowed it (#1004).
+    std::function<void()> while_waiting_for_session;
 
     MOCK_METHOD(std::string, last_error, (), (const, override));
     MOCK_METHOD(anolis::deviceprovider::v1::Status_Code, last_status_code, (), (const, override));

@@ -118,7 +118,7 @@ bool CallRouter::mode_gates_refuse(const CallRequest& request, CallResult& resul
     }
     // A hook of a transition that moves toward actuation, once a FAULT has been
     // requested since that transition began: FAULT's hooks have the last word
-    // (#775). Checked again after the provider lock, like every gate here.
+    // (#775). Checked again after each wait, like every gate here.
     if (request.fault_requests_at_transition.has_value() &&
         mode_manager_->fault_requested_since(*request.fault_requests_at_transition)) {
         result.error_message = "Refused: a FAULT was requested during this transition";
@@ -163,6 +163,41 @@ bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry
             LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
             return true;
         }
+    }
+    return false;
+}
+
+bool CallRouter::refused_since_admitted(const CallRequest& request, const registry::FunctionSpec& spec,
+                                        const std::string& resolved_function_name, CallResult& result) const {
+    // An e-stop could have engaged (and its ladder run to completion for this
+    // provider) while this call waited; without this check an actuating call
+    // would land after the safe state was applied. Safe-state calls are exempt.
+    if (latch_holds(request, spec)) {
+        result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
+        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        LOG_WARN("[CallRouter] " << result.error_message);
+        return true;
+    }
+
+    // The mode may have changed (#762). Automation is refused from the moment a
+    // transition out of AUTO starts, while the mode still reads AUTO, so a tree
+    // command cannot land after a before-hook made the output safe. Safe-state
+    // calls are exempt so the ladder can always run.
+    if (automation_stopped_refuses(request, result) || mode_gates_refuse(request, result) ||
+        allowed_modes_refuse(request, spec, resolved_function_name, result)) {
+        return true;
+    }
+
+    // The device could have gone unreachable, and the tree's command would land
+    // on a device nobody has re-armed.
+    if (!request.safe_state && request.is_behavior_tree && device_loss_latch_ != nullptr &&
+        device_loss_latch_->is_latched(request.device_handle) && registry::is_actuating(spec)) {
+        result.error_message =
+            "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
+            "automation";
+        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
+        return true;
     }
     return false;
 }
@@ -287,38 +322,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     ProviderLock provider_lock_handle = get_or_create_provider_lock(provider_id);
     std::lock_guard<std::mutex> provider_lock(*provider_lock_handle);
 
-    // Re-check the latch after acquiring the provider lock. An e-stop could have
-    // engaged (and its ladder run to completion for this provider) while this
-    // call waited for the lock; without this check an in-flight actuating call
-    // would land after the safe state was applied. Safe-state calls are exempt.
-    if (latch_holds(request, *func_spec)) {
-        result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
-        LOG_WARN("[CallRouter] " << result.error_message);
-        return result;
-    }
-
-    // Every mode gate above ran before this call waited for the lock, and the
-    // mode may have changed since (#762). Automation is refused from the moment
-    // a transition out of AUTO starts, while the mode still reads AUTO, so a
-    // tree command cannot land after a before-hook made the output safe.
-    // Safe-state calls are exempt so the ladder can always run.
-    if (automation_stopped_refuses(request, result) || mode_gates_refuse(request, result) ||
-        allowed_modes_refuse(request, *func_spec, resolved_function_name, result)) {
-        return result;
-    }
-
-    // Re-check the loss latch after acquiring the provider lock, for the same
-    // reason as the e-stop latch above: the device could have gone unreachable
-    // while this call waited, and the tree's command would land on a device
-    // nobody has re-armed.
-    if (!request.safe_state && request.is_behavior_tree && device_loss_latch_ != nullptr &&
-        device_loss_latch_->is_latched(request.device_handle) && registry::is_actuating(*func_spec)) {
-        result.error_message =
-            "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
-            "automation";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
-        LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
+    // What allowed the call may have changed while it waited for the lock. Asked
+    // again once it has the session, which is what decides (#1004). Asked here
+    // too, so a call that can no longer run does not wait for the session with
+    // the lock the stop's own calls need.
+    if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
         return result;
     }
 
@@ -326,11 +334,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // one dispatched (#566), with the time remaining: refused, not deferred, so
     // the caller decides whether to retry. Under the provider lock, so two calls
     // cannot both pass. Safe-state calls are exempt, and are still recorded.
+    const auto now = std::chrono::steady_clock::now();
+    const std::string interval_key = request.device_handle + "/" + std::to_string(func_spec->function_id);
     if (func_spec->min_interval_ms > 0) {
-        const auto now = std::chrono::steady_clock::now();
-        const std::string key = request.device_handle + "/" + std::to_string(func_spec->function_id);
         std::lock_guard<std::mutex> lock(last_dispatch_mutex_);
-        const auto last = last_dispatch_.find(key);
+        const auto last = last_dispatch_.find(interval_key);
         if (!request.safe_state && last != last_dispatch_.end()) {
             const auto interval = std::chrono::milliseconds(func_spec->min_interval_ms);
             const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last->second);
@@ -343,16 +351,31 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
                 return result;
             }
         }
-        last_dispatch_[key] = now;
     }
+
+    // Asked by the session once nothing else can make the call wait (#1004).
+    const auto may_dispatch = [&] {
+        if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
+            return false;
+        }
+        if (func_spec->min_interval_ms > 0) {
+            std::lock_guard<std::mutex> lock(last_dispatch_mutex_);
+            last_dispatch_[interval_key] = now;
+        }
+        result.dispatched = true;
+        return true;
+    };
 
     // Forward call to provider
     anolis::deviceprovider::v1::CallResponse call_response;
-    result.dispatched = true;
     // This call's own failure, not the provider's last one: a poll can run its
     // exchange between this one releasing the session and us looking (#950).
     provider::ExchangeError failure;
-    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, args, call_response, failure)) {
+    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, args, call_response, failure,
+                        may_dispatch)) {
+        if (!result.dispatched) {
+            return result;  // refused, and may_dispatch said why
+        }
         result.error_message = "Provider call failed: " + failure.message;
         result.status_code = failure.code;
         log_call_record(request, resolved_function_name, args,

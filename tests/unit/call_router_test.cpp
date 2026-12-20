@@ -5,7 +5,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -19,9 +22,12 @@
 #include "automation/mode_manager.hpp"
 #include "control/i_actuation_latch.hpp"
 #include "control/i_device_loss_latch.hpp"
+#include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
+#include "provider/provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "runtime/config.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -1926,6 +1932,179 @@ TEST_F(CallRouterTest, MinIntervalRefusesACallThatArrivesTooSoon) {
 
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
     EXPECT_TRUE(router->execute_call(req, *provider_registry).success);
+}
+
+// #1004: a call can wait for the session behind a poll after the router's own
+// checks. Each thing that can withdraw its permission is checked again there.
+TEST_F(CallRouterTest, ACallIsRefusedWhenTheStopLatchesWhileItWaitsForTheSession) {
+    RegisterMockDeviceWithPolicies();
+    StubLatch latch;
+    router->set_actuation_latch(&latch);
+    mock_provider->while_waiting_for_session = [&] { latch.engaged = true; };
+    EXPECT_CALL(*mock_provider, call(_, _, _, _, _)).Times(0);
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    const auto result = router->execute_call(req, *provider_registry);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.dispatched);
+    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_THAT(result.error_message, HasSubstr("latched by e-stop"));
+}
+
+TEST_F(CallRouterTest, ATreeCallIsRefusedWhenAutoEndsWhileItWaitsForTheSession) {
+    RegisterMockDeviceWithPolicies();
+    std::string err;
+    ASSERT_TRUE(mode_manager->set_mode(automation::RuntimeMode::AUTO, err)) << err;
+    mock_provider->while_waiting_for_session = [&] {
+        ASSERT_TRUE(mode_manager->set_mode(automation::RuntimeMode::MANUAL, err)) << err;
+    };
+    EXPECT_CALL(*mock_provider, call(_, _, _, _, _)).Times(0);
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    req.is_automated = true;
+    req.is_behavior_tree = true;
+    const auto result = router->execute_call(req, *provider_registry);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.dispatched);
+    EXPECT_TRUE(result.automation_stopped) << "or the tree counts it as a failed call";
+}
+
+TEST_F(CallRouterTest, ATreeCallIsRefusedWhenItsDeviceIsLostWhileItWaitsForTheSession) {
+    RegisterMockDeviceWithPolicies();
+    std::string err;
+    ASSERT_TRUE(mode_manager->set_mode(automation::RuntimeMode::AUTO, err)) << err;
+    StubDeviceLossLatch loss;
+    router->set_device_loss_latch(&loss);
+    mock_provider->while_waiting_for_session = [&] { loss.handles.insert("sim0/dev1"); };
+    EXPECT_CALL(*mock_provider, call(_, _, _, _, _)).Times(0);
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    req.is_automated = true;
+    req.is_behavior_tree = true;
+    const auto result = router->execute_call(req, *provider_registry);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.dispatched);
+    EXPECT_THAT(result.error_message, HasSubstr("has not been re-armed"));
+}
+
+// A call whose permission went while it waited for the provider's lock is
+// refused there. It must not go on to wait for the session, because the stop's
+// own calls need the lock it would hold.
+TEST_F(CallRouterTest, ACallRefusedAfterTheProviderLockDoesNotWaitForTheSession) {
+    RegisterMockDeviceWithPolicies();
+    struct : control::IActuationLatch {
+        mutable int asked = 0;
+        bool is_engaged() const override { return ++asked > 1; }  // engages after the first check
+    } latch;
+    router->set_actuation_latch(&latch);
+    bool waited = false;
+    mock_provider->while_waiting_for_session = [&] { waited = true; };
+    EXPECT_CALL(*mock_provider, call(_, _, _, _, _)).Times(0);
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    const auto result = router->execute_call(req, *provider_registry);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(waited);
+    EXPECT_THAT(result.error_message, HasSubstr("latched by e-stop"));
+}
+
+// The stop's own calls wait their turn too, with the latch already engaged.
+TEST_F(CallRouterTest, ASafeStateCallIsSentThoughTheStopLatchesWhileItWaits) {
+    RegisterMockDeviceWithPolicies();
+    StubLatch latch;
+    router->set_actuation_latch(&latch);
+    mock_provider->while_waiting_for_session = [&] { latch.engaged = true; };
+    EXPECT_CALL(*mock_provider, call("dev1", _, "pulse", _, _)).WillOnce(Return(true));
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    req.safe_state = true;
+    EXPECT_TRUE(router->execute_call(req, *provider_registry).success);
+}
+
+// A call refused at the session was not sent, so it does not start the
+// function's minimum interval.
+TEST_F(CallRouterTest, ACallRefusedAtTheSessionDoesNotCountForTheMinInterval) {
+    RegisterMockDeviceWithPolicies();
+    StubLatch latch;
+    router->set_actuation_latch(&latch);
+    mock_provider->while_waiting_for_session = [&] { latch.engaged = true; };
+    EXPECT_CALL(*mock_provider, call("dev1", _, "pulse", _, _)).WillOnce(Return(true));
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    ASSERT_FALSE(router->execute_call(req, *provider_registry).success);
+
+    latch.engaged = false;
+    mock_provider->while_waiting_for_session = nullptr;
+    const auto result = router->execute_call(req, *provider_registry);
+    EXPECT_TRUE(result.success) << result.error_message;
+}
+
+// #1004 as it happened, with the real session: a call waits behind a poll while
+// the stop chain takes the latch, and must not reach the provider afterwards.
+TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("anolis_late_call_test-" + std::to_string(nonce));
+    fs::create_directories(dir);
+
+    auto handle = std::make_shared<provider::ProviderHandle>("p0", PROVIDER_EMPTY_INVENTORY_HELPER_PATH,
+                                                             std::vector<std::string>{"--stop-chain", dir.string()},
+                                                             15000, 1000, 1000, 1000);
+    ASSERT_TRUE(handle->start()) << handle->last_error();
+    provider::ProviderRegistry providers;
+    registry::DeviceRegistry devices;
+    ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();
+    providers.add_provider("p0", handle);
+    state::StateCache cache(devices, 500);
+    ASSERT_TRUE(cache.initialize());
+    control::CallRouter calls(devices, cache);
+    const runtime::SafetyConfig safety;
+    control::SafeStateController stop(devices, calls, providers, safety);
+    calls.set_actuation_latch(&stop);
+
+    std::ofstream(dir / "hold_read") << "1";
+    auto poll = std::async(std::launch::async, [&] { cache.poll_once(providers); });
+    for (int i = 0; i < 500 && !fs::exists(dir / "reading"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_TRUE(fs::exists(dir / "reading")) << "control: the poll must hold the session";
+
+    control::CallRequest req;
+    req.device_handle = "p0/motor0";
+    req.function_name = "set_pwm";
+    req.args["pwm"].set_type(anolis::deviceprovider::v1::VALUE_TYPE_INT64);
+    req.args["pwm"].set_int64_value(50);
+    auto call = std::async(std::launch::async, [&] { return calls.execute_call(req, providers); });
+    // Long enough for the call to pass the router's checks. On a slower host it
+    // is refused there instead, and the test still holds.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    stop.hold("stop chain in force");
+    fs::remove(dir / "hold_read");
+
+    const auto result = call.get();
+    poll.get();
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.dispatched);
+    EXPECT_THAT(result.error_message, HasSubstr("latched by e-stop"));
+    EXPECT_FALSE(fs::exists(dir / "calls")) << "sent after the stop chain took the latch";
+    handle->stop();
+    fs::remove_all(dir);
 }
 
 TEST_F(CallRouterTest, MinIntervalExemptsSafeStateCalls) {

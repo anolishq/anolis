@@ -6,6 +6,7 @@
  */
 
 #include <chrono>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -27,6 +28,14 @@ struct ExchangeError {
     anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
 };
+
+/**
+ * @brief Asked once a call has the session, immediately before it is sent.
+ *
+ * Returning false withdraws the call: nothing is sent. It runs on the caller's
+ * thread with the session held, so it must not start another exchange.
+ */
+using DispatchCheck = std::function<bool()>;
 
 /**
  * @brief Abstract handle for a connected provider session.
@@ -131,15 +140,25 @@ public:
                       anolis::deviceprovider::v1::CallResponse &response) = 0;
 
     /**
-     * @brief call() that also gives this call's own failure code and message.
+     * @brief call() that asks `may_dispatch` last, and gives this call's own
+     * failure code and message.
      *
-     * The default takes them from last_status_code() and last_error(), so it
-     * is only as good as those; ProviderHandle fills them in before releasing
-     * the session.
+     * A call can wait for the session behind a poll or a health read, so what
+     * allowed it may no longer hold when its turn comes (#1004). When
+     * `may_dispatch` returns false, this returns false and sends nothing. The
+     * caller knows why it refused, so `error` says nothing about it.
+     *
+     * The default has no session to wait on. It takes the failure from
+     * last_status_code() and last_error(), so it is only as good as those;
+     * ProviderHandle fills it in before releasing the session.
      */
     virtual bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
                       const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-                      anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error) {
+                      anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error,
+                      const DispatchCheck &may_dispatch) {
+        if (!may_dispatch()) {
+            return false;
+        }
         const bool ok = call(device_id, function_id, function_name, args, response);
         if (!ok) {
             error.code = last_status_code();
