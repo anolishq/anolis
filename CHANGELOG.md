@@ -26,6 +26,13 @@ commit messages only.
 
 ### Fixed
 
+- `install.sh --rollback` no longer brings back a provider that the restored
+  version never had (#543). The backup in `.prev` collected files from every
+  earlier version. It now holds what `bin/` held, and a rollback moves a runtime
+  or provider binary that was not there then to `.prev/meta/removed/`. That takes
+  a backup made by this version: one an older `install.sh` wrote to is restored
+  as before. An install names the binaries in `bin/` that its bundle no longer
+  ships, and leaves them.
 - A project whose folder was moved or renamed after a software stop started
   unlatched, without a word (#1013). It now starts latched until
   `POST /v0/estop/clear`, and `estop.restored_reason` names the stop it found.

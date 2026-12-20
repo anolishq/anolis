@@ -228,6 +228,16 @@ on each install that actually changes the binaries — an install of a byte-iden
 `bin/` deliberately does not overwrite the backup, so `--rollback` still reaches
 the last *different* install.
 
+The backup holds the files that were in `bin/`, and replaces the one before it.
+A rollback moves a runtime or provider binary that was not in `bin/` then to
+`<prefix>/.prev/meta/removed/`, where it stays until you delete it. It leaves
+any other file alone. It moves nothing, and says so, when the backup does not
+match the record made with it, such as after an older `install.sh` has added
+files to it.
+
+An install never removes a binary. It names those in `bin/` that its bundle
+does not ship, such as a dropped provider, so that you can delete them.
+
 > **`--uninstall` is destructive beyond the binaries.** It stops, disables and
 > removes the units install.sh writes, `anolis-runtime` and
 > `anolis-telemetry-export`, then removes the prefix — which includes
