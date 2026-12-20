@@ -11,7 +11,19 @@
  * project the same runtime.name, so neither could key it. The directory is
  * stored in the file; a file that names another directory counts as corrupt.
  *
- * The file exists exactly while the latch is engaged. It is written with
+ * Moving a project changes its directory, so its file is no longer found by
+ * name (#1013). load() therefore reads the other files beside it too, and
+ * latches for one whose directory is gone, cannot be checked or is this one
+ * under another name, and for one that is not a latch record. Such a file may
+ * still be another project's stop, so it is never removed: a clear notes it in
+ * `<hash>.cleared`, this project's own list of the stops its operator cleared.
+ * A file with a later latch time is a new stop and latches again. A runtime that
+ * latches for another file writes its own at once, marked `found`
+ * (attach_latch_store), so its latch no longer depends on that file. A file
+ * marked `found` latches only its own project: nobody stopped that one. It is
+ * reported when its directory is gone, in case that project moved here.
+ *
+ * A project's own file exists exactly while its latch is engaged. It is written with
  * write-temp, fsync and rename, then the directory is synced, and removed on a
  * clear. Reading fails toward held: a file that is present but cannot be read
  * or parsed means latched.
@@ -21,6 +33,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace anolis {
 namespace control {
@@ -35,6 +48,9 @@ struct PersistedLatch {
     State state = State::Absent;
     std::optional<int64_t> latched_at_epoch_ms;  // from a well-formed file
     std::string detail;                          // why, for the log and the status surface
+    bool own_file = false;                       // this directory's own file is there, or could not be checked
+    bool found_only = false;                     // own file, written for a stop found in another (see save)
+    std::vector<std::string> not_applied;        // stops found and left alone, with why, for the log
 };
 
 class LatchStore {
@@ -47,17 +63,36 @@ public:
 
     const std::filesystem::path &path() const { return file_; }
 
-    PersistedLatch load() const;
+    /** @brief Read this directory's file, and the others for a stop left by a project that moved. */
+    PersistedLatch load();
 
-    /** @brief Write the latch durably. On failure `error` says why and no file is left half-written. */
-    bool save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error) const;
+    /**
+     * @brief Write the latch durably. On failure `error` says why and no file is left half-written.
+     * `found` marks a latch taken over from another file, with no stop on this project itself.
+     */
+    bool save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error, bool found = false) const;
 
-    /** @brief Remove the file. A missing file is success. */
-    bool remove(std::string &error) const;
+    /** @brief Remove the file, and note the others load() latched for as cleared. A missing file is success. */
+    bool remove(std::string &error);
 
 private:
+    // Another file that load() latched for, or that was cleared before.
+    struct Other {
+        std::filesystem::path file;
+        std::optional<std::string> mark;  // name and latch time, or write time without one; none when it cannot be read
+    };
+
+    PersistedLatch load_own() const;
+    void load_others(PersistedLatch &result);
+    std::filesystem::path cleared_file() const;
+    std::vector<std::string> cleared_marks() const;
+    bool note_others_cleared(std::string &error);
+
     std::filesystem::path file_;
     std::string config_dir_;
+    std::vector<Other> others_;
+    bool others_uncleared_ = false;  // others_ holds one that no clear has noted yet
+    std::string others_unread_;      // why the directory could not be listed, if it could not
 };
 
 }  // namespace control
