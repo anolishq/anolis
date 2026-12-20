@@ -23,6 +23,11 @@ commit messages only.
 
 ### Fixed
 
+- A project whose folder was moved or renamed after a software stop started
+  unlatched, without a word (#1013). It now starts latched, and
+  `estop.restored_reason` names the stop it found. A project deleted while
+  stopped also latches another project that shares its `data_dir`, once, until
+  `POST /v0/estop/clear`.
 - A call that waited behind a poll could reach its provider after the stop
   chain had latched, or after the machine had left AUTO (#1004). The latch, the
   mode and the device-loss checks now run again once the call has the provider

@@ -11,6 +11,12 @@
  * project the same runtime.name, so neither could key it. The directory is
  * stored in the file; a file that names another directory counts as corrupt.
  *
+ * Moving a project changes its directory, so its file is no longer found by
+ * name (#1013). When there is no file for this directory, load() looks at the
+ * others beside it: one that names a directory that is gone, or that is not a
+ * latch record, starts this runtime latched too. A project deleted while
+ * stopped therefore holds a neighbour that shares its data_dir until a clear.
+ *
  * The file exists exactly while the latch is engaged. It is written with
  * write-temp, fsync and rename, then the directory is synced, and removed on a
  * clear. Reading fails toward held: a file that is present but cannot be read
@@ -21,6 +27,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace anolis {
 namespace control {
@@ -47,17 +54,22 @@ public:
 
     const std::filesystem::path &path() const { return file_; }
 
-    PersistedLatch load() const;
+    /** @brief Read this directory's file or, without one, a stop left by a project that moved. */
+    PersistedLatch load();
 
     /** @brief Write the latch durably. On failure `error` says why and no file is left half-written. */
-    bool save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error) const;
+    bool save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error);
 
-    /** @brief Remove the file. A missing file is success. */
-    bool remove(std::string &error) const;
+    /** @brief Remove the file, and any other file load() latched for. A missing file is success. */
+    bool remove(std::string &error);
 
 private:
+    PersistedLatch load_moved();
+    bool remove_files(const std::vector<std::filesystem::path> &files, std::string &error);
+
     std::filesystem::path file_;
     std::string config_dir_;
+    std::vector<std::filesystem::path> moved_;  // other files load() latched for
 };
 
 }  // namespace control

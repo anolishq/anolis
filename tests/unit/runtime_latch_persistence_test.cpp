@@ -190,6 +190,36 @@ TEST(RuntimeLatchPersistenceTest, TwoProjectsWithTheSameRuntimeNameKeepTheirOwnL
     EXPECT_TRUE(a_again.get_safe_state().is_engaged());
 }
 
+// #1013: the default data_dir moves with the folder and an absolute one stays;
+// the stop is found either way, and one clear removes it.
+TEST(RuntimeLatchPersistenceTest, AProjectMovedWhileStoppedComesBackLatched) {
+    for (const bool own_data_dir : {true, false}) {
+        SCOPED_TRACE(own_data_dir);
+        const auto root = fresh_dir("anolis-1013-moved");
+        const auto config_in = [&](const std::string &folder) {
+            const auto dir = root / folder / "config";
+            return own_data_dir ? config_with_data_line(dir, "")
+                                : config_at(dir, "runtime.yaml", root / "data", "anolis-main");
+        };
+        std::string error;
+        {
+            anolis::runtime::Runtime runtime(config_in("before"));
+            ASSERT_TRUE(initialize_quietly(runtime, error)) << error;
+            runtime.get_safe_state().trigger("operator");
+        }
+        std::filesystem::rename(root / "before", root / "after");
+        {
+            anolis::runtime::Runtime moved(config_in("after"));
+            ASSERT_TRUE(initialize_quietly(moved, error)) << error;
+            EXPECT_TRUE(moved.get_safe_state().is_engaged());
+            EXPECT_FALSE(moved.get_safe_state().clear().has_value());
+        }
+        anolis::runtime::Runtime cleared(config_in("after"));
+        ASSERT_TRUE(initialize_quietly(cleared, error)) << error;
+        EXPECT_FALSE(cleared.get_safe_state().is_engaged());
+    }
+}
+
 // #562: with no runtime.data_dir, the data dir was ./anolis-data in whatever
 // directory the runtime started from, so a restart from elsewhere came back
 // unlatched. It is now beside the config file.

@@ -200,7 +200,15 @@ Notes:
    `GET /v0/runtime/status`. With automation enabled, the status also carries
    `fault_uncovered_functions`: the actuating functions no `AUTO -> FAULT`
    hook drives, which a fault in AUTO leaves as they were.
-4. What `safety.on_startup` did at startup is surfaced under
+4. The latch survives a restart: it is a file under `runtime.data_dir`, kept
+   for the directory the config file is in. A project moved or renamed while
+   stopped still starts latched, because its file names a directory that no
+   longer exists. For the same reason, a project deleted while stopped latches
+   any other project that shares its `data_dir`, until a clear.
+   `estop.restored_reason` names the file and the directory. Before clearing,
+   check that the directory is gone for good: the clear removes that file, so a
+   project whose disk was only unmounted would then start unlatched.
+5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
    `failed_actions` (same shape as the `/v0/estop` actions; a failed one
@@ -215,8 +223,8 @@ Notes:
    both conditions carries the provider-derived `reason`. `ran` is
    `false` for `leave` and when no safe state is declared. Runtimes before
    0.1.51 do not send `skipped_actions`.
-5. This is a software stop, not a substitute for the hardware emergency stop.
-6. With `safety.stop_chain` (see [configuration-schema.md](configuration-schema.md)),
+6. This is a software stop, not a substitute for the hardware emergency stop.
+7. With `safety.stop_chain` (see [configuration-schema.md](configuration-schema.md)),
    `GET /v0/runtime/status` carries `stop_chain`: `state` (`in_force`, `clear`
    or `unknown`), `reason`, `signal`, `devices`, `expectations` (each
    device's declared `expect`, by handle), `expected_losses`, `mismatches`
