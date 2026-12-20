@@ -1,0 +1,266 @@
+// What the controller's own work costs per operation: allocations, bytes and
+// time, against a provider in this process that answers at once. No I/O, so it
+// says nothing about a device or a bus.
+//
+//   controller_benchmark           print one JSON line per operation
+//   controller_benchmark --check   only count allocations, and fail when an
+//                                  operation makes more than its limit
+//
+// The counts repeat exactly for one build, so CI checks them (#98). The times
+// depend on the machine and its load: compare them only between runs on the
+// same idle one. Each device has 16 signals and 8 functions.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <new>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "automation/mode_manager.hpp"
+#include "control/call_router.hpp"
+#include "control/safe_state.hpp"
+#include "logging/logger.hpp"
+#include "provider/i_provider_handle.hpp"
+#include "provider/provider_registry.hpp"
+#include "registry/device_registry.hpp"
+#include "runtime/config.hpp"
+#include "state/state_cache.hpp"
+
+namespace {
+std::atomic<size_t> g_allocations{0};
+std::atomic<size_t> g_bytes{0};
+}  // namespace
+
+// Out of line, or GCC pairs an inlined free() with the library's new.
+#define ANOLIS_NOINLINE __attribute__((noinline))
+ANOLIS_NOINLINE void *operator new(size_t size) {
+    g_allocations.fetch_add(1, std::memory_order_relaxed);
+    g_bytes.fetch_add(size, std::memory_order_relaxed);
+    if (void *p = std::malloc(size)) {
+        return p;
+    }
+    throw std::bad_alloc();
+}
+ANOLIS_NOINLINE void operator delete(void *p) noexcept { std::free(p); }
+ANOLIS_NOINLINE void operator delete(void *p, size_t /*size*/) noexcept { std::free(p); }
+
+using namespace anolis;
+namespace adpp = anolis::deviceprovider::v1;
+
+namespace {
+
+struct Provider : provider::IProviderHandle {
+    explicit Provider(int n) : devices(n) {}
+    int devices;
+    double level = 0;
+    std::string id = "bench0";
+    bool start() override { return true; }
+    bool is_available() const override { return true; }
+    bool stop() override { return true; }
+    bool hello(adpp::HelloResponse &) override { return true; }
+    bool list_devices(std::vector<adpp::Device> &out) override {
+        for (int i = 0; i < devices; ++i) {
+            adpp::Device d;
+            d.set_device_id("device" + std::to_string(i));
+            out.push_back(d);
+        }
+        return true;
+    }
+    bool describe_device(const std::string &dev, adpp::DescribeDeviceResponse &r) override {
+        r.mutable_device()->set_device_id(dev);
+        for (int k = 0; k < 16; ++k) {
+            auto *s = r.mutable_capabilities()->add_signals();
+            s->set_signal_id("signal_number_" + std::to_string(k));
+            s->set_value_type(adpp::VALUE_TYPE_DOUBLE);
+            s->set_poll_hint_hz(2);
+        }
+        for (int k = 0; k < 8; ++k) {
+            auto *f = r.mutable_capabilities()->add_functions();
+            f->set_function_id(k + 1);
+            f->set_name("function_number_" + std::to_string(k));
+            f->mutable_policy()->set_category(adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
+            for (int j = 0; j < 2; ++j) {
+                auto *a = f->add_args();
+                a->set_name("argument_number_" + std::to_string(j));
+                a->set_type(adpp::VALUE_TYPE_DOUBLE);
+                a->set_required(true);
+            }
+        }
+        return true;
+    }
+    bool read_signals(const std::string &, const std::vector<std::string> &, adpp::ReadSignalsResponse &r,
+                      adpp::Status_Code &s) override {
+        level += 1;
+        for (int k = 0; k < 16; ++k) {
+            auto *v = r.add_values();
+            v->set_signal_id("signal_number_" + std::to_string(k));
+            v->mutable_value()->set_type(adpp::VALUE_TYPE_DOUBLE);
+            v->mutable_value()->set_double_value(level + k);
+            v->set_quality(adpp::SignalValue_Quality_QUALITY_OK);
+        }
+        s = adpp::Status_Code_CODE_OK;
+        return true;
+    }
+    bool call(const std::string &, uint32_t, const std::string &, const std::map<std::string, adpp::Value> &,
+              adpp::CallResponse &) override {
+        return true;
+    }
+    bool get_health(adpp::GetHealthResponse &) override { return false; }
+    std::string last_error() const override { return {}; }
+    adpp::Status_Code last_status_code() const override { return adpp::Status_Code_CODE_OK; }
+    const std::string &provider_id() const override { return id; }
+};
+
+// The most allocations each operation may make, by number of devices. A change
+// that needs fewer lowers its limit in the same PR; one that needs more says
+// why. Measured with the CI preset (GCC, libstdc++, protobuf from vcpkg): a
+// toolchain or dependency update can move them too.
+//
+// execute_call grows with the number of devices because the read after a call
+// copies every device's poll plan to find one (docs/rfcs/kernel.md, D7).
+struct Limit {
+    const char *operation;
+    int devices;
+    double allocations;
+};
+constexpr std::array kLimits = {
+    Limit{"execute_call", 1, 190}, Limit{"refused_call", 1, 106},  Limit{"read_signal", 1, 1},
+    Limit{"poll_once", 1, 80},     Limit{"execute_call", 64, 631}, Limit{"refused_call", 64, 106},
+    Limit{"read_signal", 64, 1},   Limit{"poll_once", 64, 4874},
+};
+
+class Bench {
+public:
+    explicit Bench(bool check) : check_(check) {}
+
+    template <class Operation>
+    void measure(const char *name, int devices, int repeats, Operation operation) {
+        constexpr int kCounted = 100;
+        for (int i = 0; i < 200; ++i) {
+            operation();  // warm up: caches, and containers that grow once
+        }
+        const size_t allocations_before = g_allocations;
+        const size_t bytes_before = g_bytes;
+        for (int i = 0; i < kCounted; ++i) {
+            operation();
+        }
+        const double allocations = static_cast<double>(g_allocations - allocations_before) / kCounted;
+        const double bytes = static_cast<double>(g_bytes - bytes_before) / kCounted;
+
+        if (check_) {
+            check(name, devices, allocations);
+            return;
+        }
+        std::vector<double> micros;
+        micros.reserve(static_cast<size_t>(repeats));
+        for (int i = 0; i < repeats; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            operation();
+            micros.push_back(
+                std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::sort(micros.begin(), micros.end());
+        std::printf(
+            "{\"op\":\"%s\",\"devices\":%d,\"n\":%d,\"allocs\":%.1f,\"bytes\":%.0f,\"p50_us\":%.2f,\"p99_us\":%.2f,"
+            "\"max_us\":%.1f}\n",
+            name, devices, repeats, allocations, bytes, micros[micros.size() / 2], micros[micros.size() * 99 / 100],
+            micros.back());
+    }
+
+    int failures() const { return failures_; }
+    size_t checked() const { return checked_; }
+
+private:
+    void check(std::string_view name, int devices, double allocations) {
+        for (const auto &limit : kLimits) {
+            if (limit.operation != name || limit.devices != devices) {
+                continue;
+            }
+            ++checked_;
+            const bool over = allocations > limit.allocations;
+            failures_ += over ? 1 : 0;
+            std::printf("%s %s, %d device(s): %.1f allocations, limit %.0f\n", over ? "FAIL" : "ok  ", limit.operation,
+                        devices, allocations, limit.allocations);
+        }
+    }
+
+    bool check_;
+    int failures_ = 0;
+    size_t checked_ = 0;
+};
+
+// False when the rig does not behave as the operations below assume.
+bool run(Bench &bench, int devices) {
+    auto provider = std::make_shared<Provider>(devices);
+    provider::ProviderRegistry providers;
+    registry::DeviceRegistry registry;
+    state::StateCache cache(registry);
+    control::CallRouter router(registry, cache);
+    automation::ModeManager modes;
+    const runtime::SafetyConfig safety;
+    control::SafeStateController stop(registry, router, providers, safety);
+    stop.set_mode_manager(&modes);
+    router.set_mode_manager(&modes, "BLOCK");
+    router.set_actuation_latch(&stop);
+    std::string error;
+    if (!registry.discover_provider("bench0", *provider)) {
+        return false;
+    }
+    providers.add_provider("bench0", provider);
+    if (!cache.initialize() || !modes.set_mode(automation::RuntimeMode::MANUAL, error)) {
+        return false;
+    }
+    cache.poll_once(providers);
+
+    control::CallRequest call;
+    call.device_handle = "bench0/device0";
+    call.function_name = "function_number_3";
+    adpp::Value value;
+    value.set_type(adpp::VALUE_TYPE_DOUBLE);
+    value.set_double_value(1.5);
+    call.args["argument_number_0"] = value;
+    call.args["argument_number_1"] = value;
+    auto incomplete = call;
+    incomplete.args.erase("argument_number_1");
+    if (!router.execute_call(call, providers).success || router.execute_call(incomplete, providers).success ||
+        !cache.get_signal_value("bench0/device0", "signal_number_7")) {
+        return false;
+    }
+
+    bench.measure("execute_call", devices, 20000, [&] { router.execute_call(call, providers); });
+    bench.measure("refused_call", devices, 20000, [&] { router.execute_call(incomplete, providers); });
+    bench.measure("read_signal", devices, 20000,
+                  [&] { (void)cache.get_signal_value("bench0/device0", "signal_number_7"); });
+    bench.measure("poll_once", devices, 2000, [&] { cache.poll_once(providers); });
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    const bool check = argc == 2 && std::string_view(argv[1]) == "--check";
+    if (argc > 1 && !check) {
+        std::fprintf(stderr, "usage: %s [--check]\n", argv[0]);
+        return 2;
+    }
+    logging::Logger::init(logging::Level::LVL_NONE);
+    Bench bench(check);
+    for (const int devices : {1, 16, 64}) {
+        if (!run(bench, devices)) {
+            std::fprintf(stderr, "the benchmark's rig does not work with %d device(s)\n", devices);
+            return 2;
+        }
+    }
+    if (check && bench.checked() != kLimits.size()) {
+        std::fprintf(stderr, "checked %zu of %zu limits\n", bench.checked(), kLimits.size());
+        return 2;
+    }
+    return bench.failures() == 0 ? 0 : 1;
+}

@@ -112,6 +112,7 @@
       "name": "ci-linux-release-strict",
       "inherits": "ci-linux-release",
       "cacheVariables": {
+        "ANOLIS_BUILD_BENCHMARKS": "ON",
         "ANOLIS_WARNINGS_AS_ERRORS": "ON"
       }
     },
