@@ -1,0 +1,495 @@
+{
+ "events": {
+  "device_availability": [
+   {
+    "available": false,
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "available": false,
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "available": false,
+    "device_id": "pump0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "available": true,
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "available": true,
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "device_removed": [
+   {
+    "device_id": "pump0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "mode_change": [
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "IDLE",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "state_update": [
+   {
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "temp",
+    "timestamp_ms": "<now>",
+    "value": {
+     "double": 21.5,
+     "type": "double"
+    }
+   },
+   {
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "on",
+    "timestamp_ms": "<now>",
+    "value": {
+     "bool": false,
+     "type": "bool"
+    }
+   },
+   {
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "count",
+    "timestamp_ms": "<now>",
+    "value": {
+     "int64": -3,
+     "type": "int64"
+    }
+   },
+   {
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "total",
+    "timestamp_ms": "<now>",
+    "value": {
+     "type": "uint64",
+     "uint64": 18446744073709551615
+    }
+   },
+   {
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "label",
+    "timestamp_ms": "<now>",
+    "value": {
+     "string": "idle °C",
+     "type": "string"
+    }
+   },
+   {
+    "device_id": "heater0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "raw",
+    "timestamp_ms": "<now>",
+    "value": {
+     "base64": "AP9/",
+     "type": "bytes"
+    }
+   },
+   {
+    "device_id": "estop0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "open",
+    "timestamp_ms": "<now>",
+    "value": {
+     "bool": false,
+     "type": "bool"
+    }
+   }
+  ]
+ },
+ "provider_calls": {
+  "heater0": [
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "0"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   },
+   {
+    "args": {
+     "level": {
+      "int64Value": "0",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 5,
+    "functionName": "pulse"
+   },
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "3"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   }
+  ],
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "describeDevice": {
+    "deviceId": "estop0"
+   }
+  },
+  {
+   "describeDevice": {
+    "deviceId": "heater0"
+   }
+  },
+  {
+   "describeDevice": {
+    "deviceId": "pump0"
+   }
+  },
+  {
+   "getHealth": {}
+  },
+  {
+   "hello": {
+    "clientName": "anolis-runtime",
+    "clientVersion": "<build>",
+    "protocolVersion": "v1"
+   }
+  },
+  {
+   "listDevices": {}
+  },
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  },
+  {
+   "waitReady": {
+    "maxWaitMsHint": 60000
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "reply": {
+    "providers": [
+     {
+      "degraded": true,
+      "device_count": 2,
+      "devices": [
+       {
+        "descriptor_tags": {
+         "line": "a"
+        },
+        "device_id": "heater0",
+        "fault_signal_count": 0,
+        "health": "OK",
+        "last_poll_ms": "<now>",
+        "registered": true,
+        "reported": {
+         "last_seen_epoch_ms": null,
+         "message": "",
+         "metrics": {
+          "retries": "2"
+         },
+         "state": "STATE_OK"
+        },
+        "stale_signal_count": 0,
+        "staleness_ms": "<short>",
+        "type_version": "1"
+       },
+       {
+        "descriptor_tags": {
+         "line": "a"
+        },
+        "device_id": "estop0",
+        "fault_signal_count": 0,
+        "health": "OK",
+        "last_poll_ms": "<now>",
+        "registered": true,
+        "reported": {
+         "last_seen_epoch_ms": null,
+         "message": "",
+         "metrics": {},
+         "state": "STATE_OK"
+        },
+        "stale_signal_count": 0,
+        "staleness_ms": "<short>",
+        "type_version": "1"
+       },
+       {
+        "descriptor_tags": {},
+        "device_id": "pump0",
+        "fault_signal_count": 0,
+        "health": "UNKNOWN",
+        "last_poll_ms": 0,
+        "registered": false,
+        "reported": {
+         "last_seen_epoch_ms": null,
+         "message": "bearing worn",
+         "metrics": {},
+         "state": "STATE_FAULT"
+        },
+        "stale_signal_count": 0,
+        "staleness_ms": "<short>",
+        "type_version": ""
+       },
+       {
+        "descriptor_tags": {},
+        "device_id": "valve0",
+        "fault_signal_count": 0,
+        "health": "UNKNOWN",
+        "last_poll_ms": 0,
+        "registered": false,
+        "reported": {
+         "last_seen_epoch_ms": null,
+         "message": "did not answer",
+         "metrics": {},
+         "state": "STATE_UNREACHABLE"
+        },
+        "stale_signal_count": 0,
+        "staleness_ms": "<short>",
+        "type_version": ""
+       }
+      ],
+      "failed_device_count": 2,
+      "last_seen_ago_ms": "<short>",
+      "lifecycle_state": "RECOVERING",
+      "provider_id": "rig",
+      "reported": {
+       "message": "bearing worn",
+       "metrics": {},
+       "state": "STATE_DEGRADED"
+      },
+      "state": "AVAILABLE",
+      "supervision": {
+       "attempt_count": 1,
+       "circuit_open": false,
+       "crash_detected": false,
+       "enabled": true,
+       "max_attempts": 3,
+       "next_restart_in_ms": 0
+      },
+      "uptime_seconds": "<short>"
+     }
+    ],
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "GET /v0/providers/health",
+   "status": 200
+  },
+  {
+   "reply": {
+    "devices": [
+     {
+      "device_id": "heater0",
+      "display_name": "The heater",
+      "provider_id": "rig",
+      "type": "heater"
+     },
+     {
+      "device_id": "estop0",
+      "display_name": "The estop",
+      "provider_id": "rig",
+      "type": "estop"
+     }
+    ],
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "GET /v0/devices",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_count": 2,
+    "device_loss_latched": [
+     "rig/pump0"
+    ],
+    "estop": {
+     "latched": false,
+     "latched_at_epoch_ms": null,
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "MANUAL",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 2,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "rpm": {
+      "double": 10.0,
+      "type": "double"
+     }
+    },
+    "device_id": "pump0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "NOT_FOUND",
+     "message": "Device not found in registry"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 404
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 3
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 1,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  }
+ ]
+}

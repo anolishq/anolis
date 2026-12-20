@@ -1,0 +1,143 @@
+{
+ "events": {
+  "mode_change": [
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "IDLE",
+    "timestamp_ms": "<now>"
+   }
+  ]
+ },
+ "provider_calls": {
+  "heater0": [
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "0"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   },
+   {
+    "args": {
+     "level": {
+      "int64Value": "0",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 5,
+    "functionName": "pulse"
+   }
+  ],
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "describeDevice": {
+    "deviceId": "estop0"
+   }
+  },
+  {
+   "describeDevice": {
+    "deviceId": "heater0"
+   }
+  },
+  {
+   "describeDevice": {
+    "deviceId": "pump0"
+   }
+  },
+  {
+   "getHealth": {}
+  },
+  {
+   "hello": {
+    "clientName": "anolis-runtime",
+    "clientVersion": "<build>",
+    "protocolVersion": "v1"
+   }
+  },
+  {
+   "listDevices": {}
+  },
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  },
+  {
+   "waitReady": {
+    "maxWaitMsHint": 60000
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "refusing AUTO: automation is enabled with actuating outputs but no safe-state hook covers the AUTO->FAULT transition. Declare an automation.mode_transition_hooks entry matching AUTO->FAULT (from: AUTO/\"*\"/omitted and to: FAULT/\"*\"/omitted) with calls that drive actuators to a safe state. Actuating outputs: rig/heater0/broken, rig/heater0/service, rig/heater0/pulse, rig/heater0/configure, rig/heater0/set_duty, rig/pump0/set_speed"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 409
+  }
+ ]
+}

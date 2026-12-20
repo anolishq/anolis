@@ -165,6 +165,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="120",
         help="Default per-suite integration timeout in seconds",
     )
+    parser.addoption("--record", action="store_true", help="Write tests/recording/golden again instead of comparing")
 
 
 @pytest.fixture(scope="session")

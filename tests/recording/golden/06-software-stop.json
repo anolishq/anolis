@@ -1,0 +1,349 @@
+{
+ "events": {
+  "mode_change": [
+   {
+    "new_mode": "AUTO",
+    "previous_mode": "MANUAL",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "FAULT",
+    "previous_mode": "AUTO",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "FAULT",
+    "timestamp_ms": "<now>"
+   }
+  ]
+ },
+ "provider_calls": {
+  "heater0": [
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "0"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   },
+   {
+    "args": {
+     "level": {
+      "int64Value": "0",
+      "type": "VALUE_TYPE_INT64"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 5,
+    "functionName": "pulse"
+   },
+   {
+    "deviceId": "heater0",
+    "functionId": 3,
+    "functionName": "read_id"
+   },
+   {
+    "args": {
+     "duty": {
+      "type": "VALUE_TYPE_UINT64",
+      "uint64Value": "2"
+     }
+    },
+    "deviceId": "heater0",
+    "functionId": 1,
+    "functionName": "set_duty"
+   }
+  ],
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 150,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "mode": "AUTO",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "body": {
+    "reason": "recorded"
+   },
+   "reply": {
+    "actions": [
+     {
+      "device_handle": "rig/heater0",
+      "function": "set_duty",
+      "success": true
+     },
+     {
+      "cause": "config",
+      "device_handle": "rig/heater0",
+      "error": "cannot zero: no numeric required argument to drive to zero",
+      "function": "service",
+      "success": false
+     },
+     {
+      "device_handle": "rig/heater0",
+      "function": "pulse",
+      "success": true
+     },
+     {
+      "device_handle": "rig/pump0",
+      "function": "set_speed",
+      "success": true
+     }
+    ],
+    "fault_engaged": true,
+    "latched": true,
+    "safe_state_achieved": false,
+    "software_safe_state": "mixed",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/estop",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_count": 3,
+    "device_loss_latched": [],
+    "estop": {
+     "latched": true,
+     "latched_at_epoch_ms": "<now>",
+     "software_safe_state": "mixed",
+     "uncovered_actuating_functions": 1,
+     "uncovered_functions": [
+      "rig/heater0/service"
+     ]
+    },
+    "fault_uncovered_functions": [
+     "rig/heater0/service",
+     "rig/heater0/pulse",
+     "rig/heater0/set_duty"
+    ],
+    "mode": "FAULT",
+    "polling_interval_ms": 100,
+    "providers": [
+     {
+      "device_count": 3,
+      "provider_id": "rig",
+      "state": "AVAILABLE"
+     }
+    ],
+    "startup_safe_state": {
+     "failed_actions": [
+      {
+       "cause": "config",
+       "device_handle": "rig/heater0",
+       "error": "cannot zero: no numeric required argument to drive to zero",
+       "function": "service",
+       "success": false
+      }
+     ],
+     "on_startup": "safe_state",
+     "ran": true,
+     "safe_state_achieved": false,
+     "skipped_actions": [],
+     "software_safe_state": "mixed"
+    },
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "uptime_seconds": "<short>",
+    "version": "<build>"
+   },
+   "request": "GET /v0/runtime/status",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 1
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "Actuation latched by e-stop (POST /v0/estop/clear to release)"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 409
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "Actuation latched by e-stop (POST /v0/estop/clear to release)"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 409
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 3,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 3,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "refusing AUTO: the software stop's latch is engaged. Clear it (POST /v0/estop/clear) once the machine is safe, then enter AUTO."
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 409
+  },
+  {
+   "body": {},
+   "reply": {
+    "latched": false,
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/estop/clear",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {
+     "duty": {
+      "type": "uint64",
+      "uint64": 2
+     }
+    },
+    "device_id": "heater0",
+    "function_id": 1,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "device_id": "heater0",
+    "function_id": 1,
+    "post_call_poll_triggered": true,
+    "provider_id": "rig",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 200
+  }
+ ]
+}

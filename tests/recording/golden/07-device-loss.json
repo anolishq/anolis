@@ -1,0 +1,243 @@
+{
+ "events": {
+  "automation_call_failed": [
+   {
+    "consecutive_failures": 1,
+    "device_handle": "rig/pump0",
+    "error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "function": "set_speed",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "consecutive_failures": 2,
+    "device_handle": "rig/pump0",
+    "error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "function": "set_speed",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "consecutive_failures": 3,
+    "device_handle": "rig/pump0",
+    "error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "function": "set_speed",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "automation_fault": [
+   {
+    "error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row; last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "locus": "tick",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "device_availability": [
+   {
+    "available": false,
+    "device_id": "pump0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "available": true,
+    "device_id": "pump0",
+    "provider_id": "rig",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "mode_change": [
+   {
+    "new_mode": "AUTO",
+    "previous_mode": "MANUAL",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "FAULT",
+    "previous_mode": "AUTO",
+    "timestamp_ms": "<now>"
+   },
+   {
+    "new_mode": "MANUAL",
+    "previous_mode": "FAULT",
+    "timestamp_ms": "<now>"
+   }
+  ],
+  "state_update": [
+   {
+    "device_id": "pump0",
+    "provider_id": "rig",
+    "quality": "OK",
+    "signal_id": "speed",
+    "timestamp_ms": "<now>",
+    "value": {
+     "double": 0.0,
+     "type": "double"
+    }
+   }
+  ]
+ },
+ "provider_calls": {
+  "pump0": [
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 150,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 1,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   }
+  ]
+ },
+ "provider_requests": [
+  {
+   "readSignals": {
+    "deviceId": "estop0",
+    "signalIds": [
+     "open"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "heater0",
+    "signalIds": [
+     "count",
+     "label",
+     "on",
+     "raw",
+     "temp",
+     "total"
+    ]
+   }
+  },
+  {
+   "readSignals": {
+    "deviceId": "pump0",
+    "signalIds": [
+     "speed"
+    ]
+   }
+  }
+ ],
+ "replies": [
+  {
+   "body": {
+    "mode": "AUTO"
+   },
+   "reply": {
+    "mode": "AUTO",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  },
+  {
+   "reply": {
+    "device_id": "pump0",
+    "generated_at_epoch_ms": "<now>",
+    "provider_id": "rig",
+    "quality": "UNAVAILABLE",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    },
+    "values": []
+   },
+   "request": "GET /v0/state/rig/pump0",
+   "status": 200
+  },
+  {
+   "body": {
+    "args": {},
+    "device_id": "heater0",
+    "function_id": 4,
+    "provider_id": "rig"
+   },
+   "reply": {
+    "status": {
+     "code": "FAILED_PRECONDITION",
+     "message": "service is allowed only in MANUAL; the runtime is in FAULT"
+    }
+   },
+   "request": "POST /v0/call",
+   "status": 409
+  },
+  {
+   "reply": {
+    "automation_version": {
+     "digest": "a2a79159c59ced992179a4efd15d41ebd2d6ce6da552acf1890376fc84d49035",
+     "digest_scope": "top_level_file",
+     "engine_kind": "behavior_tree",
+     "id": "tree"
+    },
+    "call_failures": [
+     {
+      "consecutive_failures": 3,
+      "device_handle": "rig/pump0",
+      "function": "set_speed",
+      "last_error": "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+      "last_failure_at_epoch_ms": "<now>"
+     }
+    ],
+    "engine_diagnostics": {
+     "error_count": 1,
+     "stall_suspected": false,
+     "ticks_since_progress": "<short>",
+     "total_ticks": "<count>"
+    },
+    "execution_reason": "terminal_failure",
+    "execution_status": "failed",
+    "last_error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row; last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "last_evaluation_at_epoch_ms": "<now>",
+    "run_id": null,
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "GET /v0/automation/status",
+   "status": 200
+  },
+  {
+   "body": {
+    "mode": "MANUAL"
+   },
+   "reply": {
+    "mode": "MANUAL",
+    "status": {
+     "code": "OK",
+     "message": "ok"
+    }
+   },
+   "request": "POST /v0/mode",
+   "status": 200
+  }
+ ]
+}
