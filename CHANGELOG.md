@@ -26,6 +26,9 @@ commit messages only.
 
 ### Fixed
 
+- The docs name the oldest system the release binaries run on: Debian 13 or
+  Ubuntu 24.04, for glibc 2.38 (#836). CI and the release now fail when a binary
+  needs a newer one.
 - A provider, device or signal id that is empty, or has nothing left after
   escaping, no longer costs the whole telemetry batch it is in (#578). Its tag
   is written as `(invalid)`. An identity string with nothing left is omitted.
