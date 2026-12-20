@@ -91,6 +91,9 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])).get("http") or {}).get(sys.a
     _stage $'http:\n  bind: 127.0.0.1' "network: private"
     [ "$status" -ne 0 ]
     [[ "${output}" == *"network"*"'private'"* ]]
+    _stage $'http:\n  bind: 127.0.0.1' $'network: loopback\nnetwork: lan'
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"network more than once"* ]]
 }
 
 @test "525: network: loopback refuses a config that binds the network" {
@@ -165,40 +168,28 @@ print(json.dumps((yaml.safe_load(open(sys.argv[1])).get("http") or {}).get(sys.a
     PREFIX="${TMP}/prefix"; mkdir -p "${PREFIX}/config" "${PREFIX}/projects/rig"
     INSTALLED_PROFILE=rig; ARCH=x86_64
     printf 'http:\n  bind: 0.0.0.0\n  auth_enabled: true\n' > "${PREFIX}/config/runtime.yaml"
-    for line in 'network: loopback' 'network: "loopback"' '"network": loopback'; do
+    for line in 'network: loopback' 'network: "loopback"' '"network": loopback' 'network : loopback'; do
         printf '%s\n' "${line}" > "${PREFIX}/projects/rig/machine-profile.yaml"
-        RUNTIME_CONFIG_KEPT=1
         run phase_summary
-        [[ "${output}" == *"kept its earlier runtime.yaml"*"--replace-config"* ]]
-        # Not kept: the bundle itself opened the bind, so installing it again would too.
-        RUNTIME_CONFIG_KEPT=0
-        run phase_summary
-        [[ "${output}" == *"bundle was made by an install.sh older than the key"*"Make the bundle again"* ]]
-        [[ "${output}" != *"kept its earlier"* ]]
+        [[ "${output}" == *"sets network: loopback, but"*"0.19.0 or later with --replace-config and the --variant"* ]]
     done
-}
-
-@test "525: only a kept runtime.yaml counts as kept" {
-    PREFIX="${TMP}/prefix"; mkdir -p "${PREFIX}/config"
-    _stage $'http:\n  bind: 127.0.0.1'
-    BUNDLE_DIR=$(dirname "$(dirname "${OUT_CFG}")")
-    INSTALLED_PROFILE=stage-project
-    chown() { :; }
-    phase_config_runtime
-    [ "${RUNTIME_CONFIG_KEPT}" -eq 0 ]
-    phase_config_runtime
-    [ "${RUNTIME_CONFIG_KEPT}" -eq 1 ]
-    REPLACE_CONFIG=1
-    phase_config_runtime
-    [ "${RUNTIME_CONFIG_KEPT}" -eq 0 ]
+    printf 'network: lan\n' > "${PREFIX}/projects/rig/machine-profile.yaml"
+    run phase_summary
+    [[ "${output}" != *"sets network: loopback"* ]]
+    [[ "${output}" != *"until it is restarted"* ]]
+    NO_START=1
+    run phase_summary
+    [[ "${output}" == *"until it is restarted"* ]]
 }
 
 @test "525: --project renders as --stage does" {
     _stage $'http:\n  bind: localhost' "network: loopback"
     ARCH=x86_64; LOCAL_PATH=""
-    phase_prepare_bundle
-    grep -qxF '  bind: localhost' "${BUNDLE_DIR}/config/runtime.yaml"
-    rm -rf "${BUNDLE_DIR}"; trap - EXIT
+    # Under run, so the EXIT trap it sets does not replace the one bats reports with.
+    _prepare() { phase_prepare_bundle > /dev/null && cat "${BUNDLE_DIR}/config/runtime.yaml"; }
+    run _prepare
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *$'\n  bind: localhost'* ]]
 }
 
 @test "525: the edit keeps the block's own indent, and leaves a lookalike name alone" {

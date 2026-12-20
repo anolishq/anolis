@@ -91,7 +91,6 @@ PREFIX_EXPLICIT=0
 # inert default `manual`. install.sh only ever installs an inert variant.
 RUNTIME_VARIANT=""
 HEALTH_FAILED=0
-RUNTIME_CONFIG_KEPT=0    # 1 when phase_config_runtime kept the machine's runtime.yaml (#525)
 # `systemctl restart anolis-runtime` failed in phase_start.
 RUNTIME_RESTART_FAILED=0
 # Character classes spelled out: bash reads a bracket range such as [A-Za-z]
@@ -927,7 +926,6 @@ phase_config_runtime() {
 
     _resolve_variant_src "${BUNDLE_DIR}/projects/${INSTALLED_PROFILE:-}"
     local src="${RESOLVED_VARIANT_SRC}"
-    RUNTIME_CONFIG_KEPT=0
 
     if [[ -f "${dest}" && ${REPLACE_CONFIG} -eq 1 ]]; then
         verify_inert_runtime_config "${src}" die
@@ -940,7 +938,6 @@ phase_config_runtime() {
         # Preserve an operator-edited/activated config across upgrades; only warn
         # if it is not inert (they may have activated automation from Operate).
         log_skip "config (runtime): ${dest} exists (preserved)"
-        RUNTIME_CONFIG_KEPT=1
         if [[ -n "${RUNTIME_VARIANT}" ]]; then
             log_warn "config (runtime): --variant '${RUNTIME_VARIANT}' NOT applied; ${dest} is preserved."
             log_info "To switch variants, re-run with --replace-config, which backs ${dest} up first, or edit it directly."
@@ -3049,15 +3046,14 @@ phase_summary() {
             log_warn "API:      reachable from the network WITHOUT a token (http.bind '${bind}', http.auth_enabled is not true)"
         fi
         if grep -qE "^[\"']?network[\"']?[[:space:]]*:[[:space:]]*[\"']?loopback" "${PREFIX}/projects/${INSTALLED_PROFILE:-unknown}/machine-profile.yaml" 2>/dev/null; then
-            if [[ ${RUNTIME_CONFIG_KEPT} -eq 1 ]]; then
-                log_warn "  The project sets network: loopback, but this machine kept its earlier runtime.yaml."
-                log_info "  Re-run with --replace-config and the --variant it runs (without one, manual is installed),"
-            else
-                log_warn "  The project sets network: loopback, but its bundle was made by an install.sh older than the key."
-                log_info "  Make the bundle again with a current install.sh and install it with --replace-config,"
-            fi
-            log_info "  or set http.bind to 127.0.0.1 in ${cfg} and restart anolis-runtime."
+            log_warn "  The project sets network: loopback, but ${cfg} opens the API."
+            log_info "  It was kept from an earlier install, or its bundle was made by an install.sh older than 0.19.0."
+            log_info "  Install a bundle made by 0.19.0 or later with --replace-config and the --variant this machine"
+            log_info "  runs (without one, manual is installed), or set http.bind to 127.0.0.1 there and restart anolis-runtime."
         fi
+    fi
+    if [[ ${NO_START} -eq 1 ]]; then
+        log_info "          A runtime that is already running keeps its earlier settings until it is restarted."
     fi
     if [[ ${WITH_TELEMETRY_EXPORT} -eq 1 ]]; then
         log_info "Telemetry: anolis-telemetry-export (secrets: ${TELEMETRY_ENV_FILE})"
@@ -4012,6 +4008,10 @@ mp_text = read(mp_src)
 check_token(mp_text, mp_src.name)
 check_token_text(mp_text, mp_src.name)
 mp_data = yaml.safe_load(mp_text) or {}
+# PyYAML keeps the last of a duplicate key, which could open a project whose
+# author reads the first.
+if len(keyed(yaml.compose(mp_text), "network")) > 1:
+    sys.exit(f"{mp_src.name}: sets network more than once; keep one")
 network = mp_data.get("network", "lan")
 if network not in ("lan", "loopback"):
     sys.exit(f"{mp_src.name}: network is '{network}'; it must be lan or loopback")
