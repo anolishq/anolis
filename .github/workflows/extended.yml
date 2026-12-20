@@ -119,65 +119,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  tsan-linux:
-    name: ThreadSanitizer (Ubuntu 24.04)
-    runs-on: ubuntu-26.04
-    timeout-minutes: 75
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++
-
-      - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@0e1877df647942ad6a3b12ebbf94f983616b1dc5 # v3.5
-        with:
-          r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
-          r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
-          r2-read-access-key-id: ${{ secrets.VCPKG_R2_READ_ACCESS_KEY_ID }}
-          r2-read-secret-access-key: ${{ secrets.VCPKG_R2_READ_SECRET_ACCESS_KEY }}
-          r2-write-access-key-id: ${{ secrets.VCPKG_R2_WRITE_ACCESS_KEY_ID }}
-          r2-write-secret-access-key: ${{ secrets.VCPKG_R2_WRITE_SECRET_ACCESS_KEY }}
-
-      - name: Configure
-        run: cmake --preset ci-tsan
-
-      - name: Build
-        run: cmake --build --preset ci-tsan --parallel
-
-      - name: Run tests with TSAN
-        env:
-          ANOLIS_TSAN: "1"
-          TSAN_OPTIONS: "second_deadlock_stack=1 detect_deadlocks=1 history_size=7 log_path=${{ github.workspace }}/tsan-report"
-        run: |
-          set +e
-          set -o pipefail
-          export CTEST_PARALLEL_LEVEL=1
-          timeout 20m ctest --preset ci-tsan --timeout 300 -VV 2>&1 | tee tsan-output.log
-          EXIT_CODE=${PIPESTATUS[0]}
-
-          if ls tsan-report.* >/dev/null 2>&1; then
-            echo "ThreadSanitizer detected data races"
-            exit 1
-          fi
-
-          exit $EXIT_CODE
-
-      - name: Upload TSAN logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: tsan-logs-${{ github.run_number }}
-          path: |
-            tsan-report.*
-            tsan-output.log
-            build/ci-tsan/Testing/Temporary/LastTest.log
-          if-no-files-found: ignore
-          retention-days: 14
-
   coverage-linux:
     name: Coverage Analysis (Linux, Advisory)
     # Advisory and up to 90 minutes: main only, not on pull requests (#504).
@@ -274,7 +215,7 @@ jobs:
     # A lane that fails on main opens or updates a ci-main issue, so a
     # failure no pull request ran into is still reported (#504).
     name: Report a failure on main
-    needs: [sanitizer-linux, tsan-linux, coverage-linux]
+    needs: [sanitizer-linux, coverage-linux]
     if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5

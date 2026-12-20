@@ -76,10 +76,10 @@ SDKs reach 1.0 separately, after they adopt controller-loss
 
 - **Required PR lanes**: the `ok` job in the CI workflow gates formatting, Python lint/type, UI/runtime contracts
   (runtime HTTP, machine profile, telemetry), shell tests, observability, docs, version-sync, clang-tidy on changed lines,
-  the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow), and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
+  the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow), ThreadSanitizer, and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
   no-automation runs on `main` only; a CI failure on `main` opens a `ci-main` issue like the extended lanes do.
 - **Advisory lanes**: optional non-blocking lanes may be added as needed.
-- **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan/TSan), valgrind and fuzz run on every PR
+- **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan), valgrind and fuzz run on every PR
   to and push to `main` (path-filtered) through `extended.yml` and `hardening.yml`; coverage runs on `main` only. A
   later push cancels a pull request's earlier run, but runs on `main` are never cancelled.
   When one of them fails on `main`, the run opens an issue labelled `ci-main` titled `main: <workflow> failed`, or
