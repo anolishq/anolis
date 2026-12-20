@@ -61,7 +61,7 @@
   {
    "hello": {
     "clientName": "anolis-runtime",
-    "clientVersion": "0.18.0",
+    "clientVersion": "<build>",
     "protocolVersion": "v1"
    }
   },

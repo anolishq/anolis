@@ -36,7 +36,7 @@ GOLDEN = Path(__file__).resolve().parent / "golden"
 TIME_KEYS = re.compile(r"(_ms|_at|_s|timestamp|uptime.*|last_seen.*|since.*|age.*)$")
 TIME_KEYS_KEPT = {"interval_ms", "min_interval_ms", "stale_after_ms", "timeout_ms", "keepalive_s"}
 ID_KEYS = {"run_id", "event_id", "instance_id", "pid"}
-BUILD_KEYS = {"version", "runtime_version", "git_sha", "build_id"}
+BUILD_KEYS = {"version", "runtime_version", "clientVersion", "git_sha", "build_id"}
 
 
 def steady(node: Any, key: str = "") -> Any:
@@ -125,7 +125,7 @@ class Recorder:
         lines = text[self.log_at :]
         lines = lines[: lines.rfind("\n") + 1]
         self.log_at += len(lines)
-        return [json.loads(line) for line in lines.splitlines()]
+        return [steady(json.loads(line)) for line in lines.splitlines()]
 
     def end(self, name: str) -> None:
         """Close the phase: what the provider was asked, and what clients saw."""
