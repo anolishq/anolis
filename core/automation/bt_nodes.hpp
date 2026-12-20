@@ -68,7 +68,7 @@ private:
  * XML Port Configuration:
  * - device_handle (input): "provider_id/device_id"
  * - function_name (input): Function identifier
- * - args (input, optional): JSON object with function arguments (e.g., '{"target":25.0}')
+ * - args (input, optional): JSON object with function arguments (e.g., 'json:{"target":25.0}')
  * - success (output): Call result (true/false)
  * - error (output): Error message if call failed
  *
