@@ -26,10 +26,9 @@ commit messages only.
 
 ### Fixed
 
-- A provider, device or signal id that is empty, or holds nothing but control
-  characters that line protocol cannot carry, no longer costs the whole
-  telemetry batch it is in (#578). Its tag is written as `(invalid)`. An
-  identity string with nothing left after escaping is omitted.
+- A provider, device or signal id that is empty, or has nothing left after
+  escaping, no longer costs the whole telemetry batch it is in (#578). Its tag
+  is written as `(invalid)`. An identity string with nothing left is omitted.
 - A firmware or product label longer than 128 bytes is cut between characters in
   telemetry, not inside one, which sent invalid UTF-8 (#574).
 - `install.sh --rollback` no longer brings back a provider that the restored
