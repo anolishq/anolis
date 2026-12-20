@@ -54,8 +54,9 @@ Rules:
 
 anolis stays 0.x until all three are released or ship in 1.0.0 itself:
 
-1. The control kernel is extracted from the runtime, as the kernel RFC
-   ([#1006](https://github.com/anolishq/anolis/pull/1006)) describes.
+1. The control kernel is extracted from the runtime: steps 1 to 15 of the
+   [kernel RFC](rfcs/kernel.md)
+   ([#1009](https://github.com/anolishq/anolis/issues/1009)).
 2. Stage 3 of the [controller-loss RFC](rfcs/controller-loss.md) is in
    ([#989](https://github.com/anolishq/anolis/issues/989)), with
    `safety.on_shutdown`. Its default changes what an orderly stop does in
