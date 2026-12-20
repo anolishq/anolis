@@ -1,0 +1,127 @@
+// A prototype of the kernel's authority (docs/rfcs/kernel.md, D4): one value,
+// changed by a few functions and judged by one. It is not the runtime's code and
+// nothing in the runtime includes it. Step 9 writes the real one.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <optional>
+namespace anolis::kernel {
+enum class Mode : uint8_t { Idle, Manual, Auto, Fault };
+enum class Phase : uint8_t { None, Before, Commit, After };
+enum class Refusal : uint8_t {
+    FaultPending,
+    BadTransition,
+    AfterHooksRunning,
+    Overtaken,
+    ModeMoved,
+    Uncovered,
+    Latched,
+    IdleMode,
+    AutoEnded,
+    ManualInAuto
+};
+struct Transition {
+    Phase phase = Phase::None;
+    Mode from = Mode::Idle, to = Mode::Idle, committed_from = Mode::Idle;
+    bool overtaken = false;  // a FAULT was requested since this transition was
+};
+enum class Origin : uint8_t { Operator, Tree, Hook, SafeState };
+// Rules a test may break, to show that the check notices.
+struct Rules {
+    bool model_exact = false;  // judge as tla/ModeDispatch.tla does, which is looser than the code
+    bool tree_rechecks_leaving = true, tree_rechecks_mode = true, tree_rechecks_latch = true;
+    bool fault_blocks_commit = true, commit_checks_cover = true, commit_checks_latch = true;
+    bool idle_waits_at_commit = true, idle_waits_at_request = true, overtaken_refused = true,
+         fault_tolerates_move = true;
+};
+struct Authority {
+    Mode mode = Mode::Idle;
+    bool stop_latched = false;
+    bool auto_covered = true;  // every actuating inventory has an AUTO->FAULT hook
+    bool block_manual_in_auto = true;
+    std::array<Transition, 3> transitions{};
+
+    static bool valid(Mode f, Mode t) {
+        if (t == Mode::Fault) return f != Mode::Fault;
+        if (f == Mode::Fault || f == Mode::Auto || f == Mode::Idle) return t == Mode::Manual;
+        return t == Mode::Auto || t == Mode::Idle;
+    }
+    static bool toward_actuation(Mode f, Mode t) {
+        return t == Mode::Auto || (t == Mode::Manual && (f == Mode::Fault || f == Mode::Idle));
+    }
+    static bool pending(const Transition& t) { return t.phase == Phase::Before || t.phase == Phase::Commit; }
+    bool fault_pending() const {
+        for (auto& t : transitions)
+            if (pending(t) && t.to == Mode::Fault) return true;
+        return false;
+    }
+    bool leaving_auto() const {
+        for (auto& t : transitions)
+            if (pending(t) && t.from == Mode::Auto && t.to != Mode::Auto) return true;
+        return false;
+    }
+    bool leave_auto_hooks_running() const {
+        for (auto& t : transitions)
+            if (t.phase == Phase::After && t.committed_from == Mode::Auto) return true;
+        return false;
+    }
+    void mark_fault_requested(const Rules& r) {
+        for (auto& t : transitions)
+            if (r.model_exact ? (pending(t) && t.from == Mode::Fault) : t.phase != Phase::None) t.overtaken = true;
+    }
+    std::optional<Refusal> request(int slot, Mode to, const Rules& r) {
+        if (to == Mode::Fault)
+            mark_fault_requested(r);
+        else if (fault_pending())
+            return Refusal::FaultPending;
+        if (!valid(mode, to)) return Refusal::BadTransition;
+        if (to == Mode::Idle && r.idle_waits_at_request && leave_auto_hooks_running())
+            return Refusal::AfterHooksRunning;
+        auto& t = transitions[slot];
+        t.phase = Phase::Before;
+        t.from = mode;
+        t.to = to;
+        if (to != Mode::Fault) t.overtaken = false;
+        return std::nullopt;
+    }
+    std::optional<Refusal> commit(int slot, const Rules& r) {
+        auto& t = transitions[slot];
+        auto refuse = [&](Refusal why) {
+            t.phase = Phase::None;
+            return why;
+        };
+        if (t.to != Mode::Fault) {
+            if (r.fault_blocks_commit && fault_pending()) return refuse(Refusal::FaultPending);
+            if (t.to == Mode::Idle && r.idle_waits_at_commit && leave_auto_hooks_running())
+                return refuse(Refusal::AfterHooksRunning);
+            if (r.overtaken_refused && t.overtaken && (r.model_exact || toward_actuation(t.from, t.to)))
+                return refuse(Refusal::Overtaken);
+            if (mode != t.from) return refuse(Refusal::ModeMoved);
+            if (t.to == Mode::Auto && r.commit_checks_cover && !auto_covered) return refuse(Refusal::Uncovered);
+            if (t.to == Mode::Auto && r.commit_checks_latch && stop_latched) return refuse(Refusal::Latched);
+        } else if (!r.fault_tolerates_move && mode != t.from)
+            return refuse(Refusal::ModeMoved);
+        t.committed_from = mode;
+        mode = t.to;
+        t.phase = Phase::After;
+        return std::nullopt;
+    }
+    void finish(int slot) { transitions[slot].phase = Phase::None; }
+
+    // The one admission decision. Pure; taken when the lane dispatches.
+    std::optional<Refusal> admit(Origin o, bool actuating, int slot, const Rules& r) const {
+        if (o == Origin::SafeState) return std::nullopt;
+        if (o == Origin::Tree &&
+            ((r.tree_rechecks_mode && mode != Mode::Auto) || (r.tree_rechecks_leaving && leaving_auto())))
+            return Refusal::AutoEnded;
+        if (o == Origin::Hook && !r.model_exact && transitions[slot].overtaken &&
+            toward_actuation(transitions[slot].from, transitions[slot].to))
+            return Refusal::Overtaken;
+        if (mode == Mode::Idle) return Refusal::IdleMode;
+        if (o == Origin::Operator && block_manual_in_auto && mode == Mode::Auto) return Refusal::ManualInAuto;
+        if (actuating && stop_latched && r.tree_rechecks_latch && !(r.model_exact && o == Origin::Hook))
+            return Refusal::Latched;
+        return std::nullopt;
+    }
+};
+}  // namespace anolis::kernel
