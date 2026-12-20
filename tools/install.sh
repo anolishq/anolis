@@ -1061,7 +1061,7 @@ phase_config_runtime() {
             log_info "To switch variants, re-run with --replace-config, which backs ${dest} up first, or edit it directly."
         fi
         verify_inert_runtime_config "${dest}" warn
-        warn_kept_provider_configs "${dest}"
+        warn_kept_project_paths "${dest}"
         _pin_runtime_data_dir "${dest}" preserved
     else
         verify_inert_runtime_config "${src}" die
@@ -1074,22 +1074,52 @@ phase_config_runtime() {
     preflight_runtime_config "${dest}"
 }
 
-# A kept runtime.yaml can start its providers on another project's configs: an
-# upgrade under a new project name writes ${PREFIX}/projects/<new>/ next to the
-# old project, which stays on disk, so the old --config paths keep resolving and
-# nothing fails (#439). Name each such provider and leave the file as it is.
-warn_kept_provider_configs() {
+# The project under ${PREFIX}/projects that the path $1 is in, if it is not the
+# one just installed.
+_other_project() {
+    local rest="${1#"${PREFIX}/projects/"}"
+    [[ "${rest}" != "$1" && "${rest}" == */* && "${rest%%/*}" != "${INSTALLED_PROFILE}" ]] && printf '%s' "${rest%%/*}"
+    return 0
+}
+
+# A kept runtime.yaml can start its providers on another project's configs, and
+# run its behaviour tree: an upgrade under a new project name writes
+# ${PREFIX}/projects/<new>/ next to the old project, which stays on disk, so the
+# old paths keep resolving and nothing fails (#439, #1003). Name each one, say
+# how to switch, and leave the file as it is. The workbench shows only warnings
+# that start with "config (runtime):" and say "preserved", so the advice does.
+warn_kept_project_paths() {
     local cfg="$1"
     [[ -n "${INSTALLED_PROFILE:-}" ]] || return 0
     local root="${PREFIX}/projects/"
-    local id conf rel project
+    local id conf tree project target others=""
     while IFS=$'\t' read -r id _ conf; do
-        [[ "${conf}" == "${root}"* ]] || continue
-        rel="${conf#"${root}"}"
-        project="${rel%%/*}"
-        [[ "${project}" != "${INSTALLED_PROFILE}" ]] || continue
-        log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${root}${INSTALLED_PROFILE}/${rel#*/}; ${cfg} is preserved; re-run with --replace-config, or edit it, to switch."
+        project=$(_other_project "${conf}")
+        [[ -n "${project}" ]] || continue
+        others+="${project}"$'\n'
+        target="${root}${INSTALLED_PROFILE}/${conf#"${root}${project}/"}"
+        log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${target}$(_if_missing "${target}"); ${cfg} is preserved"
     done < <(_runtime_providers "${cfg}")
+    tree=$(_yaml_block_value "${cfg}" automation behavior_tree)
+    [[ -n "${tree}" ]] || tree=$(_yaml_block_value "${cfg}" automation behavior_tree_path)
+    project=$(_other_project "${tree}")
+    if [[ -n "${project}" ]]; then
+        others+="${project}"$'\n'
+        target="${root}${INSTALLED_PROFILE}/${tree#"${root}${project}/"}"
+        log_warn "config (runtime): the behaviour tree is still ${tree} from project '${project}', not ${target}$(_if_missing "${target}"); installs of '${INSTALLED_PROFILE}' do not update it, and ${cfg} is preserved"
+    fi
+    [[ -n "${others}" ]] || return 0
+
+    while read -r project; do
+        log_warn "config (runtime): ${cfg} is preserved; to switch, replace ${root}${project}/ with ${root}${INSTALLED_PROFILE}/ in it and restart anolis-runtime. Nothing else on the machine changes"
+    done < <(printf '%s' "${others}" | sort -u)
+    log_warn "config (runtime): --replace-config switches too, but the file is not preserved: it is set aside, and replaced by 'manual' or the --variant you name, which must be one that does not start automation. Automation or telemetry that this machine runs now stops if that variant does not have it"
+    log_info "  To check the file after an edit: sudo sh -c 'set -a; . ${RUNTIME_ENV_FILE}; ${PREFIX}/bin/anolis-runtime --check-config ${cfg}'"
+}
+
+# " (which is not there)" when the file $1 is missing.
+_if_missing() {
+    [[ -e "$1" ]] || printf ' (which is not there)'
 }
 
 # Matches is_loopback_bind() in core/runtime/config.cpp: an address, not a name

@@ -34,6 +34,11 @@ commit messages only.
   `runtime.data_dir` in use, where the run history and a latched stop are. An install that changes
   only the project or the config can be rolled back too. From a backup that an
   older `install.sh` wrote to, a rollback still restores binaries only.
+- `install.sh` warns when a kept `runtime.yaml` still runs the behaviour tree of a
+  project that was installed under another name (#1003). Later installs do not
+  update that tree. The warning, and the one for provider configs, now say how to
+  switch in place, and that `--replace-config` can turn automation and telemetry
+  off.
 - `install.sh --rollback` no longer brings back a provider that the restored
   version never had (#543). The backup in `.prev` collected files from every
   earlier version. It now holds what `bin/` held, and a rollback moves a runtime
