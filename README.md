@@ -134,8 +134,9 @@ Use [docs/README.md](docs/README.md) as the canonical docs root for runtime usag
 
 ### Download and run (recommended)
 
-The release binaries run on Debian 13, Raspberry Pi OS based on it, Ubuntu 24.04,
-or any newer Linux: they need glibc 2.38. Debian 12 is too old.
+The release binaries, for x86_64 and arm64, run on Debian 13, Raspberry Pi OS
+based on it, Ubuntu 24.04, and newer releases of these. Another distribution
+needs glibc 2.38 and the libstdc++ of GCC 13.2. Debian 12 is too old.
 
 Download the latest release binary (Linux x86_64):
 
