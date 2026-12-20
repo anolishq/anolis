@@ -17,9 +17,9 @@
  * under another name, and for one that is not a latch record. Such a file may
  * still be another project's stop, so it is never removed: a clear notes it in
  * `<hash>.cleared`, this project's own list of the stops its operator cleared.
- * A file that is written again is a new stop and latches again. A runtime that
- * latches for another file writes its own at once (attach_latch_store), so its
- * latch no longer depends on that file.
+ * A file with a later latch time is a new stop and latches again. A runtime that
+ * latches for another file writes its own at once, with that stop's latch time
+ * (attach_latch_store), so its latch no longer depends on that file.
  *
  * A project's own file exists exactly while its latch is engaged. It is written with
  * write-temp, fsync and rename, then the directory is synced, and removed on a
@@ -46,7 +46,7 @@ struct PersistedLatch {
     State state = State::Absent;
     std::optional<int64_t> latched_at_epoch_ms;  // from a well-formed file
     std::string detail;                          // why, for the log and the status surface
-    bool own_file = false;                       // this directory's own file is there
+    bool own_file = false;                       // this directory's own file is there, or could not be checked
     std::vector<std::string> not_applied;        // stops found and left alone, with why, for the log
 };
 
@@ -73,7 +73,7 @@ private:
     // Another file that load() latched for, or that was cleared before.
     struct Other {
         std::filesystem::path file;
-        std::optional<std::string> mark;  // name, write time and latch time; none when it cannot be read
+        std::optional<std::string> mark;  // name and latch time, or write time without one; none when it cannot be read
     };
 
     PersistedLatch load_own() const;

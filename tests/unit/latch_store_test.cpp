@@ -216,6 +216,66 @@ TEST(LatchStoreTest, ALaterStopWithTheSameWriteTimeLatchesAgain) {
     EXPECT_EQ(store.load().state, PersistedLatch::State::Latched);
 }
 
+// With no latch time to go by, the write time tells a later file from the one
+// that was cleared.
+TEST(LatchStoreTest, AFileThatIsNotARecordLatchesAgainWhenWrittenAgain) {
+    const auto dir = fresh_dir("latch-corrupt-again");
+    LatchStore store(dir, project(dir, "a"));
+    std::filesystem::create_directories(dir / "estop");
+    const auto other = dir / "estop" / "0123456789abcdef.json";
+    std::ofstream(other) << "not json";
+    std::string error;
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Unreadable);
+    ASSERT_TRUE(store.remove(error)) << error;
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Absent);
+    std::filesystem::last_write_time(other, std::filesystem::last_write_time(other) + std::chrono::seconds(1));
+    EXPECT_EQ(store.load().state, PersistedLatch::State::Unreadable);
+}
+
+// A runtime that latches for another file writes its own with that stop's time
+// (attach_latch_store). Two projects that cannot see each other's directory
+// must not take those files for new stops for ever.
+TEST(LatchStoreTest, ProjectsThatLatchEachOtherAreClearedForGood) {
+    const auto dir = fresh_dir("latch-each-other");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(7, "operator", error)) << error;
+    // Neither directory exists, as seen from the other. A runtime clears what it
+    // read when it started, so each store lives from start to clear.
+    std::filesystem::file_time_type tick = std::filesystem::last_write_time(dir / "estop");
+    const auto start = [&](LatchStore &store) {
+        const auto loaded = store.load();
+        const bool latched = loaded.state != PersistedLatch::State::Absent;
+        if (latched && !loaded.own_file) {
+            EXPECT_TRUE(store.save(loaded.latched_at_epoch_ms.value_or(0), "started latched", error)) << error;
+            tick += std::chrono::seconds(1);  // never the write time of an earlier file
+            std::filesystem::last_write_time(store.path(), tick);
+        }
+        return latched;
+    };
+    LatchStore b(dir, gone(dir, "b"));
+    LatchStore c(dir, gone(dir, "c"));
+    ASSERT_TRUE(start(b));
+    ASSERT_TRUE(start(c));
+    // Cleared and restarted in turn, which is the order that kept them going.
+    int rounds = 0;
+    for (bool b_latched = true, c_latched = true; (b_latched || c_latched) && rounds < 10; ++rounds) {
+        EXPECT_TRUE(b.remove(error)) << error;
+        b_latched = start(b);
+        EXPECT_TRUE(c.remove(error)) << error;
+        c_latched = start(c);
+    }
+    EXPECT_LE(rounds, 3);
+}
+
+TEST(LatchStoreTest, TheReasonGivenWithAStopIsReadBack) {
+    const auto dir = fresh_dir("latch-reason");
+    LatchStore store(dir, project(dir, "a"));
+    std::string error;
+    ASSERT_TRUE(store.save(1, "guard door open", error)) << error;
+    const auto loaded = store.load();
+    EXPECT_NE(loaded.detail.find("guard door open"), std::string::npos) << loaded.detail;
+}
+
 TEST(LatchStoreTest, OnlyThisProjectsOwnFileCountsAsItsOwn) {
     const auto dir = fresh_dir("latch-own-file");
     LatchStore store(dir, project(dir, "a"));

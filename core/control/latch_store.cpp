@@ -189,6 +189,9 @@ PersistedLatch LatchStore::load_own() const {
     result.state = PersistedLatch::State::Latched;
     result.latched_at_epoch_ms = recorded_time(*doc);
     result.detail = std::format("the latch file {} records a software stop", file_.string());
+    if (doc->contains("reason") && (*doc)["reason"].is_string() && !(*doc)["reason"].get<std::string>().empty()) {
+        result.detail += std::format(" ({})", (*doc)["reason"].get<std::string>());
+    }
     return result;
 }
 
@@ -225,12 +228,16 @@ void LatchStore::load_others(PersistedLatch &result) {
         const auto doc = read_record(path, found.detail);
         std::optional<std::string> mark;
         if (written) {
+            // The latch time, where there is one, says which stop this is: a file
+            // written for a stop found in another keeps that stop's time, so two
+            // projects that latch each other do not take it for a new one.
             const auto latched_at = doc ? recorded_time(*doc) : std::nullopt;
-            mark = std::format("{}@{}@{}", path.filename().string(), *written, latched_at.value_or(0));
+            mark = latched_at ? std::format("{}@latched {}", path.filename().string(), *latched_at)
+                              : std::format("{}@written {}", path.filename().string(), *written);
         }
         if (mark && std::ranges::find(cleared, *mark) != cleared.end()) {
             result.not_applied.push_back(std::format(
-                "the latch file {} was cleared here before; delete it if its project is gone for good", path.string()));
+                "the latch file {} was cleared here before; a project that moved still needs it", path.string()));
             others_.push_back({path, mark});
             continue;
         }

@@ -209,8 +209,9 @@ Notes:
    `estop.restored_reason` names the file and the directory. A clear covers this
    project only: the other project's file stays, so that project still starts
    latched. Every project that uses the `data_dir` asks for one clear of its
-   own for such a file, new projects included. If the project it names is gone
-   for good, delete the file.
+   own for such a file, new projects included. Delete the file only if the
+   project it names was deleted. If that project was moved or renamed, or its
+   disk is not mounted, the file is what keeps it stopped.
 
    The same goes for a file that is not a latch record, or whose directory
    cannot be checked or is this one under another name. A stop found and not
