@@ -62,10 +62,18 @@ printf '%s\0' "${sources[@]}" | xargs -0 -P "$(nproc)" -I{} bash -c 'compile "$1
 g++ "${work}"/objects/*.o "${installed}/lib/libgmock.a" "${installed}/lib/libgtest.a" -pthread -o "${work}/controller_tests"
 
 echo "${#controller[@]} source files of the controller, ${used} of its test files"
-# Counted, not grep -q: that stops reading early, and pipefail hides the match.
-linked=$(nm -C "${work}/controller_tests" | grep -c 'google::protobuf' || true)
-if [[ "${linked}" -ne 0 ]]; then
+nm -C "${work}/controller_tests" >"${work}/symbols"
+if grep -q 'google::protobuf' "${work}/symbols"; then
     echo "protobuf is linked in" >&2
     exit 1
 fi
-cd "${work}" && ./controller_tests --gtest_brief=1 2>/dev/null | grep -E "^\[|Failure"
+cd "${work}"
+status=0
+./controller_tests >tests.log 2>/dev/null || status=$?
+if [[ "${status}" -ne 0 ]]; then
+    # A crash leaves no summary: the last test that started is the one.
+    grep -E ': Failure$|^\[  FAILED' tests.log || grep -F '[ RUN' tests.log | tail -1
+    echo "the tests exited with ${status}" >&2
+    exit "${status}"
+fi
+grep -E '^\[(=+\] .* ran|  PASSED)' tests.log

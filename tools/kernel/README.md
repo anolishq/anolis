@@ -1,8 +1,8 @@
 # Kernel RFC evidence
 
 The scripts behind the figures in
-[the kernel RFC](../../docs/rfcs/kernel.md), except the counts it made by reading
-the router. CI does not run anything here.
+[the kernel RFC](../../docs/rfcs/kernel.md), except those it counted by hand. CI
+does not run anything here.
 
 Its cost per call, 190 allocations with one device and 631 with 64, was measured
 at `5649cba` with an early form of `tests/benchmark`, which CI does run. That one
@@ -54,7 +54,8 @@ nothing about what the tests do not reach, another platform, or speed.
 Whether the authority the RFC proposes (D4) can be checked as the C++ that ships
 (D5). `authority.hpp` is a prototype of it, and `explore.cpp` takes it through
 every state it can reach by the actions of `tla/ModeDispatch.tla`, checking that
-model's invariants. It takes about 40 s.
+model's invariants. It takes about 40 s, and exits 1 if a count or a result below
+is no longer what it finds.
 
 ```bash
 cd tools/kernel/explore
@@ -73,9 +74,9 @@ Under the code's rules, the invariant about a settled machine waits for the stop
 to finish as well, which the model does not ask. The program then drops nine rules
 one at a time: seven break an invariant, and two do not.
 
-The calls explored are the tree's and the hooks', with one provider, the modes and
-the stop. `authority.hpp` also judges an operator's call and a safe-state call,
-but the model has no action for either, so nothing here tests that. There is no
-device loss and no stop chain. A check and the send after it are one step, so it
-says nothing about what can happen between them. Step 9 of the
-RFC writes the real one, and has CI explore that.
+The calls explored are the tree's, and the hook's on leaving AUTO, with one
+provider, the modes and the stop. `authority.hpp` also judges an operator's call
+and a safe-state call, but the model has no action for either, so nothing here
+tests that. There is no device loss and no stop chain. A check and the send after
+it are one step, so it says nothing about what can happen between them. Step 9 of
+the RFC writes the real one, and has CI explore that.

@@ -3,10 +3,10 @@
 **Status:** accepted. Tracked under anolishq/anolis#1009, in the steps below;
 steps 0 and 1 are done. Measured at anolis `5649cba`, before either. Each item is
 **Decided** (a choice I have made), **Proposed** (with its evidence; the steps
-test it) or **Open** (with what would settle it). The sizes, loops and state
-counts come from [tools/kernel](../../tools/kernel/README.md) and the allocations
-from `tests/benchmark`. The checks, flags and places in the table below were
-counted by reading.
+test it) or **Open** (with what would settle it). The sizes and loops of `core/`,
+the tests that pass without protobuf and the state counts come from
+[tools/kernel](../../tools/kernel/README.md), and the allocations from
+`tests/benchmark`. The other figures were counted by hand.
 
 ## The problem
 
@@ -175,9 +175,9 @@ prototype of D4, explored over the model's actions, showed two things:
   stop to finish, which the model does not ask.
 
 Of nine rules I removed one at a time, seven break an invariant and two do not.
-The prototype covers calls of the tree and of hooks, one provider, modes and the
-stop. It does not cover device loss, the stop chain or the gap between the check and the
-send.
+The prototype covers calls of the tree and of the hook on leaving AUTO, one
+provider, modes and the stop. It does not cover device loss, the stop chain or
+the gap between the check and the send.
 
 So the order is: bring the model up to the code's rules, then explore the
 shipped authority in CI and compare it with TLC over the state they share.

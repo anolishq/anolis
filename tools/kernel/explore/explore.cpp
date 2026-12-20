@@ -135,37 +135,50 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
     }
     return {seen.size(), bad};
 }
+// Exits 1 if anything below is not what the README and the RFC say.
 int main() {
+    const char* const settled = "SafeWhenSettledOutsideAuto";
+    bool as_published = true;
+    auto is = [](const char* found, const char* expected) {
+        return found && expected ? !std::strcmp(found, expected) : found == expected;
+    };
     Rules exact;
     exact.model_exact = true;
-    bool held = true;  // no invariant broken, and the states that TLC finds
     for (bool before : {true, false}) {
+        // The first is what TLC finds, pinned in tla/check.py.
+        const std::size_t model = before ? 1113765 : 1187868;
+        const std::size_t code = before ? 2246082 : 2299170;
         auto [n, bad] = run(before, exact);
-        std::printf("model rules, hook %-6s: %zu states, %s (TLC pins %d)\n", before ? "before" : "after", n,
-                    bad ? bad : "ok", before ? 1113765 : 1187868);
+        std::printf("model rules, hook %-6s: %zu states, %s (TLC pins %zu)\n", before ? "before" : "after", n,
+                    bad ? bad : "ok", model);
         auto [m, worse] = run(before, Rules{});
         std::printf("code rules,  hook %-6s: %zu states, %s\n", before ? "before" : "after", m, worse ? worse : "ok");
-        held = held && !bad && !worse && n == (before ? 1113765U : 1187868U);
+        as_published = as_published && !bad && !worse && n == model && m == code;
     }
     struct Mut {
         const char* name;
         bool Rules::*rule;
+        const char* before;  // the invariant that breaks without the rule
+        const char* after;
     };
-    for (Mut m : {Mut{"tree_rechecks_leaving", &Rules::tree_rechecks_leaving},
-                  {"tree_rechecks_mode", &Rules::tree_rechecks_mode},
-                  {"tree_rechecks_latch", &Rules::tree_rechecks_latch},
-                  {"fault_blocks_commit", &Rules::fault_blocks_commit},
-                  {"commit_checks_cover", &Rules::commit_checks_cover},
-                  {"commit_checks_latch", &Rules::commit_checks_latch},
-                  {"idle_waits_at_commit", &Rules::idle_waits_at_commit},
-                  {"overtaken_refused", &Rules::overtaken_refused},
-                  {"fault_tolerates_move", &Rules::fault_tolerates_move}}) {
+    for (Mut m :
+         {Mut{"tree_rechecks_leaving", &Rules::tree_rechecks_leaving, settled, nullptr},
+          {"tree_rechecks_mode", &Rules::tree_rechecks_mode, settled, settled},
+          {"tree_rechecks_latch", &Rules::tree_rechecks_latch, "SafeWhileStopHolds", "SafeWhileStopHolds"},
+          {"fault_blocks_commit", &Rules::fault_blocks_commit, nullptr, nullptr},
+          {"commit_checks_cover", &Rules::commit_checks_cover, "NoAutoWhenHookless", "NoAutoWhenHookless"},
+          {"commit_checks_latch", &Rules::commit_checks_latch, "NoAutoEntryWhileLatched", "NoAutoEntryWhileLatched"},
+          {"idle_waits_at_commit", &Rules::idle_waits_at_commit, nullptr, settled},
+          {"overtaken_refused", &Rules::overtaken_refused, "FaultAlwaysCommits", "FaultAlwaysCommits"},
+          {"fault_tolerates_move", &Rules::fault_tolerates_move, nullptr, nullptr}}) {
         Rules r;
         r.*(m.rule) = false;
         if (!std::strcmp(m.name, "idle_waits_at_commit")) r.idle_waits_at_request = true;
         auto b = run(true, r).second;
         auto a = run(false, r).second;
         std::printf("drop %-22s: before=%s after=%s\n", m.name, b ? b : "ok", a ? a : "ok");
+        as_published = as_published && is(b, m.before) && is(a, m.after);
     }
-    return held ? 0 : 1;
+    if (!as_published) std::puts("not what the README and the RFC say");
+    return as_published ? 0 : 1;
 }
