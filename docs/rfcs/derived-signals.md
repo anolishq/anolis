@@ -1081,11 +1081,11 @@ a number that changes at every call floods events and telemetry.
 #### What the layer touches
 
 Read from the code and the documents; nothing was run for it. The rule
-that decides a bump is [dependencies.md](../dependencies.md): before
-1.0, "a change that makes an existing config, install or client behave
-differently (a changed default, a refused request, a new failure) is
-breaking and bumps MINOR", and "Anything else bumps PATCH, new features
-and fields included".
+that decides a bump is [dependencies.md](../dependencies.md), as it read
+at v0.18.0: before 1.0, "a change that makes an existing config, install
+or client behave differently (a changed default, a refused request, a new
+failure) is breaking and bumps MINOR", and "Anything else bumps PATCH, new
+features and fields included".
 
 Has to change, all of it within that second sentence so long as the
 layer exists only where a config has a `derived:` section:
