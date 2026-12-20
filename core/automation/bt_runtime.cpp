@@ -673,30 +673,30 @@ void BTRuntime::tick_loop() {
     LOG_INFO("[BTRuntime] Tick loop started (period: " << tick_period.count() << "ms)");
     tick_thread_id_.store(std::this_thread::get_id(), std::memory_order_release);
 
-    // Whether the previous iteration saw AUTO, so the loop can tell when AUTO
-    // is entered and start a new run (#378).
-    bool was_auto = false;
+    // Which entry to AUTO the current run belongs to, so the loop starts a new
+    // run for each (#378), also when the mode left AUTO and came back between
+    // two looks at it, or while a tick exception was being handled (#752).
+    std::uint64_t run = 0;
 
     while (running_) {
         // Check if we're in AUTO mode
         if (mode_manager_.current_mode() != RuntimeMode::AUTO) {
             // Not in AUTO mode, skip tick
-            was_auto = false;
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
         }
 
         // A transition out of AUTO has begun and the router will refuse this
-        // run's calls (#762). Wait it out without touching was_auto: if it is
-        // vetoed, this is still the same run.
+        // run's calls (#762). Wait it out: if it is vetoed, this is still the
+        // same run.
         if (mode_manager_.is_leaving_auto()) {
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
         }
 
-        if (!was_auto) {
+        if (const auto entry = mode_manager_.auto_entries(); entry != run) {
             // Entering AUTO starts a new run from a tree built afresh from the
             // loaded definition (#811): no node is RUNNING, timers and RunOnce
             // start over, change gates emit on their first tick, and entries
@@ -721,7 +721,7 @@ void BTRuntime::tick_loop() {
             // A failure of the previous run no longer describes this one.
             std::lock_guard<std::mutex> lock(health_mutex_);
             reset_run_status_locked();
-            was_auto = true;
+            run = entry;
         }
 
         // Under on_terminal: stop, a run whose root returned SUCCESS or FAILURE
@@ -820,14 +820,11 @@ void BTRuntime::tick_loop() {
             std::string mode_error;
             const bool set_ok = mode_manager_.set_mode(RuntimeMode::FAULT, mode_error);
             const auto mode_after = mode_manager_.current_mode();
-            // The run this exception failed is over: a FAULT request always ends
-            // in FAULT, since a before-hook can neither veto it nor abort it by
-            // throwing, and an ordinary transition cannot commit during it (#528,
-            // #763). So AUTO here is the operator's next run, entered FAULT ->
-            // MANUAL -> AUTO while this thread was still in the FAULT's callbacks,
-            // and it has to start as one: a fresh tree and a clean status (#752).
-            was_auto = false;
 
+            // A FAULT request always ends in FAULT: a before-hook can neither veto
+            // it nor abort it by throwing, and an ordinary transition cannot
+            // commit during it (#528, #763). So AUTO here is the operator's next
+            // run, entered FAULT -> MANUAL -> AUTO since.
             if (!set_ok) {
                 LOG_ERROR(
                     "[BTRuntime] FAULT refused after a tick exception; autonomous actuation may still be running: "

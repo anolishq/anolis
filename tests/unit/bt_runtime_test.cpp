@@ -505,6 +505,40 @@ TEST(BTRuntimeTest, AutoReenteredWhileTheFaultIsHandledStartsANewRun) {
     std::filesystem::remove(tree_path, ec);
 }
 
+// #752 without an exception: AUTO is left and entered again between two looks
+// the tick loop takes at the mode. At two ticks a second, that is this whole
+// test's first half.
+TEST(BTRuntimeTest, AutoLeftAndReenteredWithinOneTickStartsANewRun) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, false));
+    ASSERT_TRUE(parameter_manager.define("pass", ParameterType::BOOL, false));
+
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    const auto tree_path = write_tree_file("anolis-bt-reenter-quick", kConditionalThrowTreeXml);
+    ASSERT_TRUE(runtime.load(AutomationDefinitionRef{tree_path.string()}).ok);
+
+    std::string err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    ASSERT_TRUE(runtime.start(2)) << "two ticks a second";
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().ticks_since_progress == 2; })) << "control: a run going on";
+
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::MANUAL, err)) << err;
+    ASSERT_TRUE(mode_manager.set_mode(RuntimeMode::AUTO, err)) << err;
+    const auto ticks_before = runtime.get_health().total_ticks;
+    ASSERT_TRUE(wait_for([&] { return runtime.get_health().total_ticks > ticks_before; }));
+    EXPECT_EQ(1U, runtime.get_health().ticks_since_progress) << "counted on from the last run";
+
+    runtime.stop();
+    std::error_code ec;
+    std::filesystem::remove(tree_path, ec);
+}
+
 // #270: the tick thread runs in every mode but only ticks in AUTO, so outside
 // AUTO the tree is loaded but not advancing -- Idle, not Running.
 TEST(BTRuntimeTest, ExecutionStatusIsIdleOutsideAuto) {
