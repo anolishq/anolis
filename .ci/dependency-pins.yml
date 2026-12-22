@@ -11,4 +11,4 @@ provider_sim:
   repository: anolishq/anolis-provider-sim
   ref: v0.4.0
   updated_utc: 2026-12-22
-  rationale: "Latest release. The device-loss suite needs v0.2.8 or later for inject_device_unreachable (#429); v0.4.0 bounds the chaos faults' durations and ships every asset in SHA256SUMS"
+  rationale: "Latest release. The device-loss suite needs v0.2.8 or later for inject_device_unreachable (#429); v0.4.0 bounds the chaos faults' durations and lists its tarballs and schema files in SHA256SUMS"

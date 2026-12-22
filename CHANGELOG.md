@@ -26,8 +26,8 @@ commit messages only.
 
 ### Changed
 
-- CI's compatibility lane and the release's checks use anolis-provider-sim
-  v0.4.0, pinned in `.ci/dependency-pins.yml`. It was v0.2.8.
+- CI's compatibility lane, the soak test and the release's checks use
+  anolis-provider-sim v0.4.0, pinned in `.ci/dependency-pins.yml`. It was v0.2.8.
 
 ### Fixed
 
