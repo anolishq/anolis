@@ -713,6 +713,44 @@ TEST_F(StateCacheAvailabilityEventTest, RecoveryPrecedesTheReadsStateUpdate) {
     EXPECT_EQ(value->signal_id, "temp");
 }
 
+// A quality change has no event of its own (#564): a subscriber learns of it
+// from a state_update, also when the value stays the same.
+TEST_F(StateCacheAvailabilityEventTest, QualityChangeWithTheSameValueSendsAStateUpdate) {
+    using anolis::deviceprovider::v1::SignalValue_Quality;
+    const auto read = [](SignalValue_Quality quality) {
+        return Invoke([quality](const std::string &, const std::vector<std::string> &, ReadSignalsResponse &response,
+                                anolis::deviceprovider::v1::Status_Code &status) {
+            auto *v = response.add_values();
+            v->set_signal_id("temp");
+            v->mutable_value()->set_type(anolis::deviceprovider::v1::ValueType::VALUE_TYPE_DOUBLE);
+            v->mutable_value()->set_double_value(25.5);
+            v->set_quality(quality);
+            status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+            return true;
+        });
+    };
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(read(anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK))
+        .WillOnce(read(anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK))
+        .WillOnce(read(anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_STALE))
+        .WillOnce(read(anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK));
+
+    for (int i = 0; i < 4; ++i) {
+        state_cache->poll_once(*provider_registry);
+    }
+    availability();
+
+    std::vector<events::Quality> qualities;
+    for (const auto &event : all_events) {
+        const auto *update = std::get_if<events::StateUpdateEvent>(&event);
+        ASSERT_TRUE(update != nullptr);
+        EXPECT_EQ(std::get<double>(update->value), 25.5);
+        qualities.push_back(update->quality);
+    }
+    EXPECT_EQ(qualities,
+              (std::vector<events::Quality>{events::Quality::OK, events::Quality::STALE, events::Quality::OK}));
+}
+
 TEST_F(StateCacheAvailabilityEventTest, FailedReadEmitsOneLossAndOneRecovery) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))

@@ -30,6 +30,9 @@ commit messages only.
 
 ### Fixed
 
+- The OpenAPI document no longer names a `quality_change` event (#564). No release
+  sent it: a quality change arrives as a `state_update`, as `docs/http-api.md`
+  says.
 - The validators in the runtime-config and runtime-http schema bundles run from
   an extracted bundle (#899). They needed files that only the repository has. The
   release now runs them from an extract, and CI runs the same steps.
