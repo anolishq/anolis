@@ -8,6 +8,9 @@ Fixture layout:
    - Referenced runtime profile YAML must pass `runtime-config.schema.json`.
    - Runtime profile paths should follow discoverable naming tokens
      (`manual`, `telemetry`, `automation`, `full`).
+   - With a `components` section, every provider binary a runtime profile runs
+     must be pinned in `components.providers`, by its kind (`sim` for
+     `anolis-provider-sim`), as `install.sh --stage` requires.
    - `manifest.providers` IDs must align with `providers[].id` in each referenced runtime profile.
 2. `invalid/schema/*.yaml`
    - Must fail machine-profile schema validation.

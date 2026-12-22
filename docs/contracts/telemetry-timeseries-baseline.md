@@ -67,6 +67,7 @@ Cardinality rule:
 
 1. At most one typed value field may be present.
 2. Zero typed value fields are allowed for exceptional runtime cases (for example non-finite doubles where runtime omits the value field and still emits quality).
+3. A `bytes` signal's value is not written: its rows carry `quality` and no value field. Read the value over HTTP, which encodes it as base64.
 
 ## Timestamp
 

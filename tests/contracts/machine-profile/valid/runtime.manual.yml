@@ -1,6 +1,6 @@
 providers:
   - id: provider0
-    command: ./provider0
+    command: ../anolis-provider-sim/build/dev-release/anolis-provider-sim
 
 http:
   enabled: false

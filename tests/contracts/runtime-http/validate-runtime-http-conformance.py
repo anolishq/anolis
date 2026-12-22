@@ -315,7 +315,6 @@ def _resolve_response_schema(
 SSE_EVENT_TYPES = frozenset(
     {
         "state_update",
-        "quality_change",
         "device_availability",
         "device_removed",
         "mode_change",

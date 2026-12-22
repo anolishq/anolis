@@ -1,0 +1,28 @@
+schema_version: 1
+machine_id: invalid-unpinned-provider-fixture
+display_name: Invalid Unpinned Provider Binary Fixture
+
+runtime_profiles:
+  manual: ../../valid/runtime.manual.yml
+
+providers:
+  provider0:
+    config: ../../valid/provider0.yml
+
+compatibility:
+  runtime:
+    config_contract: "01"
+    http_contract: "02"
+  providers:
+    provider0:
+      strategy: pinned-ref
+      version: 0.2.5
+
+components:
+  runtime:
+    repo: anolishq/anolis
+    version: 0.1.26
+  providers:
+    bread:
+      repo: anolishq/anolis-provider-bread
+      version: 0.2.5

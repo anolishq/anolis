@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "build_info.hpp"
+
 /**
  * @file run_types.hpp
  * @brief Run / experiment identity value types (#7 / epic anolishq/anolis#111, Phase 2).
@@ -63,7 +65,8 @@ struct Run {
     uint64_t started_at_epoch_ms = 0;
     std::optional<uint64_t> ended_at_epoch_ms;
     std::optional<AutomationVersionRecord> automation_version;  ///< null for a manual-only run.
-    std::string runtime_version;                                ///< ANOLIS_VERSION (+ build id later).
+    std::string runtime_version;                                ///< ANOLIS_VERSION; `build` has the same.
+    std::optional<BuildInfo> build;                             ///< Absent in a record from before #577.
     int polling_interval_ms = 0;  ///< Recorded so a consumer can reason about boundary fuzz.
     nlohmann::json params = nlohmann::json::object();
     TagScope tag_scope;
