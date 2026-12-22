@@ -172,22 +172,6 @@ struct StateUpdateEvent {
 };
 
 /**
- * @brief Quality-only change event (no value change)
- *
- * Emitted when quality changes but value hasn't (e.g., OK -> STALE).
- * Allows clients to update quality indicators without full value payload.
- */
-struct QualityChangeEvent {
-    uint64_t event_id;
-    std::string provider_id;
-    std::string device_id;
-    std::string signal_id;
-    Quality old_quality;
-    Quality new_quality;
-    int64_t timestamp_ms;
-};
-
-/**
  * @brief Device availability event
  *
  * Emitted when a device's provider becomes available or unavailable.
@@ -310,9 +294,9 @@ struct StopChainMismatchEvent {
  *
  * Subscribers receive Event variants and can dispatch on type.
  */
-using Event = std::variant<StateUpdateEvent, QualityChangeEvent, DeviceAvailabilityEvent, ModeChangeEvent,
-                           ParameterChangeEvent, AutomationFaultEvent, AutomationCallFailedEvent, DeviceRemovedEvent,
-                           StopChainEvent, StopChainMismatchEvent>;
+using Event =
+    std::variant<StateUpdateEvent, DeviceAvailabilityEvent, ModeChangeEvent, ParameterChangeEvent, AutomationFaultEvent,
+                 AutomationCallFailedEvent, DeviceRemovedEvent, StopChainEvent, StopChainMismatchEvent>;
 
 /**
  * @brief Get event ID from any event type

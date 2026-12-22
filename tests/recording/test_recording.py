@@ -41,11 +41,13 @@ DURATIONS = re.compile(r"(^age.*|^uptime.*|^staleness.*|_ago_ms|^ticks_since_pro
 CLOCK = re.compile(r"_(epoch_)?ms$")
 CONFIGURED = {"polling_interval_ms", "min_interval_ms", "stale_after_ms", "timeout_ms"}
 COUNTS = {"total_ticks"}
-BUILD = {"version", "runtime_version", "clientVersion"}
+BUILD = {"version", "runtime_version", "clientVersion", "build"}
 MARKER = "marker"  # the parameter that marks the end of a phase in the event stream
 
 
 def steady(node: Any, key: str = "") -> Any:
+    if key == "build" and node is not None:
+        return "<build>"
     if isinstance(node, dict):
         return {name: steady(held, name) for name, held in sorted(node.items())}
     if isinstance(node, list):

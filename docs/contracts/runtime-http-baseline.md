@@ -63,8 +63,8 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    boundary, so a truncated value is still valid UTF-8.
 6. `/v0/events` currently emits:
    - `state_update`, `device_availability`, `mode_change`, `parameter_change`, `automation_fault`, `automation_call_failed`, `device_removed`, `stop_chain_change`, `stop_chain_mismatch`.
-   - The OpenAPI check (`validate-runtime-http-openapi.py`) fails when the `/v0/events` description leaves out an event name `core/http/handlers/state_handlers.cpp` sends.
-   - A quality change arrives as a `state_update` carrying the new `quality`; no `quality_change` frame is emitted.
+   - The OpenAPI check (`validate-runtime-http-openapi.py`) fails when the event names in the `/v0/events` description are not exactly those `core/http/handlers/state_handlers.cpp` sends.
+   - A quality change arrives as a `state_update` carrying the new `quality`, also when the value stays the same.
 
 ## Validation Gates
 
