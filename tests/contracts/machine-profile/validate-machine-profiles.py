@@ -235,10 +235,14 @@ def _validate_runtime_profile_schema(
 
 
 # The provider commands that install.sh can stage: the dev path it rewrites to
-# <prefix>/bin/, or such an installed path as it is.
+# <prefix>/bin/, or such an installed path as it is. install.sh holds that path
+# to its --prefix, which a profile does not name, so any prefix but / passes.
 _STAGEABLE_COMMAND = re.compile(
-    r"(?:\.\./anolis-provider-[a-z0-9-]+/build/[^/\s\"']+|/(?:.+/)?bin)/anolis-provider-([a-z0-9-]+)"
+    r"(?:\.\./anolis-provider-[a-z0-9-]+/build/[^/\s\"']+|(?:/[^/\s]+)+/bin)/anolis-provider-([a-z0-9-]+)"
 )
+
+
+_WARNED: set[str] = set()
 
 
 def _check_provider_pins(profile_name: str, runtime_payload: dict, pinned: set[str], used: set[str]) -> list[str]:
@@ -250,7 +254,8 @@ def _check_provider_pins(profile_name: str, runtime_payload: dict, pinned: set[s
         if match is None:
             errors.append(
                 f"runtime_profiles.{profile_name}: provider '{entry['id']}' command '{command}' is not one "
-                "install.sh can stage (../anolis-provider-<kind>/build/<preset>/anolis-provider-<kind>)"
+                "install.sh can stage (../anolis-provider-<kind>/build/<preset>/anolis-provider-<kind>, "
+                "or <prefix>/bin/anolis-provider-<kind>)"
             )
         elif match.group(1) not in pinned:
             errors.append(
@@ -313,9 +318,12 @@ def _validate_manifest_refs(
                         f"config providers list: {', '.join(missing_in_runtime)}"
                     )
 
-    # Also only a warning in install.sh.
+    # Also only a warning in install.sh. Once per profile, though this runs twice for some.
     for kind in sorted(pinned - used):
-        print(f"warning: {manifest_path.name}: no runtime profile runs the pinned provider '{kind}'", file=sys.stderr)
+        warning = f"warning: {manifest_path.name}: no runtime profile runs the pinned provider '{kind}'"
+        if warning not in _WARNED:
+            _WARNED.add(warning)
+            print(warning, file=sys.stderr)
 
     for provider_id, provider_cfg in providers.items():
         provider_path = provider_cfg.get("config")

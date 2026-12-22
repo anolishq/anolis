@@ -35,8 +35,6 @@ commit messages only.
   `install.sh --stage` refused it.
 - The runtime-config and machine-profile validators check their `manifest.yaml`,
   which the release publishes, against the fixtures (#589). Nothing read it.
-- The runtime-config and machine-profile validators check their `manifest.yaml`,
-  which the release publishes, against the fixtures (#589). Nothing read it.
 - The docs name the oldest system the release binaries run on: Debian 13 or
   Ubuntu 24.04, for glibc 2.38 (#836). CI and the release now fail when a binary
   needs a newer one.
