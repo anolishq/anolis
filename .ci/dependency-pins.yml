@@ -3,9 +3,9 @@
 tla_tools:
   repository: tlaplus/tlaplus
   ref: v1.8.0
-  sha256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
-  updated_utc: 2026-11-09
-  rationale: "Latest stable release. tlaplus publishes no digest for the jar, and the asset was replaced after it was first published, so the hash is pinned here and a version bump fails until it is updated (tla/check.py)"
+  sha256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+  updated_utc: 2026-12-22
+  rationale: "Latest stable release. tlaplus publishes no checksum file, and a jar has been replaced after it was first published, so the hash is pinned here and a version bump fails until it is updated (tla/check.py). The new hash is the jar's digest in the GitHub releases API, checked against the download"
 
 provider_sim:
   repository: anolishq/anolis-provider-sim
