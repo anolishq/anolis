@@ -75,6 +75,9 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
 3. Live runtime conformance smoke:
    - `python3 tests/contracts/runtime-http/validate-runtime-http-conformance.py --runtime-bin <...> --provider-bin <...>`
 
+All three also run from an extracted runtime-http bundle. The structural check
+skips the event names there, since the runtime's source is not in the bundle.
+
 ## Drift Notes and Change Rule
 
 1. Runtime implementation is authoritative when docs/spec disagree.

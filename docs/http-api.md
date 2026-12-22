@@ -105,7 +105,11 @@ Common status-code mapping:
 
 Notes:
 
-1. `mode` in `GET /v0/runtime/status` is the control regime in effect, not a
+1. `build` in `GET /v0/runtime/status`, `GET /v0/automation/status` and each
+   run record says which build of the runtime it is: `version`, `git_sha`,
+   `build_id` (the tag for a release) and `dirty`. Two binaries of one version
+   can have different sources. A run recorded by an earlier version has `build: null`.
+2. `mode` in `GET /v0/runtime/status` is the control regime in effect, not a
    probe for the mode machine. With automation enabled it is the mode
    machine's current mode. With `automation.enabled: false` there is no mode
    machine and `mode` is always `MANUAL`, which is accurate: manual
@@ -113,7 +117,7 @@ Notes:
    outputs. The runtime still issues safe-state calls on its own: once at
    startup (`safety.on_startup: safe_state`, the default), and when a latched
    device returns, to re-assert its safe state.
-2. To tell whether a mode machine exists, call `GET /v0/mode`. On an
+3. To tell whether a mode machine exists, call `GET /v0/mode`. On an
    automation-disabled runtime it returns `503 UNAVAILABLE`
    (`Automation layer not enabled`), as do `POST /v0/mode`,
    `GET /v0/automation/tree` and `GET /v0/automation/status`.
@@ -121,7 +125,7 @@ Notes:
    `Parameter system not enabled`: parameters are declared under
    `automation`. A `MANUAL` from `/v0/runtime/status` alone does not
    distinguish the two cases.
-3. In `GET /v0/providers/health`, a device's `health` is the runtime's own
+4. In `GET /v0/providers/health`, a device's `health` is the runtime's own
    view, from its polls of the device. A device the provider reports but the
    registry does not carry (`registered: false`, such as one that failed its
    startup probe) is never polled, so its `health` is always `UNKNOWN`. Its

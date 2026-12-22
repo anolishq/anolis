@@ -220,7 +220,7 @@ jobs:
       - name: ShellCheck
         # shellcheck is static analysis (arch-independent) — run it once, on x64.
         if: matrix.os == 'ubuntu-24.04'
-        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh
+        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh .ci/check-minimum-os.sh
 
       - name: BATS smoke tests
         run: bats tests/shell/
@@ -286,6 +286,9 @@ jobs:
 
       - name: Validate runtime HTTP OpenAPI contract (examples)
         run: uv run python tests/contracts/runtime-http/validate-runtime-http-examples.py
+
+      - name: Test the contract validators
+        run: uv run pytest tests/contracts -q
 
       - name: Validate machine profile contract
         run: uv run python tests/contracts/machine-profile/validate-machine-profiles.py
@@ -365,7 +368,7 @@ jobs:
           r2-write-secret-access-key: ${{ secrets.VCPKG_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Configure
-        run: cmake --preset "${{ matrix.configure_preset }}"
+        run: cmake --preset "${{ matrix.configure_preset }}" -DANOLIS_BUILD_ID=ci-${{ github.run_id }}
 
       - name: Build
         run: cmake --build --preset "${{ matrix.configure_preset }}" --parallel
@@ -395,6 +398,7 @@ jobs:
             echo "ERROR: binary not found at ${BINARY}" >&2
             exit 1
           fi
+          .ci/check-minimum-os.sh "${BINARY}"
           mkdir -p staging/bin
           cp "${BINARY}" staging/bin/
           tar -czf "${NAME}.tar.gz" -C staging .
@@ -560,6 +564,12 @@ jobs:
       - name: Validate runtime HTTP contract (live conformance smoke)
         run: |
           uv run python tests/contracts/runtime-http/validate-runtime-http-conformance.py \
+            --runtime-bin build/ci-linux-compat/core/anolis-runtime \
+            --provider-bin "${{ steps.provider.outputs.exe }}"
+
+      - name: Check the contract bundles a release would publish
+        run: |
+          uv run python tests/contracts/run-release-bundle-steps.py \
             --runtime-bin build/ci-linux-compat/core/anolis-runtime \
             --provider-bin "${{ steps.provider.outputs.exe }}"
 

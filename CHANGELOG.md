@@ -15,6 +15,10 @@ commit messages only.
 
 ### Added
 
+- The runtime says which build it is (#577): `build`, with `version`, `git_sha`,
+  `build_id` and `dirty`, in `GET /v0/runtime/status`, `GET /v0/automation/status`
+  and each run record, and on a second line of `--version`. A run recorded
+  before has `build: null`.
 - `polling.min_rates` declares the slowest rate a project accepts for a signal
   (#981). The runtime refuses to start when `polling.interval_ms` is slower
   than a declared rate, which `--check-config` reports too, or when the signal
@@ -29,6 +33,14 @@ commit messages only.
 - The OpenAPI document no longer names a `quality_change` event (#564). No release
   sent it: a quality change arrives as a `state_update`, as `docs/http-api.md`
   says.
+- The validators in the runtime-config and runtime-http schema bundles run from
+  an extracted bundle (#899). They needed files that only the repository has. The
+  release now runs them from an extract, and CI runs the same steps.
+- The runtime-config and machine-profile validators check their `manifest.yaml`,
+  which the release publishes, against the fixtures (#589). Nothing read it.
+- The docs name the oldest system the release binaries run on: Debian 13 or
+  Ubuntu 24.04, for glibc 2.38 (#836). CI and the release now fail when a binary
+  needs a newer one.
 - `install.sh --stage` gives the same bytes for the same project and pins (#928).
   The archive recorded the name of the user who made it, file times and modes, so
   its digest changed at every run.

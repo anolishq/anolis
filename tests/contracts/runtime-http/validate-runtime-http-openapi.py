@@ -8,6 +8,8 @@ Contracts-02 slice 1 scope:
 3) Verify operation responses are present.
 4) Verify internal $ref pointers resolve.
 5) Verify /v0/events advertises text/event-stream.
+6) Verify the contract names every event the runtime's source sends. An extracted
+   release bundle has no core/, so this one is skipped there.
 """
 
 from __future__ import annotations
@@ -254,11 +256,15 @@ def main() -> int:
     _validate_required_operations(document, failures)
     _validate_internal_refs(document, failures)
     _validate_sse_contract(document, failures)
-    _validate_sse_event_names(document, repo_root, failures)
+    has_source = (repo_root / "core").is_dir()
+    if has_source:
+        _validate_sse_event_names(document, repo_root, failures)
 
     print("runtime-http openapi validation summary")
     print(f"  spec: {spec_path}")
     print(f"  required operations checked: {len(REQUIRED_OPERATIONS)}")
+    if not has_source:
+        print("  event names: not checked, as there is no runtime source here")
 
     if failures:
         print("\nFAILURES:")

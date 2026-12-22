@@ -17,6 +17,7 @@
 #endif
 
 #include "anolis_build_config.hpp"
+#include "build_info.hpp"
 #include "logging/logger.hpp"
 
 namespace anolis {
@@ -240,6 +241,7 @@ nlohmann::json to_json(const Run& run) {
                         {"polling_interval_ms", run.polling_interval_ms},
                         {"params", run.params},
                         {"tag_scope", to_json(run.tag_scope)}};
+    j["build"] = run.build.has_value() ? anolis::to_json(*run.build) : nlohmann::json();
     j["label"] = run.label.has_value() ? nlohmann::json(*run.label) : nlohmann::json();
     j["experiment_label"] = j["label"];  // deprecated alias (#696)
     j["close_reason"] = run.close_reason.has_value() ? nlohmann::json(to_string(*run.close_reason)) : nlohmann::json();
@@ -280,6 +282,17 @@ std::optional<Run> run_from_json(const nlohmann::json& j) {
     run.state = (j.value("state", std::string("open")) == "closed") ? RunState::Closed : RunState::Open;
     run.started_at_epoch_ms = j.value("started_at_epoch_ms", 0ULL);
     run.runtime_version = j.value("runtime_version", std::string());
+    // A build that is not whole is read as none, not as a run that cannot be read.
+    if (j.contains("build") && j["build"].is_object()) {
+        const auto& b = j["build"];
+        const auto text = [&b](const char* key) {
+            return b.contains(key) && b[key].is_string() && !b[key].get<std::string>().empty();
+        };
+        if (text("version") && text("git_sha") && text("build_id") && b.contains("dirty") && b["dirty"].is_boolean()) {
+            run.build = BuildInfo{b["version"].get<std::string>(), b["git_sha"].get<std::string>(),
+                                  b["build_id"].get<std::string>(), b["dirty"].get<bool>()};
+        }
+    }
     run.polling_interval_ms = j.value("polling_interval_ms", 0);
     if (j.contains("params") && j["params"].is_object()) run.params = j["params"];
     // A record from before #696 has only experiment_label.
@@ -632,6 +645,7 @@ RunJournal::OpenResult RunJournal::open(const RunOpenSpec& spec, std::optional<A
     run.started_at_epoch_ms = now_epoch_ms();
     run.automation_version = std::move(version);
     run.runtime_version = ANOLIS_VERSION;
+    run.build = build_info();
     run.polling_interval_ms = polling_interval_ms_;
     run.params = spec.params;
     run.tag_scope = spec.tag_scope;

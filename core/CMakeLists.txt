@@ -73,6 +73,35 @@ target_include_directories(anolis_logging PUBLIC
 )
 anolis_apply_warnings(anolis_logging)
 
+# Which build this is (#577): the commit is read at every build.
+set(ANOLIS_BUILD_ID "local" CACHE STRING "What made this build, such as a release tag or a CI run")
+if(NOT ANOLIS_BUILD_ID MATCHES "^[A-Za-z0-9._/+-]+$")
+    message(FATAL_ERROR "ANOLIS_BUILD_ID is '${ANOLIS_BUILD_ID}'; use letters, digits and . _ / + -")
+endif()
+add_custom_target(anolis_build_id
+    COMMAND ${CMAKE_COMMAND}
+        -D SOURCE_DIR=${PROJECT_SOURCE_DIR}
+        -D BUILD_ID=${ANOLIS_BUILD_ID}
+        -D OUT=${CMAKE_CURRENT_BINARY_DIR}/anolis_build_id.hpp
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/write_build_id.cmake
+    BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/anolis_build_id.hpp
+    COMMENT "Reading the commit being built"
+    VERBATIM
+)
+find_package(nlohmann_json CONFIG REQUIRED)
+add_library(anolis_build_info STATIC
+    build_info.cpp
+)
+add_dependencies(anolis_build_info anolis_build_id)
+target_include_directories(anolis_build_info PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(anolis_build_info PUBLIC
+    nlohmann_json::nlohmann_json
+)
+anolis_apply_warnings(anolis_build_info)
+
 # Run registry library (#7 run/experiment identity; append-only JSONL)
 find_package(nlohmann_json CONFIG REQUIRED)
 add_library(anolis_runs STATIC
@@ -83,6 +112,7 @@ target_include_directories(anolis_runs PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_link_libraries(anolis_runs PUBLIC
+    anolis_build_info
     anolis_logging
     nlohmann_json::nlohmann_json
 )
@@ -341,6 +371,7 @@ target_link_libraries(anolis_runtime PUBLIC
     anolis_telemetry
     anolis_health
     anolis_automation_support
+    anolis_build_info
     yaml-cpp::yaml-cpp
     protobuf::libprotobuf
 )

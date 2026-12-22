@@ -37,7 +37,7 @@ Welcome to the Anolis documentation! Use this file as the canonical documentatio
 8. [rfcs/stop-chain.md](rfcs/stop-chain.md) - Increments 1 to 5 of 6 implemented (1 to 4 in v0.1.53 and v0.1.55, 5 in anolis-workbench; the `/v0/estop` rename is not): observing the emergency stop, and the reset that follows it.
 9. [rfcs/derived-signals.md](rfcs/derived-signals.md) - Accepted for a first version, whose signals are read and not acted on: signals computed from other signals. Nothing implemented.
 10. [rfcs/controller-loss.md](rfcs/controller-loss.md) - Accepted: what a provider does when it loses its controller, and who may actuate until an operator recovers. Nothing implemented; tracked under #985.
-11. [rfcs/kernel.md](rfcs/kernel.md) - Accepted: the part of the runtime that decides whether a command may reach a device, as a library that knows nothing of protobuf, files, HTTP or processes. Only its first fix is implemented; tracked under #1009.
+11. [rfcs/kernel.md](rfcs/kernel.md) - Accepted: the part of the runtime that decides whether a command may reach a device, as a library that knows nothing of protobuf, files, HTTP or processes. Steps 0 and 1 are done; tracked under #1009.
 
 ## Contributor Reference
 
