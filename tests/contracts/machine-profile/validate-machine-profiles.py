@@ -320,7 +320,7 @@ def _validate_manifest_refs(
 
     # Also only a warning in install.sh. Once per profile, though this runs twice for some.
     for kind in sorted(pinned - used):
-        warning = f"warning: {manifest_path.name}: no runtime profile runs the pinned provider '{kind}'"
+        warning = f"warning: {manifest_path}: no runtime profile runs the pinned provider '{kind}'"
         if warning not in _WARNED:
             _WARNED.add(warning)
             print(warning, file=sys.stderr)
