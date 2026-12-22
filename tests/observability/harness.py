@@ -342,6 +342,13 @@ class Telemetry:
         tags = {"runtime_name": runtime, "provider_id": provider}
         return self._row("anolis_provider_health", tags, {**base, **fields}, t_ms)
 
+    def running(self, now_ms: int, *, minutes: int = 62, runtime: str = "r1", provider: str = "p1") -> "Telemetry":
+        """A runtime that ran through the last `minutes`: provider health every minute, as the
+        dashboards need to draw its values on (#497). The runtime writes it every 15 s by default."""
+        for minute in range(minutes, 0, -1):
+            self.provider_health(now_ms - minute * 60_000, runtime=runtime, provider=provider)
+        return self
+
     def mode_change(self, t_ms: int, previous: str, new: str, *, runtime: str | None = "r1") -> "Telemetry":
         tags = {"runtime_name": runtime} if runtime else {}
         return self._row("mode_change", tags, {"previous_mode": previous, "new_mode": new}, t_ms)

@@ -53,7 +53,12 @@ def test_history_plots_the_last_value_per_window_not_a_mean(grafana, dashboards,
     """Changes are events, not samples: a window shows where the value ended up."""
     window = Window.last(3600, now_ms=now_ms, interval_ms=60_000)
     start = now_ms - 30 * MINUTE - (now_ms % MINUTE)  # one whole one-minute window
-    load(Telemetry().signal(start + 1_000, signal="x", value=0.0).signal(start + 2_000, signal="x", value=10.0))
+    load(
+        Telemetry()
+        .running(now_ms)
+        .signal(start + 1_000, signal="x", value=0.0)
+        .signal(start + 2_000, signal="x", value=10.0)
+    )
     assert set(_series(grafana, dashboards[UID], window).get("x", [])) == {10.0}
 
 
@@ -62,7 +67,7 @@ def test_history_plots_the_last_value_per_window_not_a_mean(grafana, dashboards,
 )
 def test_a_value_is_drawn_to_the_end_of_the_range(grafana, dashboards, load, hour, panel_id, signal, value, drawn):
     """A value holds until the next change, so the line reaches the range's last window."""
-    load(Telemetry().signal(hour.start_ms + 50 * MINUTE, signal=signal, value=value))
+    load(Telemetry().running(hour.stop_ms).signal(hour.start_ms + 50 * MINUTE, signal=signal, value=value))
     points = []
     for frame in grafana.panel(dashboards[UID], panel_id, hour):
         times = next(c for c in frame.columns if c.name in ("Time", "_time")).values
@@ -93,7 +98,7 @@ def test_a_series_with_points_on_both_sides_of_the_range_start_is_drawn_held(
 ):
     """#620: the seed and the changes are one series, not two tables with the same key, and the
     seeded value holds until the change inside the range."""
-    t = Telemetry().provider_health(now_ms - MINUTE)
+    t = Telemetry().running(now_ms)
     t.signal(hour.start_ms - 10 * MINUTE, signal=signal, value=before)
     t.signal(hour.start_ms + 30 * MINUTE, signal=signal, value=inside)
     load(t)
@@ -106,3 +111,19 @@ def test_a_series_with_points_on_both_sides_of_the_range_start_is_drawn_held(
     assert points, f"panel {panel_id} drew nothing"
     assert points[0][0] <= hour.start_ms + hour.interval_ms and points[0][1] == drawn_before
     assert points[-1][0] > hour.stop_ms - hour.interval_ms and points[-1][1] == drawn_inside
+
+
+def test_a_runtime_that_stops_inside_the_range_is_not_drawn_on(grafana, dashboards, load, now_ms, hour):
+    """#497: nothing is written at a stop, so its last value must not run to the end of the range."""
+    t = Telemetry()
+    for minute in range(58, 29, -1):  # a heartbeat a minute, then a stop at -30 min
+        t.provider_health(now_ms - minute * MINUTE)
+    t.signal(now_ms - 50 * MINUTE, signal="x", value=3.0)
+    load(t)
+    points = []
+    for frame in grafana.panel(dashboards[UID], 1, hour):
+        times = next(c for c in frame.columns if c.name in ("Time", "_time")).values
+        for column in frame.value_columns():
+            points += [(at, v) for at, v in zip(times, column.values, strict=True) if v is not None]
+    assert {v for at, v in points if now_ms - 49 * MINUTE < at < now_ms - 31 * MINUTE} == {3.0}
+    assert [v for at, v in points if at > now_ms - 28 * MINUTE] == []

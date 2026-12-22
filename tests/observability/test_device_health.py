@@ -107,7 +107,7 @@ def test_signal_table_reports_last_change_in_milliseconds(grafana, dashboards, l
 def test_quality_over_time_with_a_signal_seen_on_both_sides_of_the_range_start(grafana, dashboards, load, now_ms, hour):
     """#620: a signal with a quality before the range and a change inside it is one series, held
     from the range start until the change."""
-    t = Telemetry().provider_health(now_ms - MINUTE)
+    t = Telemetry().running(now_ms)
     t.signal(hour.start_ms - 10 * MINUTE, quality="OK", value=1.0)
     t.signal(hour.start_ms + 30 * MINUTE, quality="FAULT", value=1.0)
     load(t)
@@ -121,3 +121,19 @@ def test_quality_over_time_with_a_signal_seen_on_both_sides_of_the_range_start(g
     assert points, "nothing drawn"
     assert points[0][0] <= hour.start_ms + hour.interval_ms and points[0][1:] == ("OK", 1)
     assert points[-1][0] > hour.stop_ms - hour.interval_ms and points[-1][1:] == ("FAULT", 1)
+
+
+def test_quality_over_time_stops_with_the_runtime(grafana, dashboards, load, now_ms, hour):
+    """#497: a stopped runtime's last quality, OK here, is not counted to the end of the range."""
+    t = Telemetry()
+    for minute in range(58, 29, -1):
+        t.provider_health(now_ms - minute * MINUTE)
+    t.signal(now_ms - 50 * MINUTE, quality="OK", value=1.0)
+    load(t)
+    times = []
+    for frame in grafana.panel(dashboards[UID], QUALITY_OVER_TIME, hour):
+        column = next(c for c in frame.columns if c.name in ("Time", "_time"))
+        for value_column in frame.value_columns():
+            times += [at for at, v in zip(column.values, value_column.values, strict=True) if v is not None]
+    assert any(now_ms - 49 * MINUTE < at < now_ms - 31 * MINUTE for at in times)
+    assert not any(at > now_ms - 28 * MINUTE for at in times)

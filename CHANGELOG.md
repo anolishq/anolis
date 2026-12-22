@@ -26,6 +26,11 @@ commit messages only.
 
 ### Fixed
 
+- The history panels of the bundled dashboards and of the generated process
+  dashboard no longer draw a stopped runtime's last value and quality to the
+  end of the range (#497). A window is drawn only while the runtime writes
+  provider health, up to 1 minute after its last row, so a stop shows as a gap.
+  With health snapshots off these panels are now empty.
 - The docs name the oldest system the release binaries run on: Debian 13 or
   Ubuntu 24.04, for glibc 2.38 (#836). CI and the release now fail when a binary
   needs a newer one.

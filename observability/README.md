@@ -85,10 +85,14 @@ quality changes, not on every poll. The panels are built around that:
 - History panels start each series at its last value before the range, then
   plot the last value in each window as steps. A window with no change holds
   the previous value, so a steady signal is a flat line.
-- A runtime that stops inside the range still reads as running. Its last
-  value and quality are held to the end of the range, and the latest-state
-  panels still show it, until the stop falls before the range
-  (anolishq/anolis#497).
+- A history panel draws a value, and Quality Distribution Over Time counts a
+  quality, only while its runtime writes provider health. A window more than
+  1 minute after the runtime's last `anolis_provider_health` row is empty, so
+  a stop, and the time before a restart, show as a gap (anolishq/anolis#497).
+  The history panels are therefore empty too when health snapshots are off,
+  and a health interval longer than 1 minute leaves gaps while the runtime
+  runs. The latest-state panels still show a stopped runtime until the stop
+  falls before the range.
 - Rates ("changes/sec") count change rows. They show how often values change,
   not how often the runtime polls.
 - Freshness comes from the health snapshots

@@ -77,7 +77,11 @@ def quality(device: str) -> int:
 
 
 def live(now_ms: int) -> Telemetry:
-    return Telemetry().provider_health(now_ms - MINUTE, runtime=RUNTIME, provider="p1")
+    """A runtime that ran through the last hour and more: provider health every minute (#497)."""
+    t = Telemetry()
+    for minute in range(62, 0, -1):
+        t.provider_health(now_ms - minute * MINUTE, runtime=RUNTIME, provider="p1")
+    return t
 
 
 @pytest.mark.parametrize(
@@ -123,17 +127,50 @@ def test_a_stopped_runtime_is_not_seeded(grafana, dashboard, load, now_ms, hour)
     assert _points(grafana, dashboard, signal("d1", "x"), hour) == []
 
 
-def test_a_gap_inside_the_range_is_drawn_as_the_held_value(grafana, dashboard, load, now_ms, hour):
-    """A limitation, pinned so a change to it is deliberate: rows are written only on change, and
-    nothing marks a runtime that stopped and restarted inside the range, so the line runs across."""
+def _between(points, start_ms, stop_ms):
+    return [v for at, v in points if start_ms < at < stop_ms]
+
+
+def test_a_runtime_that_stops_inside_the_range_is_not_drawn_on(grafana, dashboard, load, now_ms, hour):
+    """#497: nothing is written at a stop, so the last value and quality must not run to the end."""
     t = Telemetry()
-    t.provider_health(now_ms - 55 * MINUTE, runtime=RUNTIME, provider="p1")
-    t.signal(now_ms - 55 * MINUTE, provider="p1", device="d1", signal="x", value=3.0)
-    t.provider_health(now_ms - 5 * MINUTE, runtime=RUNTIME, provider="p1")  # nothing in between
+    for minute in range(58, 29, -1):  # a heartbeat a minute, then the runtime stops at -30 min
+        t.provider_health(now_ms - minute * MINUTE, runtime=RUNTIME, provider="p1")
+    t.signal(now_ms - 50 * MINUTE, provider="p1", device="d1", signal="x", value=3.0)
     load(t)
     points = _points(grafana, dashboard, signal("d1", "x"), hour)
-    gap = [v for at, v in points if now_ms - 50 * MINUTE < at < now_ms - 10 * MINUTE]
-    assert gap and set(gap) == {3.0}
+    assert set(_between(points, now_ms - 49 * MINUTE, now_ms - 31 * MINUTE)) == {3.0}  # running
+    assert _between(points, now_ms - 28 * MINUTE, now_ms) == []  # stopped, past the hold
+    assert _series(grafana, dashboard, quality("d1"), hour)["x"]  # quality was drawn while running
+    quality_points = _points(grafana, dashboard, quality("d1"), hour)
+    assert _between(quality_points, now_ms - 28 * MINUTE, now_ms) == []
+
+
+def test_a_stop_and_a_restart_inside_the_range_leave_a_gap(grafana, dashboard, load, now_ms, hour):
+    t = Telemetry()
+    for minute in (*range(58, 39, -1), *range(20, 0, -1)):  # down from -40 to -20 min
+        t.provider_health(now_ms - minute * MINUTE, runtime=RUNTIME, provider="p1")
+    t.signal(now_ms - 55 * MINUTE, provider="p1", device="d1", signal="x", value=3.0)
+    load(t)
+    points = _points(grafana, dashboard, signal("d1", "x"), hour)
+    assert set(_between(points, now_ms - 54 * MINUTE, now_ms - 41 * MINUTE)) == {3.0}
+    assert _between(points, now_ms - 38 * MINUTE, now_ms - 21 * MINUTE) == []
+    assert set(_between(points, now_ms - 19 * MINUTE, now_ms)) == {3.0}  # held again after the restart
+
+
+def test_a_window_shorter_than_the_health_interval_is_not_a_gap(grafana, dashboard, load, now_ms):
+    """Windows of 5 s, heartbeats 15 s apart: the hold bridges them while the runtime runs."""
+    window = Window.last(10 * 60, now_ms=now_ms, interval_ms=5_000)
+    t = Telemetry()
+    for second in range(600, 0, -15):
+        t.provider_health(now_ms - second * 1000, runtime=RUNTIME, provider="p1")
+    t.signal(now_ms - 590 * 1000, provider="p1", device="d1", signal="x", value=3.0)
+    load(t)
+    points = _points(grafana, dashboard, signal("d1", "x"), window)
+    held = _between(points, now_ms - 585 * 1000, now_ms - 20 * 1000)
+    assert held and set(held) == {3.0}
+    times = [at for at, _ in points if now_ms - 585 * 1000 < at < now_ms - 20 * 1000]
+    assert max(b - a for a, b in zip(times, times[1:], strict=False)) <= 5_000  # no window dropped
 
 
 def test_quality_changes_show_on_the_device_quality_panel(grafana, dashboard, load, now_ms, hour):
