@@ -8,8 +8,8 @@
 # checks the tarball against SHA256SUMS, extracts it into <dir> and prints the
 # path of <dir>/bin/anolis-provider-sim on stdout. Everything else goes to
 # stderr. The pin must name a release tag. Needs `gh` and, to read the release,
-# GH_TOKEN. Used by the compatibility lane in ci.yml, soak.yml and the release
-# smoke job, so the three cannot drift.
+# GH_TOKEN. Used by the compatibility lane in ci.yml, soak.yml and the release's
+# contracts and smoke jobs, so they cannot drift.
 #
 # It sits in .ci/, not tools/: ci.yml's compatibility lane skips a pull request
 # that changes only tools/, and that lane is what tests this script.

@@ -8,6 +8,8 @@ Contracts-02 slice 1 scope:
 3) Verify operation responses are present.
 4) Verify internal $ref pointers resolve.
 5) Verify /v0/events advertises text/event-stream.
+6) Verify the contract names every event the runtime's source sends. An extracted
+   release bundle has no core/, so this one is skipped there.
 """
 
 from __future__ import annotations
@@ -208,21 +210,24 @@ _SSE_EVENT_NAME = re.compile(r'"event: ([a-z_]+)')
 
 
 def _validate_sse_event_names(doc: dict, repo_root: Path, failures: list[Failure]) -> None:
-    """Every event the runtime's SSE serializer can send is named in the contract (#678)."""
+    """The contract's "Event types:" sentence names exactly the events the serializer can send (#678, #564)."""
     serializer = repo_root / SSE_SERIALIZER
     if not serializer.is_file():
         failures.append(Failure("sse", f"SSE serializer not found: {SSE_SERIALIZER}"))
         return
-    names = sorted(set(_SSE_EVENT_NAME.findall(serializer.read_text(encoding="utf-8"))))
-    if not names:
+    sent = set(_SSE_EVENT_NAME.findall(serializer.read_text(encoding="utf-8")))
+    if not sent:
         failures.append(Failure("sse", f"no `event: <name>` frames found in {SSE_SERIALIZER}"))
         return
     description = str(doc.get("paths", {}).get("/v0/events", {}).get("get", {}).get("description", ""))
-    for name in names:
-        if not re.search(rf"\b{name}\b", description):
-            failures.append(
-                Failure("sse", f"GET /v0/events description does not name the `{name}` event {SSE_SERIALIZER} sends")
-            )
+    # The list runs from "Event types:" to the first full stop that ends a line;
+    # an event name always has an underscore, so "and" or "e.g." is not one.
+    sentence = re.search(r"Event types:\s*(.*?)\.[ \t]*(?:\n|$)", description, re.DOTALL)
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", sentence.group(1))) if sentence else set()
+    for name in sorted(sent - named):
+        failures.append(Failure("sse", f"GET /v0/events does not name the `{name}` event {SSE_SERIALIZER} sends"))
+    for name in sorted(named - sent):
+        failures.append(Failure("sse", f"GET /v0/events names a `{name}` event that {SSE_SERIALIZER} never sends"))
 
 
 def main() -> int:
@@ -251,11 +256,15 @@ def main() -> int:
     _validate_required_operations(document, failures)
     _validate_internal_refs(document, failures)
     _validate_sse_contract(document, failures)
-    _validate_sse_event_names(document, repo_root, failures)
+    has_source = (repo_root / "core").is_dir()
+    if has_source:
+        _validate_sse_event_names(document, repo_root, failures)
 
     print("runtime-http openapi validation summary")
     print(f"  spec: {spec_path}")
     print(f"  required operations checked: {len(REQUIRED_OPERATIONS)}")
+    if not has_source:
+        print("  event names: not checked, as there is no runtime source here")
 
     if failures:
         print("\nFAILURES:")

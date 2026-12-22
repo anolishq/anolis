@@ -392,6 +392,7 @@
   },
   {
    "reply": {
+    "build": "<build>",
     "device_count": 2,
     "device_loss_latched": [
      "rig/pump0"
