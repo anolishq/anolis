@@ -15,6 +15,10 @@ commit messages only.
 
 ### Added
 
+- The runtime says which build it is (#577): `build`, with `version`, `git_sha`,
+  `build_id` and `dirty`, in `GET /v0/runtime/status`, `GET /v0/automation/status`
+  and each run record, and on a second line of `--version`. A run recorded
+  before has `build: null`.
 - `polling.min_rates` declares the slowest rate a project accepts for a signal
   (#981). The runtime refuses to start when `polling.interval_ms` is slower
   than a declared rate, which `--check-config` reports too, or when the signal

@@ -151,6 +151,7 @@
      "engine_kind": "behavior_tree",
      "id": "tree"
     },
+    "build": "<build>",
     "call_failures": [],
     "engine_diagnostics": {
      "error_count": 0,

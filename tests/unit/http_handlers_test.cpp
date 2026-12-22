@@ -954,6 +954,10 @@ TEST_F(HttpHandlersTest, GetRuntimeStatus) {
     auto json = nlohmann::json::parse(res->body);
     EXPECT_EQ("OK", json["status"]["code"]);
     EXPECT_EQ("MANUAL", json["mode"]);  // Default mode when mode_manager is null
+    EXPECT_EQ(json["build"]["version"], json["version"]);
+    EXPECT_FALSE(json["build"]["git_sha"].get<std::string>().empty());
+    EXPECT_FALSE(json["build"]["build_id"].get<std::string>().empty());
+    EXPECT_TRUE(json["build"]["dirty"].is_boolean());
     EXPECT_TRUE(json.contains("uptime_seconds"));
     EXPECT_EQ(100, json["polling_interval_ms"]);
     EXPECT_TRUE(json["providers"].is_array());

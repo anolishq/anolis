@@ -4,6 +4,12 @@
     "message": "ok"
   },
   "version": "0.1.21",
+  "build": {
+    "version": "0.1.21",
+    "git_sha": "3f1c2a9b7d5e4f60718293a4b5c6d7e8f9012345",
+    "build_id": "v0.1.21",
+    "dirty": false
+  },
   "mode": "MANUAL",
   "uptime_seconds": 123,
   "polling_interval_ms": 500,

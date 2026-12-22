@@ -87,6 +87,7 @@
   },
   {
    "reply": {
+    "build": "<build>",
     "device_count": 3,
     "device_loss_latched": [],
     "estop": {
