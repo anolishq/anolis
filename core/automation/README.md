@@ -67,7 +67,7 @@ Base classes for Anolis-specific BT nodes:
 
 - `ReadSignalNode` - Reads from StateCache via blackboard
 - `CallDeviceNode` - Invokes device function via CallRouter
-- `CheckQualityNode` - Verifies signal quality (OK/STALE/FAULT)
+- `CheckQualityNode` - Verifies signal quality (OK/STALE/UNAVAILABLE/FAULT)
 - `GetParameterNode` - Reads numeric runtime parameters (`double`/`int64`)
 - `GetParameterBoolNode` - Reads boolean runtime parameters
 - `GetParameterInt64Node` - Reads int64 runtime parameters
