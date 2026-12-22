@@ -1,10 +1,12 @@
 # RFC: a kernel for the runtime
 
 **Status:** accepted. Tracked under anolishq/anolis#1009, in the steps below;
-only step 0, the fix for #1004, is implemented. Measured at anolis `5649cba`,
-before that fix. Each item is **Decided** (a choice I have made), **Proposed**
-(with its evidence; the steps test it) or **Open** (with what would settle it).
-The scripts behind the figures come into the repository with step 1.
+steps 0 and 1 are done. Measured at anolis `5649cba`, before either. Each item is
+**Decided** (a choice I have made), **Proposed** (with its evidence; the steps
+test it) or **Open** (with what would settle it). The sizes and loops of `core/`,
+the files that name protobuf types, the tests that pass without protobuf and the
+state counts come from [tools/kernel](../../tools/kernel/README.md), and the
+allocations from `tests/benchmark`. The other figures were counted by hand.
 
 ## The problem
 
@@ -27,7 +29,7 @@ Each fix added a check after one more lock. The accepted
 [controller-loss RFC](controller-loss.md)
 would add three more conditions to the same code.
 
-The separation is closer than these numbers suggest. With a 51-line plain
+The separation is closer than these numbers suggest. With a short plain
 header in place of the generated protobuf one, the registry, state cache, call
 router, safe state, stop chain, latches and mode manager compile unedited, and
 403 of their unit tests pass. Protobuf is used there only as a data type.
@@ -162,7 +164,7 @@ not counted as a failure, which is what #762 intended. This is a named change
 
 ### D5. The shipped authority is explored, every time. Proposed
 
-The bounded TLA+ model in `tla/` says nothing about the C++. A 98-line C++
+The bounded TLA+ model in `tla/` says nothing about the C++. A small C++
 prototype of D4, explored over the model's actions, showed two things:
 
 - Under the model's rules it reaches 1,113,765 and 1,187,868 states, the counts
@@ -173,9 +175,9 @@ prototype of D4, explored over the model's actions, showed two things:
   stop to finish, which the model does not ask.
 
 Of nine rules I removed one at a time, seven break an invariant and two do not.
-The prototype covers four kinds of caller, one provider, modes and the stop. It
-does not cover device loss, the stop chain or the gap between the check and the
-send.
+The prototype covers calls of the tree and of the hook on leaving AUTO, one
+provider, modes and the stop. It does not cover device loss, the stop chain or
+the gap between the check and the send.
 
 So the order is: bring the model up to the code's rules, then explore the
 shipped authority in CI and compare it with TLC over the state they share.

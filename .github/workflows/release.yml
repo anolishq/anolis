@@ -356,6 +356,34 @@ jobs:
           tar -czf "${SCHEMA_ARTIFACT}" -C rc-staging .
           echo "artifact=${SCHEMA_ARTIFACT}" >> "$GITHUB_OUTPUT"
 
+      - name: Fetch the released runtime and the pinned simulator
+        # For the bundled validators below that run them.
+        id: binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir runtime-bin
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --dir runtime-bin \
+            --pattern "anolis-*-linux-x86_64.tar.gz" --pattern SHA256SUMS
+          (cd runtime-bin && sha256sum --check --ignore-missing --strict SHA256SUMS)
+          tar -xzf runtime-bin/anolis-*-linux-x86_64.tar.gz -C runtime-bin
+          echo "runtime=${PWD}/runtime-bin/bin/anolis-runtime" >> "$GITHUB_OUTPUT"
+          PROVIDER=$(.ci/fetch-provider-sim.sh "${PWD}/sim-bin")
+          echo "provider=${PROVIDER}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify runtime-config schema artifact
+        # Run the bundled validator from the extracted bundle, without a runtime
+        # and then with the released one, so a missing fixture or behavior tree
+        # fails the release (#899).
+        run: |
+          VERIFY_DIR=$(mktemp -d)
+          tar -xzf "${{ steps.rc_schema_package.outputs.artifact }}" -C "${VERIFY_DIR}"
+          VALIDATOR="${VERIFY_DIR}/tests/contracts/runtime-config/validate-runtime-configs.py"
+          uv run python "${VALIDATOR}" --repo-root "${VERIFY_DIR}"
+          uv run python "${VALIDATOR}" --repo-root "${VERIFY_DIR}" \
+            --runtime-bin "${{ steps.binaries.outputs.runtime }}"
+
       - name: Generate runtime-config schema manifest
         run: |
           VERSION="${{ steps.version.outputs.version }}"
@@ -472,9 +500,26 @@ jobs:
           cp "${VALIDATOR_OPENAPI_PATH}" rh-staging/tests/contracts/runtime-http/
           cp "${VALIDATOR_EXAMPLES_PATH}" rh-staging/tests/contracts/runtime-http/
           cp "${VALIDATOR_CONFORMANCE_PATH}" rh-staging/tests/contracts/runtime-http/
+          # What the live conformance check starts the runtime with (#899).
+          mkdir -p rh-staging/tests/support rh-staging/tests/integration/fixtures
+          cp tests/support/runtime_fixture.py rh-staging/tests/support/
+          cp tests/integration/fixtures/provider-sim-default.yaml rh-staging/tests/integration/fixtures/
 
           tar -czf "${SCHEMA_ARTIFACT}" -C rh-staging .
           echo "artifact=${SCHEMA_ARTIFACT}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify runtime-http schema artifact
+        # Run the three bundled validators from the extracted bundle, the live
+        # one with the released runtime (#899).
+        run: |
+          VERIFY_DIR=$(mktemp -d)
+          tar -xzf "${{ steps.rh_schema_package.outputs.artifact }}" -C "${VERIFY_DIR}"
+          VALIDATORS="${VERIFY_DIR}/tests/contracts/runtime-http"
+          uv run python "${VALIDATORS}/validate-runtime-http-openapi.py" --repo-root "${VERIFY_DIR}"
+          uv run python "${VALIDATORS}/validate-runtime-http-examples.py" --repo-root "${VERIFY_DIR}"
+          uv run python "${VALIDATORS}/validate-runtime-http-conformance.py" --repo-root "${VERIFY_DIR}" \
+            --runtime-bin "${{ steps.binaries.outputs.runtime }}" \
+            --provider-bin "${{ steps.binaries.outputs.provider }}"
 
       - name: Generate runtime-http schema manifest
         run: |
