@@ -122,7 +122,8 @@ def alive_gate(runtime_filter: str, hold: str = HOLD) -> str:
     """Flux that keeps a held series' window only while its runtime is alive.
 
     `held` is the series after `fill(usePrevious: true)`. A window is kept when
-    the runtime wrote provider health in it or in the `hold` before it; after a
+    the runtime wrote provider health in it or in the `hold` before it, so a
+    stop is drawn on for at most `hold` plus one window; after a
     stop nothing is written, so the value and quality are not drawn on. The
     rows are counted per window first, which InfluxDB does in storage, so a long
     range costs little more than the panel did before.
@@ -132,9 +133,11 @@ def alive_gate(runtime_filter: str, hold: str = HOLD) -> str:
         f"  |> range(start: date.sub(d: {hold}, from: v.timeRangeStart), stop: v.timeRangeStop)\n"
         '  |> filter(fn: (r) => r._measurement == "anolis_provider_health" and r._field == "state")\n'
         f"  |> filter(fn: (r) => {runtime_filter})\n"
-        "  |> aggregateWindow(every: v.windowPeriod, fn: count, createEmpty: true)\n"
+        "  // Each count at its window's start, so the sliding sum below looks back the\n"
+        "  // window it ends in plus the hold, and no further.\n"
+        '  |> aggregateWindow(every: v.windowPeriod, fn: count, createEmpty: true, timeSrc: "_start")\n'
         '  |> group(columns: ["runtime_name"])\n'
-        "  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: true)\n"
+        '  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: true, timeSrc: "_start")\n'
         "  |> fill(value: 0)\n"
         "  |> timedMovingAverage(every: v.windowPeriod,\n"
         f"       period: duration(v: int(v: v.windowPeriod) + int(v: {hold})))\n"
