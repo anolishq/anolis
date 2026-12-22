@@ -11,6 +11,9 @@ Fixture layout:
    - Must pass schema validation.
    - Must fail `anolis-runtime --check-config`.
 
+`manifest.yaml` lists every fixture once, with its directory as `expect`. The
+validator fails when the two disagree, so add an entry with each new fixture.
+
 Use these fixtures to lock compatibility behavior while the runtime-config contract evolves.
 
 Edge-case coverage includes quoted scalar values in automation hook args
