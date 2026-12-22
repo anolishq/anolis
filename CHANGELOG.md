@@ -30,6 +30,10 @@ commit messages only.
 
 ### Fixed
 
+- Telemetry no longer writes the value of a `bytes` signal (#500). It went out as
+  text with some bytes dropped and others left as invalid UTF-8, so it could not
+  be read back. The row still has the signal's quality. No published provider
+  declares such a signal.
 - The OpenAPI document no longer names a `quality_change` event (#564). No release
   sent it: a quality change arrives as a `state_update`, as `docs/http-api.md`
   says.
