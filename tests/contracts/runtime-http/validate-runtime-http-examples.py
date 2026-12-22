@@ -162,8 +162,9 @@ def _operations(openapi_doc: dict[str, Any]) -> list[tuple[str, str]]:
     return [
         (method, path)
         for path, item in (openapi_doc.get("paths") or {}).items()
+        if isinstance(item, dict)
         for method in item
-        if method in ("get", "post", "put", "patch", "delete")
+        if method in ("get", "post", "put", "patch", "delete", "head", "options")
     ]
 
 

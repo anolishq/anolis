@@ -60,7 +60,7 @@ OPERATIONS: list[tuple[str, str]] = [
     ("post", "/v0/estop"),
     ("post", "/v0/estop/clear"),
 ]
-METHODS = ("get", "post", "put", "patch", "delete")
+METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -163,7 +163,7 @@ def _validate_operations(doc: dict, failures: list[Failure]) -> None:
     for method, path in OPERATIONS:
         path_item = paths.get(path)
         if not isinstance(path_item, dict):
-            failures.append(Failure("operations", f"missing required path: {path}"))
+            failures.append(Failure("operations", f"missing required operation, and its path: {method.upper()} {path}"))
             continue
 
         operation = path_item.get(method)
