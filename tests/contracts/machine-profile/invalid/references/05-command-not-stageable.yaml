@@ -1,0 +1,28 @@
+schema_version: 1
+machine_id: invalid-command-fixture
+display_name: Invalid Provider Command Fixture
+
+runtime_profiles:
+  manual: runtime.manual.unstageable.yml
+
+providers:
+  provider0:
+    config: ../../valid/provider0.yml
+
+compatibility:
+  runtime:
+    config_contract: "01"
+    http_contract: "02"
+  providers:
+    provider0:
+      strategy: pinned-ref
+      version: 0.2.5
+
+components:
+  runtime:
+    repo: anolishq/anolis
+    version: 0.1.26
+  providers:
+    sim:
+      repo: anolishq/anolis-provider-sim
+      version: 0.2.5

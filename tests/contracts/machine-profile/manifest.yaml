@@ -110,3 +110,9 @@ fixtures:
   - file: tests/contracts/machine-profile/invalid/references/03-provider-id-mismatch.yaml
     expect: invalid/references
     note: provider id in manifest does not match id in referenced runtime profile
+  - file: tests/contracts/machine-profile/invalid/references/04-unpinned-provider.yaml
+    expect: invalid/references
+    note: a runtime config runs a provider binary that components.providers does not pin (#592)
+  - file: tests/contracts/machine-profile/invalid/references/05-command-not-stageable.yaml
+    expect: invalid/references
+    note: with components, a provider command that install.sh cannot rewrite to the installed binary (#592)
