@@ -79,7 +79,20 @@ def test_signal_handling(
         assert not fixture.is_running(), f"Runtime hung after {signal_name} (timeout after 5s)"
 
         exit_code = proc.returncode if proc.returncode is not None else -1
+        if sys.platform != "win32":
+            # The reader thread may not have taken the last line yet.
+            capture.wait_for_marker("Shutdown complete", timeout=2)
         output = capture.get_all_output()
+
+        if sys.platform != "win32":
+            # "Shutdown complete" is said once the shutdown has run (#1060).
+            done = output.rfind("Shutdown complete")
+            http_stop = output.find("[Runtime] Stopping HTTP server")
+            assert done != -1, f"no 'Shutdown complete' after {signal_name}\n{capture.get_recent_output(40)}"
+            assert http_stop != -1 and done > http_stop, (
+                f"'Shutdown complete' came before the shutdown steps after {signal_name}\n"
+                f"{capture.get_recent_output(40)}"
+            )
 
         has_shutdown_msg = "Signal received" in output or "stopping" in output.lower() or "Shutting down" in output
         if has_shutdown_msg or exit_code == 0:

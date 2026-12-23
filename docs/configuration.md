@@ -109,7 +109,8 @@ automation:
 1. Telemetry is off by default.
 2. Use nested `telemetry.influxdb.*` settings.
 3. Flat `telemetry.influx_*`, `telemetry.batch_size` and `telemetry.flush_interval_ms`
-   keys load without error and log a deprecation warning, but their values are ignored.
+   keys log a deprecation warning and are applied. A nested `telemetry.influxdb.*`
+   key wins over its flat counterpart.
 4. When telemetry is enabled, provider/device health is also ingested every
    `telemetry.health_interval_ms` (default 15000; `0` disables).
 
