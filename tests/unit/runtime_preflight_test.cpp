@@ -216,7 +216,7 @@ TEST(RuntimePreflightTest, EveryCallAbsentDoesNotClaimTheRestAreDispatchable) {
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
 
-    EXPECT_NE(log.find("preflight: 1 of 1 declared call(s) target devices absent at startup"), std::string::npos)
+    EXPECT_NE(log.find("preflight: 1 of 1 declared call(s) target devices absent or unknown"), std::string::npos)
         << log;
     EXPECT_EQ(log.find("the rest are dispatchable"), std::string::npos) << log;
 }
@@ -227,7 +227,7 @@ TEST(RuntimePreflightTest, SomeCallsAbsentSaysTheRestAreDispatchable) {
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
 
-    EXPECT_NE(log.find("preflight: 1 of 2 declared call(s) target devices absent at startup; the rest are "
+    EXPECT_NE(log.find("preflight: 1 of 2 declared call(s) target devices absent or unknown; the rest are "
                        "dispatchable against the current inventory"),
               std::string::npos)
         << log;
@@ -242,7 +242,7 @@ TEST(RuntimePreflightTest, NoDeclaredCallsWarnsOfNoAbsentDevices) {
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
 
-    EXPECT_EQ(log.find("target devices absent at startup"), std::string::npos) << log;
+    EXPECT_EQ(log.find("target devices absent or unknown"), std::string::npos) << log;
 }
 
 TEST(RuntimePreflightTest, PassesAHookValueInsideTheProvidersAllowedValues) {
@@ -464,4 +464,41 @@ TEST(RuntimePreflightTest, ADeclaredRateOnADeviceReportedMissingWarnsAndStarts) 
     EXPECT_NE(log.find("[WARN]  [Runtime] preflight: polling.min_rates: bread0/dcmt0/input is not sampled"),
               std::string::npos)
         << log;
+}
+
+// #995: when the provider's health cannot be read, a device the inventory lacks
+// may be missing or misspelt. Startup still refuses, but blames the health read,
+// not the config.
+TEST(RuntimePreflightTest, ADeclaredRateWhoseProviderHealthCannotBeReadSaysSo) {
+    anolis::runtime::Runtime runtime(
+        load("anolis-995-health.yaml", min_rates_yaml(", \"--fail-health\"", "dcmt0", "input")));
+    std::string error;
+    std::string log;
+    EXPECT_FALSE(initialize_capturing_log(runtime, error, log));
+    EXPECT_NE(error.find("no registered device 'bread0/dcmt0'"), std::string::npos) << error;
+    EXPECT_NE(error.find("bread0's health could not be read (get_health failed)"), std::string::npos) << error;
+    EXPECT_NE(error.find("so whether it is missing is unknown"), std::string::npos) << error;
+}
+
+// #995: a declared call to such a device is a warning with the same reason, not
+// an ERROR about the call, as after a restart while that provider is down.
+TEST(RuntimePreflightTest, ADeclaredCallWhoseProviderHealthCannotBeReadIsAWarning) {
+    std::string yaml = min_rates_yaml(", \"--fail-health\"", "gpio0", "chain_open");
+    yaml.replace(yaml.find("telemetry:"), 10, R"(safety:
+  safe_state:
+    hooks:
+      - device_handle: bread0/dcmt0
+        function_name: set_pwm
+        args: {pwm: 0}
+telemetry:)");
+    anolis::runtime::Runtime runtime(load("anolis-995-call.yaml", yaml));
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+    EXPECT_NE(log.find("[WARN]  [Runtime] safety.safe_state.hooks bread0/dcmt0/set_pwm unknown: bread0's health "
+                       "could not be read (get_health failed), so whether that device is missing or misspelt is "
+                       "unknown"),
+              std::string::npos)
+        << log;
+    EXPECT_EQ(log.find("cannot be dispatched: bread0/dcmt0"), std::string::npos) << log;
 }

@@ -35,6 +35,12 @@ commit messages only.
 
 ### Fixed
 
+- When a provider's health cannot be read, the startup checks say so instead of
+  blaming the config (#995). A declared rate on a device the inventory lacks is
+  still refused, now with `<provider>'s health could not be read (...), so
+  whether it is missing is unknown`; a declared call to such a device is a
+  warning that it may be missing or misspelt, not an error, also after a
+  restart while that provider is down.
 - A declared call whose value is outside what its argument's type can hold, such
   as `duty: -1` for a uint64, is refused at startup with a hint that says so
   (#927). It carried the hint for a type mismatch, that a quoted value is a
