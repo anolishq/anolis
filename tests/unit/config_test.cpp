@@ -2168,6 +2168,37 @@ TEST_F(ConfigTest, HealthExcludedSignalsRejectMalformedEntries) {
     }
 }
 
+// A call's handle is provider_id/device_id, as excluded_signals and min_rates
+// require; it was only checked for empty, so `p/d/x` passed --check-config and
+// failed as a missing device at startup or at the stop (#1061).
+TEST_F(ConfigTest, CallHandlesMustBeProviderSlashDevice) {
+    const std::vector<std::pair<std::string, std::string>> handles = {
+        {"bare device id", "dev0"}, {"empty provider", "/dev0"}, {"extra segment", "test/dev0/x"}};
+    for (const auto& [name, handle] : handles) {
+        const std::vector<std::pair<std::string, std::string>> configs = {
+            {"safety.safe_state.hooks[0].device_handle", "safety:\n  safe_state:\n    hooks:\n      - device_handle: " +
+                                                             handle + "\n        function_name: stop\n"},
+            {"safety.safe_state.setpoints[0].device_handle",
+             "safety:\n  safe_state:\n    setpoints:\n      - device_handle: " + handle +
+                 "\n        function_name: stop\n"},
+            {"automation.mode_transition_hooks.before_transition[0].calls[0].device_handle",
+             "automation:\n  enabled: true\n  behavior_tree: t.xml\n  mode_transition_hooks:\n"
+             "    before_transition:\n      - from: AUTO\n        to: MANUAL\n        calls:\n"
+             "          - device_handle: " +
+                 handle + "\n            function_name: stop\n"},
+        };
+        for (const auto& [path, body] : configs) {
+            const std::string config_path = create_config_file(
+                "call_handle_bad.yaml", "providers:\n  - id: test\n    command: /path/to/provider\n" + body);
+            RuntimeConfig config;
+            std::string error;
+            EXPECT_FALSE(load_config(config_path, config, error)) << name << " in " << path;
+            EXPECT_NE(error.find(path + " must be provider_id/device_id"), std::string::npos)
+                << name << " in " << path << ": " << error;
+        }
+    }
+}
+
 TEST_F(ConfigTest, HealthStalenessStaleNotGreaterThanWarnRejected) {
     std::string config_content = R"(
 runtime:

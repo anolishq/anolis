@@ -1,0 +1,14 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+automation:
+  enabled: true
+  behavior_tree: behaviors/demo.xml
+  mode_transition_hooks:
+    before_transition:
+      - from: AUTO
+        to: MANUAL
+        calls:
+          - device_handle: device0
+            function_name: stop

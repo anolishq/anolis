@@ -863,7 +863,8 @@
       "properties": {
         "device_handle": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[^/]+/[^/]+$"
         },
         "function_id": {
           "type": "integer",
