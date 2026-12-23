@@ -79,6 +79,9 @@ def test_signal_handling(
         assert not fixture.is_running(), f"Runtime hung after {signal_name} (timeout after 5s)"
 
         exit_code = proc.returncode if proc.returncode is not None else -1
+        if sys.platform != "win32":
+            # The reader thread may not have taken the last line yet.
+            capture.wait_for_marker("Shutdown complete", timeout=2)
         output = capture.get_all_output()
 
         if sys.platform != "win32":

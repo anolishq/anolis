@@ -169,8 +169,8 @@ Fields:
    device query per device), so raise/lower deliberately.
 
 Deprecated keys (accepted with a deprecation warning, and applied; a nested
-`telemetry.influxdb.*` key wins over its flat counterpart, and a flat
-`influx_token` wins over `INFLUXDB_TOKEN` from the environment):
+`telemetry.influxdb.*` key wins over its flat counterpart, and a non-empty
+flat `influx_token` wins over `INFLUXDB_TOKEN` from the environment):
 
 1. Flat keys under `telemetry.*`:
    - `influx_url`, `influx_org`, `influx_bucket`, `influx_token`
