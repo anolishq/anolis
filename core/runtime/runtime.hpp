@@ -122,7 +122,8 @@ private:
      * catch them: it exits before any provider starts, so no ArgSpec exists.
      *
      * Reports loudly. Returns each call the plan will make whose argument has
-     * the wrong type for its function, on which startup refuses; after a
+     * the wrong type for its function, or a value that type cannot hold, on
+     * which startup refuses; after a
      * provider restart the caller only reports them.
      */
     std::vector<std::string> preflight_declared_calls() const;

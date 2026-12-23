@@ -305,10 +305,10 @@ bool Runtime::init_providers(std::string &error) {
         return false;
     }
     // A declared call whose argument has the wrong type for the function it
-    // calls can never dispatch, so it is refused now, not found out when the
+    // calls, or a value that type cannot hold, can never dispatch, so it is refused now, not found out when the
     // safe state or a mode transition needs it (review of #886).
     if (const auto mismatches = preflight_declared_calls(); !mismatches.empty()) {
-        error = "declared call argument has the wrong type for its function: " + mismatches.front();
+        error = "declared call argument has a value its function cannot take: " + mismatches.front();
         if (mismatches.size() > 1) {
             error += " (and " + std::to_string(mismatches.size() - 1) + " more, logged above)";
         }
@@ -480,8 +480,8 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
 
         ++checked;
         std::string err;
-        bool argument_type_mismatch = false;
-        if (call_router_->validate_call(request, err, argument_type_mismatch)) {
+        auto argument_fault = control::CallRouter::ArgumentFault::None;
+        if (call_router_->validate_call(request, err, argument_fault)) {
             return;
         }
 
@@ -508,10 +508,17 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
         }
         // Only a call the plan will make refuses startup: an unused setpoint
         // is warned about below, as any other fault in it is (review of #896).
-        if (argument_type_mismatch && active) {
+        if (argument_fault != control::CallRouter::ArgumentFault::None && active) {
             ++failed;
             const std::string line = where + " " + call.device_handle + "/" + target + " - " + err;
-            LOG_ERROR("[Runtime] " << line << ". Write the value as the function's type (a quoted value is a string).");
+            // Quoting is the usual cause of a wrong type, but not of a value the
+            // type cannot hold (#927).
+            if (argument_fault == control::CallRouter::ArgumentFault::TypeMismatch) {
+                LOG_ERROR("[Runtime] " << line
+                                       << ". Write the value as the function's type (a quoted value is a string).");
+            } else {
+                LOG_ERROR("[Runtime] " << line << ". The value is outside what the argument's type can hold.");
+            }
             type_mismatches.push_back(line);
             return;
         }
