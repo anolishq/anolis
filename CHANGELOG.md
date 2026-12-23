@@ -35,6 +35,11 @@ commit messages only.
 
 ### Fixed
 
+- A declared call whose value is outside what its argument's type can hold, such
+  as `duty: -1` for a uint64, is refused at startup with a hint that says so
+  (#927). It carried the hint for a type mismatch, that a quoted value is a
+  string. The startup error for both now reads `declared call argument has a
+  value its function cannot take`.
 - A provider whose file exists but cannot be run fails to start at once, and the
   log says why, such as `Cannot run <path>: Permission denied` (#597). The
   forked child logged the failure itself and could hang on the logger's lock,

@@ -157,13 +157,19 @@ public:
      */
     bool validate_call(const CallRequest &request, std::string &error) const;
 
+    /** @brief What was wrong with an argument's value, if that is why a call was refused. */
+    enum class ArgumentFault {
+        None,
+        TypeMismatch,   ///< the value is not of the declared type, after the widening coerce_arguments allows
+        Unconvertible,  ///< of a type that converts, but outside what the declared type holds (-1 for a uint64)
+    };
+
     /**
      * @brief As validate_call, and also reports whether the refusal was an
-     * argument whose type does not match the function's declared type (after
-     * the widening coerce_arguments allows). Startup refuses a declared call
-     * with such an argument rather than finding out when it fires.
+     * argument's value. Startup refuses a declared call with such an argument
+     * rather than finding out when it fires.
      */
-    bool validate_call(const CallRequest &request, std::string &error, bool &argument_type_mismatch) const;
+    bool validate_call(const CallRequest &request, std::string &error, ArgumentFault &argument_fault) const;
 
     /**
      * @brief Whether execute_call would refuse this request for the e-stop
@@ -226,8 +232,8 @@ private:
                               const std::string &resolved_function_name, CallResult &result) const;
 
     // Validation helpers
-    // validate_call; a non-null flag asks for a type mismatch to be found first.
-    bool validate_call_impl(const CallRequest &request, std::string &error, bool *argument_type_mismatch) const;
+    // validate_call; a non-null fault asks for a fault in a value to be found first.
+    bool validate_call_impl(const CallRequest &request, std::string &error, ArgumentFault *argument_fault) const;
     bool validate_device_exists(const std::string &device_handle, std::string &error) const;
     bool validate_function_exists(const registry::RegisteredDevice &device, const std::string &function_name,
                                   const registry::FunctionSpec *&out_spec, std::string &error) const;
@@ -236,7 +242,7 @@ private:
                                std::string &error) const;
     bool validate_arguments(const registry::FunctionSpec &spec,
                             const std::map<std::string, anolis::deviceprovider::v1::Value> &args, std::string &error,
-                            bool *argument_type_mismatch = nullptr) const;
+                            ArgumentFault *argument_fault = nullptr) const;
     /**
      * @brief Reconcile integer signedness of `args` against the resolved spec.
      *
