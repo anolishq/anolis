@@ -289,6 +289,12 @@ bool ProviderProcess::spawn_linux() {
         _exit(127);
     }
 
+    // Parent process. Set the group here too, so it exists before either side
+    // runs on; the call fails harmlessly once the child has exec'd.
+    impl_->pid.store(pid);
+    setpgid(pid, pid);
+    impl_->pgid.store(pid);
+
     close(exec_error_pipe[1]);
     int exec_errno = 0;
     ssize_t got = 0;
@@ -304,16 +310,13 @@ bool ProviderProcess::spawn_linux() {
         close(stdin_pipe[1]);
         close(stdout_pipe[0]);
         close(stdout_pipe[1]);
+        impl_->pid.store(-1);
+        impl_->pgid.store(-1);
         error_ = "Cannot run " + abs_path + ": " + std::strerror(exec_errno);
         LOG_ERROR("[" << provider_id_ << "] " << error_);
         return false;
     }
 
-    // Parent process. Set the group here too, so it exists before either side
-    // runs on; the call fails harmlessly once the child has exec'd.
-    impl_->pid.store(pid);
-    setpgid(pid, pid);
-    impl_->pgid.store(pid);
     close(stdin_pipe[0]);   // Close read end of stdin pipe
     close(stdout_pipe[1]);  // Close write end of stdout pipe
 

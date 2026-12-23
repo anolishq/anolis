@@ -22,7 +22,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -166,10 +168,15 @@ TEST_F(ProviderProcessTest, SpawnFailsWithNonexistentExecutable) {
 // logger's mutex when another thread held it at fork.
 TEST_F(ProviderProcessTest, SpawnFailsAtOnceWithTheReasonWhenThePathCannotBeRun) {
     std::ofstream(test_executable_path_) << "#!/bin/sh\nexit 0\n";  // no execute bit
+    // INFO, which takes the logger's mutex: DEBUG is below the default level and
+    // returns first. The output goes nowhere.
+    std::ostringstream discarded;
+    std::streambuf *old_cerr = std::cerr.rdbuf(discarded.rdbuf());
     std::atomic<bool> logging{true};
     std::thread logger([&] {
         while (logging) {
-            LOG_DEBUG("[test] keeps the logger busy");
+            LOG_INFO("[test] keeps the logger busy");
+            discarded.str("");
         }
     });
     for (int i = 0; i < 20; ++i) {
@@ -182,6 +189,7 @@ TEST_F(ProviderProcessTest, SpawnFailsAtOnceWithTheReasonWhenThePathCannotBeRun)
     }
     logging = false;
     logger.join();
+    std::cerr.rdbuf(old_cerr);
 }
 #endif
 
