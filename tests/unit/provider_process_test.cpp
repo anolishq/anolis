@@ -26,6 +26,8 @@
 #include <string>
 #include <thread>
 
+#include "logging/logger.hpp"
+
 #ifndef _WIN32
 #include <signal.h>
 #include <sys/types.h>
@@ -157,6 +159,31 @@ TEST_F(ProviderProcessTest, SpawnFailsWithNonexistentExecutable) {
     EXPECT_FALSE(proc.last_error().empty());
     EXPECT_NE(proc.last_error().find("not found"), std::string::npos);
 }
+
+#ifndef _WIN32
+// #597: a path that exists but cannot be run fails the spawn at once, with the
+// reason. The child used to log after a failed exec, and could hang on the
+// logger's mutex when another thread held it at fork.
+TEST_F(ProviderProcessTest, SpawnFailsAtOnceWithTheReasonWhenThePathCannotBeRun) {
+    std::ofstream(test_executable_path_) << "#!/bin/sh\nexit 0\n";  // no execute bit
+    std::atomic<bool> logging{true};
+    std::thread logger([&] {
+        while (logging) {
+            LOG_DEBUG("[test] keeps the logger busy");
+        }
+    });
+    for (int i = 0; i < 20; ++i) {
+        ProviderProcess proc("test_provider", test_executable_path_.string());
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_FALSE(proc.spawn()) << "try " << i;
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2)) << "try " << i;
+        EXPECT_NE(proc.last_error().find("Permission denied"), std::string::npos) << proc.last_error();
+        EXPECT_FALSE(proc.is_running());
+    }
+    logging = false;
+    logger.join();
+}
+#endif
 
 TEST_F(ProviderProcessTest, SpawnFailsWithEmptyPath) {
     ProviderProcess proc("test_provider", "");

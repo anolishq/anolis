@@ -30,6 +30,10 @@ commit messages only.
 
 ### Fixed
 
+- A provider whose file exists but cannot be run fails to start at once, and the
+  log says why, such as `Cannot run <path>: Permission denied` (#597). The
+  forked child logged the failure itself and could hang on the logger's lock,
+  so each start waited out the hello timeout with no reason given.
 - The OpenAPI and HTTP example validators check all 23 operations (#583). They
   knew 14, so the document could lose the runs, emergency stop and telemetry
   operations, or their examples, and still pass.

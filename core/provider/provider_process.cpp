@@ -12,10 +12,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "logging/logger.hpp"
 #include "runtime/signal_handler.hpp"
@@ -219,6 +221,29 @@ bool ProviderProcess::spawn_linux() {
         return false;
     }
 
+    // Everything the child needs is made here: after fork() only async-signal-safe
+    // calls are allowed, since another thread may hold a lock the child's copy
+    // would never see released, such as the logger's (#597).
+    const std::string abs_path = std::filesystem::absolute(executable_path_).string();
+    std::vector<char *> argv;
+    argv.push_back(const_cast<char *>(abs_path.c_str()));
+    for (const auto &arg : args_) {
+        argv.push_back(const_cast<char *>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+    const auto sigpipe = runtime::SignalHandler::inherited_broken_pipe_disposition();
+
+    // A failed exec writes its errno here; a successful one closes the pipe.
+    int exec_error_pipe[2];
+    if (pipe2(exec_error_pipe, O_CLOEXEC) < 0) {
+        error_ = "Failed to create exec error pipe";
+        close(stdin_pipe[0]);
+        close(stdin_pipe[1]);
+        close(stdout_pipe[0]);
+        close(stdout_pipe[1]);
+        return false;
+    }
+
     const pid_t pid = fork();
     if (pid < 0) {
         error_ = "Fork failed";
@@ -226,6 +251,8 @@ bool ProviderProcess::spawn_linux() {
         close(stdin_pipe[1]);
         close(stdout_pipe[0]);
         close(stdout_pipe[1]);
+        close(exec_error_pipe[0]);
+        close(exec_error_pipe[1]);
         return false;
     }
 
@@ -236,7 +263,8 @@ bool ProviderProcess::spawn_linux() {
 
         // The runtime ignores SIGPIPE (#549), and an ignored disposition
         // survives exec, so give the provider the one the runtime started with.
-        signal(SIGPIPE, runtime::SignalHandler::inherited_broken_pipe_disposition());
+        signal(SIGPIPE, sigpipe);
+        close(exec_error_pipe[0]);
 
         // Redirect stdin
         dup2(stdin_pipe[0], STDIN_FILENO);
@@ -250,22 +278,35 @@ bool ProviderProcess::spawn_linux() {
 
         // stderr stays connected to parent's stderr
 
-        // Execute provider
-        std::string abs_path = std::filesystem::absolute(executable_path_).string();
-
-        // Construct argv
-        std::vector<char *> argv;
-        argv.push_back(const_cast<char *>(abs_path.c_str()));
-        for (const auto &arg : args_) {
-            argv.push_back(const_cast<char *>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
-
         execv(abs_path.c_str(), argv.data());
 
-        // If we get here, exec failed
-        LOG_ERROR("exec failed for " << abs_path << ": " << errno);
-        _exit(1);
+        // Exec failed: tell the parent, which logs it.
+        const int exec_errno = errno;
+        ssize_t written = 0;
+        do {
+            written = write(exec_error_pipe[1], &exec_errno, sizeof exec_errno);
+        } while (written < 0 && errno == EINTR);
+        _exit(127);
+    }
+
+    close(exec_error_pipe[1]);
+    int exec_errno = 0;
+    ssize_t got = 0;
+    do {
+        got = read(exec_error_pipe[0], &exec_errno, sizeof exec_errno);
+    } while (got < 0 && errno == EINTR);
+    close(exec_error_pipe[0]);
+    if (got == static_cast<ssize_t>(sizeof exec_errno)) {
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        close(stdin_pipe[0]);
+        close(stdin_pipe[1]);
+        close(stdout_pipe[0]);
+        close(stdout_pipe[1]);
+        error_ = "Cannot run " + abs_path + ": " + std::strerror(exec_errno);
+        LOG_ERROR("[" << provider_id_ << "] " << error_);
+        return false;
     }
 
     // Parent process. Set the group here too, so it exists before either side
