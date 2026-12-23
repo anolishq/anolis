@@ -133,16 +133,16 @@ change, so it is out of scope here; anolishq/anolis#498 tracks it.
 
 ## Limitations
 
-- **A runtime that stops inside the range reads as steady and OK until the
-  stop leaves the range.** Nothing is written when a runtime stops, and both
-  the value panels and the device's quality timeline hold each series' last
-  row through windows with no change (`createEmpty: true`, then
-  `fill(usePrevious: true)`). So after a stop, with or without a restart, the
-  last value and the last quality, usually OK, are drawn to the end of the
-  range, and a gap before a restart is not marked. The liveness gate drops
-  the seed only once the stop is before the range. The bundled Signal History
-  and Device Health's Quality Distribution Over Time draw a stop the same way
-  (anolishq/anolis#497).
+- **A value is drawn only while its runtime writes provider health.** Rows
+  are written only on change, so the value panels and the device's quality
+  timeline hold each series' last row through windows with no change
+  (`createEmpty: true`, then `fill(usePrevious: true)`), and nothing is
+  written at a stop. A window is kept only when the runtime wrote an
+  `anolis_provider_health` row at most `HOLD` (1 minute) before its end, so a
+  stop, and the time before a restart, show as a gap (anolishq/anolis#497).
+  With health snapshots off the panels are empty, and a health interval
+  longer than `HOLD` leaves gaps while the runtime runs. The bundled Signal
+  History and Device Health's Quality Distribution Over Time do the same.
 - After a quality-only row (a non-finite double), the value line holds the last
   finite value. The device's quality timeline shows the change.
 - `uint64` values above 2^53 lose precision: Grafana plots numbers as 64-bit

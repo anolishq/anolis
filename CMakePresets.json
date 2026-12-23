@@ -302,6 +302,9 @@
       "configurePreset": "ci-linux-release-no-automation",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4
       }
     },
     {
@@ -316,6 +319,9 @@
       "configurePreset": "ci-linux-arm64-release-strict",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4
       }
     },
     {
@@ -339,6 +345,9 @@
       "configurePreset": "ci-linux-release-strict",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4
       }
     },
     {
@@ -347,6 +356,9 @@
       "configuration": "Release",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4
       }
     },
     {
