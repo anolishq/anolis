@@ -14,7 +14,7 @@ Stability labels: **versioned-contract** (released, consumers pin it) ·
 
 | Surface | Contract (the file that IS it) | Owner | Stability |
 | --- | --- | --- | --- |
-| Provider protocol (ADPP) | `proto/anolis/deviceprovider/v1/*.proto` + `docs/semantics.md` + `docs/profiles/framed-stdio-v1.md` | `anolis-protocol` (v1.8.0) | versioned-contract |
+| Provider protocol (ADPP) | `proto/anolis/deviceprovider/v1/*.proto` + `docs/semantics.md` + `docs/profiles/framed-stdio-v1.md` | `anolis-protocol` (v1.10.0) | versioned-contract |
 | Provider SDK | `src/anolis/provider_sdk/` headers (`DeviceAdapter<HandleT>`, `ProviderRuntime`) | `anolis-provider-sdk` (v0.4.0) | versioned-contract (young) |
 | Device protocols | CRUMBS: `anolis-provider-bread/src/crumbs/`; EZO: `anolis-provider-ezo/docs/device-contracts-v1.md`; sim devices: `src/devices/` | provider repos (+ external `feastorg` contracts for CRUMBS wire meaning) | versioned-contract per provider |
 | Configuration | `schemas/runtime/runtime-config.schema.json`, `schemas/machine/machine-profile.schema.json` | `anolis` (released per version) | versioned-contract |
@@ -145,7 +145,7 @@ degraded/failed-device flags), both derived from one shared collector. Run ident
 (`<data_dir>/runs/index.jsonl`, synced to storage before each transition is reported, abandoned-run recovery,
 one open run at a time) — an internal file format, reached externally only via
 `/v0/runs*`. Historian *export* is `anolis-telemetry-export` (separate repo,
-v0.1.1): an authenticated HTTP service (default :8091) that queries InfluxDB
+v0.2.0): an authenticated HTTP service (default :8091) that queries InfluxDB
 and serves guarded CSV/NDJSON/JSON exports; it never touches the runtime API.
 
 ## CLI / process
