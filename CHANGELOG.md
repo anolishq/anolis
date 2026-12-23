@@ -35,6 +35,10 @@ commit messages only.
 
 ### Fixed
 
+- A provider whose file exists but cannot be run fails to start at once, and the
+  log says why, such as `Cannot run <path>: Permission denied` (#597). The
+  forked child logged the failure itself and could hang on the logger's lock,
+  so each start waited out the hello timeout with no reason given.
 - The history panels of the bundled dashboards and of the generated process
   dashboard no longer draw a stopped runtime's last value and quality to the
   end of the range (#497). A window is drawn only while the runtime writes

@@ -20,11 +20,18 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <iostream>
+#include <memory>
 #include <set>
 #include <string>
 #include <thread>
+
+#include "logging/logger.hpp"
 
 #ifndef _WIN32
 #include <signal.h>
@@ -157,6 +164,69 @@ TEST_F(ProviderProcessTest, SpawnFailsWithNonexistentExecutable) {
     EXPECT_FALSE(proc.last_error().empty());
     EXPECT_NE(proc.last_error().find("not found"), std::string::npos);
 }
+
+#ifndef _WIN32
+// #597: a path that exists but cannot be run fails the spawn at once, with the
+// reason. The child used to log after a failed exec, and could hang on the
+// logger's mutex when another thread held it at fork.
+namespace {
+
+// A stream buffer that drops what it is given. Nothing has to empty it, so the
+// only code touching it is the logger, under its own mutex.
+class DiscardingBuffer : public std::streambuf {
+protected:
+    int_type overflow(int_type c) override { return traits_type::not_eof(c); }
+    std::streamsize xsputn(const char *, std::streamsize n) override { return n; }
+};
+
+// Points std::cerr at a buffer for its lifetime.
+class CerrTo {
+public:
+    explicit CerrTo(std::streambuf *buffer) : old_(std::cerr.rdbuf(buffer)) {}
+    ~CerrTo() { std::cerr.rdbuf(old_); }
+    CerrTo(const CerrTo &) = delete;
+    CerrTo &operator=(const CerrTo &) = delete;
+
+private:
+    std::streambuf *old_;
+};
+
+}  // namespace
+
+TEST_F(ProviderProcessTest, SpawnFailsAtOnceWithTheReasonWhenThePathCannotBeRun) {
+    std::ofstream(test_executable_path_) << "#!/bin/sh\nexit 0\n";  // no execute bit
+    // INFO, which takes the logger's mutex: DEBUG is below the default level and
+    // returns first.
+    DiscardingBuffer discarded;
+    const CerrTo quiet(&discarded);
+    std::atomic<bool> logging{true};
+    std::thread logger([&] {
+        while (logging) {
+            LOG_INFO("[test] keeps the logger busy");
+        }
+    });
+    for (int i = 0; i < 20; ++i) {
+        ProviderProcess proc("test_provider", test_executable_path_.string());
+        const auto start = std::chrono::steady_clock::now();
+        // A child that hangs between fork and exec or exit leaves spawn() blocked on
+        // its error pipe or on waitpid: say so and stop, rather than wait for
+        // CTest's 1500 s timeout.
+        auto spawned = std::make_shared<std::promise<bool>>();
+        auto result = spawned->get_future();
+        std::thread([&proc, spawned] { spawned->set_value(proc.spawn()); }).detach();
+        if (result.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+            std::fprintf(stderr, "spawn() did not return within 10 s on try %d: the child neither ran nor exited\n", i);
+            std::abort();
+        }
+        EXPECT_FALSE(result.get()) << "try " << i;
+        EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2)) << "try " << i;
+        EXPECT_NE(proc.last_error().find("Permission denied"), std::string::npos) << proc.last_error();
+        EXPECT_FALSE(proc.is_running());
+    }
+    logging = false;
+    logger.join();
+}
+#endif
 
 TEST_F(ProviderProcessTest, SpawnFailsWithEmptyPath) {
     ProviderProcess proc("test_provider", "");
