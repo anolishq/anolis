@@ -38,7 +38,8 @@ commit messages only.
 - A declared call whose value is outside what its argument's type can hold, such
   as `duty: -1` for a uint64, is refused at startup with a hint that says so
   (#927). It carried the hint for a type mismatch, that a quoted value is a
-  string.
+  string. The startup error for both now reads `declared call argument has a
+  value its function cannot take`.
 - The history panels of the bundled dashboards and of the generated process
   dashboard no longer draw a stopped runtime's last value and quality to the
   end of the range (#497). A window is drawn only while the runtime writes

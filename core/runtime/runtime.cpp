@@ -305,10 +305,10 @@ bool Runtime::init_providers(std::string &error) {
         return false;
     }
     // A declared call whose argument has the wrong type for the function it
-    // calls can never dispatch, so it is refused now, not found out when the
+    // calls, or a value that type cannot hold, can never dispatch, so it is refused now, not found out when the
     // safe state or a mode transition needs it (review of #886).
     if (const auto mismatches = preflight_declared_calls(); !mismatches.empty()) {
-        error = "declared call argument has the wrong type for its function: " + mismatches.front();
+        error = "declared call argument has a value its function cannot take: " + mismatches.front();
         if (mismatches.size() > 1) {
             error += " (and " + std::to_string(mismatches.size() - 1) + " more, logged above)";
         }

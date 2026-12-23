@@ -297,7 +297,7 @@ TEST(RuntimePreflightTest, AHookArgumentOfTheWrongTypeRefusesStartup) {
     std::string error;
     std::string log;
     EXPECT_FALSE(initialize_capturing_log(runtime, error, log));
-    EXPECT_NE(error.find("wrong type"), std::string::npos) << error;
+    EXPECT_NE(error.find("a value its function cannot take"), std::string::npos) << error;
     EXPECT_NE(error.find("safety.safe_state.hooks bread0/heater0/set_pwm"), std::string::npos) << error;
     EXPECT_NE(error.find("Argument 'pwm': Type mismatch: expected int64, got string"), std::string::npos) << error;
     // The quoting hint belongs to a type mismatch (#927).

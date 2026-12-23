@@ -393,7 +393,8 @@ Quote a string argument that looks like a number or a bool, and leave a
 number or a bool unquoted. A declared call whose argument has the wrong type
 for its function (`pwm: "0"` for an int64 `pwm`) refuses startup once the
 providers report their functions, naming the call, the argument and both
-types. `--check-config` cannot catch it: it runs before any provider does. When none of the three apply,
+types. So does a value the type cannot hold (`duty: -1` for a uint64, or an
+integer beyond 2^53 for a double). `--check-config` cannot catch it: it runs before any provider does. When none of the three apply,
 `POST /v0/estop` reports `software_safe_state: "none"` and latches without
 running a ladder. On an automation machine its `FAULT` entry still runs the
 `-> FAULT` mode-transition hooks, actuating calls included.
