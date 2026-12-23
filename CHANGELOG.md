@@ -28,8 +28,18 @@ commit messages only.
   on the machine (#525). Without it `install.sh` opens a loopback `http.bind` to
   the network with auth on, as before. The install summary says which applies.
 
+### Changed
+
+- CI's compatibility lane, the soak test and the release's checks use
+  anolis-provider-sim v0.4.0, pinned in `.ci/dependency-pins.yml`. It was v0.2.8.
+
 ### Fixed
 
+- The history panels of the bundled dashboards and of the generated process
+  dashboard no longer draw a stopped runtime's last value and quality to the
+  end of the range (#497). A window is drawn only while the runtime writes
+  provider health, up to 1 minute after its last row, so a stop shows as a gap.
+  With health snapshots off these panels are now empty.
 - The OpenAPI and HTTP example validators check all 23 operations (#583). They
   knew 14, so the document could lose the runs, emergency stop and telemetry
   operations, or their examples, and still pass.

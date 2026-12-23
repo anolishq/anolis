@@ -112,6 +112,42 @@ def _stable_id(*parts: str) -> int:
     return int(digest[:7], 16) + 1
 
 
+# How long past a runtime's last provider-health row its values are still drawn
+# (#497). The health interval is 15 s by default and the dashboard cannot read
+# it, so this allows a few missed rows. A longer interval needs a longer hold.
+HOLD = "1m"
+
+
+def alive_gate(runtime_filter: str, hold: str = HOLD) -> str:
+    """Flux that keeps a held series' window only while its runtime is alive.
+
+    `held` is the series after `fill(usePrevious: true)`. A window is kept when
+    the runtime wrote provider health in it or in the `hold` before it, so a
+    stop is drawn on for at most `hold` plus one window. InfluxDB counts the
+    rows per window in storage; each window with a row gets its own start time,
+    which is carried through the windows without one, on the same boundaries
+    as `held`.
+    """
+    return (
+        "beats = from(bucket: v.defaultBucket)\n"
+        f"  |> range(start: date.sub(d: {hold}, from: v.timeRangeStart), stop: v.timeRangeStop)\n"
+        '  |> filter(fn: (r) => r._measurement == "anolis_provider_health" and r._field == "state")\n'
+        f"  |> filter(fn: (r) => {runtime_filter})\n"
+        "  // At its window's start, so the max below keeps it in that window.\n"
+        '  |> aggregateWindow(every: v.windowPeriod, fn: count, createEmpty: false, timeSrc: "_start")\n'
+        '  |> group(columns: ["runtime_name"])\n'
+        "  |> map(fn: (r) => ({r with _value: int(v: r._time)}))\n"
+        "  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: true)\n"
+        "  |> fill(usePrevious: true)\n"
+        "  |> filter(fn: (r) => exists r._value)\n"
+        '  |> keep(columns: ["_time", "runtime_name", "_value"])\n'
+        '  |> rename(columns: {_value: "beat"})\n\n'
+        'join(tables: {held: held, beats: beats}, on: ["_time", "runtime_name"])\n'
+        f"  |> filter(fn: (r) => int(v: r._time) - r.beat <= int(v: {hold}) + int(v: v.windowPeriod))\n"
+        '  |> drop(columns: ["beat"])'
+    )
+
+
 def _series_query(runtime: str, device: Device, field: str, signal_id: str | None, convert: str) -> str:
     """Seed with the last value before the range, then the last value per window, held.
 
@@ -150,14 +186,15 @@ def _series_query(runtime: str, device: Device, field: str, signal_id: str | Non
         "changes = from(bucket: v.defaultBucket)\n"
         "  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n"
         f"{selection}\n"
-        "union(tables: [seed, changes])\n"
+        "held = union(tables: [seed, changes])\n"
         '  |> group(columns: ["_measurement", "_field", "runtime_name", "provider_id", "device_id", "signal_id"])\n'
         "  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n"
         '  |> sort(columns: ["_time"])\n'
         f"{convert}"
         "  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: true)\n"
         "  |> fill(usePrevious: true)\n"
-        "  |> filter(fn: (r) => exists r._value)"
+        "  |> filter(fn: (r) => exists r._value)\n\n"
+        f"{alive_gate(identity[0])}"
     )
 
 
