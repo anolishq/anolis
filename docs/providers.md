@@ -30,7 +30,7 @@ Recommended operations:
 1. `GetHealth`
 2. `WaitReady`
 
-Schema source: `proto/anolis/deviceprovider/v1/envelope.proto` in the anolis-protocol repository, fetched at configure time with CMake FetchContent (release v1.2.0, pinned in `core/CMakeLists.txt`; set `FETCHCONTENT_SOURCE_DIR_ANOLIS_PROTOCOL` to use a local clone).
+Schema source: `proto/anolis/deviceprovider/v1/envelope.proto` in the anolis-protocol repository, fetched at configure time with CMake FetchContent (release v1.10.0, pinned in `core/CMakeLists.txt`; set `FETCHCONTENT_SOURCE_DIR_ANOLIS_PROTOCOL` to use a local clone).
 
 ## Runtime/Provider Contract
 

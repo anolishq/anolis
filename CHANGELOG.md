@@ -32,6 +32,9 @@ commit messages only.
 
 - CI's compatibility lane, the soak test and the release's checks use
   anolis-provider-sim v0.4.0, pinned in `.ci/dependency-pins.yml`. It was v0.2.8.
+- The runtime builds against anolis-protocol v1.10.0, pinned in
+  `core/CMakeLists.txt`. It was v1.2.0; providers on the SDK already speak
+  v1.10.0.
 
 ### Fixed
 
