@@ -695,6 +695,11 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
                         error = call_path + ".device_handle is required";
                         return false;
                     }
+                    if (!is_handle(call.device_handle, 2)) {
+                        error = std::format("{}.device_handle must be provider_id/device_id, got '{}'", call_path,
+                                            call.device_handle);
+                        return false;
+                    }
                     if (call.function_id == 0 && call.function_name.empty()) {
                         error = call_path + " must provide function_id or function_name";
                         return false;
@@ -722,6 +727,12 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
             const std::string call_path = "safety.safe_state." + list_name + "[" + std::to_string(i) + "]";
             if (call.device_handle.empty()) {
                 error = call_path + ".device_handle is required";
+                return false;
+            }
+            // The same shape excluded_signals and min_rates require (#1061).
+            if (!is_handle(call.device_handle, 2)) {
+                error = std::format("{}.device_handle must be provider_id/device_id, got '{}'", call_path,
+                                    call.device_handle);
                 return false;
             }
             if (call.function_id == 0 && call.function_name.empty()) {

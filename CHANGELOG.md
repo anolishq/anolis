@@ -43,6 +43,12 @@ commit messages only.
 
 ### Fixed
 
+- A call in `safety.safe_state.hooks`, `safety.safe_state.setpoints` or
+  `automation.mode_transition_hooks` must name its device as
+  `provider_id/device_id`, as `health.excluded_signals` and `polling.min_rates`
+  already require (#1061). A handle such as `p/d/x` or `d` was checked only for
+  being empty: it passed `--check-config` and the schema, and failed at startup
+  or at the stop as a missing device.
 - When a provider's health cannot be read, the startup checks say so instead of
   blaming the config (#995). A declared rate on a device the inventory lacks is
   still refused, now with `<provider>'s health could not be read (...), so
