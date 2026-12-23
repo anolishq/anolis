@@ -3,9 +3,9 @@
 Status: increments 1 to 5 are implemented, 1 to 3 in anolis 0.1.53
 (#488, #489, #490), 4 in 0.1.55 (#503), and 5 in anolis-workbench 0.22.0
 (anolishq/anolis-workbench#641, anolishq/anolis-workbench#644). Increment 6,
-renaming `/v0/estop`, is not (#485). Tracked as anolishq/anolis#284, part of
-anolishq/anolis#283. Depends on the stop categories in
-[safety.md](../safety.md#stop-categories-what-software-can-and-cannot-be).
+renaming `/v0/estop`, waits for the HTTP API's move to `/v1` (#485, #1051).
+Tracked as anolishq/anolis#284, part of anolishq/anolis#283. Depends on the
+stop categories in [safety.md](../safety.md#stop-categories-what-software-can-and-cannot-be).
 
 The behaviour is specified in
 [configuration-schema.md](../configuration-schema.md#safety) under
@@ -105,13 +105,14 @@ The runtime never:
 - clears a hold because the stop was released. ISO 13850:2015 §4.1.4:
   disengagement "shall not restart the machinery but only permit restarting".
 
-## Proposed: rename `/v0/estop` (increment 6)
+## Decided: rename `/v0/estop` with the move to `/v1` (increment 6)
 
 `POST /v0/estop` and `POST /v0/estop/clear` are a software stop, not an
-emergency stop. Give them a software-stop name in the OpenAPI file and in the
-runtime's messages, keep `/v0/estop` and `/v0/estop/clear` as deprecated
-aliases that answer identically, and move the workbench to the new paths
-(#485).
+emergency stop. They become `software-stop` and `software-stop/clear`, in the
+OpenAPI file and in the runtime's messages, when the HTTP API moves to `/v1`
+(#1051), so that the path changes once, and the workbench moves with them
+(#485). Whether `/v0/estop` stays as an alias after the move is open, under the
+deprecation policy proposed in anolishq/.github#205.
 
 ## Open question
 

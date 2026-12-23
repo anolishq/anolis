@@ -28,6 +28,11 @@ commit messages only.
   on the machine (#525). Without it `install.sh` opens a loopback `http.bind` to
   the network with auth on, as before. The install summary says which applies.
 
+### Changed
+
+- CI's compatibility lane, the soak test and the release's checks use
+  anolis-provider-sim v0.4.0, pinned in `.ci/dependency-pins.yml`. It was v0.2.8.
+
 ### Fixed
 
 - The history panels of the bundled dashboards and of the generated process
