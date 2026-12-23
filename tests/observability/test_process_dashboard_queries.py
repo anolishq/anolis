@@ -173,6 +173,24 @@ def test_a_window_shorter_than_the_health_interval_is_not_a_gap(grafana, dashboa
     assert max(b - a for a, b in zip(times, times[1:], strict=False)) <= 5_000  # no window dropped
 
 
+@pytest.mark.parametrize("hours, interval_ms", [(3, 120_000), (24, 600_000)])
+def test_windows_longer_than_the_hold_are_drawn_and_end_at_a_stop(grafana, dashboard, load, now_ms, hours, interval_ms):
+    """Windows of 2 and 10 min, which do not divide the 1 min hold: every window of a running runtime
+    is drawn, and none more than the hold and one window after its stop."""
+    window = Window.last(hours * 3600, now_ms=now_ms, interval_ms=interval_ms)
+    stop_ms = now_ms - hours * 3600_000 // 2
+    t = Telemetry()
+    for minute in range(hours * 60 + 2, 0, -1):
+        if now_ms - minute * MINUTE <= stop_ms:
+            t.provider_health(now_ms - minute * MINUTE, runtime=RUNTIME, provider="p1")
+    t.signal(now_ms - (hours * 60 + 1) * MINUTE, provider="p1", device="d1", signal="x", value=3.0)
+    load(t)
+    times = [at for at, _ in _points(grafana, dashboard, signal("d1", "x"), window)]
+    running = [at for at in times if at <= stop_ms]
+    assert len(running) >= (stop_ms - window.start_ms) // interval_ms - 1  # no running window dropped
+    assert max(times) <= stop_ms + MINUTE + interval_ms
+
+
 def test_quality_changes_show_on_the_device_quality_panel(grafana, dashboard, load, now_ms, hour):
     t = live(now_ms)
     t.signal(now_ms - 40 * MINUTE, provider="p1", device="d1", signal="x", value=1.0)

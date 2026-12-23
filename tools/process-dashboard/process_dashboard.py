@@ -123,29 +123,28 @@ def alive_gate(runtime_filter: str, hold: str = HOLD) -> str:
 
     `held` is the series after `fill(usePrevious: true)`. A window is kept when
     the runtime wrote provider health in it or in the `hold` before it, so a
-    stop is drawn on for at most `hold` plus one window; after a
-    stop nothing is written, so the value and quality are not drawn on. The
-    rows are counted per window first, which InfluxDB does in storage, so a long
-    range costs little more than the panel did before.
+    stop is drawn on for at most `hold` plus one window. InfluxDB counts the
+    rows per window in storage; each window with a row gets its own start time,
+    which is carried through the windows without one, on the same boundaries
+    as `held`.
     """
     return (
         "beats = from(bucket: v.defaultBucket)\n"
         f"  |> range(start: date.sub(d: {hold}, from: v.timeRangeStart), stop: v.timeRangeStop)\n"
         '  |> filter(fn: (r) => r._measurement == "anolis_provider_health" and r._field == "state")\n'
         f"  |> filter(fn: (r) => {runtime_filter})\n"
-        "  // Each count at its window's start, so the sliding sum below looks back the\n"
-        "  // window it ends in plus the hold, and no further.\n"
-        '  |> aggregateWindow(every: v.windowPeriod, fn: count, createEmpty: true, timeSrc: "_start")\n'
+        "  // At its window's start, so the max below keeps it in that window.\n"
+        '  |> aggregateWindow(every: v.windowPeriod, fn: count, createEmpty: false, timeSrc: "_start")\n'
         '  |> group(columns: ["runtime_name"])\n'
-        '  |> aggregateWindow(every: v.windowPeriod, fn: sum, createEmpty: true, timeSrc: "_start")\n'
-        "  |> fill(value: 0)\n"
-        "  |> timedMovingAverage(every: v.windowPeriod,\n"
-        f"       period: duration(v: int(v: v.windowPeriod) + int(v: {hold})))\n"
-        "  |> filter(fn: (r) => r._value > 0.0)\n"
-        "  // The windows that run past the range end are all cut off there.\n"
-        '  |> unique(column: "_time")\n'
-        '  |> keep(columns: ["_time", "runtime_name"])\n\n'
-        'join(tables: {held: held, beats: beats}, on: ["_time", "runtime_name"])'
+        "  |> map(fn: (r) => ({r with _value: int(v: r._time)}))\n"
+        "  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: true)\n"
+        "  |> fill(usePrevious: true)\n"
+        "  |> filter(fn: (r) => exists r._value)\n"
+        '  |> keep(columns: ["_time", "runtime_name", "_value"])\n'
+        '  |> rename(columns: {_value: "beat"})\n\n'
+        'join(tables: {held: held, beats: beats}, on: ["_time", "runtime_name"])\n'
+        f"  |> filter(fn: (r) => int(v: r._time) - r.beat <= int(v: {hold}) + int(v: v.windowPeriod))\n"
+        '  |> drop(columns: ["beat"])'
     )
 
 
