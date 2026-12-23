@@ -29,8 +29,9 @@ python3 tests/contracts/runtime-http/validate-runtime-http-openapi.py
 The validator checks:
 
 1. OpenAPI top-level structure.
-2. Required endpoint/method coverage.
-3. Response presence for required operations.
+2. That the endpoints and methods are exactly those the validator lists: add a
+   new one to its `OPERATIONS`.
+3. Response presence for each operation.
 4. Internal `$ref` resolution.
 5. SSE media type contract for `/v0/events`.
 

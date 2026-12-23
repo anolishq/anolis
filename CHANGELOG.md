@@ -30,6 +30,9 @@ commit messages only.
 
 ### Fixed
 
+- The OpenAPI and HTTP example validators check all 23 operations (#583). They
+  knew 14, so the document could lose the runs, emergency stop and telemetry
+  operations, or their examples, and still pass.
 - Telemetry no longer writes the value of a `bytes` signal (#500). It went out as
   text with some bytes dropped and others left as invalid UTF-8, so it could not
   be read back. The row still has the signal's quality. No published provider
