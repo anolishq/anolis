@@ -364,9 +364,10 @@ control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, s
             continue;
         }
         if (!provider->get_health(health)) {
+            // Not last_error(): after a restart another exchange can have set it
+            // since (#950).
             if (unreadable != nullptr) {
-                const std::string why = provider->last_error();
-                (*unreadable)[provider_id] = why.empty() ? "get_health failed" : why;
+                (*unreadable)[provider_id] = "get_health failed";
             }
             continue;
         }
@@ -499,9 +500,9 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
         const std::string device = slash == std::string::npos ? std::string() : call.device_handle.substr(slash + 1);
         if (const auto down = unreadable.find(provider);
             down != unreadable.end() && !registry_->get_device_copy(provider, device).has_value()) {
-            LOG_WARN("[Runtime] " << where << " " << call.device_handle << "/" << target
-                                  << " unknown at startup: " << provider << "'s health could not be read ("
-                                  << down->second << "), so whether its device is missing is unknown");
+            LOG_WARN("[Runtime] " << where << " " << call.device_handle << "/" << target << " unknown: " << provider
+                                  << "'s health could not be read (" << down->second
+                                  << "), so whether that device is missing or misspelt is unknown");
             ++absent_calls;
             return;
         }

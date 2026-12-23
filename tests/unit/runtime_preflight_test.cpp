@@ -471,7 +471,7 @@ TEST(RuntimePreflightTest, ADeclaredRateWhoseProviderHealthCannotBeReadSaysSo) {
     std::string log;
     EXPECT_FALSE(initialize_capturing_log(runtime, error, log));
     EXPECT_NE(error.find("no registered device 'bread0/dcmt0'"), std::string::npos) << error;
-    EXPECT_NE(error.find("bread0's health could not be read"), std::string::npos) << error;
+    EXPECT_NE(error.find("bread0's health could not be read (get_health failed)"), std::string::npos) << error;
     EXPECT_NE(error.find("so whether it is missing is unknown"), std::string::npos) << error;
 }
 
@@ -490,8 +490,9 @@ telemetry:)");
     std::string error;
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
-    EXPECT_NE(log.find("[WARN]  [Runtime] safety.safe_state.hooks bread0/dcmt0/set_pwm unknown at startup: bread0's "
-                       "health could not be read"),
+    EXPECT_NE(log.find("[WARN]  [Runtime] safety.safe_state.hooks bread0/dcmt0/set_pwm unknown: bread0's health "
+                       "could not be read (get_health failed), so whether that device is missing or misspelt is "
+                       "unknown"),
               std::string::npos)
         << log;
     EXPECT_EQ(log.find("cannot be dispatched: bread0/dcmt0"), std::string::npos) << log;
