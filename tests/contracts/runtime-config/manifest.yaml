@@ -162,6 +162,12 @@ fixtures:
     expect: invalid/schema
     note: an empty http.tls_cert_path does not complete the pair (#521)
 
+  - file: tests/contracts/runtime-config/invalid/schema/28-safety-call-bad-handle.yaml
+    expect: invalid/schema
+    note: a safety safe-state call's device_handle must be provider_id/device_id (#1061)
+  - file: tests/contracts/runtime-config/invalid/schema/29-mode-transition-call-bad-handle.yaml
+    expect: invalid/schema
+    note: a mode-transition call's device_handle must be provider_id/device_id (#1061)
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime
     note: restart backoff array length does not match policy length
