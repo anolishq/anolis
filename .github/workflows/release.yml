@@ -58,7 +58,7 @@ jobs:
       - name: Configure
         # Without the benchmark: its allocation counts move with the toolchain,
         # which is for CI to find, not for a release that is already tagged.
-        run: cmake --preset ci-linux-release-strict -DANOLIS_BUILD_BENCHMARKS=OFF
+        run: cmake --preset ci-linux-release-strict -DANOLIS_BUILD_BENCHMARKS=OFF -DANOLIS_BUILD_ID="${GITHUB_REF_NAME}"
 
       - name: Build
         run: cmake --build --preset ci-linux-release-strict --parallel
@@ -110,7 +110,7 @@ jobs:
             > manifest.json
 
       - name: Create GitHub release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           files: |
             anolis-*-linux-x86_64.tar.gz
@@ -160,7 +160,7 @@ jobs:
           r2-write-secret-access-key: ${{ secrets.VCPKG_R2_WRITE_SECRET_ACCESS_KEY }}
 
       - name: Configure
-        run: cmake --preset ci-linux-arm64-release-strict
+        run: cmake --preset ci-linux-arm64-release-strict -DANOLIS_BUILD_ID="${GITHUB_REF_NAME}"
 
       - name: Build
         run: cmake --build --preset ci-linux-arm64-release-strict --parallel
@@ -201,7 +201,7 @@ jobs:
             > manifest-linux-arm64.json
 
       - name: Upload to release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           files: |
             anolis-*-linux-arm64.tar.gz
@@ -541,7 +541,7 @@ jobs:
             > runtime-http-schema-manifest.json
 
       - name: Upload contract artifacts to release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           files: |
             tools/install.sh
@@ -738,6 +738,6 @@ jobs:
           path: metrics-out/
 
       - name: Upload metrics.json to release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           files: metrics-out/metrics.json

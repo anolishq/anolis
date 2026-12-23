@@ -8,7 +8,7 @@ anolis-runtime [--config PATH] [--check-config PATH] [--version] [--help]
 | --- | --- |
 | `--config PATH`, `--config=PATH` | Run with this config file. Default: `anolis-runtime.yaml` in the current directory. |
 | `--check-config PATH` | Load and validate the config file, and with automation enabled its behaviour tree, then exit without starting anything. |
-| `--version`, `-V` | Print `anolis-runtime <version>` and exit. |
+| `--version`, `-V` | Print `anolis-runtime <version>` on the first line and the commit, `(dirty)` for a build of changed files, and the build id on the second, and exit. |
 | `--help`, `-h` | Print the options and exit. |
 
 Any other argument is an error: the runtime prints `Unknown argument: <arg>`

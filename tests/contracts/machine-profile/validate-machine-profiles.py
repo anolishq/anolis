@@ -234,6 +234,39 @@ def _validate_runtime_profile_schema(
     return payload, []
 
 
+# The provider commands that install.sh can stage: the dev path it rewrites to
+# <prefix>/bin/, or such an installed path as it is. install.sh holds that path
+# to its --prefix, which a profile does not name, so any prefix but / passes.
+_STAGEABLE_COMMAND = re.compile(
+    r"(?:\.\./anolis-provider-[a-z0-9-]+/build/[^/\s\"']+|(?:/[^/\s]+)+/bin)/anolis-provider-([a-z0-9-]+)"
+)
+
+
+_WARNED: set[str] = set()
+
+
+def _check_provider_pins(profile_name: str, runtime_payload: dict, pinned: set[str], used: set[str]) -> list[str]:
+    """Each provider binary that a runtime config starts is pinned, as install.sh --stage wants (#226)."""
+    errors = []
+    for entry in runtime_payload["providers"]:
+        command = str(entry.get("command") or "")
+        match = _STAGEABLE_COMMAND.fullmatch(command)
+        if match is None:
+            errors.append(
+                f"runtime_profiles.{profile_name}: provider '{entry['id']}' command '{command}' is not one "
+                "install.sh can stage (../anolis-provider-<kind>/build/<preset>/anolis-provider-<kind>, "
+                "or <prefix>/bin/anolis-provider-<kind>)"
+            )
+        elif match.group(1) not in pinned:
+            errors.append(
+                f"runtime_profiles.{profile_name}: provider '{entry['id']}' runs anolis-provider-{match.group(1)}, "
+                f"which components.providers does not pin (pinned: {', '.join(sorted(pinned)) or 'none'})"
+            )
+        else:
+            used.add(match.group(1))
+    return errors
+
+
 def _validate_manifest_refs(
     *,
     repo_root: Path,
@@ -245,6 +278,10 @@ def _validate_manifest_refs(
 
     providers = payload.get("providers", {})
     manifest_provider_ids = set(providers.keys())
+    # Pins are by binary kind (sim), the providers above by instance (sim0).
+    components = payload.get("components")
+    pinned = set((components or {}).get("providers") or {})
+    used: set[str] = set()
 
     runtime_profiles = payload.get("runtime_profiles", {})
     for profile_name, profile_path in runtime_profiles.items():
@@ -264,6 +301,8 @@ def _validate_manifest_refs(
                 profile_name=profile_name,
             )
             errors.extend(runtime_errors)
+            if runtime_payload is not None and components is not None:
+                errors.extend(_check_provider_pins(profile_name, runtime_payload, pinned, used))
             if runtime_payload is not None:
                 runtime_provider_ids = set(runtime_payload.get("__provider_ids__", []))
                 missing_in_manifest = sorted(runtime_provider_ids - manifest_provider_ids)
@@ -278,6 +317,13 @@ def _validate_manifest_refs(
                         f"runtime_profiles.{profile_name}: manifest.providers contains IDs not present in runtime "
                         f"config providers list: {', '.join(missing_in_runtime)}"
                     )
+
+    # Also only a warning in install.sh. Once per profile, though this runs twice for some.
+    for kind in sorted(pinned - used):
+        warning = f"warning: {manifest_path}: no runtime profile runs the pinned provider '{kind}'"
+        if warning not in _WARNED:
+            _WARNED.add(warning)
+            print(warning, file=sys.stderr)
 
     for provider_id, provider_cfg in providers.items():
         provider_path = provider_cfg.get("config")

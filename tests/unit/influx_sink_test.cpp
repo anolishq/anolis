@@ -346,25 +346,19 @@ TEST(InfluxLineProtocolTest, FormatStringValue) {
     EXPECT_TRUE(line.find("value_string=\"hello_world\"") != std::string::npos);
 }
 
-// A bytes value reaches the sink as BytesValue, no longer as a std::string
-// (#594), but what it writes is unchanged: the raw bytes escaped as a string
-// field, exactly as the same bytes were written before. Changing that is #500.
-TEST(InfluxLineProtocolTest, BytesValueIsWrittenAsTheSameStringFieldAsBefore) {
-    const std::string raw("\x00\x01\x02\x41\x0a\xff\x1f", 7);
+// The v1 contract has no field for bytes, so the row has the quality alone (#500).
+TEST(InfluxLineProtocolTest, BytesValueIsNotWritten) {
     StateUpdateEvent event;
     event.provider_id = "provider";
     event.device_id = "device";
     event.signal_id = "blob";
-    event.quality = Quality::OK;
+    event.value = BytesValue{std::string("\x00\x01\x02\x41\x0a\xff\x1f", 7)};
+    event.quality = Quality::STALE;
     event.timestamp_ms = 1000000;
 
-    event.value = BytesValue{raw};
-    const std::string bytes_line = format_line_protocol(event);
-    event.value = raw;
-    const std::string string_line = format_line_protocol(event);
-
-    EXPECT_EQ(bytes_line, string_line);
-    EXPECT_NE(bytes_line.find("value_string=\"A\\n\xff\""), std::string::npos) << bytes_line;
+    EXPECT_EQ(format_line_protocol(event),
+              "anolis_signal,runtime_name=default,provider_id=provider,device_id=device,signal_id=blob "
+              "quality=\"STALE\" 1000000");
 }
 
 TEST(InfluxLineProtocolTest, FormatStringWithQuotes) {
@@ -787,6 +781,9 @@ public:
         });
         port_ = server_.bind_to_any_port("127.0.0.1");
         thread_ = std::thread([this] { server_.listen_after_bind(); });
+        // A stop() that runs before the listener starts is lost, and the
+        // destructor's join() then waits forever.
+        server_.wait_until_ready();
     }
     ~MockInfluxWrite() {
         server_.stop();
@@ -882,6 +879,77 @@ TEST(InfluxSinkWriteTest, AServerErrorIsRetriedAndTheRowsDelivered) {
     const auto bodies = write_two_batches(mock, "first value=1 1", "second value=2 2");
     ASSERT_GE(bodies.size(), 2u);
     EXPECT_EQ(bodies[1], "first value=1 1\nsecond value=2 2\n");
+}
+
+TEST(InfluxSinkWriteTest, TooManyRequestsIsRetriedNotRejected) {
+    MockInfluxWrite mock({429});
+    const auto bodies = write_two_batches(mock, "first value=1 1", "second value=2 2");
+    ASSERT_GE(bodies.size(), 2u);
+    EXPECT_EQ(bodies[1], "first value=1 1\nsecond value=2 2\n") << "a 429 was dropped instead of retried";
+}
+
+namespace {
+
+// Polls `done` until it holds or 5 s pass; returns its last value.
+bool wait_until(const std::function<bool()> &done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (done()) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return done();
+}
+
+}  // namespace
+
+TEST(InfluxSinkWriteTest, AFullRetryBufferKeepsTheOldestRowsAndCountsTheRest) {
+    MockInfluxWrite mock({503, 503});
+    auto config = mock_config(mock.url());
+    config.max_retry_buffer_size = 3;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    anolis::telemetry::InfluxSink sink(config);
+    ASSERT_TRUE(sink.start(emitter));
+
+    sink.enqueue_lines({"a value=1 1", "b value=2 2"});
+    ASSERT_GE(mock.bodies(1).size(), 1u);
+    sink.enqueue_lines({"c value=3 3", "d value=4 4"});
+    ASSERT_GE(mock.bodies(2).size(), 2u);
+    sink.enqueue_lines({"e value=5 5"});
+    const auto bodies = mock.bodies(3);
+    sink.stop();
+
+    ASSERT_GE(bodies.size(), 3u);
+    EXPECT_EQ(bodies[1], "a value=1 1\nb value=2 2\nc value=3 3\nd value=4 4\n");
+    EXPECT_EQ(bodies[2], "a value=1 1\nb value=2 2\nc value=3 3\ne value=5 5\n")
+        << "the buffer kept the wrong rows: it holds the oldest, and the newest past its size are dropped";
+    EXPECT_EQ(sink.total_failed(), 1u);
+    EXPECT_EQ(sink.total_rejected(), 0u);
+    EXPECT_EQ(sink.total_written(), 4u);
+}
+
+TEST(InfluxSinkWriteTest, ARefusedConnectionFillsTheRetryBufferAndCountsTheOverflow) {
+    std::string url;
+    {
+        MockInfluxWrite closed({});  // bind a free port, then release it
+        url = closed.url();
+    }
+    auto config = mock_config(url);
+    config.max_retry_buffer_size = 3;
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    anolis::telemetry::InfluxSink sink(config);
+    ASSERT_TRUE(sink.start(emitter));
+
+    sink.enqueue_lines({"a value=1 1", "b value=2 2", "c value=3 3", "d value=4 4", "e value=5 5"});
+    EXPECT_TRUE(wait_until([&] { return sink.total_failed() >= 2; }));
+    // stop() flushes once more: the three buffered rows fail again and fit
+    // back in the buffer, so nothing more is counted.
+    sink.stop();
+
+    EXPECT_EQ(sink.total_failed(), 2u);
+    EXPECT_EQ(sink.total_rejected(), 0u);
+    EXPECT_EQ(sink.total_written(), 0u);
 }
 
 #endif  // !ANOLIS_SKIP_INFLUX_WRITE_TESTS
