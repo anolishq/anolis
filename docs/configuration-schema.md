@@ -168,8 +168,9 @@ Fields:
    a live provider GetHealth round-trip (a provider may answer with a live
    device query per device), so raise/lower deliberately.
 
-Deprecated keys (accepted and logged as deprecated; their values are ignored,
-only `telemetry.influxdb.*` is applied):
+Deprecated keys (accepted with a deprecation warning, and applied; a nested
+`telemetry.influxdb.*` key wins over its flat counterpart, and a non-empty
+flat `influx_token` wins over `INFLUXDB_TOKEN` from the environment):
 
 1. Flat keys under `telemetry.*`:
    - `influx_url`, `influx_org`, `influx_bucket`, `influx_token`

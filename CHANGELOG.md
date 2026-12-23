@@ -49,6 +49,12 @@ commit messages only.
   already require (#1061). A handle such as `p/d/x` or `d` was checked only for
   being empty: it passed `--check-config` and the schema, and failed at startup
   or at the stop as a missing device.
+- `Shutdown complete` is logged after the shutdown has run: after the HTTP
+  server and the providers have stopped (#1060). It was logged when the main
+  loop returned, before any of the shutdown steps.
+- `docs/configuration.md` and `docs/configuration-schema.md` no longer say the
+  deprecated flat telemetry keys are ignored (#1062). They have been applied
+  since 0.10.0 (#548), with a nested `telemetry.influxdb.*` key winning.
 - When a provider's health cannot be read, the startup checks say so instead of
   blaming the config (#995). A declared rate on a device the inventory lacks is
   still refused, now with `<provider>'s health could not be read (...), so
