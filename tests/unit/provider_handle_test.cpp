@@ -229,7 +229,15 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
     anolis::provider::ProviderHandle handle("fails", kEmptyInventoryProviderPath, {"--fail-calls"}, 1000, 1000, 1000,
                                             1000);
     ASSERT_TRUE(handle.start()) << handle.last_error();
+    // The race shows in 6 of 10 runs at 5000 rounds and 9 of 10 at 20000 (#951).
+    // A round trip to the helper costs about 10 ms on Windows against well under
+    // one on Linux, so there 20000 took 8 minutes: the code is the same, and the
+    // Linux lanes and ThreadSanitizer keep the full count.
+#ifdef _WIN32
+    constexpr int kRounds = 1000;
+#else
     constexpr int kRounds = 20000;
+#endif
     std::atomic<int> call_wrong{0};
     std::atomic<int> read_wrong{0};
 
