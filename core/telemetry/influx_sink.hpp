@@ -180,7 +180,7 @@ inline std::string escape_field_string(const std::string &s) {
  * - uint64: value_uint=1200u
  * - bool: value_bool=true
  * - string: value_string="hello"
- * - bytes: value_string="<raw bytes, escaped>" (lossy; see #500)
+ * - bytes: no value field, as for a double that is not finite; only quality (#500)
  */
 inline std::string format_line_protocol(const events::StateUpdateEvent &event,
                                         const std::string &runtime_name = "default") {
@@ -221,10 +221,9 @@ inline std::string format_line_protocol(const events::StateUpdateEvent &event,
             } else if constexpr (std::is_same_v<T, std::string>) {
                 line << "value_string=\"" << escape_field_string(arg) << "\"";
             } else if constexpr (std::is_same_v<T, events::BytesValue>) {
-                // Unchanged from when bytes arrived here as a plain string: the
-                // raw bytes, escaped as text. Lossy, and not necessarily valid
-                // UTF-8; how bytes should be stored is #500's decision.
-                line << "value_string=\"" << escape_field_string(arg.bytes) << "\"";
+                // The v1 contract has no field for bytes, and as text they would
+                // lose data and need not be valid UTF-8 (#500). Skip the value;
+                // we still write quality.
             } else {
                 static_assert(sizeof(T) == 0, "every TypedValue alternative needs a line-protocol field");
             }

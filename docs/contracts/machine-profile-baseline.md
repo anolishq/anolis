@@ -26,7 +26,8 @@ Define machine profile manifest structure and lock manifest behavior for validat
    - optional pinned component versions (`components`: runtime/provider
      `repo`+`version` pairs and optional artifact `package`+`version` pairs,
      read by `tools/install.sh`; Renovate in `anolis-projects` opens PRs for the
-     `repo`+`version` pairs only)
+     `repo`+`version` pairs only). With it, each provider binary that a runtime
+     profile runs must be pinned, by its kind: `sim` for `anolis-provider-sim`
    - an optional `network` (`lan`, the default, or `loopback`): whether
      `tools/install.sh` opens the API to the network. See
      [Security](../security.md#defaults)

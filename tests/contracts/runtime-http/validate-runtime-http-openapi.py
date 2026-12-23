@@ -4,7 +4,7 @@ Runtime HTTP OpenAPI structural validator.
 
 Contracts-02 slice 1 scope:
 1) Verify OpenAPI document shape and required metadata.
-2) Verify required endpoint/method coverage.
+2) Verify that the endpoints and methods are exactly those listed here.
 3) Verify operation responses are present.
 4) Verify internal $ref pointers resolve.
 5) Verify /v0/events advertises text/event-stream.
@@ -33,7 +33,9 @@ class Failure:
     message: str
 
 
-REQUIRED_OPERATIONS: list[tuple[str, str]] = [
+# Every operation of the contract. The document must have these and no others,
+# so one cannot be added or lost without a change here (#583).
+OPERATIONS: list[tuple[str, str]] = [
     ("get", "/v0/runtime/status"),
     ("get", "/v0/providers/health"),
     ("get", "/v0/devices"),
@@ -48,7 +50,17 @@ REQUIRED_OPERATIONS: list[tuple[str, str]] = [
     ("get", "/v0/automation/tree"),
     ("get", "/v0/automation/status"),
     ("get", "/v0/events"),
+    ("get", "/v0/telemetry/status"),
+    ("get", "/v0/runs"),
+    ("post", "/v0/runs"),
+    ("get", "/v0/runs/{run_id}"),
+    ("post", "/v0/runs/{run_id}/close"),
+    ("get", "/v0/runs/{run_id}/events"),
+    ("post", "/v0/runs/{run_id}/events"),
+    ("post", "/v0/estop"),
+    ("post", "/v0/estop/clear"),
 ]
+METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -143,15 +155,15 @@ def _validate_document_shape(doc: dict, failures: list[Failure]) -> None:
             failures.append(Failure("shape", "components.schemas must be a non-empty object"))
 
 
-def _validate_required_operations(doc: dict, failures: list[Failure]) -> None:
+def _validate_operations(doc: dict, failures: list[Failure]) -> None:
     paths = doc.get("paths", {})
     if not isinstance(paths, dict):
         return
 
-    for method, path in REQUIRED_OPERATIONS:
+    for method, path in OPERATIONS:
         path_item = paths.get(path)
         if not isinstance(path_item, dict):
-            failures.append(Failure("operations", f"missing required path: {path}"))
+            failures.append(Failure("operations", f"missing required operation, and its path: {method.upper()} {path}"))
             continue
 
         operation = path_item.get(method)
@@ -162,6 +174,13 @@ def _validate_required_operations(doc: dict, failures: list[Failure]) -> None:
         responses = operation.get("responses")
         if not isinstance(responses, dict) or not responses:
             failures.append(Failure("operations", f"operation missing responses: {method.upper()} {path}"))
+
+    for path, path_item in paths.items():
+        for method in path_item if isinstance(path_item, dict) else ():
+            if method in METHODS and (method, path) not in OPERATIONS:
+                failures.append(
+                    Failure("operations", f"not in this validator's OPERATIONS list: {method.upper()} {path}")
+                )
 
 
 def _validate_internal_refs(doc: dict, failures: list[Failure]) -> None:
@@ -210,21 +229,24 @@ _SSE_EVENT_NAME = re.compile(r'"event: ([a-z_]+)')
 
 
 def _validate_sse_event_names(doc: dict, repo_root: Path, failures: list[Failure]) -> None:
-    """Every event the runtime's SSE serializer can send is named in the contract (#678)."""
+    """The contract's "Event types:" sentence names exactly the events the serializer can send (#678, #564)."""
     serializer = repo_root / SSE_SERIALIZER
     if not serializer.is_file():
         failures.append(Failure("sse", f"SSE serializer not found: {SSE_SERIALIZER}"))
         return
-    names = sorted(set(_SSE_EVENT_NAME.findall(serializer.read_text(encoding="utf-8"))))
-    if not names:
+    sent = set(_SSE_EVENT_NAME.findall(serializer.read_text(encoding="utf-8")))
+    if not sent:
         failures.append(Failure("sse", f"no `event: <name>` frames found in {SSE_SERIALIZER}"))
         return
     description = str(doc.get("paths", {}).get("/v0/events", {}).get("get", {}).get("description", ""))
-    for name in names:
-        if not re.search(rf"\b{name}\b", description):
-            failures.append(
-                Failure("sse", f"GET /v0/events description does not name the `{name}` event {SSE_SERIALIZER} sends")
-            )
+    # The list runs from "Event types:" to the first full stop that ends a line;
+    # an event name always has an underscore, so "and" or "e.g." is not one.
+    sentence = re.search(r"Event types:\s*(.*?)\.[ \t]*(?:\n|$)", description, re.DOTALL)
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", sentence.group(1))) if sentence else set()
+    for name in sorted(sent - named):
+        failures.append(Failure("sse", f"GET /v0/events does not name the `{name}` event {SSE_SERIALIZER} sends"))
+    for name in sorted(named - sent):
+        failures.append(Failure("sse", f"GET /v0/events names a `{name}` event that {SSE_SERIALIZER} never sends"))
 
 
 def main() -> int:
@@ -250,7 +272,7 @@ def main() -> int:
     document = _load_openapi(spec_path)
     failures: list[Failure] = []
     _validate_document_shape(document, failures)
-    _validate_required_operations(document, failures)
+    _validate_operations(document, failures)
     _validate_internal_refs(document, failures)
     _validate_sse_contract(document, failures)
     has_source = (repo_root / "core").is_dir()
@@ -259,7 +281,7 @@ def main() -> int:
 
     print("runtime-http openapi validation summary")
     print(f"  spec: {spec_path}")
-    print(f"  required operations checked: {len(REQUIRED_OPERATIONS)}")
+    print(f"  operations checked: {len(OPERATIONS)}")
     if not has_source:
         print("  event names: not checked, as there is no runtime source here")
 

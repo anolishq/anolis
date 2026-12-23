@@ -7,6 +7,7 @@
 #endif
 #include "../../automation/mode_manager.hpp"
 #include "../../automation/parameter_manager.hpp"
+#include "../../build_info.hpp"
 #include "../../control/safe_state.hpp"
 #include "../../health/health_snapshot.hpp"
 #include "../../logging/logger.hpp"
@@ -52,6 +53,7 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
 
     nlohmann::json response = {{"status", make_status(StatusCode::OK)},
                                {"version", ANOLIS_VERSION},
+                               {"build", anolis::to_json(anolis::build_info())},
                                {"mode", current_mode},
                                {"uptime_seconds", uptime},
                                {"polling_interval_ms", polling_interval_ms_},
@@ -582,6 +584,7 @@ void HttpServer::handle_get_automation_status(const httplib::Request &, httplib:
         // BT mirrors were removed in v0.1.26 (Phase 4 #117).
         {"execution_status", automation::to_string(view.status)},
         {"automation_version", automation_version},
+        {"build", anolis::to_json(anolis::build_info())},
         {"last_evaluation_at_epoch_ms", view.last_evaluation_at_epoch_ms},
         {"engine_diagnostics", view.engine_diagnostics},
         {"run_id", run_id_json},

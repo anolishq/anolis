@@ -216,6 +216,7 @@
  "replies": [
   {
    "reply": {
+    "build": "<build>",
     "device_count": 3,
     "device_loss_latched": [],
     "estop": {
@@ -295,6 +296,7 @@
   },
   {
    "reply": {
+    "build": "<build>",
     "device_count": 3,
     "device_loss_latched": [],
     "estop": {
@@ -371,6 +373,7 @@
   },
   {
    "reply": {
+    "build": "<build>",
     "device_count": 3,
     "device_loss_latched": [],
     "estop": {
@@ -448,6 +451,7 @@
   },
   {
    "reply": {
+    "build": "<build>",
     "device_count": 3,
     "device_loss_latched": [
      "rig/estop0"

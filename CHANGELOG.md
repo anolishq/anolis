@@ -15,6 +15,10 @@ commit messages only.
 
 ### Added
 
+- The runtime says which build it is (#577): `build`, with `version`, `git_sha`,
+  `build_id` and `dirty`, in `GET /v0/runtime/status`, `GET /v0/automation/status`
+  and each run record, and on a second line of `--version`. A run recorded
+  before has `build: null`.
 - `polling.min_rates` declares the slowest rate a project accepts for a signal
   (#981). The runtime refuses to start when `polling.interval_ms` is slower
   than a declared rate, which `--check-config` reports too, or when the signal
@@ -31,9 +35,23 @@ commit messages only.
   end of the range (#497). A window is drawn only while the runtime writes
   provider health, up to 1 minute after its last row, so a stop shows as a gap.
   With health snapshots off these panels are now empty.
+- The OpenAPI and HTTP example validators check all 23 operations (#583). They
+  knew 14, so the document could lose the runs, emergency stop and telemetry
+  operations, or their examples, and still pass.
+- Telemetry no longer writes the value of a `bytes` signal (#500). It went out as
+  text with some bytes dropped and others left as invalid UTF-8, so it could not
+  be read back. The row still has the signal's quality. No published provider
+  declares such a signal.
+- The OpenAPI document no longer names a `quality_change` event (#564). No release
+  sent it: a quality change arrives as a `state_update`, as `docs/http-api.md`
+  says.
 - The validators in the runtime-config and runtime-http schema bundles run from
   an extracted bundle (#899). They needed files that only the repository has. The
   release now runs them from an extract, and CI runs the same steps.
+- The machine-profile validator refuses a profile with `components` whose runtime
+  configs run a provider binary that is not pinned there, or by a path that
+  `install.sh` cannot stage (#592). Such a profile passed, and then
+  `install.sh --stage` refused it.
 - The runtime-config and machine-profile validators check their `manifest.yaml`,
   which the release publishes, against the fixtures (#589). Nothing read it.
 - The docs name the oldest system the release binaries run on: Debian 13 or
