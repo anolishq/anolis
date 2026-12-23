@@ -206,6 +206,7 @@ int main(int argc, char **argv) {
     bool sensor = false;
     bool fail_calls = false;
     bool bare_calls = false;
+    bool fail_health = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
             exit_when = argv[i + 1];
@@ -250,6 +251,8 @@ int main(int argc, char **argv) {
             fail_calls = true;
         } else if (std::string(argv[i]) == "--bare-calls") {
             bare_calls = true;
+        } else if (std::string(argv[i]) == "--fail-health") {
+            fail_health = true;
         } else if (std::string(argv[i]) == "--sensor-unless" && i + 1 < argc) {
             sensor = !marker_present(argv[i + 1]);
         }
@@ -302,7 +305,11 @@ int main(int argc, char **argv) {
         adpp::Response response;
         response.set_request_id(request.request_id());
         response.mutable_status()->set_code(adpp::Status_Code_CODE_OK);
-        if (bare_calls && request.has_call()) {
+        if (fail_health && request.has_get_health()) {
+            // Every health read fails, as one that times out does (#995).
+            response.mutable_status()->set_code(adpp::Status_Code_CODE_UNAVAILABLE);
+            response.mutable_status()->set_message("health is not available");
+        } else if (bare_calls && request.has_call()) {
             // An OK envelope with no call in it.
         } else if (fail_calls && (request.has_call() || request.has_read_signals())) {
             // Each failure names its own request, so a test can tell whose

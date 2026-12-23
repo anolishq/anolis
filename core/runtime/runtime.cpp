@@ -351,11 +351,23 @@ void Runtime::refresh_poll_gap_limits() {
     state_cache_->set_poll_gap_limits(std::move(gap_limits));
 }
 
-control::AbsentDevices Runtime::devices_reported_missing() const {
+// `unreadable`, when given, gets each provider whose health could not be read,
+// with why: whether its devices are missing is then unknown (#995).
+control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, std::string> *unreadable) const {
     control::AbsentDevices absent;
     for (const auto &[provider_id, provider] : provider_registry_.get_all_providers()) {
         anolis::deviceprovider::v1::GetHealthResponse health;
-        if (!provider->is_available() || !provider->get_health(health)) {
+        if (!provider->is_available()) {
+            if (unreadable != nullptr) {
+                (*unreadable)[provider_id] = "the provider is unavailable";
+            }
+            continue;
+        }
+        if (!provider->get_health(health)) {
+            if (unreadable != nullptr) {
+                const std::string why = provider->last_error();
+                (*unreadable)[provider_id] = why.empty() ? "get_health failed" : why;
+            }
             continue;
         }
         for (const auto &device : health.devices()) {
@@ -379,12 +391,20 @@ std::vector<std::string> Runtime::preflight_min_rates(const std::string &provide
     if (!unregistered.empty()) {
         // A device its provider reports missing is a machine fault, not a wrong
         // config, and the runtime starts without it (#461).
-        const control::AbsentDevices absent = devices_reported_missing();
+        std::map<std::string, std::string> unreadable;
+        const control::AbsentDevices absent = devices_reported_missing(&unreadable);
         for (const auto &rate : unregistered) {
+            const std::string provider = rate.device_handle.substr(0, rate.device_handle.find('/'));
             if (const auto found = absent.find(rate.device_handle); found != absent.end()) {
                 LOG_WARN("[Runtime] preflight: polling.min_rates: " << rate.device_handle << "/" << rate.signal_id
                                                                     << " is not sampled, its device is missing ("
                                                                     << found->second << ")");
+            } else if (const auto down = unreadable.find(provider); down != unreadable.end()) {
+                // Still refused: a misspelt device id would otherwise pass.
+                unsampled.push_back(std::format(
+                    "no registered device '{}', and {}'s health could not be read ({}), so whether it is missing "
+                    "is unknown",
+                    rate.device_handle, provider, down->second));
             } else {
                 unsampled.push_back(std::format("no registered device '{}'", rate.device_handle));
             }
@@ -432,7 +452,8 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
     size_t absent_calls = 0;
     // A call to a device its provider reports missing is expected not to
     // dispatch until the device comes up: a warning, not an error (#461).
-    const control::AbsentDevices absent = devices_reported_missing();
+    std::map<std::string, std::string> unreadable;
+    const control::AbsentDevices absent = devices_reported_missing(&unreadable);
 
     // What `POST /v0/estop` would do. Declared hooks are the whole plan, so a
     // broken setpoint beside them is worth a warning but is not the emergency
@@ -468,6 +489,19 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
         if (const auto it = absent.find(call.device_handle); it != absent.end()) {
             LOG_WARN("[Runtime] " << where << " " << call.device_handle << "/" << target
                                   << " absent at startup: " << it->second);
+            ++absent_calls;
+            return;
+        }
+        // A device the inventory lacks on a provider whose health could not be
+        // read may well be missing, as after a restart while it is down (#995).
+        const auto slash = call.device_handle.find('/');
+        const std::string provider = call.device_handle.substr(0, slash);
+        const std::string device = slash == std::string::npos ? std::string() : call.device_handle.substr(slash + 1);
+        if (const auto down = unreadable.find(provider);
+            down != unreadable.end() && !registry_->get_device_copy(provider, device).has_value()) {
+            LOG_WARN("[Runtime] " << where << " " << call.device_handle << "/" << target
+                                  << " unknown at startup: " << provider << "'s health could not be read ("
+                                  << down->second << "), so whether its device is missing is unknown");
             ++absent_calls;
             return;
         }

@@ -35,6 +35,12 @@ commit messages only.
 
 ### Fixed
 
+- When a provider's health cannot be read, the startup checks say so instead of
+  blaming the config (#995). A declared rate on a device the inventory lacks is
+  still refused, now with `<provider>'s health could not be read (...), so
+  whether it is missing is unknown`; a declared call to such a device is a
+  warning with the same reason, not an error, also after a restart while that
+  provider is down.
 - The history panels of the bundled dashboards and of the generated process
   dashboard no longer draw a stopped runtime's last value and quality to the
   end of the range (#497). A window is drawn only while the runtime writes

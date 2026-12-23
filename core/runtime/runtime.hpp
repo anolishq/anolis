@@ -6,6 +6,7 @@
  */
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -157,7 +158,7 @@ private:
      * UNREACHABLE that is not registered is one it expected and could not
      * bring up, such as bread's devices on an unpowered bus.
      */
-    control::AbsentDevices devices_reported_missing() const;
+    control::AbsentDevices devices_reported_missing(std::map<std::string, std::string> *unreadable = nullptr) const;
     bool init_core_services(std::string &error);
     bool init_automation(std::string &error);
     bool init_http(std::string &error);
