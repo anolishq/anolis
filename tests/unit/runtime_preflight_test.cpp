@@ -216,7 +216,7 @@ TEST(RuntimePreflightTest, EveryCallAbsentDoesNotClaimTheRestAreDispatchable) {
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
 
-    EXPECT_NE(log.find("preflight: 1 of 1 declared call(s) target devices absent at startup"), std::string::npos)
+    EXPECT_NE(log.find("preflight: 1 of 1 declared call(s) target devices absent or unknown"), std::string::npos)
         << log;
     EXPECT_EQ(log.find("the rest are dispatchable"), std::string::npos) << log;
 }
@@ -227,7 +227,7 @@ TEST(RuntimePreflightTest, SomeCallsAbsentSaysTheRestAreDispatchable) {
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
 
-    EXPECT_NE(log.find("preflight: 1 of 2 declared call(s) target devices absent at startup; the rest are "
+    EXPECT_NE(log.find("preflight: 1 of 2 declared call(s) target devices absent or unknown; the rest are "
                        "dispatchable against the current inventory"),
               std::string::npos)
         << log;
@@ -242,7 +242,7 @@ TEST(RuntimePreflightTest, NoDeclaredCallsWarnsOfNoAbsentDevices) {
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
 
-    EXPECT_EQ(log.find("target devices absent at startup"), std::string::npos) << log;
+    EXPECT_EQ(log.find("target devices absent or unknown"), std::string::npos) << log;
 }
 
 TEST(RuntimePreflightTest, PassesAHookValueInsideTheProvidersAllowedValues) {

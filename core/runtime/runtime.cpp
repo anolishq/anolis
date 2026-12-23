@@ -604,10 +604,10 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
                                   "stands now. None of them can be dispatched as declared.");
     } else if (absent_calls > 0 && absent_calls == checked) {
         LOG_WARN("[Runtime] preflight: " << absent_calls << " of " << checked
-                                         << " declared call(s) target devices absent at startup");
+                                         << " declared call(s) target devices absent or unknown");
     } else if (absent_calls > 0) {
         LOG_WARN("[Runtime] preflight: " << absent_calls << " of " << checked
-                                         << " declared call(s) target devices absent at startup; the rest are "
+                                         << " declared call(s) target devices absent or unknown; the rest are "
                                             "dispatchable against the current inventory");
     } else if (checked > 0) {
         // Deliberately a snapshot, not a guarantee: a provider restart can
