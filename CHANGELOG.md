@@ -35,6 +35,10 @@ commit messages only.
 - The runtime builds against anolis-protocol v1.10.0, pinned in
   `core/CMakeLists.txt`. It was v1.2.0; providers on the SDK already speak
   v1.10.0.
+- `install.sh` installs anolis-telemetry-export 0.2.0 when neither the machine
+  profile nor `TELEMETRY_EXPORT_VERSION` names a version. It was 0.1.1. 0.2.0
+  refuses `runs:export` keys it does not read, such as a timezone, and a run
+  manifest version it does not read; a profile that pins 0.1.1 keeps it.
 
 ### Fixed
 
