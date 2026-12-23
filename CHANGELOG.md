@@ -41,6 +41,10 @@ commit messages only.
   whether it is missing is unknown`; a declared call to such a device is a
   warning that it may be missing or misspelt, not an error, also after a
   restart while that provider is down.
+- A provider whose file exists but cannot be run fails to start at once, and the
+  log says why, such as `Cannot run <path>: Permission denied` (#597). The
+  forked child logged the failure itself and could hang on the logger's lock,
+  so each start waited out the hello timeout with no reason given.
 - The history panels of the bundled dashboards and of the generated process
   dashboard no longer draw a stopped runtime's last value and quality to the
   end of the range (#497). A window is drawn only while the runtime writes
