@@ -30,6 +30,9 @@ commit messages only.
 
 ### Fixed
 
+- The OpenAPI and HTTP example validators check all 23 operations (#583). They
+  knew 14, so the document could lose the runs, emergency stop and telemetry
+  operations, or their examples, and still pass.
 - Telemetry no longer writes the value of a `bytes` signal (#500). It went out as
   text with some bytes dropped and others left as invalid UTF-8, so it could not
   be read back. The row still has the signal's quality. No published provider
@@ -40,6 +43,10 @@ commit messages only.
 - The validators in the runtime-config and runtime-http schema bundles run from
   an extracted bundle (#899). They needed files that only the repository has. The
   release now runs them from an extract, and CI runs the same steps.
+- The machine-profile validator refuses a profile with `components` whose runtime
+  configs run a provider binary that is not pinned there, or by a path that
+  `install.sh` cannot stage (#592). Such a profile passed, and then
+  `install.sh --stage` refused it.
 - The runtime-config and machine-profile validators check their `manifest.yaml`,
   which the release publishes, against the fixtures (#589). Nothing read it.
 - The docs name the oldest system the release binaries run on: Debian 13 or
