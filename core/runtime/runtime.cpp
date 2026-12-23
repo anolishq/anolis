@@ -458,8 +458,8 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
 
         ++checked;
         std::string err;
-        bool argument_type_mismatch = false;
-        if (call_router_->validate_call(request, err, argument_type_mismatch)) {
+        auto argument_fault = control::CallRouter::ArgumentFault::None;
+        if (call_router_->validate_call(request, err, argument_fault)) {
             return;
         }
 
@@ -473,10 +473,17 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
         }
         // Only a call the plan will make refuses startup: an unused setpoint
         // is warned about below, as any other fault in it is (review of #896).
-        if (argument_type_mismatch && active) {
+        if (argument_fault != control::CallRouter::ArgumentFault::None && active) {
             ++failed;
             const std::string line = where + " " + call.device_handle + "/" + target + " - " + err;
-            LOG_ERROR("[Runtime] " << line << ". Write the value as the function's type (a quoted value is a string).");
+            // Quoting is the usual cause of a wrong type, but not of a value the
+            // type cannot hold (#927).
+            if (argument_fault == control::CallRouter::ArgumentFault::TypeMismatch) {
+                LOG_ERROR("[Runtime] " << line
+                                       << ". Write the value as the function's type (a quoted value is a string).");
+            } else {
+                LOG_ERROR("[Runtime] " << line << ". The value is outside what the argument's type can hold.");
+            }
             type_mismatches.push_back(line);
             return;
         }

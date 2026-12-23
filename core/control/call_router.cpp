@@ -426,13 +426,13 @@ bool CallRouter::validate_call(const CallRequest& request, std::string& error) c
     return validate_call_impl(request, error, nullptr);
 }
 
-bool CallRouter::validate_call(const CallRequest& request, std::string& error, bool& argument_type_mismatch) const {
-    argument_type_mismatch = false;
-    return validate_call_impl(request, error, &argument_type_mismatch);
+bool CallRouter::validate_call(const CallRequest& request, std::string& error, ArgumentFault& argument_fault) const {
+    argument_fault = ArgumentFault::None;
+    return validate_call_impl(request, error, &argument_fault);
 }
 
 bool CallRouter::validate_call_impl(const CallRequest& request, std::string& error,
-                                    bool* argument_type_mismatch) const {
+                                    ArgumentFault* argument_fault) const {
     // Check device exists
     if (!validate_device_exists(request.device_handle, error)) {
         return false;
@@ -466,14 +466,14 @@ bool CallRouter::validate_call_impl(const CallRequest& request, std::string& err
         // A value that cannot be converted to the argument's type is wrong in
         // the config as a wrong type is, so startup preflight refuses it too
         // (review of #911).
-        if (argument_type_mismatch != nullptr) {
-            *argument_type_mismatch = true;
+        if (argument_fault != nullptr) {
+            *argument_fault = ArgumentFault::Unconvertible;
         }
         return false;
     }
 
     // Validate arguments
-    if (!validate_arguments(*func_spec, args, error, argument_type_mismatch)) {
+    if (!validate_arguments(*func_spec, args, error, argument_fault)) {
         return false;
     }
 
@@ -639,7 +639,7 @@ bool CallRouter::resolve_function_spec(const registry::RegisteredDevice& device,
 
 bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
                                     const std::map<std::string, anolis::deviceprovider::v1::Value>& args,
-                                    std::string& error, bool* argument_type_mismatch) const {
+                                    std::string& error, ArgumentFault* argument_fault) const {
     // Build arg name to ArgSpec map for validation
     std::unordered_map<std::string, const anolis::deviceprovider::v1::ArgSpec*> spec_map;
     for (const auto& arg_spec : spec.args) {
@@ -650,11 +650,11 @@ bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
     // even when a missing or an unknown argument would fail first: preflight
     // refuses startup on a mismatch, and another fault in the same call hid it
     // (review of #896).
-    if (argument_type_mismatch != nullptr) {
+    if (argument_fault != nullptr) {
         for (const auto& [arg_name, arg_value] : args) {
             const auto spec_it = spec_map.find(arg_name);
             if (spec_it != spec_map.end() && !validate_argument_type(*spec_it->second, arg_value, error)) {
-                *argument_type_mismatch = true;
+                *argument_fault = ArgumentFault::TypeMismatch;
                 std::string message("Argument '");
                 message.append(arg_name);
                 message.append("': ");
@@ -686,8 +686,8 @@ bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
 
         // Type validation
         if (!validate_argument_type(arg_spec, arg_value, error)) {
-            if (argument_type_mismatch != nullptr) {
-                *argument_type_mismatch = true;
+            if (argument_fault != nullptr) {
+                *argument_fault = ArgumentFault::TypeMismatch;
             }
             std::string message;
             message.reserve(arg_name.size() + error.size() + 14);

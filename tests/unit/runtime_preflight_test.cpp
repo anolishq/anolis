@@ -300,6 +300,8 @@ TEST(RuntimePreflightTest, AHookArgumentOfTheWrongTypeRefusesStartup) {
     EXPECT_NE(error.find("wrong type"), std::string::npos) << error;
     EXPECT_NE(error.find("safety.safe_state.hooks bread0/heater0/set_pwm"), std::string::npos) << error;
     EXPECT_NE(error.find("Argument 'pwm': Type mismatch: expected int64, got string"), std::string::npos) << error;
+    // The quoting hint belongs to a type mismatch (#927).
+    EXPECT_NE(log.find("a quoted value is a string"), std::string::npos) << log;
 }
 
 // Review of #896: with hooks declared they are the e-stop's whole plan, so a
@@ -370,6 +372,9 @@ TEST(RuntimePreflightTest, AValueThatCannotBeConvertedRefusesStartup) {
     EXPECT_FALSE(initialize_capturing_log(runtime, error, log));
     EXPECT_NE(error.find("set_duty"), std::string::npos) << error;
     EXPECT_NE(error.find("duty"), std::string::npos) << error;
+    // #927: the hint fits the fault; quoting is not the problem here.
+    EXPECT_NE(log.find("The value is outside what the argument's type can hold."), std::string::npos) << log;
+    EXPECT_EQ(log.find("a quoted value is a string"), std::string::npos) << log;
 }
 
 TEST(RuntimePreflightTest, AHookArgumentOfTheRightTypeStarts) {
