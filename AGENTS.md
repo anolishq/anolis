@@ -52,6 +52,10 @@ C++20 control runtime for the Anolis system.
   the bind or weaken auth without intent.
 - **BehaviorTree automation** uses behaviortree-cpp; automation can be disabled
   via the `*-no-automation` presets.
+- **Renaming or removing anything** follows the organization's deprecation
+  rule ("Deprecation and breaking changes" in `anolishq/.github`'s
+  `CONTRIBUTING.md`): break by default, and where an old name has to stay,
+  mark it `DEPRECATED(remove-in: X.Y.Z)`.
 
 ## Backlog
 
