@@ -45,17 +45,6 @@ std::optional<GatingPolicy> parse_gating_policy(const std::string &policy_str) {
     return std::nullopt;
 }
 
-std::string gating_policy_to_string(GatingPolicy policy) {
-    switch (policy) {
-        case GatingPolicy::BLOCK:
-            return "BLOCK";
-        case GatingPolicy::OVERRIDE:
-            return "OVERRIDE";
-        default:
-            return "UNKNOWN";
-    }
-}
-
 namespace {
 
 // Whether two files hold the same bytes. A file that cannot be read counts as

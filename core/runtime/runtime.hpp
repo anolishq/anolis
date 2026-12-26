@@ -51,7 +51,7 @@ namespace runtime {
  * `initialize()` constructs services, starts providers, performs discovery,
  * validates shared-bus ownership, and primes the initial state snapshot.
  * `run()` then starts background activity and enters the main supervision loop
- * until `stop()` or an external shutdown signal requests exit.
+ * until a shutdown signal requests exit.
  */
 class Runtime {
 public:
@@ -82,9 +82,6 @@ public:
      * supervises provider health/restart policy until shutdown is requested.
      */
     void run();
-
-    /** @brief Request that the main loop exit at its next shutdown check. */
-    void stop() { running_ = false; }
 
     /**
      * @brief Stop owned runtime services and clear registered providers.

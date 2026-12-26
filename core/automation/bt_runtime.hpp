@@ -81,7 +81,7 @@ struct AutomationHealth {
  * not a new subsystem layered beneath them.
  *
  * Implements the neutral `IAutomationEngine` seam (Phase 0); the BT-specific
- * surface (`tick`, `get_health`, `get_tree_path`) is retained for the HTTP layer
+ * surface (`tick`, `get_health`) is retained for the HTTP layer
  * + tests until Phase 1 (#114) moves the wire onto the neutral `status()` view.
  */
 class BTRuntime : public IAutomationEngine {
@@ -172,14 +172,6 @@ public:
      * @return BT::NodeStatus (SUCCESS, FAILURE, RUNNING)
      */
     BT::NodeStatus tick();
-
-    /**
-     * Get the path to the currently loaded BT file (returned by value — the
-     * underlying field is guarded by def_mutex_).
-     *
-     * @return Path to loaded BT XML file, or empty string if not loaded
-     */
-    std::string get_tree_path() const;
 
     /**
      * Get current automation health status.
@@ -287,7 +279,7 @@ private:
 
     // Active-definition state, guarded by def_mutex_. The mutex is taken only
     // around the swap (never during file read / XML parse) and around reads in
-    // status()/definition()/get_health()/get_tree_path()/tick(). tree_ is a
+    // status()/definition()/get_health()/tick(). tree_ is a
     // shared_ptr so an in-flight tick keeps its tree alive across a swap.
     mutable std::mutex def_mutex_;
     std::unique_ptr<BT::BehaviorTreeFactory> factory_;

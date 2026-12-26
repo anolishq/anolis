@@ -252,29 +252,6 @@ std::vector<RegisteredDevice> DeviceRegistry::get_devices_for_provider(const std
     return result;
 }
 
-void DeviceRegistry::clear_provider_devices(const std::string &provider_id) {
-    LOG_INFO("[Registry] Clearing devices for provider: " << provider_id);
-
-    // Exclusive write access
-    std::unique_lock<std::shared_mutex> lock(mutex_);
-
-    // Remove all devices matching provider_id
-    auto new_end = std::remove_if(devices_.begin(), devices_.end(), [&provider_id](const RegisteredDevice &device) {
-        return device.provider_id == provider_id;
-    });
-
-    size_t removed_count = std::distance(new_end, devices_.end());
-    devices_.erase(new_end, devices_.end());
-
-    // Rebuild handle index since indices may have shifted
-    handle_to_index_.clear();
-    for (size_t i = 0; i < devices_.size(); ++i) {
-        handle_to_index_[devices_[i].get_handle()] = i;
-    }
-
-    LOG_INFO("[Registry] Removed " << removed_count << " devices from provider " << provider_id);
-}
-
 size_t DeviceRegistry::device_count() const {
     std::shared_lock<std::shared_mutex> lock(mutex_);
     return devices_.size();

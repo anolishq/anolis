@@ -105,10 +105,6 @@ struct SafeStatePlan {
 SafeStatePlan plan_safe_state(const registry::DeviceRegistry &registry, const CallRouter &call_router,
                               const runtime::SafetyConfig &safety);
 
-/** @brief `plan_safe_state(...).kind`. */
-SafeStateKind planned_safe_state_kind(const registry::DeviceRegistry &registry, const CallRouter &call_router,
-                                      const runtime::SafetyConfig &safety);
-
 const char *safe_state_kind_to_string(SafeStateKind kind);
 
 /**

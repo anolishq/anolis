@@ -15,6 +15,14 @@ commit messages only.
 
 ### Changed
 
+- **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
+  a request could still use for `label`. It was due to go after 0.9.x. A
+  request that sends it is refused with `400 INVALID_ARGUMENT`, and no run
+  opens. This is a breaking change for a client that names runs with
+  `experiment_label`: send `label`. A run record still carries `experiment_label` beside `label` until
+  0.21.0, for anolis-telemetry-export 0.2.0 and earlier, which read only that
+  name, and a stored record that has only `experiment_label` is still read
+  (anolishq/.github#205).
 - `install.sh` installs anolis-telemetry-export 0.3.0 when neither the machine
   profile nor `TELEMETRY_EXPORT_VERSION` names a version. It was 0.2.0. 0.3.0
   writes a run's label as `label` in run manifests and export output, where

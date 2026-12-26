@@ -7,7 +7,6 @@
 #include <limits>
 
 #include "automation/parameter_manager.hpp"
-#include "automation/parameter_value_bridge.hpp"
 
 namespace anolis {
 namespace automation {
@@ -62,39 +61,6 @@ TEST(ParameterTypesTest, ValueToStringPrintsADoubleSoDifferentValuesDiffer) {
     EXPECT_EQ("2e-08", parameter_value_to_string(ParameterValue{2e-8}));
     EXPECT_EQ("-1e+300", parameter_value_to_string(ParameterValue{-1e300}));
     EXPECT_EQ("25", parameter_value_to_string(ParameterValue{25.0}));
-}
-
-TEST(ParameterTypesTest, BridgeConvertsParameterValueToTypedValue) {
-    events::TypedValue typed = parameter_value_to_typed_value(ParameterValue{int64_t{7}});
-    EXPECT_TRUE(std::holds_alternative<int64_t>(typed));
-    EXPECT_EQ(int64_t{7}, std::get<int64_t>(typed));
-}
-
-TEST(ParameterTypesTest, BridgeConvertsTypedValueToParameterValue) {
-    std::string error;
-    auto converted = parameter_value_from_typed_value(events::TypedValue{uint64_t{123}}, &error);
-    ASSERT_TRUE(converted.has_value()) << error;
-    EXPECT_TRUE(std::holds_alternative<int64_t>(*converted));
-    EXPECT_EQ(int64_t{123}, std::get<int64_t>(*converted));
-}
-
-TEST(ParameterTypesTest, BridgeRejectsUint64Overflow) {
-    std::string error;
-    auto converted = parameter_value_from_typed_value(events::TypedValue{std::numeric_limits<uint64_t>::max()}, &error);
-    EXPECT_FALSE(converted.has_value());
-    EXPECT_NE(std::string::npos, error.find("exceeds int64 range"));
-}
-
-// A bytes value is its own TypedValue alternative (#594), so it names itself
-// "bytes" and does not pass for a string parameter.
-TEST(ParameterTypesTest, BytesTypedValueIsNotAStringParameter) {
-    const events::TypedValue bytes = events::BytesValue{std::string("\xFF\x00", 2)};
-    EXPECT_STREQ("bytes", events::value_type_name(bytes));
-    EXPECT_FALSE(events::values_equal(bytes, events::TypedValue{std::string("\xFF\x00", 2)}));
-
-    std::string error;
-    EXPECT_FALSE(parameter_value_from_typed_value(bytes, &error).has_value());
-    EXPECT_NE(std::string::npos, error.find("Unsupported"));
 }
 
 // #755: set() holds an int64 to its bounds exactly. 2^53 + 1 and 2^53 are one

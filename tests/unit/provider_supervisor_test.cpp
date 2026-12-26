@@ -335,9 +335,9 @@ TEST(ProviderSupervisorTest, RecordCrashWithShortBackoffVectorDoesNotCrash) {
 }
 
 // After fix, the clamped backoff for all out-of-range attempts must equal the
-// last entry in backoff_ms. get_backoff_ms must reflect the same clamped value.
-// FAILS before fix: get_backoff_ms returns 0 (its own OOB guard) rather than 500,
-// or record_crash crashes under sanitizers preventing get_backoff_ms from running.
+// last entry in backoff_ms, so the snapshot's time to the next restart counts
+// down from it. FAILS before fix: the clamped backoff was 0, or record_crash
+// crashed under sanitizers.
 TEST(ProviderSupervisorTest, RecordCrashWithShortBackoffVectorUsesLastEntryAsBackoff) {
     ProviderSupervisor sup;
     RestartPolicyConfig policy;
@@ -350,16 +350,23 @@ TEST(ProviderSupervisorTest, RecordCrashWithShortBackoffVectorUsesLastEntryAsBac
 
     // Attempt 1 (index 0 — in range): backoff must be 9999ms
     sup.record_crash("prov");
-    EXPECT_EQ(9999, sup.get_backoff_ms("prov"));
+    auto snap = sup.get_snapshot("prov");
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->next_restart_in_ms.has_value());
+    EXPECT_GT(*snap->next_restart_in_ms, int64_t{9000});
+    EXPECT_LE(*snap->next_restart_in_ms, int64_t{9999});
 
     sup.record_success("prov");
 
     // Attempt 1 + 2 after reset: attempt 2 is OOB before fix
     sup.record_crash("prov");
     sup.record_crash("prov");
-    // After fix: clamped to last entry (9999ms)
-    // Before fix: get_backoff_ms returns 0 (its own guard path) — FAILS
-    EXPECT_EQ(9999, sup.get_backoff_ms("prov"));
+    // After fix: clamped to last entry (9999ms). Before fix: 0.
+    snap = sup.get_snapshot("prov");
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->next_restart_in_ms.has_value());
+    EXPECT_GT(*snap->next_restart_in_ms, int64_t{9000});
+    EXPECT_LE(*snap->next_restart_in_ms, int64_t{9999});
 }
 
 // ---------------------------------------------------------------------------

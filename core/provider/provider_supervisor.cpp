@@ -46,34 +46,6 @@ bool ProviderSupervisor::should_restart(const std::string &provider_id) const {
     return true;
 }
 
-int ProviderSupervisor::get_backoff_ms(const std::string &provider_id) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto policy_it = policies_.find(provider_id);
-    auto state_it = states_.find(provider_id);
-
-    if (policy_it == policies_.end() || state_it == states_.end()) {
-        return 0;
-    }
-
-    const auto &policy = policy_it->second;
-    const auto &state = state_it->second;
-
-    if (state.attempt_count == 0 || state.circuit_open) {
-        return 0;
-    }
-
-    int attempt_index = state.attempt_count - 1;
-    if (attempt_index < 0) {
-        return 0;
-    }
-    // Clamp to last entry: if backoff_ms is shorter than max_attempts, use the
-    // last element as the steady-state backoff rather than going out-of-bounds.
-    if (static_cast<size_t>(attempt_index) >= policy.backoff_ms.size()) {
-        attempt_index = static_cast<int>(policy.backoff_ms.size()) - 1;
-    }
-    return policy.backoff_ms[attempt_index];
-}
-
 bool ProviderSupervisor::record_crash(const std::string &provider_id) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto policy_it = policies_.find(provider_id);
@@ -170,17 +142,6 @@ void ProviderSupervisor::record_probe_result(const std::string &provider_id, boo
         LOG_WARN("[Supervisor] Provider '" << provider_id << "' probe restart failed; next probe in "
                                            << probe_interval_.count() << "ms");
     }
-}
-
-int ProviderSupervisor::get_attempt_count(const std::string &provider_id) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto state_it = states_.find(provider_id);
-
-    if (state_it == states_.end()) {
-        return 0;
-    }
-
-    return state_it->second.attempt_count;
 }
 
 void ProviderSupervisor::record_success(const std::string &provider_id) {

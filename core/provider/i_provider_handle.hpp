@@ -81,11 +81,6 @@ public:
     virtual bool stop() = 0;
 
     /**
-     * @brief Execute the ADPP `Hello` handshake.
-     */
-    virtual bool hello(anolis::deviceprovider::v1::HelloResponse &response) = 0;
-
-    /**
      * @brief List the devices currently exposed by the provider.
      */
     virtual bool list_devices(std::vector<anolis::deviceprovider::v1::Device> &devices) = 0;
