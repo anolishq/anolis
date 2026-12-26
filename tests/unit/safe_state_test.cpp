@@ -13,9 +13,9 @@
 #include <thread>
 #include <vector>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
 #include "control/latch_store.hpp"
+#include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"

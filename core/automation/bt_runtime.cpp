@@ -19,9 +19,9 @@
 #include <thread>
 
 #include "automation/bt_nodes.hpp"
-#include "automation/mode_manager.hpp"
 #include "automation/parameter_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "state/state_cache.hpp"
