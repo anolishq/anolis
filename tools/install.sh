@@ -47,7 +47,7 @@ readonly WORKBENCH_TOKEN_FILE="/etc/anolis/workbench-runtime-token"
 # profile pin (components.optional.telemetry_export, #223/D12) can beat an env
 # override and still warn the operator.
 TELEMETRY_EXPORT_VERSION_ENV="${TELEMETRY_EXPORT_VERSION:-}"
-TELEMETRY_EXPORT_VERSION="${TELEMETRY_EXPORT_VERSION:-0.2.0}"
+TELEMETRY_EXPORT_VERSION="${TELEMETRY_EXPORT_VERSION:-0.3.0}"
 # Observability provisioning (#162): secrets/config outside ${PREFIX}, same
 # rationale as the two env files above.
 readonly OBSERVABILITY_ENV_FILE="/etc/anolis/observability.env"
