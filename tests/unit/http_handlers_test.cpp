@@ -58,7 +58,7 @@
 #include <openssl/evp.h>
 
 #include "automation/bt_runtime.hpp"
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 #endif
 
 // HttpHandlersTest disabled under ThreadSanitizer due to cpp-httplib incompatibility.

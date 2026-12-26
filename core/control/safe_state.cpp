@@ -6,8 +6,8 @@
 #include <map>
 #include <thread>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "control/provider_value_bridge.hpp"
 #include "logging/logger.hpp"
 #include "provider/provider_registry.hpp"

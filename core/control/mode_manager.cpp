@@ -1,4 +1,4 @@
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 
 #include <iostream>
 

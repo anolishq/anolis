@@ -5,7 +5,6 @@
 #if ANOLIS_ENABLE_AUTOMATION
 #include "../../automation/bt_runtime.hpp"
 #endif
-#include "../../automation/mode_manager.hpp"
 #include "../../automation/parameter_manager.hpp"
 #include "../../build_info.hpp"
 #include "../../control/safe_state.hpp"
@@ -18,6 +17,7 @@
 #include "../../telemetry/influx_sink.hpp"
 #include "../json.hpp"
 #include "../server.hpp"
+#include "control/mode_manager.hpp"
 #include "utils.hpp"
 
 namespace anolis {

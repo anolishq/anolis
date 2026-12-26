@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-#include "runtime/config.hpp"
+#include "control/safety_config.hpp"
 #include "state/state_cache.hpp"
 
 namespace anolis {

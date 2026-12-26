@@ -10,8 +10,8 @@
 
 #include <variant>
 
-#include "automation/parameter_types.hpp"
 #include "protocol.pb.h"
+#include "values/parameter_types.hpp"
 
 namespace anolis {
 namespace control {

@@ -17,9 +17,9 @@
 #include <sstream>
 #include <unordered_map>
 
-#include "automation/mode_manager.hpp"
 #include "control/i_actuation_latch.hpp"
 #include "control/i_device_loss_latch.hpp"
+#include "control/mode_manager.hpp"
 #include "logging/logger.hpp"
 
 namespace anolis {

@@ -23,8 +23,8 @@
 #include <string_view>
 #include <vector>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "control/safe_state.hpp"
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
