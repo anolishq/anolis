@@ -11,14 +11,13 @@ Use this checklist in implementation PRs for build/dependency/CI policy changes.
 - [ ] Rollback path validated
 - [ ] Follow-on preconditions confirmed
 
-## Rollout (when applicable)
+## Replacing a legacy path (when applicable)
 
-- [ ] Legacy and new paths run in parallel
-- [ ] Rollout start date recorded
-- [ ] Consecutive green runs count recorded
-- [ ] Minimum gate met (5 green runs)
-- [ ] Preferred gate met (10 green runs)
-- [ ] Legacy path removal approved
+- [ ] Old path removed in this change, or kept and marked
+  `DEPRECATED(remove-in: X.Y.Z)` where the organization's deprecation rule
+  requires it ("Deprecation and breaking changes" in `anolishq/.github`'s
+  `CONTRIBUTING.md`)
+- [ ] Changelog entry starts with **Breaking** if anything was removed
 
 ## Traceability
 
