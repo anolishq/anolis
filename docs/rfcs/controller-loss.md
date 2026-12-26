@@ -270,14 +270,18 @@ alternatives to the larger ones are under Questions for reviewers.
     call and no decline are quarantined: readable, refused ordinary
     state-changing calls, with the reason in health. Stops still reach it: a
     stop plan on an enforce session, and on a legacy one the startup safe
-    state, the software-stop ladder and the device-loss re-assert, which pass
-    quarantine as safe-state paths do today. The controller-loss latch still
-    refuses the re-assert (see Restart of one provider). A device absent at
-    arming is left out of the will and quarantined only once it registers,
-    until the runtime arms it. A valid will that is replaced by an invalid
-    one stays armed, and the rejection is reported. Quarantine clears when
-    the provider or device is armed, or when a recovery completes. The
-    installation stays observable.
+    state and the software-stop ladder, which pass quarantine as safe-state
+    paths do today. The device-loss re-assert passes quarantine too, on
+    either kind of session; on an enforce session it is an ordinary call and
+    needs the provider's authority (position 9). The controller-loss latch
+    refuses the re-assert (see Restart of one provider) but never a stop: on
+    a legacy session whose latch is set, such as a replacement's, the
+    software-stop ladder still runs. A device absent at arming is left out
+    of the will and quarantined only once it registers, until the runtime
+    arms it. A valid will that is replaced by an invalid one stays armed,
+    and the rejection is reported. Quarantine clears when the provider or
+    device is armed, or when a recovery completes. The installation stays
+    observable.
 17. `controller_loss.policy` sets what a project requires of each provider:
     `disabled`, `observe`, `preferred` (enforce where supported, else legacy
     with the gap reported) or `required` (an unsupported or unarmable provider
@@ -698,8 +702,10 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   admission decision, taken after the call router has its provider lock, as
   the router already rechecks its gates. The decision reads one snapshot of
   authority: the mode, the software-stop latch, the stop chain, the device-loss
-  latch, the controller-loss latch, quarantine, and the shutdown gate. Stop
-  plans and the will are policy; the provider's queue is execution.
+  latch, the controller-loss latch, quarantine, and the shutdown gate. What
+  each term refuses depends on the caller: position 16 says which safe-state
+  paths pass quarantine and the controller-loss latch. Stop plans and the
+  will are policy; the provider's queue is execution.
 - **Session scheduler.** One scheduler per provider owns every read and write
   on the session: polls, calls, heartbeats, SetWill, EnterStop, Resume and
   Release. EnterStop goes ahead of every queued exchange, heartbeats
@@ -742,7 +748,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   Legacy.
   A session whose regime cannot be established ends unplanned.
 - **On a report.** A loss in the observe regime is an event and nothing more;
-  such a provider is not quarantined for having no will (positions 3 and 16
+  such a provider is not quarantined for having no will (position 3's
+  requirement, and position 16's quarantine of a device with no will call,
   apply to enforce sessions). A `DISPOSITION_CANCELLED` report is an event, and
   the run carries on. The first report of any other episode sets the
   provider's controller-loss latch and enters FAULT (or engages the
@@ -826,7 +833,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   replacement starts as legacy with the latch set, so nothing ordinary reaches
   it, and its devices are re-asserted only through the device-loss latch,
   which the controller-loss latch also refuses: the replacement's outputs stay
-  as its own startup leaves them until the operator recovers.
+  as its own startup leaves them until the operator recovers, unless a
+  software stop drives them safe (position 16).
 - **Shutdown.** An orderly stop first closes a runtime-wide shutdown gate:
   every ordinary actuation source is refused or drained (the API but the
   software stop, the tree, FAULT hooks, the device-loss re-assert worker, the
@@ -1057,6 +1065,8 @@ A shared corpus, run against every SDK and the runtime, beside the bench tests:
 | Stops | stop-chain hold while a software stop runs; then release | the stop's calls pause, then run first after release |
 | Stops | the same `stop_id` sent twice; a different plan under the same id | no-op; refused |
 | Stops | a stop plan that fails validation | authority revoked; the will stays armed; the error reported |
+| Stops | software stop to a legacy replacement whose controller-loss latch is set | the ladder runs |
+| Authority | device-loss re-assert to a device quarantined on an Armed enforce session | sent; the provider runs it |
 | Recovery | a stop that extends the episode after the recovery read the revision | Resume refused; a stale confirmation does not confirm |
 | Arming | the first SetWill's reply lost | actuation blocked; regime read from a heartbeat; retry completes |
 | Health | heartbeats answered, device calls timing out | the executor fails after the threshold; an incident |
