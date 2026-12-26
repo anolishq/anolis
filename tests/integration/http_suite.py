@@ -248,7 +248,7 @@ class HttpGatewayTester:
         run_id = run["run_id"]
         assert run["state"] == "open", run
         assert run["label"] == "it-cycle", run
-        assert run["experiment_label"] == "it-cycle", run  # deprecated alias (#696)
+        assert run["experiment_label"] == "it-cycle", run  # deprecated, until 0.21.0
         assert run["tag_scope"]["provider_ids"] == ["sim0"], run
 
         # The open run id is reflected on /v0/automation/status (when automation is enabled).
@@ -314,14 +314,14 @@ class HttpGatewayTester:
         assert reopened["status_code"] == 200, f"open after close should succeed: {reopened}"
         self.http_post(f"/v0/runs/{reopened['body']['run']['run_id']}/close", {})
 
-        # The deprecated experiment_label still names a run (#696), and two
-        # different labels are refused before anything opens.
-        conflict = self.http_post("/v0/runs", {"label": "a", "experiment_label": "b"})
-        assert conflict["status_code"] == 400, f"differing labels should be 400: {conflict}"
-        legacy = self.http_post("/v0/runs", {"experiment_label": "old-client"})
-        assert legacy["status_code"] == 200, f"open with experiment_label failed: {legacy}"
-        assert legacy["body"]["run"]["label"] == "old-client", legacy
-        self.http_post(f"/v0/runs/{legacy['body']['run']['run_id']}/close", {})
+        # A request that sends experiment_label is refused before anything
+        # opens, so the next open is not a conflict (anolishq/.github#205).
+        for body in ({"experiment_label": "old-client"}, {"label": "a", "experiment_label": "a"}):
+            legacy = self.http_post("/v0/runs", body)
+            assert legacy["status_code"] == 400, f"experiment_label should be refused: {legacy}"
+        after = self.http_post("/v0/runs", {"label": "after-legacy"})
+        assert after["status_code"] == 200, f"open after a refused request failed: {after}"
+        self.http_post(f"/v0/runs/{after['body']['run']['run_id']}/close", {})
 
     def check_sse_endpoint(self) -> None:
         try:

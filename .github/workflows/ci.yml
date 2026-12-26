@@ -593,7 +593,10 @@ jobs:
     uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
     secrets: inherit
     with:
-      configure-preset: ci-linux-release
+      # The strict preset also builds tests/benchmark, so its files have
+      # compile commands; without them a changed line there fails as
+      # "file not found".
+      configure-preset: ci-linux-release-strict
       blocking: true
       # On a cold vcpkg cache (a new runner image, before main has saved
       # one) configure alone takes about 29 minutes here, past the default 30.

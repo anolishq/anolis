@@ -25,6 +25,25 @@ commit messages only.
   default, so a config without it behaves as before. `/v0/runs` now also gives
   the reason when the journal could not be opened.
 
+### Changed
+
+- **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
+  a request could still use for `label`. It was due to go after 0.9.x. A
+  request that sends it is refused with `400 INVALID_ARGUMENT`, and no run
+  opens. This is a breaking change for a client that names runs with
+  `experiment_label`: send `label`. A run record still carries `experiment_label` beside `label` until
+  0.21.0, for anolis-telemetry-export 0.2.0 and earlier, which read only that
+  name, and a stored record that has only `experiment_label` is still read
+  (anolishq/.github#205).
+
+### Fixed
+
+- `--check-config` refuses a safety safe-state or mode-transition call whose
+  `device_handle` names a provider not in `providers[]`, as it already did for
+  `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
+  at startup or at a stop, as a missing device. A config that names an
+  undeclared provider in a call no longer loads.
+
 ## [0.19.0] - 2026-12-26
 
 0.19.0 is a minor release because existing installs and configs behave
