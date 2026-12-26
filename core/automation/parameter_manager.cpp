@@ -238,50 +238,6 @@ std::optional<ParameterValue> ParameterManager::get(const std::string &name) con
     return it->second.value;
 }
 
-double ParameterManager::get_double(const std::string &name, double default_value) const {
-    auto value_opt = get(name);
-    if (!value_opt.has_value()) return default_value;
-
-    if (std::holds_alternative<double>(value_opt.value())) {
-        return std::get<double>(value_opt.value());
-    }
-
-    return default_value;
-}
-
-int64_t ParameterManager::get_int64(const std::string &name, int64_t default_value) const {
-    auto value_opt = get(name);
-    if (!value_opt.has_value()) return default_value;
-
-    if (std::holds_alternative<int64_t>(value_opt.value())) {
-        return std::get<int64_t>(value_opt.value());
-    }
-
-    return default_value;
-}
-
-bool ParameterManager::get_bool(const std::string &name, bool default_value) const {
-    auto value_opt = get(name);
-    if (!value_opt.has_value()) return default_value;
-
-    if (std::holds_alternative<bool>(value_opt.value())) {
-        return std::get<bool>(value_opt.value());
-    }
-
-    return default_value;
-}
-
-std::string ParameterManager::get_string(const std::string &name, const std::string &default_value) const {
-    auto value_opt = get(name);
-    if (!value_opt.has_value()) return default_value;
-
-    if (std::holds_alternative<std::string>(value_opt.value())) {
-        return std::get<std::string>(value_opt.value());
-    }
-
-    return default_value;
-}
-
 std::optional<ParameterDef> ParameterManager::get_definition(const std::string &name) const {
     std::lock_guard<std::mutex> lock(mutex_);
 
@@ -301,11 +257,6 @@ std::unordered_map<std::string, ParameterDef> ParameterManager::get_all_definiti
 void ParameterManager::on_parameter_change(const ParameterChangeCallback &callback) {
     std::lock_guard<std::mutex> lock(mutex_);
     callbacks_.push_back(callback);
-}
-
-bool ParameterManager::has_parameter(const std::string &name) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return parameters_.find(name) != parameters_.end();
 }
 
 size_t ParameterManager::parameter_count() const {

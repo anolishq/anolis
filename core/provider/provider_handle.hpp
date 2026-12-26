@@ -71,10 +71,6 @@ public:
     /** @brief Close the session and shut the process down; waits for any in-flight request. */
     bool stop() override;
 
-    /** @brief Issue the ADPP `Hello` handshake. */
-    bool hello(anolis::deviceprovider::v1::HelloResponse &response) override;
-    /** @brief Issue `WaitReady` using the configured ready timeout. */
-    bool wait_ready(anolis::deviceprovider::v1::WaitReadyResponse &response);
     /** @brief Issue `ListDevices` and return the provider's device roster. */
     bool list_devices(std::vector<anolis::deviceprovider::v1::Device> &devices) override;
     /** @brief Issue `DescribeDevice` for one provider-local device ID. */

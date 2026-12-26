@@ -65,7 +65,6 @@ struct Provider : provider::IProviderHandle {
     bool start() override { return true; }
     bool is_available() const override { return true; }
     bool stop() override { return true; }
-    bool hello(adpp::HelloResponse &) override { return true; }
     bool list_devices(std::vector<adpp::Device> &out) override {
         for (int i = 0; i < devices; ++i) {
             adpp::Device d;

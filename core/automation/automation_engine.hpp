@@ -21,7 +21,7 @@
  *
  * Phase 0 is a no-wire-change extraction: the neutral types exist and `BTRuntime`
  * implements the interface, but the HTTP layer still reads the BT-specific
- * surface (`get_health`/`get_tree_path`). Phase 1 (#114) moves the wire onto the
+ * surface (`get_health`). Phase 1 (#114) moves the wire onto the
  * neutral `status()` view.
  */
 
