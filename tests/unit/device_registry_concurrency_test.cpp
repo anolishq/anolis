@@ -24,8 +24,6 @@ protected:
         mock->_id = provider_id;
         EXPECT_CALL(*mock, provider_id()).WillRepeatedly(ReturnRef(mock->_id));
 
-        // Setup Hello response (no-op, signature changed)
-
         // Setup ListDevices response
         EXPECT_CALL(*mock, list_devices(_)).WillRepeatedly(Invoke([](std::vector<Device> &devices) {
             Device dev0, dev1, dev2;
