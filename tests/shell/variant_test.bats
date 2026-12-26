@@ -108,7 +108,8 @@ _make_bundle() {  # <profile-writer-fn>
     PREFIX="${TMP}/prefix"
     INSTALLED_PROFILE="proj"
     local pc="${BUNDLE_DIR}/projects/proj/config"
-    mkdir -p "${pc}" "${PREFIX}/config"
+    # As phase_directories leaves it: anolis-data is always there (#1077).
+    mkdir -p "${pc}" "${PREFIX}/config" "${PREFIX}/anolis-data"
     "$1" "${BUNDLE_DIR}/projects/proj/machine-profile.yaml"
     printf 'automation:\n  enabled: false\n' > "${pc}/anolis-runtime.manual.yaml"
     printf 'automation:\n  enabled: false\ntelemetry:\n  enabled: true\n' > "${pc}/anolis-runtime.telemetry.yaml"
@@ -207,8 +208,9 @@ _kept_runtime_yaml() {  # <project of bread0 and ezo0>
     [[ "${output}" == *"provider 'ezo0' still reads ${PREFIX}/projects/old-proj/config/provider-ezo.yaml"*"${PREFIX}/projects/proj/config/provider-ezo.yaml"* ]]
     [[ "${output}" != *"'sim0'"* ]]
     [[ "${output}" != *"'foo0'"* ]]
-    # unchanged, but for the data dir an upgrade names (#562)
-    printf 'runtime:\n  data_dir: %s/anolis-data\n' "${PREFIX}" >> "${TMP}/before.yaml"
+    # unchanged, but for the data dir an upgrade names (#562) and the key that
+    # says its store must be there (#1077)
+    printf 'runtime:\n  data_dir_must_exist: true\n  data_dir: %s/anolis-data\n' "${PREFIX}" >> "${TMP}/before.yaml"
     cmp "${TMP}/before.yaml" "${PREFIX}/config/runtime.yaml"
 }
 

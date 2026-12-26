@@ -24,6 +24,13 @@ commit messages only.
   unlatched and wrote its journal onto the disk underneath. The key is off by
   default, so a config without it behaves as before. `/v0/runs` now also gives
   the reason when the journal could not be opened.
+- `install.sh` writes `<data_dir>/.anolis-store` and sets
+  `runtime.data_dir_must_exist: true` where it can vouch for the store: the
+  prefix default, unless fstab mounts a disk there that is not mounted; a
+  mounted disk; or a directory holding a latch or a non-empty run index
+  (#1077). It warns, and changes nothing, for any other `data_dir`, including
+  an empty mount point or one holding only `runs/`, so an upgrade never latches
+  a machine whose store is there.
 
 ## [0.19.0] - 2026-12-26
 
