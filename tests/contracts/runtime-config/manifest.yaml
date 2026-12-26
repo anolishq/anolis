@@ -225,3 +225,9 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/runtime/19-polling-min-rates-shortfall.yaml
     expect: invalid/runtime
     note: polling.interval_ms is too slow for a declared polling.min_rates entry (#981)
+  - file: tests/contracts/runtime-config/invalid/runtime/20-safety-call-unconfigured-provider.yaml
+    expect: invalid/runtime
+    note: a safety safe-state call's device_handle must name a provider in providers[] (#1061)
+  - file: tests/contracts/runtime-config/invalid/runtime/21-mode-transition-call-unconfigured-provider.yaml
+    expect: invalid/runtime
+    note: a mode-transition call's device_handle must name a provider in providers[] (#1061)
