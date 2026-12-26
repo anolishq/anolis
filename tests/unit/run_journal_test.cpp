@@ -711,20 +711,23 @@ TEST(RunJournalTest, AQueuedFaultIsSyncedOffTheCallersThread) {
     std::filesystem::remove_all(dir);
 }
 
-// #696: `label` names the run; `experiment_label` is its deprecated alias for
-// one minor release, written beside it and read when `label` is absent.
+// #696: `label` names the run. `experiment_label` is still written beside it
+// until 0.21.0, and read from a stored record that has no `label`.
 TEST(RunLabelTest, ARecordCarriesTheLabelUnderBothNames) {
     anolis::runs::Run run;
     run.run_id = "rt1-1";
     run.label = "Batch 7";
     const auto j = to_json(run);
-    EXPECT_EQ(j["label"], "Batch 7");
-    EXPECT_EQ(j["experiment_label"], "Batch 7");
+    ASSERT_TRUE(j.contains("label"));
+    ASSERT_TRUE(j.contains("experiment_label"));
+    EXPECT_EQ(j.at("label"), "Batch 7");
+    EXPECT_EQ(j.at("experiment_label"), "Batch 7");
 
     run.label.reset();
     const auto unlabelled = to_json(run);
-    EXPECT_TRUE(unlabelled["label"].is_null());
-    EXPECT_TRUE(unlabelled["experiment_label"].is_null());
+    ASSERT_TRUE(unlabelled.contains("experiment_label"));
+    EXPECT_TRUE(unlabelled.at("label").is_null());
+    EXPECT_TRUE(unlabelled.at("experiment_label").is_null());
 }
 
 TEST(RunLabelTest, AnOlderRecordWithOnlyExperimentLabelReadsAsTheLabel) {
@@ -737,7 +740,7 @@ TEST(RunLabelTest, AnOlderRecordWithOnlyExperimentLabelReadsAsTheLabel) {
     EXPECT_EQ(both->label.value_or(""), "new");
 }
 
-TEST(RunLabelTest, AnOpenRequestTakesLabelOrTheDeprecatedAlias) {
+TEST(RunLabelTest, AnOpenRequestTakesLabel) {
     std::optional<std::string> label;
     std::string error;
 
@@ -745,24 +748,23 @@ TEST(RunLabelTest, AnOpenRequestTakesLabelOrTheDeprecatedAlias) {
     EXPECT_EQ(label.value_or(""), "Batch 7");
 
     label.reset();
-    ASSERT_TRUE(label_from_open_request({{"experiment_label", "campaign-A"}}, label, error)) << error;
-    EXPECT_EQ(label.value_or(""), "campaign-A");
-
-    label.reset();
-    ASSERT_TRUE(label_from_open_request({{"label", "same"}, {"experiment_label", "same"}}, label, error)) << error;
-    EXPECT_EQ(label.value_or(""), "same");
-
-    label.reset();
     ASSERT_TRUE(label_from_open_request(nlohmann::json::object(), label, error)) << error;
     EXPECT_FALSE(label.has_value());
 }
 
-TEST(RunLabelTest, AnOpenRequestWithTwoDifferentLabelsIsRefused) {
-    std::optional<std::string> label;
-    std::string error;
-    EXPECT_FALSE(label_from_open_request({{"label", "new"}, {"experiment_label", "old"}}, label, error));
-    EXPECT_NE(error.find("experiment_label"), std::string::npos) << error;
-    EXPECT_FALSE(label.has_value());
+// anolishq/.github#205: a request no longer names the run experiment_label.
+// It is refused, saying what to send, rather than opening an unlabelled run.
+TEST(RunLabelTest, AnOpenRequestThatSendsExperimentLabelIsRefused) {
+    for (const auto& body : {nlohmann::json{{"experiment_label", "campaign-A"}},
+                             nlohmann::json{{"label", "same"}, {"experiment_label", "same"}},
+                             nlohmann::json{{"label", "new"}, {"experiment_label", "old"}},
+                             nlohmann::json{{"experiment_label", nullptr}}}) {
+        std::optional<std::string> label;
+        std::string error;
+        EXPECT_FALSE(label_from_open_request(body, label, error)) << body.dump();
+        EXPECT_NE(error.find("send label"), std::string::npos) << error;
+        EXPECT_FALSE(label.has_value()) << body.dump();
+    }
 }
 
 // Review of #852: openRun's 409 also covered a run that could not be written.
