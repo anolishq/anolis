@@ -325,11 +325,6 @@ SafeStatePlan plan_safe_state(const registry::DeviceRegistry &registry, const Ca
     return work_out_plan(registry, call_router, safety).summary;
 }
 
-SafeStateKind planned_safe_state_kind(const registry::DeviceRegistry &registry, const CallRouter &call_router,
-                                      const runtime::SafetyConfig &safety) {
-    return plan_safe_state(registry, call_router, safety).kind;
-}
-
 const char *failure_cause_to_string(FailureCause cause) {
     switch (cause) {
         case FailureCause::Run:

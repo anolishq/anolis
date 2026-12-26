@@ -970,11 +970,6 @@ BTRuntime::ConfigCheck BTRuntime::check_against_config(const std::vector<std::st
     return check;
 }
 
-std::string BTRuntime::get_tree_path() const {
-    std::lock_guard<std::mutex> lock(def_mutex_);
-    return tree_path_;
-}
-
 AutomationHealth BTRuntime::get_health() const {
     // Lock order: def_mutex_ then health_mutex_ (consistent everywhere both held).
     std::lock_guard<std::mutex> def_lock(def_mutex_);

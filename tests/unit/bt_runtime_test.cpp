@@ -257,7 +257,6 @@ TEST(BTRuntimeTest, ConcurrentStatusReadsDuringReloadAreRaceFree) {
                 (void)runtime.status();
                 (void)runtime.get_health();
                 (void)runtime.definition();
-                (void)runtime.get_tree_path();
             }
         });
     }

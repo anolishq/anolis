@@ -18,7 +18,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <string>
 #include <variant>
 
@@ -83,63 +82,6 @@ using TypedValue = std::variant<double,       // "double"
                                 std::string,  // "string"
                                 BytesValue    // "bytes" (raw; base64 on the JSON wire)
                                 >;
-
-/**
- * @brief Get the type name for a TypedValue
- */
-inline const char *value_type_name(const TypedValue &v) {
-    return std::visit(
-        [](auto &&arg) -> const char * {
-            using T = std::decay_t<decltype(arg)>;
-            if constexpr (std::is_same_v<T, double>)
-                return "double";
-            else if constexpr (std::is_same_v<T, int64_t>)
-                return "int64";
-            else if constexpr (std::is_same_v<T, uint64_t>)
-                return "uint64";
-            else if constexpr (std::is_same_v<T, bool>)
-                return "bool";
-            else if constexpr (std::is_same_v<T, std::string>)
-                return "string";
-            else if constexpr (std::is_same_v<T, BytesValue>)
-                return "bytes";
-            else
-                return "unknown";
-        },
-        v);
-}
-
-/**
- * @brief Compare two TypedValues for equality
- *
- * Uses bitwise comparison for doubles to handle NaN and +/-0 deterministically:
- * - NaN == NaN -> true (bitwise same)
- * - +0 == -0 -> false (bitwise different)
- *
- * This prevents spurious change events from floating-point edge cases.
- */
-inline bool values_equal(const TypedValue &a, const TypedValue &b) {
-    if (a.index() != b.index()) {
-        return false;
-    }
-
-    return std::visit(
-        [&b](auto &&arg_a) -> bool {
-            using T = std::decay_t<decltype(arg_a)>;
-            const auto &arg_b = std::get<T>(b);
-
-            if constexpr (std::is_same_v<T, double>) {
-                // Bitwise comparison for deterministic NaN/+/-0 handling
-                uint64_t bits_a, bits_b;
-                std::memcpy(&bits_a, &arg_a, sizeof(double));
-                std::memcpy(&bits_b, &arg_b, sizeof(double));
-                return bits_a == bits_b;
-            } else {
-                return arg_a == arg_b;
-            }
-        },
-        a);
-}
 
 /**
  * @brief State update event emitted when a signal value or quality changes
@@ -297,20 +239,6 @@ struct StopChainMismatchEvent {
 using Event =
     std::variant<StateUpdateEvent, DeviceAvailabilityEvent, ModeChangeEvent, ParameterChangeEvent, AutomationFaultEvent,
                  AutomationCallFailedEvent, DeviceRemovedEvent, StopChainEvent, StopChainMismatchEvent>;
-
-/**
- * @brief Get event ID from any event type
- */
-inline uint64_t get_event_id(const Event &event) {
-    return std::visit([](auto &&e) { return e.event_id; }, event);
-}
-
-/**
- * @brief Get timestamp from any event type
- */
-inline int64_t get_timestamp_ms(const Event &event) {
-    return std::visit([](auto &&e) { return e.timestamp_ms; }, event);
-}
 
 }  // namespace events
 }  // namespace anolis
