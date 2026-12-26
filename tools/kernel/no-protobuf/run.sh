@@ -24,11 +24,11 @@ for library in gtest gmock nlohmann; do
 done
 printf '#define ANOLIS_ENABLE_AUTOMATION 1\n#define ANOLIS_VERSION "0"\n' >"${work}/include/anolis_build_config.hpp"
 
-controller=(logging/logger events/event_emitter automation/mode_manager automation/parameter_manager
-    provider/provider_registry provider/provider_supervisor registry/device_registry state/state_cache
-    control/call_router control/safe_state control/stop_chain control/latch_store control/device_loss_latch
-    control/reissue_worker runtime/actuation_gate runtime/ownership_validation runtime/poll_hint_check
-    runtime/min_rate_check runtime/signal_handler)
+# By name, not by folder: step 3 of the RFC moves some of them (#1080), and the
+# script runs at 5649cba as well as after it.
+controller=(logger event_emitter mode_manager parameter_manager provider_registry provider_supervisor
+    device_registry state_cache call_router safe_state stop_chain latch_store device_loss_latch
+    reissue_worker actuation_gate ownership_validation poll_hint_check min_rate_check signal_handler)
 # Those of its tests that need nothing else. One that uses the real provider
 # session needs protobuf, so it is left out below.
 tests=(actuation_gate call_router device_loss_latch device_registry device_registry_concurrency event_emitter latch_store
@@ -36,7 +36,11 @@ tests=(actuation_gate call_router device_loss_latch device_registry device_regis
     reissue_off_provider_lock reissue_worker runtime_ownership_validation safe_state state_cache)
 
 sources=("${root}/tests/unit/main.cpp")
-for name in "${controller[@]}"; do sources+=("${root}/core/${name}.cpp"); done
+for name in "${controller[@]}"; do
+    found=$(find "${root}/core" -name "${name}.cpp" -print)
+    [[ $(wc -l <<<"${found}") -eq 1 && -n "${found}" ]] || { echo "not one ${name}.cpp under core/" >&2; exit 2; }
+    sources+=("${found}")
+done
 used=0
 for name in "${tests[@]}"; do
     file="${root}/tests/unit/${name}_test.cpp"

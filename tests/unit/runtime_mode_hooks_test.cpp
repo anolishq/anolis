@@ -14,7 +14,7 @@
 #include <string>
 #include <thread>
 
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"

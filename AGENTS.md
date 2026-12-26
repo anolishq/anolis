@@ -43,7 +43,7 @@ C++20 control runtime for the Anolis system.
   against gtest macros). Don't "fix" test code to satisfy a check that the test
   config already suppresses.
 - **clang-tidy in CI is diff-based**: the `clang-tidy` job in `ci.yml` calls
-  the shared `clang-tidy-diff.yml` workflow (preset `ci-linux-release`,
+  the shared `clang-tidy-diff.yml` workflow (preset `ci-linux-release-strict`,
   blocking) and lints only the lines a PR changes. It is part of the `ok` gate
   and skips when no C++ file or `.clang-tidy` changed. No CI job runs
   clang-tidy over the whole repo; `just lint` does that locally.

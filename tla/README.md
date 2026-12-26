@@ -21,7 +21,7 @@ How these interleave, for two ordinary `set_mode` callers and one FAULT caller:
 Each guard under test is a named operator. A file in `regressions/` replaces one
 with the behaviour of a past or suspected bug.
 
-The code paths it stands for are `core/automation/mode_manager.cpp`,
+The code paths it stands for are `core/control/mode_manager.cpp`,
 `core/control/call_router.cpp` (from the provider lock onwards),
 `core/automation/bt_runtime.cpp` (the tick loop) and
 `core/runtime/actuation_gate.cpp`.

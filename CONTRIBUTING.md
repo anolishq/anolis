@@ -737,7 +737,7 @@ To prevent deadlocks, **all code must follow the documented lock hierarchy**.
 
 Locks must be acquired in this order (never acquire a lock "earlier" in the list while holding a lock "later" in the list):
 
-1. **ModeManager** (`automation/mode_manager.hpp`)
+1. **ModeManager** (`control/mode_manager.hpp`)
 2. **StateCache** (`state/state_cache.hpp`)
 3. **CallRouter** (`control/call_router.hpp`)
 4. **EventEmitter** (`events/event_emitter.hpp`)

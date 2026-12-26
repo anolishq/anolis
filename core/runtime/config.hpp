@@ -11,8 +11,10 @@
 #include <string>
 #include <vector>
 
-#include "../automation/parameter_types.hpp"
 #include "../provider/provider_config.hpp"
+#include "control/safety_config.hpp"
+#include "http/http_config.hpp"
+#include "values/parameter_types.hpp"
 
 namespace anolis {
 namespace runtime {
@@ -83,32 +85,6 @@ struct RuntimeModeConfig {
 };
 
 /**
- * @brief HTTP adapter settings for the runtime's REST surface.
- */
-struct HttpConfig {
-    bool enabled = true;                            // HTTP server enabled
-    std::string bind = "127.0.0.1";                 // Bind address
-    int port = 8080;                                // HTTP port
-    std::vector<std::string> cors_allowed_origins;  // Browser origins allowed; empty = none, "*" = any (#540)
-    bool cors_allow_credentials = false;            // Whether to emit Access-Control-Allow-Credentials
-    int thread_pool_size = 40;                      // Worker thread pool size
-
-    // Authentication (Bearer token). Non-loopback exposure requires auth (see the
-    // startup guard in validate_config). With auth on, loopback requests need the
-    // token too unless auth_exempt_loopback is set (validate_config warns).
-    bool auth_enabled = false;          // Require a Bearer token on incoming requests
-    std::string auth_token;             // Shared secret; falls back to ANOLIS_API_TOKEN env
-    bool auth_exempt_loopback = false;  // Skip auth for requests from 127.0.0.1 / ::1
-    bool allow_insecure_bind = false;   // Override the non-loopback-without-auth startup guard
-
-    // TLS (HTTPS). Set both paths to serve over TLS (httplib::SSLServer); leave
-    // empty for plain HTTP. Strongly recommended whenever auth is used on a
-    // non-loopback bind (a Bearer token over plaintext is sniffable).
-    std::string tls_cert_path;  // PEM certificate (chain) path
-    std::string tls_key_path;   // PEM private key path
-};
-
-/**
  * @brief Telemetry sink settings after YAML parsing.
  *
  * The canonical YAML shape uses nested `telemetry.influxdb.*` keys. The runtime
@@ -160,97 +136,6 @@ struct ParameterConfig {
         }
         return allowed_values;
     }
-};
-
-/**
- * @brief Generic device call payload for a mode-transition hook.
- */
-struct ModeTransitionCallConfig {
-    std::string device_handle;                               // provider_id/device_id
-    uint32_t function_id = 0;                                // optional numeric selector
-    std::string function_name;                               // optional name selector
-    std::map<std::string, automation::ParameterValue> args;  // scalar args only
-};
-
-/**
- * @brief Hook definition for mode transition lifecycle.
- *
- * `from` or `to` may be empty (wildcard). Matching is runtime-string based
- * against MANUAL/AUTO/IDLE/FAULT.
- */
-struct ModeTransitionHookConfig {
-    std::string from;  // optional mode filter, empty or "*" means any
-    std::string to;    // optional mode filter, empty or "*" means any
-    bool fail_on_error = true;
-    std::vector<ModeTransitionCallConfig> calls;
-};
-
-/**
- * @brief Grouped mode transition hooks by lifecycle timing.
- */
-struct ModeTransitionHooksConfig {
-    std::vector<ModeTransitionHookConfig> before_transition;
-    std::vector<ModeTransitionHookConfig> after_transition;
-};
-
-/**
- * @brief Declared software safe-state actions for `POST /v0/estop`.
- *
- * Parsed independently of the `automation` section so it is available on a
- * pure-manual machine. The estop ladder consumes these in order: run `hooks`;
- * else drive `setpoints` (only if they cover every actuating output); else zero
- * all actuating outputs, but only if `zero_is_safe` is explicitly asserted.
- */
-struct SafeStateConfig {
-    std::vector<ModeTransitionCallConfig> hooks;
-    std::vector<ModeTransitionCallConfig> setpoints;
-    bool zero_is_safe = false;
-};
-
-/**
- * @brief What `safety.on_startup` does to outputs at startup (#362).
- *
- * `SafeState` runs `safety.safe_state` once, after provider discovery and
- * before the HTTP server opens. `Leave` leaves outputs as they were.
- */
-enum class StartupOutputs { SafeState, Leave };
-
-/**
- * @brief Settings from the top-level `safety` YAML section.
- */
-/**
- * @brief `safety.stop_chain` (#483): observing the emergency stop.
- *
- * `status` names a boolean signal any provider publishes,
- * `provider/device/signal`, and the value that means the stop is in force.
- * `devices` is the scope: what the stop removes power from. The runtime only
- * observes; it never drives the chain. Absent means today's behaviour.
- */
-struct StopChainStatusConfig {
-    std::string signal;  // "provider/device/signal"
-    bool active = true;  // the value meaning "stop in force"
-};
-
-/**
- * @brief What a device in scope does when the stop is in force (#484).
- *
- * A device with no expectation is held and never raises a mismatch.
- */
-enum class StopChainExpect {
-    PowerLoss,     // goes silent
-    ReportsEstop,  // stays on the bus and reports its `estop` signal true
-};
-
-struct StopChainConfig {
-    std::optional<StopChainStatusConfig> status;
-    std::vector<std::string> devices;                     // "provider/device" handles in scope
-    std::map<std::string, StopChainExpect> expectations;  // by handle; a device with none is absent
-};
-
-struct SafetyConfig {
-    SafeStateConfig safe_state;
-    StartupOutputs on_startup = StartupOutputs::SafeState;
-    StopChainConfig stop_chain;
 };
 
 /**
