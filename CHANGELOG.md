@@ -13,6 +13,15 @@ commit messages only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** the machine-profile schema no longer accepts
+  `operator.experiment`, the name of `operator.run` in 0.7.0 and 0.8.0. It was
+  due to go after 0.9.x. A profile that still uses it fails schema validation
+  at `operator`, naming `experiment`. This is a breaking change for such a
+  profile: rename the key to `run`; its shape is the same. No project in
+  anolis-projects uses it (anolishq/.github#205).
+
 ## [0.19.0] - 2026-12-26
 
 0.19.0 is a minor release because existing installs and configs behave

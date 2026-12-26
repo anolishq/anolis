@@ -102,9 +102,8 @@ operator:
    `start.enable`: the condition then applies only while that parameter reads
    true at Start, so a condition about one output does not refuse a run that
    leaves it off (0.9.0).
-6. `experiment` (0.7.0 and 0.8.0) is a deprecated alias of `run`, with the
-   same shape, accepted through 0.9.x. A profile carries one or the other: one
-   with both is refused.
+6. `experiment`, the name of `run` in 0.7.0 and 0.8.0, is refused since
+   0.20.0: rename the key to `run`. Its shape is the same.
 7. `actions[]` (optional, 0.9.0): buttons. Each has a non-empty `label` and
    names an int64 automation `parameter`, a counter the press increases by
    one. A tree reads it to run something once per press, such as
