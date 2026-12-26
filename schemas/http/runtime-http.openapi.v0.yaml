@@ -515,7 +515,9 @@ paths:
         Refused with FAILED_PRECONDITION while an observed emergency stop
         (safety.stop_chain) is in force or its status is unknown: releasing
         the stop never clears the latch, and a clear is only accepted once it
-        is released.
+        is released. Also refused, with the reason in status.message, while
+        runtime.data_dir_must_exist finds no data store: a clear could not be
+        recorded (#1077).
       responses:
         "401":
           $ref: '#/components/responses/Unauthorized'

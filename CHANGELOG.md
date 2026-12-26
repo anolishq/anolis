@@ -13,7 +13,7 @@ commit messages only.
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
 - `runtime.data_dir_must_exist: true` makes a `data_dir` that is missing, or
   has no `.anolis-store` file, count as a disk that is not there (#1077). The

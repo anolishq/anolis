@@ -490,7 +490,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
-    restored_reason_.reset();
+    reset_restored_reason();
     LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
     // On disk before the ladder runs, so a crash or restart mid-ladder still
     // comes back latched (#482).
@@ -592,6 +592,14 @@ std::optional<std::string> SafeStateController::clear() {
     return std::nullopt;
 }
 
+void SafeStateController::reset_restored_reason() {
+    // While the store is missing, the status keeps saying so after a new stop:
+    // that is still why a clear is refused (#1077).
+    if (latch_store_ == nullptr || !latch_store_->unavailable()) {
+        restored_reason_.reset();
+    }
+}
+
 const char *SafeStateController::unpersisted_consequence() const {
     return latch_store_ != nullptr && latch_store_->unavailable()
                ? "it is held in memory, and a clear is refused until the store is back"
@@ -618,7 +626,7 @@ void SafeStateController::hold(const std::string &reason) {
         } else {
             latched_.store(true, std::memory_order_release);
             latched_at_ms_ = now_epoch_ms();
-            restored_reason_.reset();
+            reset_restored_reason();
             LOG_WARN("[SafeState] E-stop latch held: " << reason << ". No safe-state calls are sent.");
             if (latch_store_ != nullptr) {
                 std::string error;

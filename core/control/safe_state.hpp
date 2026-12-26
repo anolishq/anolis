@@ -323,6 +323,8 @@ public:
 private:
     // What a latch that could not be saved means: held in memory only while the store is missing.
     const char *unpersisted_consequence() const;
+    // Clears restored_reason_ for a new stop, except while the store is missing. Needs mutex_.
+    void reset_restored_reason();
     // Works out the plan now and runs it. With `only_device` set, only entries
     // whose target is that handle are run. With `absent` set, entries whose
     // target is in it are skipped instead.

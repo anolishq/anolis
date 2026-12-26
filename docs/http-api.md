@@ -254,7 +254,9 @@ Notes:
    `stop_chain_mismatch` event (`device`, `expect`, `raised`, `reason`,
    `timestamp_ms`). While the state is `in_force` or `unknown`,
    `POST /v0/estop/clear` answers `409` FAILED_PRECONDITION with the reason in
-   `status.message`, and the latch stays engaged.
+   `status.message`, and the latch stays engaged. It answers the same while
+   `runtime.data_dir_must_exist` finds no data store, since a clear could not
+   be recorded (#1077); `estop.restored_reason` then says why.
 
 ### Device-loss latch
 
@@ -327,6 +329,11 @@ tied to a run by its time window.
 6. `POST /v0/runs/{run_id}/events` - add an operator marker: `type` (required,
    your own vocabulary, such as `feed` or `sample`), optional `payload` object
    and `occurred_at_epoch_ms`. Returns `409` on a closed run.
+
+Without a run journal, every `/v0/runs` route answers `503` UNAVAILABLE.
+`status.message` is `Run registry unavailable: <reason>` when the runtime knows
+why, such as a data store that is not there (#1077) or a run log it could not
+open, and `Run registry not enabled` otherwise.
 
 Runs need a writable `runtime.data_dir`; without one every run endpoint
 returns `503`.

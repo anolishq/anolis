@@ -1551,6 +1551,9 @@ TEST_F(SafeStateTest, AMissingStoreStartsLatchedRefusesTheClearAndCreatesNothing
     controller->set_mode_manager(&mode);
     controller->hold("emergency stop chain open");
     (void)controller->trigger("operator");
+    const auto after_stop = controller->capability().restored_reason;
+    ASSERT_TRUE(after_stop.has_value());
+    EXPECT_NE(after_stop->find("the data store is not there"), std::string::npos) << *after_stop;
 
     const auto refusal = controller->clear();
     ASSERT_TRUE(refusal.has_value());
