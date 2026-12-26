@@ -1033,8 +1033,8 @@ two liveness configurations each leave one out).
    scheduler, the silence timer and observe-regime reports, in the C++ SDK and
    the sim provider. Every session is in the observe regime: losses are
    reported and logged, nothing is revoked, and nothing in any provider's
-   actuation changes. Its wire messages are provisional until the RFC is
-   accepted. It measures detection times on real buses and trees.
+   actuation changes. Its messages' behaviour stays provisional until stage
+   2. It measures detection times on real buses and trees.
 2. **Enforcing wills, immediate calls.** The execution queue and its dispatch
    check, delay-0 wills, budgets, the provider's authority gate, the runtime's
    admission decision and controller-loss latch, episodes, fail-closed
