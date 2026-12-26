@@ -20,9 +20,11 @@ differently (`docs/dependencies.md`: before 1.0, that bumps MINOR). Read these
 entries under Fixed before upgrading: `install.sh --rollback` now restores the
 project and `runtime.yaml` with the binaries (#225); `install.sh` opens every
 spelling of a loopback `http.bind` to the network unless the machine profile
-sets `network: loopback` (#525); a bind such as `127.1` or `127.example.net` is
-refused with authentication off (#539); and the runtime-config schema refuses
-`http` values it used to accept (#521, #552). `install.sh` also installs
+sets `network: loopback` (#525); `--project` and `--stage` refuse a project when
+any of its runtime configs, used or not, would fail the install preflight
+(#525); a bind such as `127.1` or `127.example.net` is refused with
+authentication off (#539); and the runtime-config schema refuses `http` values
+it used to accept (#521, #552). `install.sh` also installs
 anolis-telemetry-export 0.2.0 by default, which refuses keys 0.1.1 ignored.
 
 ### Added
