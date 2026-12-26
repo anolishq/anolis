@@ -38,6 +38,11 @@ runs::TagScope parse_tag_scope(const nlohmann::json &j) {
     return scope;
 }
 
+// "Run registry not enabled" stays the message when there is no reason.
+std::string run_registry_unavailable(const std::string &why) {
+    return why.empty() ? std::string("Run registry not enabled") : "Run registry unavailable: " + why;
+}
+
 nlohmann::json run_envelope(const runs::Run &run) {
     return {{"status", make_status(StatusCode::OK)}, {"run", runs::to_json(run)}};
 }
@@ -47,7 +52,7 @@ nlohmann::json run_envelope(const runs::Run &run) {
 void HttpServer::handle_post_runs(const httplib::Request &req, httplib::Response &res) {
     if (run_journal_ == nullptr) {
         send_json(res, StatusCode::UNAVAILABLE,
-                  make_error_response(StatusCode::UNAVAILABLE, "Run registry not enabled"));
+                  make_error_response(StatusCode::UNAVAILABLE, run_registry_unavailable(run_journal_unavailable_)));
         return;
     }
 
@@ -100,7 +105,7 @@ void HttpServer::handle_post_runs(const httplib::Request &req, httplib::Response
 void HttpServer::handle_post_run_close(const httplib::Request &req, httplib::Response &res) {
     if (run_journal_ == nullptr) {
         send_json(res, StatusCode::UNAVAILABLE,
-                  make_error_response(StatusCode::UNAVAILABLE, "Run registry not enabled"));
+                  make_error_response(StatusCode::UNAVAILABLE, run_registry_unavailable(run_journal_unavailable_)));
         return;
     }
     const std::string run_id = req.matches.size() > 1 ? req.matches[1].str() : "";
@@ -144,7 +149,7 @@ void HttpServer::handle_post_run_close(const httplib::Request &req, httplib::Res
 void HttpServer::handle_get_runs(const httplib::Request &req, httplib::Response &res) {
     if (run_journal_ == nullptr) {
         send_json(res, StatusCode::UNAVAILABLE,
-                  make_error_response(StatusCode::UNAVAILABLE, "Run registry not enabled"));
+                  make_error_response(StatusCode::UNAVAILABLE, run_registry_unavailable(run_journal_unavailable_)));
         return;
     }
     // Parse query params without exceptions (invalid input keeps the default).
@@ -176,7 +181,7 @@ void HttpServer::handle_get_runs(const httplib::Request &req, httplib::Response 
 void HttpServer::handle_get_run(const httplib::Request &req, httplib::Response &res) {
     if (run_journal_ == nullptr) {
         send_json(res, StatusCode::UNAVAILABLE,
-                  make_error_response(StatusCode::UNAVAILABLE, "Run registry not enabled"));
+                  make_error_response(StatusCode::UNAVAILABLE, run_registry_unavailable(run_journal_unavailable_)));
         return;
     }
     const std::string run_id = req.matches.size() > 1 ? req.matches[1].str() : "";
@@ -191,7 +196,7 @@ void HttpServer::handle_get_run(const httplib::Request &req, httplib::Response &
 void HttpServer::handle_post_run_events(const httplib::Request &req, httplib::Response &res) {
     if (run_journal_ == nullptr) {
         send_json(res, StatusCode::UNAVAILABLE,
-                  make_error_response(StatusCode::UNAVAILABLE, "Run registry not enabled"));
+                  make_error_response(StatusCode::UNAVAILABLE, run_registry_unavailable(run_journal_unavailable_)));
         return;
     }
     const std::string run_id = req.matches.size() > 1 ? req.matches[1].str() : "";
@@ -236,7 +241,7 @@ void HttpServer::handle_post_run_events(const httplib::Request &req, httplib::Re
 void HttpServer::handle_get_run_events(const httplib::Request &req, httplib::Response &res) {
     if (run_journal_ == nullptr) {
         send_json(res, StatusCode::UNAVAILABLE,
-                  make_error_response(StatusCode::UNAVAILABLE, "Run registry not enabled"));
+                  make_error_response(StatusCode::UNAVAILABLE, run_registry_unavailable(run_journal_unavailable_)));
         return;
     }
     const std::string run_id = req.matches.size() > 1 ? req.matches[1].str() : "";

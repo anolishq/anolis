@@ -75,11 +75,12 @@ struct HealthConfig {
  * always begins in IDLE and mode transitions happen through the control plane.
  */
 struct RuntimeModeConfig {
-    std::string name;                // Instance identifier (optional, for multi-runtime deployments)
-    int shutdown_timeout_ms = 2000;  // Provider graceful shutdown timeout (500-30000ms)
-    int startup_timeout_ms = 30000;  // Overall startup timeout for fail-fast (5000-300000ms)
-    std::string data_dir;            // Runtime data directory (latch, run journal); load_config resolves a
-                                     // default (anolis-data) or relative one against config_dir (#562)
+    std::string name;                  // Instance identifier (optional, for multi-runtime deployments)
+    int shutdown_timeout_ms = 2000;    // Provider graceful shutdown timeout (500-30000ms)
+    int startup_timeout_ms = 30000;    // Overall startup timeout for fail-fast (5000-300000ms)
+    std::string data_dir;              // Runtime data directory (latch, run journal); load_config resolves a
+                                       // default (anolis-data) or relative one against config_dir (#562)
+    bool data_dir_must_exist = false;  // data_dir counts only with its .anolis-store marker (#1077)
 };
 
 /**

@@ -13,6 +13,18 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- `runtime.data_dir_must_exist: true` makes a `data_dir` that is missing, or
+  has no `.anolis-store` file, count as a disk that is not there (#1077). The
+  runtime then starts latched, with `estop.restored_reason` saying why, refuses
+  `POST /v0/estop/clear`, keeps no run journal (`/v0/runs` answers `503` with
+  the reason) and writes nothing under `data_dir`. Before, a stop engaged on a
+  disk that was not mounted at the next start was lost: the runtime started
+  unlatched and wrote its journal onto the disk underneath. The key is off by
+  default, so a config without it behaves as before. `/v0/runs` now also gives
+  the reason when the journal could not be opened.
+
 ## [0.19.0] - 2026-12-26
 
 0.19.0 is a minor release because existing installs and configs behave

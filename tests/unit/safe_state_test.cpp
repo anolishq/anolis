@@ -1528,3 +1528,33 @@ TEST_F(SafeStateTest, HoldOnARestoredLatchEntersFaultAndKeepsTheFile) {
     EXPECT_EQ(controller->capability().latched_at_epoch_ms, std::optional<int64_t>(1234));
     EXPECT_EQ(read_file(), before);
 }
+
+// #1077: a store that is not there starts latched, says why, records nothing,
+// and refuses the clear, also when the stop chain's own guard would allow it.
+TEST_F(SafeStateTest, AMissingStoreStartsLatchedRefusesTheClearAndCreatesNothing) {
+    const auto data_dir = std::filesystem::path(::testing::TempDir()) / "anolis-1077-controller";
+    std::filesystem::remove_all(data_dir);
+    auto store = std::make_unique<control::LatchStore>(data_dir, "cfg");
+    const auto why = control::LatchStore::missing_store(data_dir);
+    ASSERT_TRUE(why.has_value());
+    store->mark_unavailable(*why);
+
+    auto controller = make_controller();
+    controller->set_clear_guard([] { return std::optional<std::string>(); });
+    controller->attach_latch_store(std::move(store));
+    ASSERT_TRUE(controller->is_engaged());
+    const auto restored = controller->capability().restored_reason;
+    ASSERT_TRUE(restored.has_value());
+    EXPECT_NE(restored->find("the data store is not there"), std::string::npos) << *restored;
+
+    automation::ModeManager mode(automation::RuntimeMode::MANUAL);
+    controller->set_mode_manager(&mode);
+    controller->hold("emergency stop chain open");
+    (void)controller->trigger("operator");
+
+    const auto refusal = controller->clear();
+    ASSERT_TRUE(refusal.has_value());
+    EXPECT_NE(refusal->find("the data store is not there"), std::string::npos) << *refusal;
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_FALSE(std::filesystem::exists(data_dir));
+}
