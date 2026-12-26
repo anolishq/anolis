@@ -25,7 +25,6 @@ protected:
         EXPECT_CALL(*mock, provider_id()).WillRepeatedly(ReturnRef(mock->_id));
 
         // Setup Hello response (no-op, signature changed)
-        EXPECT_CALL(*mock, hello(_)).WillRepeatedly(Return(true));
 
         // Setup ListDevices response
         EXPECT_CALL(*mock, list_devices(_)).WillRepeatedly(Invoke([](std::vector<Device> &devices) {
@@ -257,7 +256,7 @@ TEST_F(DeviceRegistryConcurrencyTest, ClearWhileConcurrentReads) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
     // Clear devices while readers are active
-    registry->clear_provider_devices("sim0");
+    registry->commit_provider_devices("sim0", {}, true);
     EXPECT_EQ(registry->device_count(), 0);
 
     // Stop readers
@@ -330,7 +329,7 @@ TEST_F(DeviceRegistryConcurrencyTest, RestartSimulationStressTest) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
         // Clear devices (simulates provider disconnect)
-        registry->clear_provider_devices("sim0");
+        registry->commit_provider_devices("sim0", {}, true);
 
         // Re-discover (simulates provider reconnect)
         ASSERT_TRUE(registry->discover_provider("sim0", *mock));
@@ -373,7 +372,7 @@ TEST_F(DeviceRegistryConcurrencyTest, MultiProviderIsolation) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
 
     // Clear sim0 (should not affect sim1)
-    registry->clear_provider_devices("sim0");
+    registry->commit_provider_devices("sim0", {}, true);
     EXPECT_EQ(registry->device_count(), 3);
 
     // Verify sim1 devices still accessible
@@ -455,7 +454,7 @@ TEST_F(DeviceRegistryConcurrencyTest, GetAllDevicesConcurrency) {
     auto mock = create_mock_provider_with_devices("sim0");
     for (int i = 0; i < 5; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        registry->clear_provider_devices("sim0");
+        registry->commit_provider_devices("sim0", {}, true);
         registry->discover_provider("sim0", *mock);
     }
 
@@ -544,7 +543,7 @@ TEST_F(DeviceRegistryConcurrencyTest, MixedOperationsStress) {
     threads.emplace_back([&]() {
         for (int i = 0; i < 10 && !stop_test.load(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            registry->clear_provider_devices("sim0");
+            registry->commit_provider_devices("sim0", {}, true);
             registry->discover_provider("sim0", *mock);
         }
     });

@@ -96,7 +96,7 @@ using ParameterChangeCallback =
  * ParameterManager pm;
  * pm.define("temp_setpoint", ParameterType::DOUBLE, 25.0, 10.0, 50.0);
  * pm.set("temp_setpoint", 30.0, error);
- * double value = pm.get_double("temp_setpoint");
+ * std::optional<ParameterValue> value = pm.get("temp_setpoint");
  * ```
  */
 class ParameterManager {
@@ -144,30 +144,6 @@ public:
     std::optional<ParameterValue> get(const std::string &name) const;
 
     /**
-     * @brief Get parameter value as double (convenience)
-     *
-     * @param name Parameter name
-     * @param default_value Value to return if not found or wrong type
-     * @return Parameter value or default_value
-     */
-    double get_double(const std::string &name, double default_value = 0.0) const;
-
-    /**
-     * @brief Get parameter value as int64 (convenience)
-     */
-    int64_t get_int64(const std::string &name, int64_t default_value = 0) const;
-
-    /**
-     * @brief Get parameter value as bool (convenience)
-     */
-    bool get_bool(const std::string &name, bool default_value = false) const;
-
-    /**
-     * @brief Get parameter value as string (convenience)
-     */
-    std::string get_string(const std::string &name, const std::string &default_value = "") const;
-
-    /**
      * @brief Get parameter definition (for validation/introspection)
      *
      * @param name Parameter name
@@ -188,11 +164,6 @@ public:
      * @param callback Function to call when parameters change
      */
     void on_parameter_change(const ParameterChangeCallback &callback);
-
-    /**
-     * @brief Check if parameter exists
-     */
-    bool has_parameter(const std::string &name) const;
 
     /**
      * @brief Get count of defined parameters

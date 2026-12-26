@@ -184,13 +184,6 @@ public:
     /** @brief Get a snapshot copy of all published devices for one provider. */
     std::vector<RegisteredDevice> get_devices_for_provider(const std::string &provider_id) const;
 
-    /**
-     * @brief Remove all published devices belonging to one provider.
-     *
-     * The handle index is rebuilt before the method returns.
-     */
-    void clear_provider_devices(const std::string &provider_id);
-
     /** @brief Get the current published device count. */
     size_t device_count() const;
 

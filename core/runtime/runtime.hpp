@@ -83,9 +83,6 @@ public:
      */
     void run();
 
-    /** @brief Request that the main loop exit at its next shutdown check. */
-    void stop() { running_ = false; }
-
     /**
      * @brief Stop owned runtime services and clear registered providers.
      *
