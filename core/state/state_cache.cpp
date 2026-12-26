@@ -773,7 +773,7 @@ void StateCache::emit_state_update(const std::string &provider_id, const std::st
             typed_val = events::BytesValue{value.bytes_value()};
             break;
         default:
-            typed_val = std::string("<unknown>");
+            typed_val = std::monostate{};  // no value: null on the wires (#1063)
             break;
     }
 

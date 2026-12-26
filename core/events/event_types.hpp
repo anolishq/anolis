@@ -74,13 +74,16 @@ struct BytesValue {
  *
  * Uses std::variant for type-safe value storage.
  * Matches the JSON format: {"type": "double", "double": 23.5}
+ * std::monostate is a reading with no value (the provider sent none): null on
+ * the JSON wires, and no value field in telemetry (#1063).
  */
-using TypedValue = std::variant<double,       // "double"
-                                int64_t,      // "int64"
-                                uint64_t,     // "uint64"
-                                bool,         // "bool"
-                                std::string,  // "string"
-                                BytesValue    // "bytes" (raw; base64 on the JSON wire)
+using TypedValue = std::variant<double,         // "double"
+                                int64_t,        // "int64"
+                                uint64_t,       // "uint64"
+                                bool,           // "bool"
+                                std::string,    // "string"
+                                BytesValue,     // "bytes" (raw; base64 on the JSON wire)
+                                std::monostate  // no value: null
                                 >;
 
 /**

@@ -224,6 +224,8 @@ inline std::string format_line_protocol(const events::StateUpdateEvent &event,
                 // The v1 contract has no field for bytes, and as text they would
                 // lose data and need not be valid UTF-8 (#500). Skip the value;
                 // we still write quality.
+            } else if constexpr (std::is_same_v<T, std::monostate>) {
+                // No value (#1063): line protocol has no null, so write quality only.
             } else {
                 static_assert(sizeof(T) == 0, "every TypedValue alternative needs a line-protocol field");
             }

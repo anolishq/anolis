@@ -410,6 +410,10 @@ ADPP value payload format:
 | `string` | `{"type":"string","string":"AUTO"}` |
 | `bytes` | `{"type":"bytes","base64":"AAECAw=="}` |
 
+A signal reading that arrives with no value has `"value": null`, in `/v0/state`
+and in `state_update` alike. Releases before #1063 sent `{"type":"unknown"}` in
+`/v0/state` and `{"type":"string","string":"<unknown>"}` in `state_update`.
+
 ## Quality Semantics
 
 Signal quality values:

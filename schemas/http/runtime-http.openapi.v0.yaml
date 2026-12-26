@@ -653,7 +653,8 @@ paths:
         `locus`, never a BT node) carries the engine fault; the former `bt_error`
         compatibility alias was removed in v0.1.26. An ordinary unsuccessful
         execution is NOT a fault (it surfaces via `execution_status=failed`).
-        `state_update`'s `value` is a `TypedValue`: a bytes value is
+        `state_update`'s `value` is a `TypedValue`, or null for a reading
+        with no value: a bytes value is
         `{"type": "bytes", "base64": ...}`. In strings, invalid UTF-8
         sequences are replaced with U+FFFD. A client whose event cannot be sent
         has its stream ended; the runtime keeps serving.
@@ -1402,7 +1403,12 @@ components:
         signal_id:
           type: string
         value:
-          $ref: '#/components/schemas/TypedValue'
+          description: >-
+            The reading's value; null when the provider sent the reading with
+            no value.
+          oneOf:
+            - $ref: '#/components/schemas/TypedValue'
+            - type: "null"
         timestamp_epoch_ms:
           type: integer
         quality:

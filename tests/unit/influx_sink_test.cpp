@@ -361,6 +361,22 @@ TEST(InfluxLineProtocolTest, BytesValueIsNotWritten) {
               "quality=\"STALE\" 1000000");
 }
 
+// A reading with no value: line protocol has no null, so the row has the
+// quality alone (#1063). It used to write value_string="<unknown>".
+TEST(InfluxLineProtocolTest, NoValueIsNotWritten) {
+    StateUpdateEvent event;
+    event.provider_id = "provider";
+    event.device_id = "device";
+    event.signal_id = "temp";
+    event.value = std::monostate{};
+    event.quality = Quality::FAULT;
+    event.timestamp_ms = 1000000;
+
+    EXPECT_EQ(format_line_protocol(event),
+              "anolis_signal,runtime_name=default,provider_id=provider,device_id=device,signal_id=temp "
+              "quality=\"FAULT\" 1000000");
+}
+
 TEST(InfluxLineProtocolTest, FormatStringWithQuotes) {
     StateUpdateEvent event;
     event.provider_id = "provider";
