@@ -13,6 +13,14 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--check-config` refuses a safety safe-state or mode-transition call whose
+  `device_handle` names a provider not in `providers[]`, as it already did for
+  `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
+  at startup or at a stop, as a missing device. A config that names an
+  undeclared provider in a call no longer loads.
+
 ## [0.19.0] - 2026-12-26
 
 0.19.0 is a minor release because existing installs and configs behave
