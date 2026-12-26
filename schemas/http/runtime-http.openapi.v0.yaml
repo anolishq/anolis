@@ -1634,7 +1634,7 @@ components:
         - params
         - tag_scope
         - label
-        - experiment_label
+        - experiment_label  # DEPRECATED(remove-in: 0.21.0)
       properties:
         schema_version: { type: integer }
         run_id:
@@ -1679,8 +1679,8 @@ components:
             - { type: "null" }
           deprecated: true
           description: >-
-            Deprecated alias of label, always equal to it. Kept for one minor
-            release (0.9.x); read label.
+            Deprecated alias of label, always equal to it; read label.
+            DEPRECATED(remove-in: 0.21.0).
     RunResponse:
       type: object
       additionalProperties: false
@@ -1703,13 +1703,6 @@ components:
         label:
           type: string
           description: What the operator calls the run.
-        experiment_label:
-          type: string
-          deprecated: true
-          description: >-
-            Deprecated alias of label, accepted for one minor release (0.9.x).
-            Sent with a different label, the request is refused with
-            INVALID_ARGUMENT.
         params: { type: object, additionalProperties: true }
         tag_scope: { $ref: '#/components/schemas/TagScope' }
     RunCloseRequest:
