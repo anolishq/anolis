@@ -139,3 +139,22 @@ keep_with() {
     run _install_changes_config
     [ "$status" -eq 1 ]
 }
+
+@test "1077: an operator's data_dir_must_exist: false is kept" {
+    printf 'runtime:\n  data_dir: %s\n  data_dir_must_exist: false\n' "${PREFIX}/anolis-data" > "$(dest)"
+    run phase_config_runtime
+    [ "$status" -eq 0 ]
+    [ "$(must)" = "false" ]
+    [ ! -e "${PREFIX}/anolis-data/.anolis-store" ]
+    [[ "${output}" == *"is false"*"kept"* ]]
+}
+
+@test "1077: a marker that is a symbolic link is not written through" {
+    mkdir -p "${TMP}/elsewhere"
+    ln -s "${TMP}/elsewhere/planted" "${PREFIX}/anolis-data/.anolis-store"
+    run phase_config_runtime
+    [ "$status" -eq 0 ]
+    [ ! -e "${TMP}/elsewhere/planted" ]
+    [ -z "$(must)" ]
+    [[ "${output}" == *"symbolic link"* ]]
+}

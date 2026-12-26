@@ -30,7 +30,8 @@ commit messages only.
   mounted disk; or a directory holding a latch or a non-empty run index
   (#1077). It warns, and changes nothing, for any other `data_dir`, including
   an empty mount point or one holding only `runs/`, so an upgrade never latches
-  a machine whose store is there.
+  a machine whose store is there. It keeps a value the config already sets,
+  `false` included, and never writes the marker through a symbolic link.
 
 ## [0.19.0] - 2026-12-26
 

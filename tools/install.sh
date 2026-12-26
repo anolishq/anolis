@@ -1048,10 +1048,22 @@ _store_vouched_for() {
 # (#1077). Only where the store can be vouched for; elsewhere the key stays as it
 # is, with a warning that says how to turn it on.
 _vouch_for_store() {
-    local cfg="$1" dd must
+    local cfg="$1" dd must marker
     dd=$(_yaml_block_value "${cfg}" runtime data_dir)
     [[ "${dd}" == /* ]] || return 0
+    marker="${dd}/${STORE_MARKER}"
     must=$(_yaml_block_value "${cfg}" runtime data_dir_must_exist)
+    # An operator's own value stays: false is a choice, not a missing key.
+    if [[ -n "$(_yaml_block_value "${cfg}" runtime data_dir_must_exist present)" && "${must}" != true ]]; then
+        log_info "config (runtime): runtime.data_dir_must_exist is ${must:-empty} in ${cfg}; kept"
+        return 0
+    fi
+    # The installer runs as root in a directory the service user owns: it never
+    # writes through a link it did not make.
+    if [[ -L "${marker}" ]]; then
+        log_warn "config (runtime): ${marker} is a symbolic link; not written through, and runtime.data_dir_must_exist is left as it is"
+        return 0
+    fi
     if ! _store_vouched_for "${dd}"; then
         if [[ "${must}" == true ]]; then
             log_warn "config (runtime): ${dd} has no ${STORE_MARKER}; the runtime will start latched until the disk is mounted, or until: touch ${dd}/${STORE_MARKER}"
@@ -1060,9 +1072,9 @@ _vouch_for_store() {
         fi
         return 0
     fi
-    if [[ ! -e "${dd}/${STORE_MARKER}" ]]; then
-        if ! : >"${dd}/${STORE_MARKER}" || ! chown "${ANOLIS_USER}:${ANOLIS_USER}" "${dd}/${STORE_MARKER}"; then
-            log_warn "config (runtime): could not write ${dd}/${STORE_MARKER}; runtime.data_dir_must_exist stays as it is"
+    if [[ ! -e "${marker}" ]]; then
+        if ! : >"${marker}" || ! chown "${ANOLIS_USER}:${ANOLIS_USER}" "${marker}"; then
+            log_warn "config (runtime): could not write ${marker}; runtime.data_dir_must_exist stays as it is"
             return 0
         fi
     fi
