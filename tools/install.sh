@@ -1053,6 +1053,10 @@ _vouch_for_store() {
     [[ "${dd}" == /* ]] || return 0
     marker="${dd}/${STORE_MARKER}"
     must=$(_yaml_block_value "${cfg}" runtime data_dir_must_exist)
+    # The spellings yaml-cpp reads as true are true here too.
+    case "${must}" in
+        true | True | TRUE | yes | Yes | YES | on | On | ON | y | Y) must=true ;;
+    esac
     # An operator's own value stays: false is a choice, not a missing key.
     if [[ -n "$(_yaml_block_value "${cfg}" runtime data_dir_must_exist present)" && "${must}" != true ]]; then
         log_info "config (runtime): runtime.data_dir_must_exist is ${must:-empty} in ${cfg}; kept"
@@ -1073,7 +1077,8 @@ _vouch_for_store() {
         return 0
     fi
     if [[ ! -e "${marker}" ]]; then
-        if ! : >"${marker}" || ! chown "${ANOLIS_USER}:${ANOLIS_USER}" "${marker}"; then
+        # noclobber: a link put there after the check makes the write fail.
+        if ! (set -o noclobber && : >"${marker}") || ! chown -h "${ANOLIS_USER}:${ANOLIS_USER}" "${marker}"; then
             log_warn "config (runtime): could not write ${marker}; runtime.data_dir_must_exist stays as it is"
             return 0
         fi

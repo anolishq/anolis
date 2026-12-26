@@ -158,3 +158,12 @@ keep_with() {
     [ -z "$(must)" ]
     [[ "${output}" == *"symbolic link"* ]]
 }
+
+@test "1077: a key spelled as yaml-cpp's true, such as yes, counts as on" {
+    printf 'runtime:\n  data_dir: %s\n  data_dir_must_exist: yes\n' "${PREFIX}/anolis-data" > "$(dest)"
+    run phase_config_runtime
+    [ "$status" -eq 0 ]
+    [ -e "${PREFIX}/anolis-data/.anolis-store" ]
+    [ "$(must)" = "yes" ]
+    [[ "${output}" != *"kept"* ]]
+}
