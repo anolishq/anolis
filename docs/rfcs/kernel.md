@@ -112,6 +112,21 @@ A hardware provider on a desktop host stays a separate process. The same
 interface admits a provider in the runtime's own process, which the
 [derived-signals RFC](derived-signals.md) needs (its P6, #840).
 
+**Storage.** The kernel says what must survive a restart and how much it
+matters, never where it is kept. There are three kinds:
+
+- **Safety state**, the stop latch, through `StopStore`. Its `load` tells "no
+  stop recorded" from "the store is not there", and the kernel treats the
+  second as held, as it treats an unreadable record.
+- **Records**, the run journal, which the host keeps.
+- **Streams**, every reading, which the kernel hands to `EventSink`; the host
+  decides what to keep, forward or drop.
+
+Where each lives is the host's choice: an SD card, an SSD, another machine, or a
+microcontroller's flash for the latch with everything else sent away. A
+configured location that is missing is reported and never replaced silently by
+another one.
+
 ### D3. One value type. Proposed
 
 `events::TypedValue` already has the right six alternatives and becomes the one
