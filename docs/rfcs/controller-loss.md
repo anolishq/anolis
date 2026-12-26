@@ -830,11 +830,12 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   inventory, and publish it as legacy with its latch still set. It is armed
   by the recovery, at step 3, not before.
   A provider that dies while it runs a stop plan runs nothing more. Its
-  replacement starts as legacy with the latch set, so nothing ordinary reaches
-  it, and its devices are re-asserted only through the device-loss latch,
-  which the controller-loss latch also refuses: the replacement's outputs stay
-  as its own startup leaves them until the operator recovers, unless a
-  software stop drives them safe (position 16).
+  replacement starts as legacy with the latch set, so nothing ordinary but a
+  software stop's ladder reaches it, and its devices are re-asserted only
+  through the device-loss latch, which the controller-loss latch also
+  refuses: the replacement's outputs stay as its own startup leaves them
+  until the operator recovers, unless a later software stop drives them safe
+  (position 16). The dead provider's unfinished plan is not carried over.
 - **Shutdown.** An orderly stop first closes a runtime-wide shutdown gate:
   every ordinary actuation source is refused or drained (the API but the
   software stop, the tree, FAULT hooks, the device-loss re-assert worker, the
@@ -1059,14 +1060,14 @@ A shared corpus, run against every SDK and the runtime, beside the bench tests:
 | Authority | ordinary call queued when a loss or stop is declared | refused at dispatch |
 | Authority | heartbeat before the first call; after it | cancelled to Armed; will runs on |
 | Authority | FAULT hook or device-loss re-assert to a provider in an episode | refused |
+| Authority | device-loss re-assert to a device quarantined on an Armed enforce session | sent; the provider runs it |
 | Stops | software stop while the provider is Lost and the runtime does not know | the plan runs; the will's pending calls are superseded |
 | Stops | software stop, then a runtime crash before the plan finishes | the provider finishes the plan; the will does not run |
 | Stops | stop-chain hold, then a runtime crash, with a substitute "on" in the will | nothing is written; the will does not run |
 | Stops | stop-chain hold while a software stop runs; then release | the stop's calls pause, then run first after release |
 | Stops | the same `stop_id` sent twice; a different plan under the same id | no-op; refused |
 | Stops | a stop plan that fails validation | authority revoked; the will stays armed; the error reported |
-| Stops | software stop to a legacy replacement whose controller-loss latch is set | the ladder runs |
-| Authority | device-loss re-assert to a device quarantined on an Armed enforce session | sent; the provider runs it |
+| Stops | software stop to a legacy replacement whose controller-loss latch is set | the ladder runs; ordinary calls stay refused |
 | Recovery | a stop that extends the episode after the recovery read the revision | Resume refused; a stale confirmation does not confirm |
 | Arming | the first SetWill's reply lost | actuation blocked; regime read from a heartbeat; retry completes |
 | Health | heartbeats answered, device calls timing out | the executor fails after the threshold; an incident |
