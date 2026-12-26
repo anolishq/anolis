@@ -318,6 +318,7 @@ tied to a run by its time window.
    record carries `label` and, until 0.21.0, the same value as the deprecated
    `experiment_label`. A request that sends `experiment_label` is refused with
    `400`: send `label`.
+   <!-- DEPRECATED(remove-in: 0.21.0): drop the experiment_label sentence. -->
 2. `GET /v0/runs` - list runs, newest first (`limit`, `offset`).
 3. `GET /v0/runs/{run_id}` - one run.
 4. `POST /v0/runs/{run_id}/close` - close a run; idempotent. Optional

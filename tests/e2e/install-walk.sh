@@ -107,6 +107,7 @@ api_post() {
 runtime_answers() { api /v0/runtime/status >/dev/null; }
 estop_latched() { api /v0/runtime/status | jq -e '.estop.latched == true'; }
 run_listed() { api /v0/runs | jq -e --arg id "$1" 'any(.runs[]; .run_id == $id)'; }
+run_labelled() { api "/v0/runs/$1" | jq -e --arg label "$2" '.run.label == $label'; }
 
 runtime_ok() { api /v0/runtime/status | jq -e '.status.code == "OK"'; }
 safe_state_achieved() { api /v0/runtime/status | jq -e '.startup_safe_state.safe_state_achieved == true'; }
@@ -230,9 +231,11 @@ scenario_upgrade() {
     eventually 30 "the runtime is v${previous}" runtime_version_is "${previous}"
 
     # The latch and the run journal are in the data dir, which the upgrade
-    # names in the kept runtime.yaml where it already was (#562).
+    # names in the kept runtime.yaml where it already was (#562). v0.1.57
+    # knows only experiment_label, so its record has no label: the upgraded
+    # runtime still has to read the name from it (anolishq/.github#205).
     local run_id
-    run_id="$(api_post /v0/runs '{"label":"install-walk upgrade"}' | jq -er '.run.run_id')" ||
+    run_id="$(api_post /v0/runs '{"experiment_label":"install-walk upgrade"}' | jq -er '.run.run_id')" ||
         fail "could not open a run on v${previous}"
     api_post /v0/estop >/dev/null || fail "could not latch the e-stop on v${previous}"
     pass "v${previous}: run ${run_id} open and the e-stop latched"
@@ -245,6 +248,9 @@ scenario_upgrade() {
     eventually 60 "the upgraded runtime answers" runtime_answers
     eventually 30 "the e-stop is still latched after the upgrade" estop_latched
     eventually 30 "run ${run_id} is still in the journal after the upgrade" run_listed "${run_id}"
+    run_labelled "${run_id}" "install-walk upgrade" >/dev/null ||
+        fail "run ${run_id} lost the label v${previous} stored as experiment_label"
+    pass "run ${run_id} keeps the label v${previous} stored as experiment_label"
     api_post /v0/estop/clear >/dev/null || fail "could not clear the e-stop after the upgrade"
     check_runtime
     eventually 30 "the runtime is v${current}" runtime_version_is "${current}"

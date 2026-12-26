@@ -1634,7 +1634,7 @@ components:
         - params
         - tag_scope
         - label
-        - experiment_label
+        - experiment_label  # DEPRECATED(remove-in: 0.21.0)
       properties:
         schema_version: { type: integer }
         run_id:
