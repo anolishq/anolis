@@ -1,7 +1,8 @@
 # RFC: actuation authority when a provider loses its controller
 
 **Status:** accepted; not implemented. Tracked under anolishq/anolis#985,
-in the stages below; the wire messages stay provisional until stage 2. In
+in the stages below. A wire message's field numbers are final once a protocol
+release carries it; its behaviour stays provisional until stage 2. In
 user-facing docs the mechanism is the *controller-loss
 action*; this RFC calls it a *will*, its name on the wire.
 
@@ -309,7 +310,9 @@ alternatives to the larger ones are under Questions for reviewers.
 
 ### Protocol (anolis-protocol)
 
-Five requests are added to the `Request` and `Response` oneofs:
+Five requests are added to the `Request` and `Response` oneofs, as
+`set_will = 17`, `heartbeat = 18`, `enter_stop = 19`, `resume = 20` and
+`release = 21`:
 
 ```proto
 message SetWillRequest {
@@ -509,7 +512,8 @@ clauses do not change that.
   Stopped one whose will is still armed (its stop's plan failed validation)
   and nothing is pending, or an observe-regime one, is in loss when no HeartbeatRequest has arrived for that
   long, on a monotonic clock, counted from the last heartbeat, the last
-  accepted SetWill or the last Resume, whichever is latest. Other requests do
+  SetWill that began a generation or the last Resume, whichever is latest
+  (a repeated SetWill of the same generation does not count). Other requests do
   not count: the poll threads can keep reading while the tick thread is
   stuck. Before it declares loss, the provider reads the complete frames
   already buffered, without waiting for more; a complete HeartbeatRequest
