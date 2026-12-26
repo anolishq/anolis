@@ -617,7 +617,7 @@ http:
   enabled: false
 
 providers:
-  - id: test
+  - id: bread0
     command: /path/to/provider
 
 logging:
@@ -675,7 +675,7 @@ http:
   enabled: false
 
 providers:
-  - id: test
+  - id: sim0
     command: /path/to/provider
 
 automation:
