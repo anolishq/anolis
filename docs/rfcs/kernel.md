@@ -342,7 +342,7 @@ Every step is at least one PR that leaves `main` working. No long-lived branch.
 | 8 | One loss record per device, and re-asserts run by the host in place of the worker thread, after a model of both | the model; compared with today's classes over random sequences, across threads; a failing test first for AUTO requested, and committed, during a re-assert | #794 first |
 | 9 | Authority and transitions as values, behind today's `ModeManager`; the model takes the code's rules; exploration in CI | D5; mode tests unchanged | #772 |
 | 10 | One admission; the stop, hooks and latches use it | dispatch and stop tests; recordings | enables #988; then #784, #739 |
-| 11 | `StopStore` | latch tests unchanged | then #748 |
+| 11 | `StopStore`; a store that is not there is held | latch tests unchanged, with #1077's | #1077 first; then #748 |
 | 12 | Polling threads move to the host; `EventSink` is given every read | suites; the longest gap between reads of a device; the event stream unchanged | #840 |
 | 13 | Steady ages | tests that step the clock, repeat deliveries and fail reads between them | #793, #796 |
 | 14 | `anolis_kernel` as its own library | built alone in CI, without vcpkg | |
