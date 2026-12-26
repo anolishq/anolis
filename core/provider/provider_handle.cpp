@@ -124,10 +124,6 @@ bool ProviderHandle::start_impl(std::optional<std::chrono::steady_clock::time_po
     return true;
 }
 
-bool ProviderHandle::hello(anolis::deviceprovider::v1::HelloResponse &response) {
-    return hello_within(response, hello_timeout_ms_);
-}
-
 bool ProviderHandle::hello_within(anolis::deviceprovider::v1::HelloResponse &response, int timeout_ms) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
@@ -155,10 +151,6 @@ bool ProviderHandle::hello_within(anolis::deviceprovider::v1::HelloResponse &res
     }
 
     return true;
-}
-
-bool ProviderHandle::wait_ready(anolis::deviceprovider::v1::WaitReadyResponse &response) {
-    return wait_ready_within(response, ready_timeout_ms_);
 }
 
 bool ProviderHandle::wait_ready_within(anolis::deviceprovider::v1::WaitReadyResponse &response, int timeout_ms) {

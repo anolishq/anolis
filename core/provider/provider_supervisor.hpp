@@ -79,13 +79,6 @@ public:
     bool should_restart(const std::string &provider_id) const;
 
     /**
-     * @brief Get the backoff delay associated with the current restart attempt.
-     *
-     * @return Delay in milliseconds, or 0 if no restart window is active
-     */
-    int get_backoff_ms(const std::string &provider_id) const;
-
-    /**
      * @brief Record a newly detected provider crash.
      *
      * Increments the attempt count and schedules the next restart time. Returns
@@ -127,9 +120,6 @@ public:
      * probe re-opens it. A failed probe schedules the next one.
      */
     void record_probe_result(const std::string &provider_id, bool restarted);
-
-    /** @brief Get the current crash-attempt count for one provider. */
-    int get_attempt_count(const std::string &provider_id) const;
 
     /**
      * @brief Mark that the current outage has already been noticed.

@@ -51,6 +51,16 @@ def test_fixture_configs_use_supported_simulation_keys(runtime_path: Path, provi
     assert not violations, "\n".join(violations)
 
 
+UNKNOWN_DEVICE_TYPE = "nonexistent_device"
+
+# How anolis-provider-sim refuses the type: v0.4.0 when it builds the device,
+# later releases when they validate the config.
+UNKNOWN_DEVICE_TYPE_REFUSALS = (
+    f"Unknown device type: {UNKNOWN_DEVICE_TYPE}",
+    f"devices[0].type: invalid value '{UNKNOWN_DEVICE_TYPE}'",
+)
+
+
 def create_invalid_yaml_config() -> Path:
     """Create a temporary file with invalid YAML syntax."""
     fd, path = tempfile.mkstemp(suffix=".yaml", prefix="invalid-config-")
@@ -60,14 +70,17 @@ def create_invalid_yaml_config() -> Path:
 
 
 def create_unknown_type_config() -> Path:
-    """Create config with unknown device type."""
+    """Create a config that is valid except for the first device's type."""
     fd, path = tempfile.mkstemp(suffix=".yaml", prefix="unknown-type-")
     with os.fdopen(fd, "w") as f:
         f.write("devices:\n")
         f.write("  - id: widget0\n")
-        f.write("    type: nonexistent_device\n")
+        f.write(f"    type: {UNKNOWN_DEVICE_TYPE}\n")
         f.write("  - id: tempctl0\n")
         f.write("    type: tempctl\n")
+        f.write("simulation:\n")
+        f.write("  mode: non_interacting\n")
+        f.write("  tick_rate_hz: 10.0\n")
     return Path(path)
 
 
@@ -316,7 +329,7 @@ def test_invalid_yaml_handling(runtime_path: Path, provider_path: Path, port: in
 
 
 def test_unknown_device_type(runtime_path: Path, provider_path: Path, port: int) -> None:
-    """Test that unknown device types cause provider to fail fast at startup."""
+    """Test that the provider refuses an unknown device type and says so."""
 
     config_path = create_unknown_type_config()
 
@@ -343,12 +356,13 @@ def test_unknown_device_type(runtime_path: Path, provider_path: Path, port: int)
             capture = fixture.get_output_capture()
             assert capture is not None, "No output capture available"
 
-            # Provider should fail to start with unknown device type
-            # Check for error message in output
-            if not capture.wait_for_marker("unknown device type", timeout=5):
-                assert not capture.wait_for_marker("Runtime Ready", timeout=5), (
-                    "Provider started successfully (should have failed fast)"
-                )
+            # The provider refuses the type itself; any other failure, or a
+            # provider that starts, does not count.
+            deadline = time.time() + 10
+            refused = False
+            while not refused and time.time() < deadline:
+                refused = any(capture.wait_for_marker(m, timeout=0.25) for m in UNKNOWN_DEVICE_TYPE_REFUSALS)
+            assert refused, f"Provider did not refuse device type {UNKNOWN_DEVICE_TYPE!r}"
 
         finally:
             fixture.cleanup()
