@@ -243,7 +243,9 @@ nlohmann::json to_json(const Run& run) {
                         {"tag_scope", to_json(run.tag_scope)}};
     j["build"] = run.build.has_value() ? anolis::to_json(*run.build) : nlohmann::json();
     j["label"] = run.label.has_value() ? nlohmann::json(*run.label) : nlohmann::json();
-    j["experiment_label"] = j["label"];  // deprecated alias (#696)
+    // DEPRECATED(remove-in: 0.21.0): read `label`. Kept for anolis-telemetry-export
+    // 0.2.0 and earlier, which read only this name (anolishq/.github#205).
+    j["experiment_label"] = j["label"];
     j["close_reason"] = run.close_reason.has_value() ? nlohmann::json(to_string(*run.close_reason)) : nlohmann::json();
     j["ended_at_epoch_ms"] =
         run.ended_at_epoch_ms.has_value() ? nlohmann::json(*run.ended_at_epoch_ms) : nlohmann::json();
@@ -262,13 +264,11 @@ bool label_from_open_request(const nlohmann::json& body, std::optional<std::stri
         if (body.contains(key) && body[key].is_string()) return body[key].get<std::string>();
         return std::nullopt;
     };
-    const auto current = text("label");
-    const auto deprecated = text("experiment_label");
-    if (current && deprecated && *current != *deprecated) {
-        error = "label and experiment_label differ; send label only (experiment_label is deprecated)";
+    if (body.contains("experiment_label")) {
+        error = "experiment_label is no longer accepted; send label";
         return false;
     }
-    label = current ? current : deprecated;
+    label = text("label");
     return true;
 }
 
@@ -295,7 +295,8 @@ std::optional<Run> run_from_json(const nlohmann::json& j) {
     }
     run.polling_interval_ms = j.value("polling_interval_ms", 0);
     if (j.contains("params") && j["params"].is_object()) run.params = j["params"];
-    // A record from before #696 has only experiment_label.
+    // A record from before #696 has only experiment_label. Run records stay on
+    // disk, so this reader stays until they can be migrated.
     if (j.contains("label") && j["label"].is_string())
         run.label = j["label"].get<std::string>();
     else if (j.contains("experiment_label") && j["experiment_label"].is_string())

@@ -57,8 +57,8 @@ struct AutomationVersionRecord {
 /// A run record — append-only and immutable once closed.
 struct Run {
     std::string run_id;
-    /// What the operator called the run (#696). Serialized as `label` and, for
-    /// one minor release, as the deprecated `experiment_label` too.
+    /// What the operator called the run (#696). Serialized as `label` and, until
+    /// 0.21.0, as the deprecated `experiment_label` too.
     std::optional<std::string> label;
     RunState state = RunState::Open;
     std::optional<CloseReason> close_reason;
@@ -118,9 +118,9 @@ nlohmann::json to_json(const RunEvent& event);
 std::optional<Run> run_from_json(const nlohmann::json& j);
 std::optional<RunEvent> run_event_from_json(const nlohmann::json& j);
 
-/// The label from a POST /v0/runs body: `label`, or the deprecated
-/// `experiment_label` (#696). False, with `error` set, when both are given and
-/// differ; a non-string value is ignored, as before.
+/// The label from a POST /v0/runs body: `label`. False, with `error` set, when
+/// the body sends `experiment_label`, which is no longer accepted; a non-string
+/// `label` is ignored, as before.
 bool label_from_open_request(const nlohmann::json& body, std::optional<std::string>& label, std::string& error);
 
 }  // namespace runs

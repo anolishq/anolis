@@ -232,7 +232,7 @@ scenario_upgrade() {
     # The latch and the run journal are in the data dir, which the upgrade
     # names in the kept runtime.yaml where it already was (#562).
     local run_id
-    run_id="$(api_post /v0/runs '{"experiment_label":"install-walk upgrade"}' | jq -er '.run.run_id')" ||
+    run_id="$(api_post /v0/runs '{"label":"install-walk upgrade"}' | jq -er '.run.run_id')" ||
         fail "could not open a run on v${previous}"
     api_post /v0/estop >/dev/null || fail "could not latch the e-stop on v${previous}"
     pass "v${previous}: run ${run_id} open and the e-stop latched"
