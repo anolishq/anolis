@@ -24,8 +24,8 @@
 
 #include "control/i_actuation_latch.hpp"
 #include "control/latch_store.hpp"
+#include "control/safety_config.hpp"
 #include "registry/device_registry.hpp"
-#include "runtime/config.hpp"
 
 namespace anolis {
 

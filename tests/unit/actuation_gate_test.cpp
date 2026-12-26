@@ -9,8 +9,8 @@
 #include <string>
 #include <thread>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"

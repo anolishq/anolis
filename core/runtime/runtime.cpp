@@ -21,9 +21,9 @@
 
 #if ANOLIS_ENABLE_AUTOMATION
 #include "automation/bt_runtime.hpp"
-#include "automation/mode_manager.hpp"
 #include "automation/parameter_manager.hpp"
-#include "automation/parameter_types.hpp"
+#include "control/mode_manager.hpp"
+#include "values/parameter_types.hpp"
 #endif
 #include "control/provider_value_bridge.hpp"
 #include "health/health_snapshot.hpp"

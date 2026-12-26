@@ -1,4 +1,4 @@
-#include "automation/parameter_types.hpp"
+#include "values/parameter_types.hpp"
 
 #include <gtest/gtest.h>
 
