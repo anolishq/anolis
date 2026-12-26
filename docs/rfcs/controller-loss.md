@@ -831,11 +831,12 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   by the recovery, at step 3, not before.
   A provider that dies while it runs a stop plan runs nothing more. Its
   replacement starts as legacy with the latch set, so nothing ordinary but a
-  software stop's ladder reaches it, and its devices are re-asserted only
-  through the device-loss latch, which the controller-loss latch also
-  refuses: the replacement's outputs stay as its own startup leaves them
-  until the operator recovers, unless a later software stop drives them safe
-  (position 16). The dead provider's unfinished plan is not carried over.
+  stop's ladder reaches it, and its devices are re-asserted only through the
+  device-loss latch, which the controller-loss latch also refuses: the
+  replacement's outputs stay as its own startup leaves them until the
+  operator recovers, unless a later stop (the software stop or
+  `safety.on_shutdown`) drives them safe (position 16). The dead provider's
+  unfinished plan is not carried over.
 - **Shutdown.** An orderly stop first closes a runtime-wide shutdown gate:
   every ordinary actuation source is refused or drained (the API but the
   software stop, the tree, FAULT hooks, the device-loss re-assert worker, the
