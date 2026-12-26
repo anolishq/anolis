@@ -329,7 +329,7 @@ def test_invalid_yaml_handling(runtime_path: Path, provider_path: Path, port: in
 
 
 def test_unknown_device_type(runtime_path: Path, provider_path: Path, port: int) -> None:
-    """Test that unknown device types cause provider to fail fast at startup."""
+    """Test that the provider refuses an unknown device type and says so."""
 
     config_path = create_unknown_type_config()
 
