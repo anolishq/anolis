@@ -78,6 +78,10 @@ SDKs reach 1.0 separately, after they adopt controller-loss
   (runtime HTTP, machine profile, telemetry), shell tests, observability, docs, version-sync, clang-tidy on changed lines,
   the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow, and the recorded behaviour), ThreadSanitizer, and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
   no-automation runs on `main` only; a CI failure on `main` opens a `ci-main` issue like the extended lanes do.
+- **Merge queue**: PRs merge to `main` through a merge queue, set by anolishq/.github's
+  `scripts/apply-branch-protection.sh`. A PR need not be up to date with `main`: the queue tests it merged onto the
+  latest `main`, runs the CI workflow on that (`merge_group`), and merges once `ok` passes. Clang-tidy and the
+  `main`-only lanes do not run in the queue. Queue a PR with auto-merge (`gh pr merge --squash --auto`).
 - **Advisory lanes**: optional non-blocking lanes may be added as needed.
 - **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan), valgrind and fuzz run on every PR
   to and push to `main` (path-filtered) through `extended.yml` and `hardening.yml`; coverage runs on `main` only. A
