@@ -172,7 +172,16 @@ def check_wording() -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="git ref whose regressions and witnesses must be unchanged")
+    parser.add_argument("--wording-only", action="store_true", help="check only the tracked Markdown's wording")
     args = parser.parse_args()
+    if args.wording_only:
+        try:
+            check_wording()
+        except CheckError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        print("wording check passed")
+        return 0
     if shutil.which("java") is None:
         print("error: java is not on PATH; tla2tools.jar needs Java 11 or later", file=sys.stderr)
         return 2
