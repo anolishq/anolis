@@ -115,7 +115,9 @@ TEST(ProviderHandleTest, TryGetHealthGivesUpOnABusySession) {
     auto stuck = start_stuck_read(handle);
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_FALSE(handle.health(250ms).ok());
+    const auto read = handle.health(250ms);
+    ASSERT_FALSE(read.ok());
+    EXPECT_EQ(read.error().code, anolis::values::Status::DeadlineExceeded);
     const auto waited = elapsed_since(start);
     EXPECT_GE(waited, 250ms);
     EXPECT_LT(waited, 1000ms) << "waited out the stuck read";

@@ -262,9 +262,9 @@ TEST_F(HealthSnapshotCollectorTest, ReportFromProviderLostDuringGetHealthIsDropp
     EXPECT_FALSE(snap[0].degraded);
 }
 
-// #185: a provider is degraded when it says so itself, or when its report has
-// an unreachable or faulted device; every such entry counts, a duplicate
-// included, and a stale one does not (#1101).
+// #185: a provider is degraded when it reports itself DEGRADED or FAULT, or
+// when its report has an unreachable or faulted device; every such entry
+// counts, a duplicate included, and a stale one does not (#1101).
 TEST_F(HealthSnapshotCollectorTest, TheReportDecidesDegradedAndTheFailedCount) {
     namespace adpp = anolis::deviceprovider::v1;
     RegisterDevices(1);
@@ -282,6 +282,17 @@ TEST_F(HealthSnapshotCollectorTest, TheReportDecidesDegradedAndTheFailedCount) {
     ASSERT_EQ(snap.size(), 1u);
     ASSERT_TRUE(snap[0].reported.has_value());
     EXPECT_EQ(snap[0].reported->state, "STATE_DEGRADED");
+    EXPECT_EQ(snap[0].failed_device_count, 0);
+    EXPECT_TRUE(snap[0].degraded);
+
+    ON_CALL(*mock_provider, get_health(_)).WillByDefault(Invoke([](GetHealthResponse &response) {
+        response.mutable_provider()->set_state(adpp::ProviderHealth::STATE_FAULT);
+        return true;
+    }));
+    snap = collect();
+    ASSERT_EQ(snap.size(), 1u);
+    ASSERT_TRUE(snap[0].reported.has_value());
+    EXPECT_EQ(snap[0].reported->state, "STATE_FAULT");
     EXPECT_EQ(snap[0].failed_device_count, 0);
     EXPECT_TRUE(snap[0].degraded);
 
