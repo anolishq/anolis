@@ -188,11 +188,11 @@ about this rig:
 **What the test leaves behind: a rule for what goes where.**
 
 - Protection that must hold in every mode, and when the runtime is down,
-  belongs in the device: firmware, or failing that its provider. The layer
-  is not a safety function.
-- A correction to one device's own reading that every consumer wants, such
-  as a calibration offset or a glitch at the source, belongs in that
-  device's provider.
+  is placed by [control placement](control-placement.md) R3. The layer is
+  not a safety function.
+- A correction to one device's own reading, such as a calibration offset or
+  a glitch at the source, is placed by
+  [control placement](control-placement.md) R7.
 - Sequencing and decisions belong in the tree, which may compute for its own
   use with the scripting it already has.
 - A value computed from signals that should itself be a signal belongs in
@@ -1231,8 +1231,8 @@ starts events, and the table above is the beginning of saying which.
   show a derived value. Nothing on the machine can act on it, and the
   definition would live outside the machine's configuration.
 
-Computing in a device's own provider or firmware is not rejected. O0 says
-what belongs there.
+Computing in a device's own provider or firmware is not rejected.
+[Control placement](control-placement.md) says what belongs there.
 
 ## Not in scope
 

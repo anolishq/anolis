@@ -18,7 +18,9 @@ This guide defines safe operating procedures for Anolis-managed hardware systems
 4. Visibility first: read-only diagnostics remain available across modes.
 5. Hardware safety remains external: software controls do not replace interlocks
    or emergency-stop systems. The runtime can only command devices that remain
-   powered — see Stop categories below.
+   powered — see Stop categories below. Which protection belongs in hardware,
+   a device or the runtime is set out in
+   [control placement](rfcs/control-placement.md), R3 and R4.
 
 ## Stop categories: what software can and cannot be
 
