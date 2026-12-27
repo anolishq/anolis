@@ -1491,10 +1491,11 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                     .string();
         }
 
-        // A relative behavior_tree is resolved against the config file's
-        // directory, as data_dir is (#804). A tree found only relative to the
-        // start directory still loads, with a warning, so configs written for
-        // the old rule keep working until they move.
+        // A relative behavior_tree is looked up beside the config file first,
+        // as data_dir is (#804), then from the start directory, as provider
+        // args are. The second step serves the project path token
+        // (`../anolis-projects/projects/<p>/...`), which tools rewrite and a
+        // source run reads from a sibling directory (anolishq/.github#205).
         if (!config.automation.behavior_tree.empty()) {
             const std::filesystem::path tree(config.automation.behavior_tree);
             if (!tree.is_absolute()) {
@@ -1506,12 +1507,9 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                 // #898).
                 if (!std::filesystem::is_regular_file(from_config, ec) && !from_cwd.empty() &&
                     std::filesystem::is_regular_file(from_cwd, ec)) {
-                    const auto suggested = std::filesystem::relative(from_cwd, config.config_dir, ec);
-                    LOG_WARN("[Config] automation.behavior_tree '"
+                    LOG_INFO("[Config] automation.behavior_tree '"
                              << config.automation.behavior_tree << "' was found relative to the start directory ("
-                             << from_cwd.string()
-                             << "), not to the config file's directory. That fallback is deprecated: write it as '"
-                             << (suggested.empty() ? from_cwd.string() : suggested.generic_string()) << "'.");
+                             << from_cwd.string() << "), not beside the config file.");
                     config.automation.behavior_tree = from_cwd.string();
                 } else {
                     // A tree beside the config wins. A different file at the old

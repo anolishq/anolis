@@ -18,7 +18,10 @@ cmake --preset dev-release && cmake --build --preset dev-release
 explicitly if that is the path you want.)
 
 Provider paths in that config are resolved relative to the working directory, so
-a dev config can point straight at sibling build trees. This is the fastest loop
+a dev config can point straight at sibling build trees. So can
+`automation.behavior_tree`: a relative tree path is looked up beside the config
+file first, then from the working directory, which is how the project path
+token (`../anolis-projects/projects/<project>/behaviors/...`) resolves here. This is the fastest loop
 and the one to use while changing code.
 
 **That trick is dev-only.** The runtime `execv`s a provider — there is no `PATH`
