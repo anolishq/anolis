@@ -1095,20 +1095,6 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
             if (!ensure_mapping(yaml["telemetry"], "telemetry", error)) {
                 return false;
             }
-            warn_unknown_keys(yaml["telemetry"], "telemetry", {"enabled", "influxdb", "health_interval_ms"});
-
-            if (yaml["telemetry"]["enabled"]) {
-                config.telemetry.enabled = yaml["telemetry"]["enabled"].as<bool>();
-            }
-
-            if (yaml["telemetry"]["health_interval_ms"]) {
-                config.telemetry.health_interval_ms = yaml["telemetry"]["health_interval_ms"].as<int>();
-                if (config.telemetry.health_interval_ms < 0) {
-                    error = "telemetry.health_interval_ms must be >= 0";
-                    return false;
-                }
-            }
-
             // The flat keys were renamed under `telemetry.influxdb` and are no
             // longer read (anolishq/.github#205). Refuse them, so a config that
             // still uses them fails at load and does not run on the defaults.
@@ -1120,8 +1106,22 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                      {"batch_size", "batch_size"},
                      {"flush_interval_ms", "flush_interval_ms"}}) {
                 if (yaml["telemetry"][flat_key]) {
-                    error = std::string("telemetry.") + flat_key + " is no longer accepted; use telemetry.influxdb." +
-                            nested_key;
+                    error = std::format("telemetry.{} is no longer accepted; use telemetry.influxdb.{}", flat_key,
+                                        nested_key);
+                    return false;
+                }
+            }
+
+            warn_unknown_keys(yaml["telemetry"], "telemetry", {"enabled", "influxdb", "health_interval_ms"});
+
+            if (yaml["telemetry"]["enabled"]) {
+                config.telemetry.enabled = yaml["telemetry"]["enabled"].as<bool>();
+            }
+
+            if (yaml["telemetry"]["health_interval_ms"]) {
+                config.telemetry.health_interval_ms = yaml["telemetry"]["health_interval_ms"].as<int>();
+                if (config.telemetry.health_interval_ms < 0) {
+                    error = "telemetry.health_interval_ms must be >= 0";
                     return false;
                 }
             }

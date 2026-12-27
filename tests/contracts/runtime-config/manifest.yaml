@@ -168,9 +168,24 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/schema/29-mode-transition-call-bad-handle.yaml
     expect: invalid/schema
     note: a mode-transition call's device_handle must be provider_id/device_id (#1061)
-  - file: tests/contracts/runtime-config/invalid/schema/30-telemetry-flat-keys-retired.yaml
+  - file: tests/contracts/runtime-config/invalid/schema/30-telemetry-flat-influx-url.yaml
     expect: invalid/schema
-    note: the flat telemetry keys are refused; they are named under telemetry.influxdb (anolishq/.github#205)
+    note: the flat telemetry.influx_url is refused; use telemetry.influxdb.url (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/31-telemetry-flat-influx-org.yaml
+    expect: invalid/schema
+    note: the flat telemetry.influx_org is refused; use telemetry.influxdb.org (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/32-telemetry-flat-influx-bucket.yaml
+    expect: invalid/schema
+    note: the flat telemetry.influx_bucket is refused; use telemetry.influxdb.bucket (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/33-telemetry-flat-influx-token.yaml
+    expect: invalid/schema
+    note: the flat telemetry.influx_token is refused; use telemetry.influxdb.token (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/34-telemetry-flat-batch-size.yaml
+    expect: invalid/schema
+    note: the flat telemetry.batch_size is refused; use telemetry.influxdb.batch_size (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/35-telemetry-flat-flush-interval-ms.yaml
+    expect: invalid/schema
+    note: the flat telemetry.flush_interval_ms is refused; use telemetry.influxdb.flush_interval_ms (anolishq/.github#205)
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime
     note: restart backoff array length does not match policy length

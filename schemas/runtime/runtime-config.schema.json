@@ -520,13 +520,20 @@
           "type": "integer",
           "minimum": 0,
           "description": "Provider/device health snapshot ingestion cadence in milliseconds (anolis_provider_health / anolis_device_health measurements). Each snapshot performs a live provider GetHealth round-trip. 0 disables ingestion. Default 15000."
-        },
-        "influx_url": false,
-        "influx_org": false,
-        "influx_bucket": false,
-        "influx_token": false,
-        "batch_size": false,
-        "flush_interval_ms": false
+        }
+      },
+      "propertyNames": {
+        "description": "The flat keys are refused; each is named under telemetry.influxdb. This names the key and not its value, so a token's text is not printed.",
+        "not": {
+          "enum": [
+            "influx_url",
+            "influx_org",
+            "influx_bucket",
+            "influx_token",
+            "batch_size",
+            "flush_interval_ms"
+          ]
+        }
       },
       "additionalProperties": true
     },
