@@ -35,6 +35,10 @@ commit messages only.
 
 ### Changed
 
+- CI's compatibility lane, the soak test and the release's checks use
+  anolis-provider-sim v0.5.0, pinned in `.ci/dependency-pins.yml`. It was
+  v0.4.0. The docs snippet check validates against v0.5.0's config schema,
+  and the simulator quickstart downloads v0.5.0.
 - **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
   a request could still use for `label`. It was due to go after 0.9.x. A
   request that sends it is refused with `400 INVALID_ARGUMENT`, and no run
@@ -57,6 +61,14 @@ commit messages only.
   keeps the version it has. The runtime can stop sending `experiment_label` in
   run records only once 0.3.0 is what installs get (anolishq/.github#205).
   Renovate does not track this default (#1058).
+- **Breaking:** the runtime no longer loads a config with a flat telemetry
+  key: `telemetry.influx_url`, `influx_org`, `influx_bucket`, `influx_token`,
+  `batch_size` or `flush_interval_ms`. They were deprecated in favour of
+  `telemetry.influxdb.*` and still applied, with a warning. `--check-config`
+  and startup now fail, naming the key to use, and the runtime-config schema
+  refuses them. This is a breaking change for such a config: move each key
+  under `telemetry.influxdb`, dropping the `influx_` prefix. No project in
+  anolis-projects uses them (anolishq/.github#205).
 
 ### Fixed
 
