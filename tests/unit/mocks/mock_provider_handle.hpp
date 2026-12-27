@@ -11,6 +11,7 @@
 
 #include "protocol.pb.h"
 #include "provider/device_codec.hpp"
+#include "provider/health_codec.hpp"
 #include "provider/i_provider_handle.hpp"
 
 namespace anolis::tests {
@@ -65,14 +66,26 @@ public:
                 (override));
     MOCK_METHOD(bool, call, (const std::string &, uint32_t, const std::string &, const ValueMap &, CallResponse &),
                 (override));
-    MOCK_METHOD(bool, get_health, (GetHealthResponse &), (override));
+    // Health is mocked in the provider's own terms too, and converted by the
+    // codec ProviderHandle uses (#1101).
+    MOCK_METHOD(bool, get_health, (GetHealthResponse &));
 
-    // Not a mock method, so strict mocks need no expectation for it: records
-    // the wait, gives up while `session_busy` is set, and otherwise calls the
-    // mocked get_health, so a test that stubs get_health covers both (#411).
-    bool try_get_health(GetHealthResponse &response, std::chrono::milliseconds max_wait) override {
-        last_try_wait = max_wait;
-        return !session_busy && get_health(response);
+    // Not a mock method, so strict mocks need no expectation for it: with a
+    // wait, records it and gives up while `session_busy` is set; otherwise
+    // calls the mocked get_health, so a test that stubs get_health covers both
+    // (#411).
+    provider::Result<provider::ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override {
+        if (max_wait) {
+            last_try_wait = *max_wait;
+            if (session_busy) {
+                return provider::ExchangeError{values::Status::DeadlineExceeded, {}};
+            }
+        }
+        GetHealthResponse response;
+        if (!get_health(response)) {
+            return provider::ExchangeError{values::Status::Unspecified, {}};
+        }
+        return provider::to_provider_report(response);
     }
     bool session_busy = false;
     std::optional<std::chrono::milliseconds> last_try_wait;

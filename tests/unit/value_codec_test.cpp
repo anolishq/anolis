@@ -13,6 +13,7 @@
 
 #include "events/event_types.hpp"
 #include "provider/device_codec.hpp"
+#include "provider/health_codec.hpp"
 #include "values/parameter_types.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
@@ -277,4 +278,68 @@ TEST(DeviceCodecTest, EveryFieldConverts) {
     EXPECT_TRUE(set.args[0].required);
     EXPECT_EQ(set.args[0].max_uint64, 100u);
     EXPECT_FALSE(set.args[0].min_uint64.has_value());
+}
+
+// Both state enums convert by number and print as the protocol's State_Name,
+// an unnamed state included (#1101).
+TEST(HealthCodecTest, StatesKeepTheirNumberAndName) {
+    for (int raw = 0; raw <= 9; ++raw) {
+        adpp::GetHealthResponse response;
+        // Numbers past the named ones are the point of this test.
+        // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+        response.mutable_provider()->set_state(static_cast<adpp::ProviderHealth::State>(raw));
+        auto *device = response.add_devices();
+        // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+        device->set_state(static_cast<adpp::DeviceHealth::State>(raw));
+
+        const auto report = anolis::provider::to_provider_report(response);
+
+        EXPECT_EQ(static_cast<int>(report.state), raw);
+        EXPECT_EQ(anolis::provider::provider_state_name(report.state),
+                  adpp::ProviderHealth::State_Name(response.provider().state()))
+            << raw;
+        ASSERT_EQ(report.devices.size(), 1u);
+        EXPECT_EQ(static_cast<int>(report.devices[0].state), raw);
+        EXPECT_EQ(anolis::provider::device_state_name(report.devices[0].state),
+                  adpp::DeviceHealth::State_Name(device->state()))
+            << raw;
+    }
+    EXPECT_EQ(anolis::provider::device_state_name(anolis::provider::DeviceState::Unreachable), "STATE_UNREACHABLE");
+    EXPECT_EQ(anolis::provider::provider_state_name(anolis::provider::ProviderState::Degraded), "STATE_DEGRADED");
+}
+
+// The report keeps every field, the devices in order with a duplicate kept,
+// and last-seen to the millisecond as the health snapshot computed it (#1101).
+TEST(HealthCodecTest, EveryFieldConverts) {
+    adpp::GetHealthResponse response;
+    response.mutable_provider()->set_state(adpp::ProviderHealth::STATE_DEGRADED);
+    response.mutable_provider()->set_message("bus slow");
+    (*response.mutable_provider()->mutable_metrics())["queue_depth"] = "4";
+    auto *seen = response.add_devices();
+    seen->set_device_id("pump0");
+    seen->set_state(adpp::DeviceHealth::STATE_STALE);
+    seen->set_message("late");
+    (*seen->mutable_metrics())["watchdog_armed"] = "true";
+    seen->mutable_last_seen()->set_seconds(1700000000);
+    seen->mutable_last_seen()->set_nanos(987654321);
+    auto *unseen = response.add_devices();
+    unseen->set_device_id("valve0");
+    unseen->set_state(adpp::DeviceHealth::STATE_UNREACHABLE);
+    response.add_devices()->set_device_id("pump0");
+
+    const auto report = anolis::provider::to_provider_report(response);
+
+    EXPECT_EQ(report.state, anolis::provider::ProviderState::Degraded);
+    EXPECT_EQ(report.message, "bus slow");
+    EXPECT_EQ(report.metrics, (std::map<std::string, std::string>{{"queue_depth", "4"}}));
+    ASSERT_EQ(report.devices.size(), 3u);
+    EXPECT_EQ(report.devices[0].device_id, "pump0");
+    EXPECT_EQ(report.devices[0].state, anolis::provider::DeviceState::Stale);
+    EXPECT_EQ(report.devices[0].message, "late");
+    EXPECT_EQ(report.devices[0].metrics, (std::map<std::string, std::string>{{"watchdog_armed", "true"}}));
+    EXPECT_EQ(report.devices[0].last_seen_epoch_ms, int64_t{1700000000987});
+    EXPECT_EQ(report.devices[1].device_id, "valve0");
+    EXPECT_EQ(report.devices[1].state, anolis::provider::DeviceState::Unreachable);
+    EXPECT_FALSE(report.devices[1].last_seen_epoch_ms.has_value());
+    EXPECT_EQ(report.devices[2].device_id, "pump0");
 }

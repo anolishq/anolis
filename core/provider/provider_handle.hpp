@@ -88,11 +88,8 @@ public:
               anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error,
               const DispatchCheck &may_dispatch) override;
 
-    /** @brief Fetch provider-reported health via ADPP GetHealth. */
-    bool get_health(anolis::deviceprovider::v1::GetHealthResponse &response) override;
-    /** @brief GetHealth that waits at most `max_wait` for a busy session (#411). */
-    bool try_get_health(anolis::deviceprovider::v1::GetHealthResponse &response,
-                        std::chrono::milliseconds max_wait) override;
+    /** @brief GetHealth, converted; with `max_wait`, waits at most that for a busy session (#411). */
+    Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override;
 
     /**
      * @brief Return the last client-side or provider-reported error.
@@ -132,7 +129,7 @@ private:
     std::atomic<uint32_t> next_request_id_;
     // Guards error_ and serializes the one-in-flight request. `mutable` so the
     // const last_error() can copy error_ under the lock; timed so
-    // try_get_health() can stop waiting for it.
+    // health(max_wait) can stop waiting for it.
     mutable std::timed_mutex mutex_;
 
     int timeout_ms_;        // ADPP operation timeout
@@ -188,10 +185,6 @@ private:
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
                          anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                          anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms);
-
-    /** @brief GetHealth, with an optional bound on the wait for the session. */
-    bool get_health_impl(anolis::deviceprovider::v1::GetHealthResponse &response,
-                         std::optional<std::chrono::milliseconds> lock_wait);
 
     /** @brief start(), with `Hello` and `WaitReady` cut short at `deadline` when given. */
     bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake);

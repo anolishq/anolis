@@ -115,7 +115,9 @@ struct Provider : provider::IProviderHandle {
               adpp::CallResponse &) override {
         return true;
     }
-    bool get_health(adpp::GetHealthResponse &) override { return false; }
+    provider::Result<provider::ProviderReport> health(std::optional<std::chrono::milliseconds>) override {
+        return provider::ExchangeError{values::Status::Unavailable, "no health in the benchmark"};
+    }
     std::string last_error() const override { return {}; }
     adpp::Status_Code last_status_code() const override { return adpp::Status_Code_CODE_OK; }
     const std::string &provider_id() const override { return id; }
