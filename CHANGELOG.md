@@ -95,6 +95,14 @@ commit messages only.
   workspaces or the installed configs checked uses it (anolishq/.github#205).
   An install that keeps a `runtime.yaml` with the old key now stops, saying
   to fix that file.
+- CI runs less on narrow pull requests. A change only to `justfile` runs no
+  lane; nothing in CI runs it. A change only to `.ci/dependency-pins.yml`
+  runs the compatibility lane and the TLA+ model, which read it, and not the
+  build matrix. The TLA+ job runs the model only when `tla/`, the pins or
+  `ci.yml` change, and on every push to main; a Markdown-only pull request
+  gets just its wording check (`tla/check.py --wording-only`). The
+  clang-tidy job builds only the generated headers it reads
+  (`ci-linux-release-strict-generated`), not the whole preset.
 
 ### Fixed
 

@@ -34,12 +34,17 @@ jobs:
       cpp: ${{ steps.cppfilter.outputs.cpp }}
       docs: ${{ steps.docsfilter.outputs.docs }}
       observability: ${{ steps.obsfilter.outputs.observability }}
+      pins: ${{ steps.tlafilter.outputs.pins }}
+      tla: ${{ steps.tlafilter.outputs.tla }}
+      markdown: ${{ steps.tlafilter.outputs.markdown }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         with:
           predicate-quantifier: every
+          # No CI step runs the justfile. Only the compatibility lane and the
+          # TLA+ model read the dependency pins; the pins output runs them.
           filters: |
             code:
               - '**'
@@ -50,6 +55,8 @@ jobs:
               - '!**/*.jpg'
               - '!**/*.jpeg'
               - '!**/*.gif'
+              - '!justfile'
+              - '!.ci/dependency-pins.yml'
             # What the runtime build and its tests can see: code, minus the shell
             # installer and the observability stack, which have their own lanes
             # and nothing in CMake or CTest reads. Keep in step with the
@@ -63,6 +70,8 @@ jobs:
               - '!**/*.jpg'
               - '!**/*.jpeg'
               - '!**/*.gif'
+              - '!justfile'
+              - '!.ci/dependency-pins.yml'
               - '!tools/**'
               - '!tests/shell/**'
               - '!observability/**'
@@ -111,6 +120,21 @@ jobs:
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/ci.yml'
+      # What the TLA+ job reads. The model check depends only on tla/, the
+      # tla_tools pin and the job; the wording check reads every tracked *.md.
+      # The compatibility lane reads the provider_sim pin.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: tlafilter
+        with:
+          filters: |
+            pins:
+              - '.ci/dependency-pins.yml'
+            tla:
+              - 'tla/**'
+              - '.ci/dependency-pins.yml'
+              - '.github/workflows/ci.yml'
+            markdown:
+              - '**/*.md'
 
   docs:
     name: Docs
@@ -508,7 +532,7 @@ jobs:
   anolis-provider-compat:
     name: anolis-provider-compat
     needs: [changes]
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.native == 'true' || needs.changes.outputs.pins == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
 
@@ -604,19 +628,30 @@ jobs:
       # compile commands; without them a changed line there fails as
       # "file not found".
       configure-preset: ci-linux-release-strict
+      # Builds only the generated headers clang-tidy reads (the protobuf
+      # headers and anolis_build_id.hpp), not the whole preset.
+      build-preset: ci-linux-release-strict-generated
       blocking: true
       # On a cold vcpkg cache (a new runner image, before main has saved
       # one) configure alone takes about 29 minutes here, past the default 30.
       timeout-minutes: 60
 
+  # The model check runs when what it reads changes, and on every run that is
+  # not a pull request. A pull request that changes only Markdown gets the
+  # wording check alone, which scans every tracked *.md and needs no Java.
   tla:
     name: TLA+ model
+    needs: [changes]
+    if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    env:
+      MODEL: ${{ needs.changes.outputs.tla == 'true' || github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.MODEL == 'true'
         with:
           distribution: temurin
           java-version: "21"
@@ -626,11 +661,16 @@ jobs:
           python-version: "3.12"
 
       - name: Fetch main for the append-only check
-        if: github.event_name == 'pull_request'
+        if: env.MODEL == 'true' && github.event_name == 'pull_request'
         run: git fetch --depth=1 origin main
 
       - name: Check the model
+        if: env.MODEL == 'true'
         run: python3 tla/check.py ${{ github.event_name == 'pull_request' && '--base origin/main' || '' }}
+
+      - name: Check the wording
+        if: env.MODEL != 'true'
+        run: python3 tla/check.py --wording-only
 
   ok:
     name: ok
