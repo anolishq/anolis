@@ -13,6 +13,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
+      - "justfile"
+      - ".ci/dependency-pins.yml"
       - "tools/**"
       - "tests/shell/**"
       - "observability/**"
@@ -23,8 +25,8 @@ on:
 
 concurrency:
   group: anolis-hardening-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  # A later push to a pull request supersedes the run before it. On main
-  # each run checks a different merge: keyed on its commit, each gets its own
+  # Off main (a dispatch on a tag or branch), a later run supersedes the one
+  # before it. On main each run checks a different merge: keyed on its commit, each gets its own
   # group, so none is cancelled or left pending behind another (#504). One
   # group per ref keeps only one pending run, so a third quick merge dropped
   # the second unstarted.
