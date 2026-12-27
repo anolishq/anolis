@@ -139,6 +139,7 @@ TEST_F(DeviceRegistryConcurrencyTest, DiscoverProviderReplaceFailureKeepsPreviou
     EXPECT_CALL(*mock, last_error()).WillOnce(ReturnPointee(&mock->_err));
 
     ASSERT_FALSE(registry->discover_provider("sim0", *mock, true));
+    EXPECT_NE(registry->last_error().find("transport closed"), std::string::npos) << registry->last_error();
 
     // Replacement discovery failure must not mutate existing inventory.
     EXPECT_EQ(registry->device_count(), 3u);

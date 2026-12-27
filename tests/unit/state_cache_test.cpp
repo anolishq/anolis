@@ -612,8 +612,7 @@ TEST_F(StateCacheShutdownTest, ReadFailureBeforeShutdownLogsErrorAndReportsLoss)
 TEST_F(StateCacheShutdownTest, AFailedReadLogsItsOwnErrorNotTheLastExchanges) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
-    mock_provider->own_failure =
-        provider::ExchangeError{anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE, "dev1 did not answer"};
+    mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::Unavailable, "dev1 did not answer"};
     ON_CALL(*mock_provider, last_error()).WillByDefault(Return("rlht0/set_mode refused"));
 
     const std::string log = poll_once_capturing_log(*state_cache, *provider_registry);

@@ -270,8 +270,9 @@ bool Runtime::init_providers(std::string &error) {
             provider_config.id, provider_config.command, provider_config.args, provider_config.timeout_ms,
             provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms);
 
-        if (!provider->start()) {
-            error = "Failed to start provider '" + provider_config.id + "': " + provider->last_error();
+        const auto started = provider->start(std::nullopt);
+        if (!started) {
+            error = "Failed to start provider '" + provider_config.id + "': " + started.error().message;
             return false;
         }
 
@@ -1571,14 +1572,15 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // timeout_ms bounds the whole attempt: Hello and WaitReady share it, each
     // waiting at most what is left, so a replacement that cannot be ready in
     // time is refused while it starts rather than after it is up (#556).
-    if (!provider->start_within(std::chrono::milliseconds(timeout_ms))) {
+    const auto started = provider->start(std::chrono::milliseconds(timeout_ms));
+    if (!started) {
         const auto elapsed = elapsed_ms();
         if (elapsed >= timeout_ms) {
             LOG_ERROR("[Runtime] Restart timeout exceeded for provider '" << provider_id << "' during start() ("
                                                                           << elapsed << "ms >= " << timeout_ms
-                                                                          << "ms): " << provider->last_error());
+                                                                          << "ms): " << started.error().message);
         } else {
-            LOG_ERROR("[Runtime] Failed to start provider '" << provider_id << "': " << provider->last_error());
+            LOG_ERROR("[Runtime] Failed to start provider '" << provider_id << "': " << started.error().message);
         }
         return false;
     }
