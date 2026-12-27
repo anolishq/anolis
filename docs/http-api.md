@@ -254,7 +254,9 @@ Notes:
    `stop_chain_mismatch` event (`device`, `expect`, `raised`, `reason`,
    `timestamp_ms`). While the state is `in_force` or `unknown`,
    `POST /v0/estop/clear` answers `409` FAILED_PRECONDITION with the reason in
-   `status.message`, and the latch stays engaged.
+   `status.message`, and the latch stays engaged. It answers the same while
+   `runtime.data_dir_must_exist` finds no data store, since a clear could not
+   be recorded (#1077); `estop.restored_reason` then says why.
 
 ### Device-loss latch
 
@@ -315,9 +317,10 @@ tied to a run by its time window.
 1. `POST /v0/runs` - open a run. Optional body: `label`, `params` (any
    object), `tag_scope`. Returns `409` while another run is open, and `500`
    when the run cannot be written to the run log (no run opens). A run's
-   record carries `label` and, through 0.9.x, the same value as the deprecated
-   `experiment_label`, which a request may still send instead of `label`.
-   Sent both with different values, the request is refused with `400`.
+   record carries `label` and, until 0.21.0, the same value as the deprecated
+   `experiment_label`. A request that sends `experiment_label` is refused with
+   `400`: send `label`.
+   <!-- DEPRECATED(remove-in: 0.21.0): drop the experiment_label sentence. -->
 2. `GET /v0/runs` - list runs, newest first (`limit`, `offset`).
 3. `GET /v0/runs/{run_id}` - one run.
 4. `POST /v0/runs/{run_id}/close` - close a run; idempotent. Optional
@@ -327,6 +330,11 @@ tied to a run by its time window.
 6. `POST /v0/runs/{run_id}/events` - add an operator marker: `type` (required,
    your own vocabulary, such as `feed` or `sample`), optional `payload` object
    and `occurred_at_epoch_ms`. Returns `409` on a closed run.
+
+Without a run journal, every `/v0/runs` route answers `503` UNAVAILABLE.
+`status.message` is `Run registry unavailable: <reason>` when the runtime knows
+why, such as a data store that is not there (#1077) or a run log it could not
+open, and `Run registry not enabled` otherwise.
 
 Runs need a writable `runtime.data_dir`; without one every run endpoint
 returns `503`.

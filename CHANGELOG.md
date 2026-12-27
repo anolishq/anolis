@@ -13,8 +13,44 @@ commit messages only.
 
 ## [Unreleased]
 
+### Added
+
+- `runtime.data_dir_must_exist: true` makes a `data_dir` that is missing, or
+  has no `.anolis-store` file, count as a disk that is not there (#1077). The
+  runtime then starts latched, with `estop.restored_reason` saying why, refuses
+  `POST /v0/estop/clear`, keeps no run journal (`/v0/runs` answers `503` with
+  the reason) and writes nothing under `data_dir`. Before, a stop engaged on a
+  disk that was not mounted at the next start was lost: the runtime started
+  unlatched and wrote its journal onto the disk underneath. The key is off by
+  default, so a config without it behaves as before. `/v0/runs` now also gives
+  the reason when the journal could not be opened.
+- `install.sh` writes `<data_dir>/.anolis-store` and sets
+  `runtime.data_dir_must_exist: true` where it can vouch for the store: the
+  prefix default, unless fstab mounts a disk there that is not mounted; a
+  mounted disk; or a directory holding a latch or a non-empty run index
+  (#1077). It warns, and changes nothing, for any other `data_dir`, including
+  an empty mount point or one holding only `runs/`, so an upgrade never latches
+  a machine whose store is there. It keeps a value the config already sets,
+  `false` included, and never writes the marker through a symbolic link.
+
+### Changed
+
+- **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
+  a request could still use for `label`. It was due to go after 0.9.x. A
+  request that sends it is refused with `400 INVALID_ARGUMENT`, and no run
+  opens. This is a breaking change for a client that names runs with
+  `experiment_label`: send `label`. A run record still carries `experiment_label` beside `label` until
+  0.21.0, for anolis-telemetry-export 0.2.0 and earlier, which read only that
+  name, and a stored record that has only `experiment_label` is still read
+  (anolishq/.github#205).
+
 ### Fixed
 
+- `--check-config` refuses a safety safe-state or mode-transition call whose
+  `device_handle` names a provider not in `providers[]`, as it already did for
+  `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
+  at startup or at a stop, as a missing device. A config that names an
+  undeclared provider in a call no longer loads.
 - A signal reading with no value is `"value": null` in `/v0/state` and in
   `state_update`, and is written to telemetry with its quality and no value
   field (#1063). REST sent `{"type": "unknown"}`, outside the OpenAPI

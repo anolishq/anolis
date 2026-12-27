@@ -241,6 +241,11 @@
           "type": "string",
           "description": "Runtime data directory (e-stop latch, run journal). Absent => anolis-data beside the config file. A relative path is resolved against the config file's directory, not the working directory."
         },
+        "data_dir_must_exist": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, data_dir counts as the store only if it holds an .anolis-store file. Otherwise the runtime starts latched, refuses a clear, keeps no run journal and writes nothing under data_dir, as for a disk that is not mounted (#1077)."
+        },
         "mode": false
       },
       "additionalProperties": true

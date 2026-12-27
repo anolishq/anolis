@@ -58,7 +58,7 @@
 #include <openssl/evp.h>
 
 #include "automation/bt_runtime.hpp"
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 #endif
 
 // HttpHandlersTest disabled under ThreadSanitizer due to cpp-httplib incompatibility.
@@ -1036,6 +1036,29 @@ TEST_F(HttpHandlersTest, GetRuntimeStatusCarriesTheStopChainWithItsExpectations)
     // The server holds a pointer to the monitor: stop it before the monitor goes.
     client.reset();
     server->stop();
+}
+
+// #1077: with no journal because the data store is not there, /v0/runs says so.
+TEST_F(HttpHandlersTest, RunsSayWhyTheRegistryIsUnavailable) {
+    client.reset();
+    server->stop();
+    runtime::HttpConfig http_config;
+    http_config.enabled = true;
+    http_config.bind = "127.0.0.1";
+    http_config.port = 0;
+    HttpServerDependencies dependencies(*registry, *state_cache, *call_router, *provider_registry);
+    dependencies.run_journal_unavailable = "the data store is not there: /mnt/data does not exist";
+    server = std::make_unique<HttpServer>(http_config, 100, std::move(dependencies));
+    std::string error;
+    ASSERT_TRUE(server->start(error)) << error;
+    client = std::make_unique<httplib::Client>("127.0.0.1", server->get_port());
+    client->set_connection_timeout(1, 0);
+
+    auto res = client->Post("/v0/runs", "{}", "application/json");
+    ASSERT_TRUE(res);
+    EXPECT_EQ(res->status, 503);
+    const auto message = nlohmann::json::parse(res->body)["status"]["message"].get<std::string>();
+    EXPECT_EQ(message, "Run registry unavailable: the data store is not there: /mnt/data does not exist");
 }
 
 // Review of #903: POST /v0/runs answers 409 only while another run is open,

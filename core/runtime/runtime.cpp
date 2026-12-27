@@ -21,9 +21,9 @@
 
 #if ANOLIS_ENABLE_AUTOMATION
 #include "automation/bt_runtime.hpp"
-#include "automation/mode_manager.hpp"
 #include "automation/parameter_manager.hpp"
-#include "automation/parameter_types.hpp"
+#include "control/mode_manager.hpp"
+#include "values/parameter_types.hpp"
 #endif
 #include "control/provider_value_bridge.hpp"
 #include "health/health_snapshot.hpp"
@@ -223,8 +223,24 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     // The latch survives a restart: one file per machine under data_dir, keyed
     // by the config file's directory (#482). Restored here, before providers
     // start and long before HTTP opens.
-    safe_state_controller_->attach_latch_store(std::make_unique<control::LatchStore>(
-        config_.runtime.data_dir.empty() ? "anolis-data" : config_.runtime.data_dir, config_.config_dir));
+    {
+        const std::string data_dir = config_.runtime.data_dir.empty() ? "anolis-data" : config_.runtime.data_dir;
+        auto store = std::make_unique<control::LatchStore>(data_dir, config_.config_dir);
+        // With runtime.data_dir_must_exist, a missing or unmarked data_dir is a
+        // disk that is not there, not a new store: start latched and write
+        // nothing under it (#1077).
+        if (config_.runtime.data_dir_must_exist) {
+            store_missing_ = control::LatchStore::missing_store(data_dir);
+        }
+        if (store_missing_) {
+            LOG_ERROR("[Runtime] The data store is not there: "
+                      << *store_missing_
+                      << ". Starting latched, with no run journal, and writing "
+                         "nothing under it.");
+            store->mark_unavailable(*store_missing_);
+        }
+        safe_state_controller_->attach_latch_store(std::move(store));
+    }
 
     // Per-device loss latch (#285). Blocks the behaviour tree from re-commanding
     // a device that went unreachable, until an operator deliberately re-enters
@@ -963,6 +979,7 @@ bool Runtime::init_http(std::string &error) {
         dependencies.event_emitter = event_emitter_;          // optional: SSE emitter
         dependencies.telemetry_sink = telemetry_sink_.get();  // optional: telemetry health surface
         dependencies.run_journal = run_journal_.get();        // optional: run registry
+        dependencies.run_journal_unavailable = run_journal_unavailable_;
 #if ANOLIS_ENABLE_AUTOMATION
         dependencies.mode_manager = mode_manager_.get();            // optional: automation mode
         dependencies.parameter_manager = parameter_manager_.get();  // optional: runtime parameters
@@ -1046,6 +1063,10 @@ bool Runtime::init_runs(std::string & /*error*/) {
     const std::string data_dir = config_.runtime.data_dir.empty() ? "anolis-data" : config_.runtime.data_dir;
     const std::string runtime_name = config_.runtime.name.empty() ? "default" : config_.runtime.name;
 
+    if (store_missing_) {
+        run_journal_unavailable_ = "the data store is not there: " + *store_missing_;
+        return true;
+    }
     run_journal_ = std::make_unique<runs::RunJournal>(data_dir, runtime_name, config_.polling.interval_ms);
 
     std::string runs_error;
@@ -1053,6 +1074,7 @@ bool Runtime::init_runs(std::string & /*error*/) {
         // Non-fatal: the runtime stays up without the run registry; /v0/runs then
         // reports UNAVAILABLE rather than blocking startup on a data-dir problem.
         LOG_WARN("[Runtime] Run registry unavailable: " << runs_error);
+        run_journal_unavailable_ = runs_error;
         run_journal_.reset();
     } else {
         LOG_INFO("[Runtime] Run registry ready (data_dir=" << data_dir << ")");

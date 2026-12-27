@@ -617,7 +617,7 @@ http:
   enabled: false
 
 providers:
-  - id: test
+  - id: bread0
     command: /path/to/provider
 
 logging:
@@ -675,7 +675,7 @@ http:
   enabled: false
 
 providers:
-  - id: test
+  - id: sim0
     command: /path/to/provider
 
 automation:
@@ -2533,4 +2533,20 @@ TEST_F(ConfigTest, ADirectoryBesideTheConfigDoesNotHideTheTreeUnderTheStartDirec
     EXPECT_TRUE(fs::equivalent(config.automation.behavior_tree, temp_dir / "start" / "tree.xml", ec))
         << config.automation.behavior_tree;
     EXPECT_NE(log.find("relative to the start directory"), std::string::npos) << log;
+}
+
+// #1077: off unless the config sets it.
+TEST_F(ConfigTest, DataDirMustExistIsReadAndOffByDefault) {
+    const std::string base = "\nhttp:\n  enabled: false\nproviders:\n  - id: test\n    command: /path/to/provider\n";
+    RuntimeConfig config;
+    std::string error;
+    ASSERT_TRUE(load_config(create_config_file("dd_default.yaml", "runtime:\n  name: a\n" + base), config, error))
+        << error;
+    EXPECT_FALSE(config.runtime.data_dir_must_exist);
+
+    RuntimeConfig strict;
+    ASSERT_TRUE(load_config(create_config_file("dd_strict.yaml", "runtime:\n  data_dir_must_exist: true\n" + base),
+                            strict, error))
+        << error;
+    EXPECT_TRUE(strict.runtime.data_dir_must_exist);
 }
