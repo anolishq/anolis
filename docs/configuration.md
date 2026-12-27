@@ -88,7 +88,14 @@ automation:
    directory, so a restart from anywhere finds the same latch (#562). The
    resolved path is logged at startup as `[Config] Data dir:`.
 2. `install.sh` writes `<prefix>/anolis-data` into the installed config, and
-   adds it on upgrade to a kept config that has none.
+   adds it on upgrade to a kept config that has none. It also writes the
+   `.anolis-store` marker and sets `runtime.data_dir_must_exist: true`
+   (item 3) where it can vouch for the store: the prefix default, unless fstab
+   mounts a disk there that is not mounted; a directory with a disk mounted on
+   it; or one that already holds a latch or a non-empty run index. Elsewhere
+   it leaves the key as it is and warns how to turn it on. A value the config
+   already sets, `false` included, is kept, and a marker that is a symbolic
+   link is never written through.
 3. With `runtime.data_dir_must_exist: true`, `data_dir` counts as the store
    only if it holds a file named `.anolis-store`. A `data_dir` that is missing,
    or has no marker, is treated as a disk that is not mounted (#1077): the
