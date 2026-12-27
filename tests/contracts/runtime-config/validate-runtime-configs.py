@@ -260,6 +260,58 @@ def _check_expected_success(
             )
 
 
+def _check_annotations(schema: dict, schema_path: Path, failures: list[Failure]) -> None:
+    """Every declared property explains itself, so a client need not keep its own copy (#293).
+
+    A property carries a title and a description, or refers to a $defs entry that does. A
+    default must satisfy its own property's schema. Properties repeated inside if/then/else/not
+    only constrain ones declared elsewhere, so they are not declarations.
+    """
+
+    def target(prop: dict) -> dict:
+        ref = prop.get("$ref")
+        if not isinstance(ref, str):
+            return prop
+        node: object = schema
+        for part in ref.removeprefix("#/").split("/"):
+            node = node[part] if isinstance(node, dict) else {}
+        return node if isinstance(node, dict) else {}
+
+    def walk(node: object, where: str) -> None:
+        if isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, f"{where}/{i}")
+            return
+        if not isinstance(node, dict):
+            return
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            for name, prop in properties.items():
+                if not isinstance(prop, dict):
+                    continue
+                described = target(prop)
+                missing = [key for key in ("title", "description") if not described.get(key)]
+                if missing:
+                    failures.append(
+                        Failure("annotations", schema_path, f"{where}/properties/{name} has no {' or '.join(missing)}")
+                    )
+                if "default" in prop:
+                    probe = {k: v for k, v in prop.items() if k != "default"}
+                    if not jsonschema.Draft7Validator(probe).is_valid(prop["default"]):
+                        failures.append(
+                            Failure(
+                                "annotations",
+                                schema_path,
+                                f"{where}/properties/{name} default {prop['default']!r} fails its own schema",
+                            )
+                        )
+        for key, child in node.items():
+            if key not in ("if", "then", "else", "not"):
+                walk(child, f"{where}/{key}")
+
+    walk(schema, "#")
+
+
 def _check_manifest(repo_root: Path, contract: str, fixtures: dict[str, list[Path]], failures: list[Failure]) -> None:
     """manifest.yaml, which the release publishes, lists every fixture once, with the outcome its directory means."""
     path = repo_root / "tests/contracts" / contract / "manifest.yaml"
@@ -361,6 +413,7 @@ def main() -> int:
     )
 
     failures: list[Failure] = []
+    _check_annotations(schema, schema_path, failures)
     _check_manifest(
         repo_root,
         "runtime-config",
