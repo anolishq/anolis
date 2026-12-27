@@ -1,6 +1,7 @@
 # RFC: actuation authority when a provider loses its controller
 
-**Status:** accepted; not implemented. Tracked under anolishq/anolis#985,
+**Status:** accepted; stage 1's provider side is implemented (the C++ SDK and
+the sim provider), the rest is not. Tracked under anolishq/anolis#985,
 in the stages below. A wire message's field numbers are final once a protocol
 release carries it; its behaviour stays provisional until stage 2. In
 user-facing docs the mechanism is the *controller-loss
@@ -32,7 +33,7 @@ How the runtime can go away, and what a provider sees:
 | Restart of one provider after an exchange outran `timeout_ms` | stdin EOF, then SIGKILL as above | the provider's own exit path; a new provider starts |
 | Crash | stdin EOF (the pipe's write end closes); under systemd, SIGTERM as well, since the unit stops | the provider's own exit path |
 | `systemctl stop` | SIGTERM to every process in the unit's cgroup (systemd's default `KillMode`) | the Python and Rust SDKs end the session in order; the C++ SDK has no SIGTERM handler and dies |
-| Hang of the tick thread | nothing: stdin stays open, and the poll threads keep reading | nothing: no SDK has a silence timer, and ADPP has no heartbeat |
+| Hang of the tick thread | nothing: stdin stays open, and the poll threads keep reading | nothing: no runtime sends SetWill or a heartbeat, so the C++ SDK's observe regime (stage 1) never starts its silence timer |
 | Hang of the whole process | nothing: stdin stays open, and the reads stop too | nothing in the provider |
 
 What each provider then does, as built:

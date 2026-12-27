@@ -20,7 +20,10 @@ The automation layer is a **consumer of kernel services**, NOT a replacement for
 - BT nodes consume a typed service context refreshed before every `tick()`
 - Signal reads are live `StateCache` queries (thread-safe), not a copied snapshot
 - State may change between node executions if polling updates occur concurrently
-- BT is **NOT for hard real-time control**; call latency is acceptable
+- BT is **NOT for hard real-time control**; call latency is acceptable. An
+  actuation whose correctness depends on its length ends in the device when
+  the device offers a timed command; see the control-placement RFC, R1
+  (`docs/rfcs/control-placement.md`)
 
 ### Blackboard Schema
 
