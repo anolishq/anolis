@@ -290,6 +290,13 @@ jobs:
       - name: Test the contract validators
         run: uv run pytest tests/contracts -q
 
+      # The folders of core/ include only earlier ones, so they cannot loop (#1080).
+      - name: Check the include order of core/
+        run: uv run python .ci/check-core-layers.py
+
+      - name: Test the include-order check
+        run: uv run pytest tests/ci -q
+
       - name: Validate machine profile contract
         run: uv run python tests/contracts/machine-profile/validate-machine-profiles.py
 
