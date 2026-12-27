@@ -4,9 +4,6 @@ fixtures:
   - file: tests/contracts/runtime-config/valid/01-minimal.yaml
     expect: valid
     note: minimal runtime config with no optional sections
-  - file: tests/contracts/runtime-config/valid/02-automation-behavior-tree-path-alias.yaml
-    expect: valid
-    note: automation enabled with behavior tree path alias
   - file: tests/contracts/runtime-config/valid/04-hooks-and-restart.yaml
     expect: valid
     note: hooks and restart policy configured together
@@ -85,7 +82,7 @@ fixtures:
     note: runtime_mode field is not permitted in config
   - file: tests/contracts/runtime-config/invalid/schema/02-automation-enabled-missing-behavior-tree.yaml
     expect: invalid/schema
-    note: automation enabled but behavior_tree_path absent
+    note: automation enabled but behavior_tree absent
   - file: tests/contracts/runtime-config/invalid/schema/03-cors-wildcard-credentials.yaml
     expect: invalid/schema
     note: CORS wildcard origin combined with credentials is forbidden
@@ -186,6 +183,12 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/schema/35-telemetry-flat-flush-interval-ms.yaml
     expect: invalid/schema
     note: the flat telemetry.flush_interval_ms is refused; use telemetry.influxdb.flush_interval_ms (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/36-automation-behavior-tree-path-beside-behavior-tree.yaml
+    expect: invalid/schema
+    note: automation.behavior_tree_path is refused, even beside automation.behavior_tree; use automation.behavior_tree (anolishq/.github#205)
+  - file: tests/contracts/runtime-config/invalid/schema/37-automation-behavior-tree-path-automation-off.yaml
+    expect: invalid/schema
+    note: automation.behavior_tree_path is refused with automation off too (anolishq/.github#205)
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime
     note: restart backoff array length does not match policy length

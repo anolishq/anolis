@@ -17,9 +17,8 @@ Scope:
 Compatibility notes for current wave:
 
 1. Unknown keys are intentionally allowed by schema to match runtime loader behavior (warn-and-ignore).
-2. The deprecated key `automation.behavior_tree_path` is still accepted. The
-   flat `telemetry.influx_*`, `telemetry.batch_size` and
-   `telemetry.flush_interval_ms` are refused.
+2. `automation.behavior_tree_path` and the flat `telemetry.influx_*`,
+   `telemetry.batch_size` and `telemetry.flush_interval_ms` are refused.
 3. Use runtime semantic validation (`anolis-runtime --check-config`) alongside schema validation.
 4. Runtime parser behavior (`yaml-cpp`) is authoritative for config semantics;
    schema tooling must not assume Python YAML parsing is equivalent for edge cases (for example duplicate keys and ambiguous scalar resolution).

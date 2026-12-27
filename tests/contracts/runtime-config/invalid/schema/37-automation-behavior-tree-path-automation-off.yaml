@@ -1,0 +1,10 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+automation:
+  enabled: false
+  behavior_tree_path: ../behaviors/demo.xml
+
+logging:
+  level: info
