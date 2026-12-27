@@ -36,8 +36,10 @@ files and not whether a dependency is needed.
 
 Whether the controller needs protobuf, or only uses its types as plain data.
 `protocol.pb.h` here is a hand-written header of plain structs with the accessors
-that the generated one has. `run.sh` builds 19 source files of the controller
-against it, unedited, with up to 18 of their unit test files, and runs them.
+that the generated one has. `run.sh` builds the controller's source files
+against it, unedited (19 at `5649cba`; 20 after step 4 adds
+`provider/value_codec.cpp`), with up to 18 of their unit test files, and runs
+them.
 
 ```bash
 tools/kernel/no-protobuf/run.sh build/ci-linux-release [<checkout>]

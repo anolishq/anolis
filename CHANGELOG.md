@@ -41,8 +41,11 @@ commit messages only.
   type and holds another, such as `int64` holding `2.5`, the value now reads
   `{"type": "double", "double": 2.5}` where it read
   `{"type": "int64", "int64": 0}`, and whether a reading counts as a change
-  follows the held value too. The router, the stop chain and the behaviour tree
-  already read the held value.
+  follows the held value too. A reading that declares a type and holds nothing
+  reads `null`, and counts as a change at every poll, as a reading of no
+  declared type always has; it read as a zero of the declared type, changed
+  once. The router, the stop chain and the behaviour tree already read the held
+  value.
 
 - **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
   a request could still use for `label`. It was due to go after 0.9.x. A

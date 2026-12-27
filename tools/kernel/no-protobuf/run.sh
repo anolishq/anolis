@@ -39,11 +39,12 @@ sources=("${root}/tests/unit/main.cpp")
 sources_used=0
 for name in "${controller[@]}"; do
     found=$(find "${root}/core" -name "${name}.cpp" -print)
-    if [[ -z "${found}" ]]; then
-        # Added after the checkout, as value_codec was in step 4 (#1098).
+    if [[ -z "${found}" && "${name}" == value_codec ]]; then
+        # Added by step 4 (#1098), after 5649cba.
         echo "not in this checkout: ${name}.cpp"
         continue
     fi
+    [[ -n "${found}" ]] || { echo "no ${name}.cpp under core/" >&2; exit 2; }
     [[ $(wc -l <<<"${found}") -eq 1 ]] || { echo "more than one ${name}.cpp under core/" >&2; exit 2; }
     sources+=("${found}")
     sources_used=$((sources_used + 1))
