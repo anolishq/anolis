@@ -1232,10 +1232,9 @@ starts events, and the table above is the beginning of saying which.
   definition would live outside the machine's configuration.
 
 Computing in a device's own provider or firmware is not rejected, except
-applying a fitted model or a filter in a provider, other than a workaround
-for a documented device defect, which
-[control placement](control-placement.md) R7 rejects. That RFC says what
-belongs where.
+what [control placement](control-placement.md) R7 rejects: applying a fitted
+model or a filter in a provider, other than a workaround for a documented
+device defect. That RFC says what belongs where.
 
 ## Not in scope
 
