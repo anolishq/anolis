@@ -9,14 +9,39 @@ permissions:
   contents: write
 
 jobs:
+  require-main-checks:
+    # Extended Checks and Hardening do not run on pull requests, so nothing
+    # is built or published until both passed at the tagged commit. A commit
+    # whose push changed only ignored paths has no run: dispatch both on the
+    # tag, then re-run this workflow (docs/dependencies.md).
+    name: Require Extended Checks and Hardening
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Check both passed at ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: .github/scripts/require-release-checks.sh
+
   metrics:
     name: Collect metrics
+    needs: [require-main-checks]
     uses: anolishq/.github/.github/workflows/metrics.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
     with:
       tag: ${{ github.ref_name }}
 
   release-linux-x86_64:
     name: Release (linux-x86_64)
+    needs: [require-main-checks]
     runs-on: ubuntu-24.04
 
     steps:
@@ -121,6 +146,7 @@ jobs:
 
   release-linux-arm64:
     name: Release (linux-arm64)
+    needs: [require-main-checks]
     runs-on: ubuntu-24.04-arm
 
     steps:

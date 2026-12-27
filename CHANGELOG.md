@@ -32,6 +32,12 @@ commit messages only.
   an empty mount point or one holding only `runs/`, so an upgrade never latches
   a machine whose store is there. It keeps a value the config already sets,
   `false` included, and never writes the marker through a symbolic link.
+- The runtime-config schema gives every property a `title` and a
+  `description`, and a `default` wherever the runtime applies a fixed value
+  for an absent key (#293), so a client can explain a config without keeping
+  its own copy. A unit test fails when a schema default differs from what
+  `load_config` applies, and the contract validator fails on a property with
+  no title or description. The accepted configs are unchanged.
 
 ### Changed
 
@@ -111,6 +117,14 @@ commit messages only.
   gets just its wording check (`tla/check.py --wording-only`). The
   clang-tidy job builds only the generated headers it reads
   (`ci-linux-release-strict-generated`), not the whole preset.
+- Extended Checks (ASan, UBSan, coverage) and Hardening (valgrind, fuzz) no
+  longer run on pull requests. They run on each push to `main`, nightly at
+  01:30 UTC and on demand, and a nightly failure opens or updates the
+  `ci-main` issue as a push failure does. The release workflow now builds and
+  publishes nothing until both have passed at the tagged commit; its first
+  job names each one that is missing, failed or still running. A commit
+  whose push changed only ignored paths has no run: dispatch both on the tag,
+  then re-run the release (`docs/dependencies.md`).
 
 ### Fixed
 

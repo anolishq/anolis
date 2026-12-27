@@ -15,6 +15,8 @@
       "$ref": "#/$defs/http"
     },
     "providers": {
+      "title": "Providers",
+      "description": "The provider processes the runtime starts and supervises. At least one.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -213,26 +215,38 @@
   ],
   "$defs": {
     "runtime": {
+      "title": "Runtime",
+      "description": "Runtime identity, data directory, and startup and shutdown timing. The startup mode is not configurable.",
       "type": "object",
       "properties": {
         "name": {
+          "title": "Runtime name",
+          "description": "The machine's identity: the runtime_name tag on every telemetry row and the prefix of each run id. Give each machine its own name and use it in all of that machine's config variants. Left out or empty, it is recorded as default.",
           "type": "string"
         },
         "shutdown_timeout_ms": {
+          "title": "Provider shutdown timeout",
+          "description": "How long (ms) a provider is given to exit at shutdown, 500 to 30000.",
           "type": "integer",
           "minimum": 500,
-          "maximum": 30000
+          "maximum": 30000,
+          "default": 2000
         },
         "startup_timeout_ms": {
+          "title": "Startup timeout",
+          "description": "Budget (ms) for the whole startup sequence, 5000 to 300000. Startup fails once it is exceeded, checked after each stage.",
           "type": "integer",
           "minimum": 5000,
-          "maximum": 300000
+          "maximum": 300000,
+          "default": 30000
         },
         "data_dir": {
+          "title": "Data directory",
           "type": "string",
           "description": "Runtime data directory (e-stop latch, run journal). Absent => anolis-data beside the config file. A relative path is resolved against the config file's directory, not the working directory."
         },
         "data_dir_must_exist": {
+          "title": "Require the store marker",
           "type": "boolean",
           "default": false,
           "description": "When true, data_dir counts as the store only if it holds an .anolis-store file. Otherwise the runtime starts latched, refuses a clear, keeps no run journal and writes nothing under data_dir, as for a disk that is not mounted (#1077)."
@@ -242,18 +256,31 @@
       "additionalProperties": true
     },
     "http": {
+      "title": "HTTP server",
+      "description": "The REST API server: bind address, CORS policy, Bearer authentication and TLS.",
       "type": "object",
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "title": "HTTP enabled",
+          "description": "Serve the HTTP API. The other HTTP checks apply unless this is explicitly false.",
+          "type": "boolean",
+          "default": true
         },
         "bind": {
-          "type": "string"
+          "title": "Bind address",
+          "description": "Address the API listens on. A non-loopback address is refused unless auth_enabled or allow_insecure_bind is true.",
+          "type": "string",
+          "default": "127.0.0.1"
         },
         "port": {
-          "type": "integer"
+          "title": "Port",
+          "description": "TCP port of the API, 1 to 65535.",
+          "type": "integer",
+          "default": 8080
         },
         "cors_allowed_origins": {
+          "title": "Allowed browser origins",
+          "description": "Browser origins allowed to call the API, as one string or a list. Empty means none. \"*\" allows any origin and cannot be combined with cors_allow_credentials. A browser POST to /v0/ from an origin not listed is refused with 403.",
           "oneOf": [
             {
               "type": "string"
@@ -264,19 +291,29 @@
                 "type": "string"
               }
             }
-          ]
+          ],
+          "default": []
         },
         "cors_allow_credentials": {
-          "type": "boolean"
+          "title": "Allow credentialed requests",
+          "description": "Send Access-Control-Allow-Credentials to allowed origins. Cannot be combined with the \"*\" origin.",
+          "type": "boolean",
+          "default": false
         },
         "thread_pool_size": {
-          "type": "integer"
+          "title": "Worker threads",
+          "description": "Size of the HTTP worker thread pool, at least 1.",
+          "type": "integer",
+          "default": 40
         },
         "auth_enabled": {
+          "title": "Require authentication",
           "type": "boolean",
-          "description": "Require a Bearer token on incoming requests. Needs auth_token or the ANOLIS_API_TOKEN environment variable."
+          "description": "Require a Bearer token on incoming requests. Needs auth_token or the ANOLIS_API_TOKEN environment variable.",
+          "default": false
         },
         "auth_token": {
+          "title": "API token",
           "type": [
             "string",
             "null"
@@ -284,18 +321,24 @@
           "description": "Shared Bearer secret. A null value counts as unset, so the ANOLIS_API_TOKEN environment variable applies."
         },
         "auth_exempt_loopback": {
+          "title": "Exempt loopback from authentication",
           "type": "boolean",
-          "description": "With auth on, skip the token for requests from the runtime's own host."
+          "description": "With auth on, skip the token for requests from the runtime's own host.",
+          "default": false
         },
         "allow_insecure_bind": {
+          "title": "Allow an unauthenticated non-loopback bind",
           "type": "boolean",
-          "description": "Allow a non-loopback bind with authentication off."
+          "description": "Allow a non-loopback bind with authentication off.",
+          "default": false
         },
         "tls_cert_path": {
+          "title": "TLS certificate",
           "type": "string",
           "description": "PEM certificate (chain) path. Set together with tls_key_path to serve HTTPS."
         },
         "tls_key_path": {
+          "title": "TLS private key",
           "type": "string",
           "description": "PEM private key path. Set together with tls_cert_path to serve HTTPS."
         }
@@ -303,6 +346,8 @@
       "additionalProperties": true
     },
     "provider": {
+      "title": "Provider",
+      "description": "A provider process the runtime starts, talks to over ADPP and supervises.",
       "type": "object",
       "required": [
         "id",
@@ -310,30 +355,45 @@
       ],
       "properties": {
         "id": {
+          "title": "Provider id",
+          "description": "Unique id, and the first part of each of its device handles (provider_id/device_id).",
           "type": "string",
           "minLength": 1
         },
         "command": {
+          "title": "Command",
+          "description": "Path to the provider executable. A relative path is resolved from the directory the runtime starts in.",
           "type": "string",
           "minLength": 1
         },
         "args": {
+          "title": "Arguments",
+          "description": "Command-line arguments passed to the provider.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "timeout_ms": {
+          "title": "Call timeout",
+          "description": "Timeout (ms) for one ADPP operation, at least 100.",
           "type": "integer",
-          "minimum": 100
+          "minimum": 100,
+          "default": 5000
         },
         "hello_timeout_ms": {
+          "title": "Hello timeout",
+          "description": "How long (ms) a started provider has to answer Hello, at least 100.",
           "type": "integer",
-          "minimum": 100
+          "minimum": 100,
+          "default": 5000
         },
         "ready_timeout_ms": {
+          "title": "Ready timeout",
+          "description": "How long (ms) a provider has to initialize its hardware and answer WaitReady, at least 1000.",
           "type": "integer",
-          "minimum": 1000
+          "minimum": 1000,
+          "default": 60000
         },
         "restart_policy": {
           "$ref": "#/$defs/restart_policy"
@@ -342,26 +402,45 @@
       "additionalProperties": true
     },
     "restart_policy": {
+      "title": "Restart policy",
+      "description": "Automatic restart of a provider process that crashes. Off unless enabled.",
       "type": "object",
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "title": "Restart enabled",
+          "description": "Restart the provider when it crashes.",
+          "type": "boolean",
+          "default": false
         },
         "max_attempts": {
-          "type": "integer"
+          "title": "Restart attempts",
+          "description": "Restart attempts before the runtime gives up on the provider. The schema requires it when enabled.",
+          "type": "integer",
+          "default": 3
         },
         "backoff_ms": {
+          "title": "Restart backoff",
+          "description": "Delay (ms) before each restart attempt, one entry per attempt, so its length must equal max_attempts. The schema requires it when enabled.",
           "type": "array",
           "items": {
             "type": "integer"
-          }
+          },
+          "default": [
+            100,
+            1000,
+            5000
+          ]
         },
         "timeout_ms": {
+          "title": "Restart attempt timeout",
           "type": "integer",
           "description": "Budget (ms) for one whole restart attempt: starting the new process, Hello, WaitReady and device discovery. Hello and WaitReady share it, each waiting for the smaller of its own timeout and what is left. Absent => the provider's hello_timeout_ms + ready_timeout_ms. A value below that sum is accepted with a warning. Not applied at boot."
         },
         "success_reset_ms": {
-          "type": "integer"
+          "title": "Crash count reset",
+          "description": "How long (ms) a restarted provider must stay healthy before its crash count resets.",
+          "type": "integer",
+          "default": 1000
         }
       },
       "additionalProperties": true,
@@ -409,13 +488,19 @@
       ]
     },
     "polling": {
+      "title": "Polling",
+      "description": "How often the runtime reads every signal into its state cache, and the slowest rate a signal may be sampled at.",
       "type": "object",
       "properties": {
         "interval_ms": {
+          "title": "Poll interval",
+          "description": "Interval (ms) at which every polled signal is read, at least 100.",
           "type": "integer",
-          "minimum": 100
+          "minimum": 100,
+          "default": 500
         },
         "min_rates": {
+          "title": "Minimum sample rates",
           "type": "array",
           "description": "The slowest rate the project accepts for a signal. The runtime polls every signal at interval_ms and refuses to start when that is slower than a declared rate, or when the signal is not one it polls. The rate compared is the configured one, not the rate achieved while running.",
           "items": {
@@ -427,16 +512,19 @@
             ],
             "properties": {
               "device_handle": {
+                "title": "Device",
                 "type": "string",
                 "pattern": "^[^/]+/[^/]+$",
                 "description": "Device handle, provider_id/device_id. The provider must be in providers[]."
               },
               "signal_id": {
+                "title": "Signal",
                 "type": "string",
                 "minLength": 1,
                 "description": "Signal id on that device. Each signal may appear once."
               },
               "min_hz": {
+                "title": "Minimum rate",
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "description": "Slowest acceptable sample rate, in Hz. interval_ms is at least 100, so a value above 10 cannot be met."
@@ -449,25 +537,34 @@
       "additionalProperties": true
     },
     "health": {
+      "title": "Device health",
+      "description": "How device health is judged: the liveness thresholds, and signals left out of the rollup.",
       "type": "object",
       "properties": {
         "staleness": {
+          "title": "Staleness thresholds",
+          "description": "Absolute overrides for the liveness thresholds. 0 derives each from the poll cadence and device count.",
           "type": "object",
           "properties": {
             "warn_after_ms": {
+              "title": "Warning age",
               "type": "integer",
               "minimum": 0,
-              "description": "Absolute age (ms) at which a device's liveness health becomes WARNING. 0 (default) derives the threshold from the poll cadence and device count (max(3 * poll_interval_ms * device_count, 2000)), so a serialized bus does not false-flap."
+              "description": "Absolute age (ms) at which a device's liveness health becomes WARNING. 0 (default) derives the threshold from the poll cadence and device count (max(3 * poll_interval_ms * device_count, 2000)), so a serialized bus does not false-flap.",
+              "default": 0
             },
             "stale_after_ms": {
+              "title": "Stale age",
               "type": "integer",
               "minimum": 0,
-              "description": "Absolute age (ms) at which a device's liveness health becomes STALE. 0 (default) derives the threshold from the poll cadence and device count (max(8 * poll_interval_ms * device_count, 5000)). When both overrides are set, must be greater than warn_after_ms."
+              "description": "Absolute age (ms) at which a device's liveness health becomes STALE. 0 (default) derives the threshold from the poll cadence and device count (max(8 * poll_interval_ms * device_count, 5000)). When both overrides are set, must be greater than warn_after_ms.",
+              "default": 0
             }
           },
           "additionalProperties": true
         },
         "excluded_signals": {
+          "title": "Excluded signals",
           "type": "array",
           "description": "Per-device signals left out of the device health rollup. Excluded signals are still polled, served over HTTP and sent to telemetry; only the device health string and its signal counts skip them. For signals a machine leaves unused, such as a disabled output or an empty input channel. Each device_handle may appear once.",
           "items": {
@@ -478,11 +575,13 @@
             ],
             "properties": {
               "device_handle": {
+                "title": "Device",
                 "type": "string",
                 "pattern": "^[^/]+/[^/]+$",
                 "description": "Device handle, provider_id/device_id."
               },
               "signals": {
+                "title": "Signals",
                 "type": "array",
                 "minItems": 1,
                 "items": {
@@ -499,18 +598,25 @@
       "additionalProperties": true
     },
     "telemetry": {
+      "title": "Telemetry",
+      "description": "Optional export of signal changes and health snapshots to InfluxDB. Off by default.",
       "type": "object",
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "title": "Telemetry enabled",
+          "description": "Write telemetry to InfluxDB.",
+          "type": "boolean",
+          "default": false
         },
         "influxdb": {
           "$ref": "#/$defs/influxdb"
         },
         "health_interval_ms": {
+          "title": "Health snapshot interval",
           "type": "integer",
           "minimum": 0,
-          "description": "Provider/device health snapshot ingestion cadence in milliseconds (anolis_provider_health / anolis_device_health measurements). Each snapshot performs a live provider GetHealth round-trip. 0 disables ingestion. Default 15000."
+          "description": "Provider/device health snapshot ingestion cadence in milliseconds (anolis_provider_health / anolis_device_health measurements). Each snapshot performs a live provider GetHealth round-trip. 0 disables ingestion. Default 15000.",
+          "default": 15000
         }
       },
       "propertyNames": {
@@ -529,74 +635,119 @@
       "additionalProperties": true
     },
     "influxdb": {
+      "title": "InfluxDB sink",
+      "description": "Where telemetry is written, and how it is batched and buffered.",
       "type": "object",
       "properties": {
         "url": {
-          "type": "string"
+          "title": "InfluxDB URL",
+          "description": "Base URL of the InfluxDB server.",
+          "type": "string",
+          "default": "http://localhost:8086"
         },
         "org": {
-          "type": "string"
+          "title": "Organization",
+          "description": "InfluxDB organization.",
+          "type": "string",
+          "default": "anolis"
         },
         "bucket": {
-          "type": "string"
+          "title": "Bucket",
+          "description": "InfluxDB bucket.",
+          "type": "string",
+          "default": "anolis"
         },
         "token": {
+          "title": "Token",
+          "description": "InfluxDB API token with write access to the bucket. Unset or empty while telemetry is enabled, the INFLUXDB_TOKEN environment variable supplies it.",
           "type": "string"
         },
         "batch_size": {
-          "type": "integer"
+          "title": "Batch size",
+          "description": "A batch is written once it holds this many lines.",
+          "type": "integer",
+          "default": 100
         },
         "flush_interval_ms": {
-          "type": "integer"
+          "title": "Flush interval",
+          "description": "A batch is written at least this often (ms).",
+          "type": "integer",
+          "default": 1000
         },
         "max_retry_buffer_size": {
-          "type": "integer"
+          "title": "Retry buffer size",
+          "description": "Lines kept from failed writes for the next flush, when the failure may pass (a connection error, 429 or 5xx). A write InfluxDB rejects with another 4xx is dropped and logged, not retried.",
+          "type": "integer",
+          "default": 1000
         },
         "queue_size": {
-          "type": "integer"
+          "title": "Queue size",
+          "description": "Events held between the runtime and the InfluxDB writer. Events that arrive while it is full are dropped and counted.",
+          "type": "integer",
+          "default": 10000
         }
       },
       "additionalProperties": true
     },
     "logging": {
+      "title": "Logging",
+      "description": "Runtime log verbosity.",
       "type": "object",
       "properties": {
         "level": {
+          "title": "Log level",
+          "description": "The least severe level written to the log.",
           "type": "string",
           "enum": [
             "debug",
             "info",
             "warn",
             "error"
-          ]
+          ],
+          "default": "info"
         }
       },
       "additionalProperties": true
     },
     "automation": {
+      "title": "Automation",
+      "description": "The behaviour tree the runtime ticks in AUTO, its parameters and the mode transition hooks. With automation disabled there is no mode machine and manual control is permitted from startup.",
       "type": "object",
       "properties": {
         "enabled": {
-          "type": "boolean"
+          "title": "Automation enabled",
+          "description": "Load the behaviour tree and run the mode machine (IDLE, MANUAL, AUTO, FAULT). The runtime then starts in IDLE.",
+          "type": "boolean",
+          "default": false
         },
         "behavior_tree": {
+          "title": "Behaviour tree",
+          "description": "Path to the behaviour tree XML, required when enabled. A relative path is looked up beside the config file first, then from the directory the runtime starts in.",
           "type": "string"
         },
         "behavior_tree_path": {
+          "title": "Old name of behavior_tree",
           "description": "Refused: the old name of behavior_tree.",
           "not": {}
         },
         "tick_rate_hz": {
-          "type": "integer"
+          "title": "Tick rate",
+          "description": "How often (Hz) the tree is ticked in AUTO, 1 to 1000.",
+          "type": "integer",
+          "default": 10
         },
         "manual_gating_policy": {
+          "title": "Manual calls in AUTO",
+          "description": "What happens to a manual device call in AUTO: BLOCK refuses it, OVERRIDE lets it through.",
           "type": "string",
           "enum": [
             "BLOCK",
             "OVERRIDE"
-          ]
+          ],
+          "default": "BLOCK"
         },
         "on_terminal": {
+          "title": "On a terminal result",
           "description": "What the tick loop does once the tree's root returns SUCCESS or FAILURE: repeat re-ticks it from the root (the default), stop ends the run until AUTO is re-entered or a definition is loaded.",
           "type": "string",
           "enum": [
@@ -606,12 +757,15 @@
           "default": "repeat"
         },
         "max_consecutive_call_failures": {
+          "title": "Consecutive call failures",
           "description": "How many times in a row the same device call (device and function) may be refused or fail in one run before the runtime enters FAULT, which runs the AUTO -> FAULT hooks. A success resets the count, and so does entering AUTO.",
           "type": "integer",
           "minimum": 1,
           "default": 3
         },
         "parameters": {
+          "title": "Parameters",
+          "description": "Named values the tree reads, readable and settable over HTTP (/v0/parameters) within their constraints.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/parameter"
@@ -624,6 +778,8 @@
       "additionalProperties": true
     },
     "parameter": {
+      "title": "Parameter",
+      "description": "One automation parameter: a name, a type, a default and the type's constraints.",
       "oneOf": [
         {
           "$ref": "#/$defs/parameter_double"
@@ -648,6 +804,8 @@
       ],
       "properties": {
         "name": {
+          "title": "Name",
+          "description": "Parameter name, unique among the parameters.",
           "type": "string",
           "minLength": 1
         }
@@ -662,15 +820,23 @@
         {
           "properties": {
             "type": {
+              "title": "Type",
+              "description": "The parameter type: double.",
               "const": "double"
             },
             "default": {
+              "title": "Default",
+              "description": "Initial value. It must satisfy min and max.",
               "type": "number"
             },
             "min": {
+              "title": "Minimum",
+              "description": "Smallest value accepted.",
               "type": "number"
             },
             "max": {
+              "title": "Maximum",
+              "description": "Largest value accepted.",
               "type": "number"
             }
           },
@@ -690,15 +856,23 @@
         {
           "properties": {
             "type": {
+              "title": "Type",
+              "description": "The parameter type: int64.",
               "const": "int64"
             },
             "default": {
+              "title": "Default",
+              "description": "Initial value. It must satisfy min and max.",
               "type": "integer"
             },
             "min": {
+              "title": "Minimum",
+              "description": "Smallest value accepted.",
               "type": "number"
             },
             "max": {
+              "title": "Maximum",
+              "description": "Largest value accepted.",
               "type": "number"
             }
           },
@@ -718,9 +892,13 @@
         {
           "properties": {
             "type": {
+              "title": "Type",
+              "description": "The parameter type: bool.",
               "const": "bool"
             },
             "default": {
+              "title": "Default",
+              "description": "Initial value.",
               "type": "boolean"
             }
           },
@@ -754,12 +932,18 @@
         {
           "properties": {
             "type": {
+              "title": "Type",
+              "description": "The parameter type: string.",
               "const": "string"
             },
             "default": {
+              "title": "Default",
+              "description": "Initial value. It must be one of allowed_values when that is non-empty.",
               "type": "string"
             },
             "allowed_values": {
+              "title": "Allowed values",
+              "description": "The values accepted. An empty list is no constraint.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -784,15 +968,21 @@
       ]
     },
     "mode_transition_hooks": {
+      "title": "Mode transition hooks",
+      "description": "Device calls run before or after a mode change.",
       "type": "object",
       "properties": {
         "before_transition": {
+          "title": "Before the change",
+          "description": "Hooks run before the mode changes. A failed call with fail_on_error refuses the change, except a change into FAULT.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/mode_transition_hook"
           }
         },
         "after_transition": {
+          "title": "After the change",
+          "description": "Hooks run after the mode has changed. A failed call is logged; it does not undo the change.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/mode_transition_hook"
@@ -802,12 +992,16 @@
       "additionalProperties": true
     },
     "mode_transition_hook": {
+      "title": "Hook",
+      "description": "Device calls run when a mode change matches from and to.",
       "type": "object",
       "required": [
         "calls"
       ],
       "properties": {
         "from": {
+          "title": "From mode",
+          "description": "The mode being left. * or omitted matches any.",
           "type": "string",
           "enum": [
             "MANUAL",
@@ -818,6 +1012,8 @@
           ]
         },
         "to": {
+          "title": "To mode",
+          "description": "The mode being entered. * or omitted matches any.",
           "type": "string",
           "enum": [
             "MANUAL",
@@ -828,9 +1024,14 @@
           ]
         },
         "fail_on_error": {
-          "type": "boolean"
+          "title": "Fail on error",
+          "description": "In a before-transition hook, a failed call refuses the mode change, except a change into FAULT. In an after-transition hook, a failed call is logged as an error rather than a warning.",
+          "type": "boolean",
+          "default": true
         },
         "calls": {
+          "title": "Calls",
+          "description": "The device calls, run in order.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -841,25 +1042,35 @@
       "additionalProperties": true
     },
     "mode_transition_call": {
+      "title": "Device call",
+      "description": "One device function call: a device, a function chosen by id or name, and its arguments.",
       "type": "object",
       "required": [
         "device_handle"
       ],
       "properties": {
         "device_handle": {
+          "title": "Device",
+          "description": "Device handle, provider_id/device_id.",
           "type": "string",
           "minLength": 1,
           "pattern": "^[^/]+/[^/]+$"
         },
         "function_id": {
+          "title": "Function id",
+          "description": "Numeric function id. Give this or function_name.",
           "type": "integer",
           "minimum": 0
         },
         "function_name": {
+          "title": "Function name",
+          "description": "Function name. Give this or function_id.",
           "type": "string",
           "minLength": 1
         },
         "args": {
+          "title": "Arguments",
+          "description": "Argument values by name. A quoted YAML value is a string; a plain one is a bool, an integer, a number or a string by its text.",
           "type": "object",
           "additionalProperties": {
             "type": [
@@ -885,12 +1096,15 @@
       "additionalProperties": true
     },
     "safety": {
+      "title": "Safety",
+      "description": "The software safe state, what happens to outputs at startup, and the emergency stop chain the runtime observes.",
       "type": "object",
       "properties": {
         "safe_state": {
           "$ref": "#/$defs/safe_state"
         },
         "on_startup": {
+          "title": "Outputs at startup",
           "type": "string",
           "enum": [
             "safe_state",
@@ -900,11 +1114,14 @@
           "description": "What happens to outputs at startup. safe_state runs safety.safe_state once, after provider discovery and before the HTTP server opens. leave leaves outputs as they were."
         },
         "stop_chain": {
+          "title": "Stop chain",
           "type": "object",
           "additionalProperties": true,
           "description": "Observing the emergency stop (rfcs/stop-chain.md). The runtime only observes: it never drives the chain. While the status reads in force, or cannot be read, the software stop's latch holds, AUTO is refused, and the latch cannot be cleared. Absent means no stop is observed.",
           "properties": {
             "status": {
+              "title": "Stop status",
+              "description": "The signal that reports whether the stop is in force.",
               "type": "object",
               "additionalProperties": true,
               "required": [
@@ -912,11 +1129,13 @@
               ],
               "properties": {
                 "signal": {
+                  "title": "Status signal",
                   "type": "string",
                   "pattern": "^[^/]+/[^/]+/[^/]+$",
                   "description": "provider/device/signal of a boolean signal that reports the stop chain, such as a contactor's mirror contact. Wire it so a broken wire reads as stopped."
                 },
                 "active": {
+                  "title": "In-force value",
                   "type": "boolean",
                   "default": true,
                   "description": "The signal value that means the stop is in force."
@@ -924,6 +1143,7 @@
               }
             },
             "devices": {
+              "title": "Devices behind the stop",
               "type": "array",
               "description": "provider/device handles the stop removes power from. While the stop is in force, losing one of them is reported as the stop, not as a device fault. An entry is a handle, or a mapping with a handle and an optional expect.",
               "items": {
@@ -940,10 +1160,13 @@
                     ],
                     "properties": {
                       "handle": {
+                        "title": "Device",
+                        "description": "Device handle, provider/device.",
                         "type": "string",
                         "pattern": "^[^/]+/[^/]+$"
                       },
                       "expect": {
+                        "title": "Expected behaviour",
                         "type": "string",
                         "enum": [
                           "power_loss",
@@ -962,23 +1185,31 @@
       "additionalProperties": true
     },
     "safe_state": {
+      "title": "Software safe state",
       "type": "object",
       "description": "Declared software safe-state for POST /v0/estop. Hooks, when declared, are run alone. Otherwise each actuating output gets its setpoint if one passes validation, else its zero if zero_is_safe and the zero passes validation, else it is reported not driven.",
       "properties": {
         "hooks": {
+          "title": "Hooks",
+          "description": "When present, the software stop runs these calls and nothing else.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/mode_transition_call"
           }
         },
         "setpoints": {
+          "title": "Setpoints",
+          "description": "Per-actuator safe setpoints.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/mode_transition_call"
           }
         },
         "zero_is_safe": {
-          "type": "boolean"
+          "title": "Zero is safe",
+          "description": "Permit driving an actuating output that has no setpoint to zero. Only numeric required arguments are zeroed: a function with a required boolean, string or bytes argument has no zero.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": true
