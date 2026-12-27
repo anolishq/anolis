@@ -16,6 +16,11 @@
 # reproduce CI. Override for fast local iteration, e.g. `just preset=dev-release test`.
 preset := "ci-linux-release"
 
+# markdownlint-cli2 at the version CI's Docs job runs: the one bundled by
+# DavidAnson/markdownlint-cli2-action, pinned in anolishq/.github
+# docs-check.yml. Bump the two together.
+markdownlint_cli2 := "markdownlint-cli2@0.24.2"
+
 # C++ sources tracked by git (excludes generated build/ output).
 cpp_files := "git ls-files '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx'"
 
@@ -44,8 +49,12 @@ lint:
     uv run ruff check . --output-format=github
     uv run mypy .
 
-# CI-equivalent: formatting + lint across both lanes.
-check: fmt-check lint
+# Lint the docs as CI's Docs job does: same files, config and version (needs Node).
+docs:
+    npx --yes {{markdownlint_cli2}} 'docs/**/*.md' README.md CONTRIBUTING.md
+
+# CI-equivalent: formatting + lint across both lanes, and the docs.
+check: fmt-check lint docs
 
 # C++-only formatting + lint.
 check-cpp:
