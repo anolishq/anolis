@@ -7,9 +7,6 @@ fixtures:
   - file: tests/contracts/runtime-config/valid/02-automation-behavior-tree-path-alias.yaml
     expect: valid
     note: automation enabled with behavior tree path alias
-  - file: tests/contracts/runtime-config/valid/03-telemetry-flat-alias.yaml
-    expect: valid
-    note: telemetry section with flat alias mapping
   - file: tests/contracts/runtime-config/valid/04-hooks-and-restart.yaml
     expect: valid
     note: hooks and restart policy configured together
@@ -171,6 +168,9 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/schema/29-mode-transition-call-bad-handle.yaml
     expect: invalid/schema
     note: a mode-transition call's device_handle must be provider_id/device_id (#1061)
+  - file: tests/contracts/runtime-config/invalid/schema/30-telemetry-flat-keys-retired.yaml
+    expect: invalid/schema
+    note: the flat telemetry keys are refused; they are named under telemetry.influxdb (anolishq/.github#205)
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime
     note: restart backoff array length does not match policy length

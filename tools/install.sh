@@ -4138,9 +4138,11 @@ def read(f):
 # parser's message is not printed, because it quotes the offending line.
 #
 # #742: the InfluxDB token is the same kind of per-device secret. The runtime
-# takes a non-empty telemetry.influxdb.token (or the flat telemetry.influx_token)
-# over INFLUXDB_TOKEN from /etc/anolis/runtime.env, so both keys are refused the
-# same way, under a top-level `telemetry` key.
+# takes a non-empty telemetry.influxdb.token over INFLUXDB_TOKEN from
+# /etc/anolis/runtime.env, so that key is refused the same way, under a
+# top-level `telemetry` key. The flat telemetry.influx_token is refused too: the
+# runtime no longer loads a config that has it, but its value would still be a
+# token's text in the bundle.
 class SelfMerge(Exception):
     pass
 

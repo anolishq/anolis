@@ -1095,9 +1095,7 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
             if (!ensure_mapping(yaml["telemetry"], "telemetry", error)) {
                 return false;
             }
-            warn_unknown_keys(yaml["telemetry"], "telemetry",
-                              {"enabled", "influxdb", "influx_url", "influx_org", "influx_bucket", "influx_token",
-                               "batch_size", "flush_interval_ms", "health_interval_ms"});
+            warn_unknown_keys(yaml["telemetry"], "telemetry", {"enabled", "influxdb", "health_interval_ms"});
 
             if (yaml["telemetry"]["enabled"]) {
                 config.telemetry.enabled = yaml["telemetry"]["enabled"].as<bool>();
@@ -1111,44 +1109,23 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                 }
             }
 
-            // Accept the older flat telemetry shape long enough to warn and map
-            // it, but prefer the canonical nested `telemetry.influxdb.*` form.
-            const std::vector<std::string> deprecated_flat_keys = {"influx_url",   "influx_org", "influx_bucket",
-                                                                   "influx_token", "batch_size", "flush_interval_ms"};
-            for (const auto &deprecated_key : deprecated_flat_keys) {
-                if (yaml["telemetry"][deprecated_key]) {
-                    // Strip "influx_" prefix if present for canonical key name
-                    std::string canonical_key = deprecated_key;
-                    if (canonical_key.find("influx_") == 0) {
-                        canonical_key = canonical_key.substr(7);  // Remove "influx_" prefix
-                    }
-                    LOG_WARN("[Config] Deprecated telemetry key 'telemetry."
-                             << deprecated_key << "' - use 'telemetry.influxdb." << canonical_key << "' instead");
+            // The flat keys were renamed under `telemetry.influxdb` and are no
+            // longer read (anolishq/.github#205). Refuse them, so a config that
+            // still uses them fails at load and does not run on the defaults.
+            for (const auto &[flat_key, nested_key] : std::initializer_list<std::pair<const char *, const char *>>{
+                     {"influx_url", "url"},
+                     {"influx_org", "org"},
+                     {"influx_bucket", "bucket"},
+                     {"influx_token", "token"},
+                     {"batch_size", "batch_size"},
+                     {"flush_interval_ms", "flush_interval_ms"}}) {
+                if (yaml["telemetry"][flat_key]) {
+                    error = std::string("telemetry.") + flat_key + " is no longer accepted; use telemetry.influxdb." +
+                            nested_key;
+                    return false;
                 }
             }
-            // Mapped here, before the nested block, which overrides them (#548).
-            const auto flat = yaml["telemetry"];
-            if (flat["influx_url"]) {
-                config.telemetry.influx_url = flat["influx_url"].as<std::string>();
-            }
-            if (flat["influx_org"]) {
-                config.telemetry.influx_org = flat["influx_org"].as<std::string>();
-            }
-            if (flat["influx_bucket"]) {
-                config.telemetry.influx_bucket = flat["influx_bucket"].as<std::string>();
-            }
-            if (has_token_value(flat["influx_token"])) {
-                config.telemetry.influx_token = flat["influx_token"].as<std::string>();
-            }
-            if (flat["batch_size"]) {
-                config.telemetry.batch_size = flat["batch_size"].as<size_t>();
-            }
-            if (flat["flush_interval_ms"]) {
-                config.telemetry.flush_interval_ms = flat["flush_interval_ms"].as<int>();
-            }
 
-            // Canonical nested telemetry settings are loaded after warnings so
-            // newer keys cleanly override any deprecated flat values.
             if (yaml["telemetry"]["influxdb"]) {
                 auto influx = yaml["telemetry"]["influxdb"];
                 if (!ensure_mapping(influx, "telemetry.influxdb", error)) {

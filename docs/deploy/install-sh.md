@@ -65,8 +65,8 @@ is a complete example, and the workbench writes projects in the same layout.
   UTF-8 stops the bundle step too, since it cannot be checked, and so does a
   merge key (`<<`) that brings in its own mapping (#529).
 - No config may set the InfluxDB token, `telemetry.influxdb.token` or the flat
-  `telemetry.influx_token`, to anything but `""`, a null value included. The
-  runtime prefers it over `INFLUXDB_TOKEN` in `/etc/anolis/runtime.env`, so a
+  `telemetry.influx_token` (which the runtime refuses), to anything but `""`, a
+  null value included. The runtime prefers the nested token over `INFLUXDB_TOKEN` in `/etc/anolis/runtime.env`, so a
   token in the config would replace each device's own. `--with-observability`
   writes `INFLUXDB_TOKEN` there. For an InfluxDB of your own, add the line
   after the install, which creates the file, and then
