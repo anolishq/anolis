@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "logging/logger.hpp"
-#include "runtime/signal_handler.hpp"
+#include "provider/child_signals.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -231,7 +231,7 @@ bool ProviderProcess::spawn_linux() {
         argv.push_back(const_cast<char *>(arg.c_str()));
     }
     argv.push_back(nullptr);
-    const auto sigpipe = runtime::SignalHandler::inherited_broken_pipe_disposition();
+    const auto sigpipe = inherited_broken_pipe_disposition();
 
     // A failed exec writes its errno here; a successful one closes the pipe.
     int exec_error_pipe[2];
