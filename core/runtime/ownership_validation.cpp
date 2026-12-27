@@ -29,7 +29,7 @@ constexpr std::array<const char *, 4> kLegacyOwnershipTags = {"hw.bus_path", "hw
 // The distinct keys of a device's claim tag, split on whitespace.
 std::set<std::string> claim_keys(const registry::RegisteredDevice &device) {
     std::set<std::string> keys;
-    const auto &tags = device.capabilities.proto.tags();
+    const auto &tags = device.capabilities.description.tags;
     const auto it = tags.find(kClaimTag);
     if (it == tags.end()) {
         return keys;
@@ -110,7 +110,7 @@ std::vector<std::string> providers_with_unchecked_legacy_ownership(
     const std::vector<registry::RegisteredDevice> &devices) {
     std::set<std::string> providers;
     for (const auto &device : devices) {
-        const auto &tags = device.capabilities.proto.tags();
+        const auto &tags = device.capabilities.description.tags;
         if (tags.count(kClaimTag) != 0U) {
             continue;
         }

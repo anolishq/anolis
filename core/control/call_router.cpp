@@ -108,7 +108,7 @@ bool CallRouter::automation_stopped_refuses(const CallRequest& request, CallResu
         return false;
     }
     result.error_message = "Automation has stopped: the runtime is leaving or has left AUTO";
-    result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+    result.status_code = values::Status::FailedPrecondition;
     result.automation_stopped = true;
     LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
     return true;
@@ -124,7 +124,7 @@ bool CallRouter::mode_gates_refuse(const CallRequest& request, CallResult& resul
     if (request.fault_requests_at_transition.has_value() &&
         mode_manager_->fault_requested_since(*request.fault_requests_at_transition)) {
         result.error_message = "Refused: a FAULT was requested during this transition";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        result.status_code = values::Status::FailedPrecondition;
         LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
         return true;
     }
@@ -138,7 +138,7 @@ bool CallRouter::mode_gates_refuse(const CallRequest& request, CallResult& resul
     } else {
         return false;
     }
-    result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+    result.status_code = values::Status::FailedPrecondition;
     LOG_WARN("[CallRouter] " << result.error_message);
     return true;
 }
@@ -161,7 +161,7 @@ bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry
             }
             result.error_message =
                 std::format("{} is allowed only in {}; the runtime is in {}", resolved_function_name, modes, mode);
-            result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+            result.status_code = values::Status::FailedPrecondition;
             LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
             return true;
         }
@@ -176,7 +176,7 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
     // would land after the safe state was applied. Safe-state calls are exempt.
     if (latch_holds(request, spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        result.status_code = values::Status::FailedPrecondition;
         LOG_WARN("[CallRouter] " << result.error_message);
         return true;
     }
@@ -197,7 +197,7 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
         result.error_message =
             "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
             "automation";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        result.status_code = values::Status::FailedPrecondition;
         LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
         return true;
     }
@@ -219,7 +219,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // Parse device handle
     std::string provider_id, device_id;
     if (!parse_device_handle(request.device_handle, provider_id, device_id, result.error_message)) {
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
+        result.status_code = values::Status::InvalidArgument;
         return result;
     }
 
@@ -227,14 +227,14 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     auto provider = provider_registry.get_provider(provider_id);
     if (!provider) {
         result.error_message = "Provider not found: " + provider_id;
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND;
+        result.status_code = values::Status::NotFound;
         LOG_ERROR("[CallRouter] " << result.error_message);
         return result;
     }
 
     if (!provider->is_available()) {
         result.error_message = "Provider not available: " + provider_id;
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
+        result.status_code = values::Status::Unavailable;
         LOG_ERROR("[CallRouter] " << result.error_message);
         return result;
     }
@@ -243,7 +243,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     auto device_opt = registry_.get_device_copy(provider_id, device_id);
     if (!device_opt.has_value()) {
         result.error_message = "Device not found in registry";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND;
+        result.status_code = values::Status::NotFound;
         return result;
     }
     const auto& device = device_opt.value();
@@ -252,9 +252,9 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     std::string resolved_function_name;
     if (!resolve_function_spec(device, request, func_spec, resolved_function_name, result.error_message)) {
         if (result.error_message.find("not found") != std::string::npos) {
-            result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND;
+            result.status_code = values::Status::NotFound;
         } else {
-            result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
+            result.status_code = values::Status::InvalidArgument;
         }
         return result;
     }
@@ -278,7 +278,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // e-stop's own FAULT entry under rung none, #251).
     if (latch_holds(request, *func_spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        result.status_code = values::Status::FailedPrecondition;
         LOG_WARN("[CallRouter] " << result.error_message);
         return result;
     }
@@ -297,7 +297,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
         result.error_message =
             "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
             "automation";
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+        result.status_code = values::Status::FailedPrecondition;
         LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
         return result;
     }
@@ -308,14 +308,14 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // a hook. Widening only; out-of-range is an error, never a wrap.
     std::map<std::string, values::Value> args = request.args;
     if (!coerce_arguments(*func_spec, args, result.error_message)) {
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
+        result.status_code = values::Status::InvalidArgument;
         LOG_WARN("[CallRouter] Coercion failed: " << result.error_message);
         return result;
     }
 
     // Validate function arguments after selector resolution.
     if (!validate_arguments(*func_spec, args, result.error_message)) {
-        result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
+        result.status_code = values::Status::InvalidArgument;
         LOG_WARN("[CallRouter] Validation failed: " << result.error_message);
         return result;
     }
@@ -348,7 +348,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
                 result.error_message =
                     std::format("{} may be called once every {} ms; retry in {} ms", resolved_function_name,
                                 func_spec->min_interval_ms, (interval - elapsed).count());
-                result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
+                result.status_code = values::Status::FailedPrecondition;
                 LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
                 return result;
             }
@@ -384,10 +384,10 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
             return result;  // refused, and may_dispatch said why
         }
         result.error_message = "Provider call failed: " + failure.message;
-        result.status_code = failure.code;
-        log_call_record(request, resolved_function_name, args,
-                        anolis::deviceprovider::v1::Status_Code_Name(result.status_code));
-        LOG_ERROR("[CallRouter] Call failed: " << result.error_message << " (Code: " << result.status_code << ")");
+        result.status_code = provider::to_status(failure.code);
+        log_call_record(request, resolved_function_name, args, values::status_name(result.status_code));
+        LOG_ERROR("[CallRouter] Call failed: " << result.error_message
+                                               << " (Code: " << static_cast<int>(result.status_code) << ")");
         return result;
     }
 
@@ -485,7 +485,7 @@ bool CallRouter::validate_call_impl(const CallRequest& request, std::string& err
 
 bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec, std::map<std::string, values::Value>& args,
                                   std::string& error) const {
-    using ValueType = anolis::deviceprovider::v1::ValueType;
+    using ValueType = values::ValueType;
 
     // Integers exactly representable as a double. Past this, int64 -> double
     // silently rounds, and a setpoint arriving at the hardware as a different
@@ -496,19 +496,19 @@ bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec, std::map<s
     // lists are single digits long, and it avoids duplicating the map that
     // validate_arguments already builds a few lines later.
     for (const auto& arg_spec : spec.args) {
-        auto it = args.find(arg_spec.name());
+        auto it = args.find(arg_spec.name);
         if (it == args.end()) {
             // Absent: validate_arguments reports it as missing-if-required, which
             // names the real problem better than anything this pass could say.
             continue;
         }
         auto& arg_value = it->second;
-        const auto& arg_name = arg_spec.name();
+        const auto& arg_name = arg_spec.name;
 
-        switch (arg_spec.type()) {
+        switch (arg_spec.type) {
             // int64 -> uint64. The only unrepresentable case is a negative, which
             // is a genuine authoring error: refuse rather than wrap to a huge duty.
-            case ValueType::VALUE_TYPE_UINT64:
+            case ValueType::Uint64:
                 if (const auto* held = std::get_if<int64_t>(&arg_value)) {
                     const int64_t raw = *held;
                     if (raw < 0) {
@@ -522,7 +522,7 @@ bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec, std::map<s
 
             // uint64 -> int64, for callers sending an unsigned value to a signed
             // parameter. Refuse above INT64_MAX rather than wrapping negative.
-            case ValueType::VALUE_TYPE_INT64:
+            case ValueType::Int64:
                 if (const auto* held = std::get_if<uint64_t>(&arg_value)) {
                     const uint64_t raw = *held;
                     if (raw > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
@@ -539,7 +539,7 @@ bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec, std::map<s
             // setpoints are double would accept `duty1_pct: 0` but not
             // `setpoint1_c: 0`. Writing a plain 0 is the obvious way to express
             // a safe value.
-            case ValueType::VALUE_TYPE_DOUBLE:
+            case ValueType::Double:
                 if (const auto* held = std::get_if<int64_t>(&arg_value)) {
                     const int64_t raw = *held;
                     if (raw > kMaxExactDouble || raw < -kMaxExactDouble) {
@@ -639,9 +639,9 @@ bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
                                     const std::map<std::string, values::Value>& args, std::string& error,
                                     ArgumentFault* argument_fault) const {
     // Build arg name to ArgSpec map for validation
-    std::unordered_map<std::string, const anolis::deviceprovider::v1::ArgSpec*> spec_map;
+    std::unordered_map<std::string, const registry::ArgSpec*> spec_map;
     for (const auto& arg_spec : spec.args) {
-        spec_map[arg_spec.name()] = &arg_spec;
+        spec_map[arg_spec.name] = &arg_spec;
     }
 
     // A caller asking about type mismatches (startup preflight) is told of one
@@ -665,8 +665,8 @@ bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
 
     // Check all required arguments are present
     for (const auto& arg_spec : spec.args) {
-        if (arg_spec.required() && args.find(arg_spec.name()) == args.end()) {
-            error = "Missing required argument: " + arg_spec.name();
+        if (arg_spec.required && args.find(arg_spec.name) == args.end()) {
+            error = "Missing required argument: " + arg_spec.name;
             return false;
         }
     }
@@ -713,15 +713,15 @@ bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
     return true;
 }
 
-bool CallRouter::validate_argument_type(const anolis::deviceprovider::v1::ArgSpec& spec, const values::Value& value,
+bool CallRouter::validate_argument_type(const registry::ArgSpec& spec, const values::Value& value,
                                         std::string& error) const {
-    const values::ValueType expected = provider::to_value_type(spec.type());
+    const values::ValueType expected = spec.type;
     if (expected == values::ValueType::Unspecified) {
         error = "Unknown type in ArgSpec";
         return false;
     }
     if (values::type_of(value) != expected) {
-        error = "Type mismatch: expected " + value_type_to_string(spec.type()) + ", got " +
+        error = std::string("Type mismatch: expected ") + values::value_type_name(expected) + ", got " +
                 values::value_type_name(values::type_of(value));
         return false;
     }
@@ -729,70 +729,70 @@ bool CallRouter::validate_argument_type(const anolis::deviceprovider::v1::ArgSpe
     return true;
 }
 
-bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSpec& spec, const values::Value& value,
+bool CallRouter::validate_argument_range(const registry::ArgSpec& spec, const values::Value& value,
                                          std::string& error) const {
-    using ValueType = anolis::deviceprovider::v1::ValueType;
+    using ValueType = values::ValueType;
 
-    switch (spec.type()) {
-        case ValueType::VALUE_TYPE_DOUBLE: {
+    switch (spec.type) {
+        case ValueType::Double: {
             const double val = std::get<double>(value);
-            bool has_min = spec.has_min_double();
-            bool has_max = spec.has_max_double();
+            bool has_min = spec.min_double.has_value();
+            bool has_max = spec.max_double.has_value();
 
-            if (has_min && val < spec.min_double()) {
+            if (has_min && val < *spec.min_double) {
                 std::ostringstream oss;
-                oss << "Value " << val << " below minimum " << spec.min_double();
+                oss << "Value " << val << " below minimum " << *spec.min_double;
                 error = oss.str();
                 return false;
             }
-            if (has_max && val > spec.max_double()) {
+            if (has_max && val > *spec.max_double) {
                 std::ostringstream oss;
-                oss << "Value " << val << " above maximum " << spec.max_double();
+                oss << "Value " << val << " above maximum " << *spec.max_double;
                 error = oss.str();
                 return false;
             }
             break;
         }
-        case ValueType::VALUE_TYPE_INT64: {
+        case ValueType::Int64: {
             const int64_t val = std::get<int64_t>(value);
-            bool has_min = spec.has_min_int64();
-            bool has_max = spec.has_max_int64();
+            bool has_min = spec.min_int64.has_value();
+            bool has_max = spec.max_int64.has_value();
 
-            if (has_min && val < spec.min_int64()) {
+            if (has_min && val < *spec.min_int64) {
                 std::ostringstream oss;
-                oss << "Value " << val << " below minimum " << spec.min_int64();
+                oss << "Value " << val << " below minimum " << *spec.min_int64;
                 error = oss.str();
                 return false;
             }
-            if (has_max && val > spec.max_int64()) {
+            if (has_max && val > *spec.max_int64) {
                 std::ostringstream oss;
-                oss << "Value " << val << " above maximum " << spec.max_int64();
+                oss << "Value " << val << " above maximum " << *spec.max_int64;
                 error = oss.str();
                 return false;
             }
             break;
         }
-        case ValueType::VALUE_TYPE_UINT64: {
+        case ValueType::Uint64: {
             const uint64_t val = std::get<uint64_t>(value);
-            bool has_min = spec.has_min_uint64();
-            bool has_max = spec.has_max_uint64();
+            bool has_min = spec.min_uint64.has_value();
+            bool has_max = spec.max_uint64.has_value();
 
-            if (has_min && val < spec.min_uint64()) {
+            if (has_min && val < *spec.min_uint64) {
                 std::ostringstream oss;
-                oss << "Value " << val << " below minimum " << spec.min_uint64();
+                oss << "Value " << val << " below minimum " << *spec.min_uint64;
                 error = oss.str();
                 return false;
             }
-            if (has_max && val > spec.max_uint64()) {
+            if (has_max && val > *spec.max_uint64) {
                 std::ostringstream oss;
-                oss << "Value " << val << " above maximum " << spec.max_uint64();
+                oss << "Value " << val << " above maximum " << *spec.max_uint64;
                 error = oss.str();
                 return false;
             }
             break;
         }
-        case ValueType::VALUE_TYPE_STRING: {
-            const auto& allowed = spec.allowed_values();
+        case ValueType::String: {
+            const auto& allowed = spec.allowed_values;
             const auto& text = std::get<std::string>(value);
             if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), text) == allowed.end()) {
                 std::string list;
@@ -811,26 +811,6 @@ bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSp
     }
 
     return true;
-}
-
-std::string CallRouter::value_type_to_string(anolis::deviceprovider::v1::ValueType type) const {
-    using ValueType = anolis::deviceprovider::v1::ValueType;
-    switch (type) {
-        case ValueType::VALUE_TYPE_BOOL:
-            return "bool";
-        case ValueType::VALUE_TYPE_INT64:
-            return "int64";
-        case ValueType::VALUE_TYPE_UINT64:
-            return "uint64";
-        case ValueType::VALUE_TYPE_DOUBLE:
-            return "double";
-        case ValueType::VALUE_TYPE_STRING:
-            return "string";
-        case ValueType::VALUE_TYPE_BYTES:
-            return "bytes";
-        default:
-            return "unknown";
-    }
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

@@ -291,7 +291,7 @@ namespace {
 struct ReachabilityEvent {
     std::string device_handle;
     bool reachable;
-    anolis::deviceprovider::v1::Status_Code status;
+    anolis::values::Status status;
     std::uint64_t edge_seq;
 };
 
@@ -333,8 +333,9 @@ protected:
         host_shutting_down.store(false);
         state_cache = std::make_unique<state::StateCache>(*registry, 100, &test_shutting_down);
         state_cache->set_device_reachability_sink(
-            [this](const std::string &handle, bool reachable, anolis::deviceprovider::v1::Status_Code status,
-                   std::uint64_t edge_seq) { events.push_back({handle, reachable, status, edge_seq}); });
+            [this](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
+                events.push_back({handle, reachable, status, edge_seq});
+            });
         ASSERT_TRUE(state_cache->initialize());
         // The poll loop logs last_error() on a failed read.
         EXPECT_CALL(*mock_provider, last_error()).WillRepeatedly(Return("read failed"));
@@ -360,7 +361,7 @@ TEST_F(StateCacheReachabilityTest, LossEdgeCarriesTheFailingReadsStatusNotTheSha
     ASSERT_EQ(events.size(), 1U);
     EXPECT_EQ(events[0].device_handle, "sim0/dev1");
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED);
+    EXPECT_EQ(events[0].status, anolis::values::Status::DeadlineExceeded);
 }
 
 // The poll loop re-reports a lost device every cycle. The sink must fire on
@@ -380,9 +381,9 @@ TEST_F(StateCacheReachabilityTest, FiresOncePerEdgeNotOncePerFailedPoll) {
 
     ASSERT_EQ(events.size(), 2U);
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    EXPECT_EQ(events[0].status, anolis::values::Status::Unavailable);
     EXPECT_TRUE(events[1].reachable);
-    EXPECT_EQ(events[1].status, anolis::deviceprovider::v1::Status_Code_CODE_OK);
+    EXPECT_EQ(events[1].status, anolis::values::Status::Ok);
     // The consumer orders edges by this number (#403).
     EXPECT_GT(events[0].edge_seq, 0U);
     EXPECT_GT(events[1].edge_seq, events[0].edge_seq);
@@ -437,8 +438,8 @@ TEST_F(StateCacheReachabilityTest, AStatusThatDoesNotWorsenTheOutageFiresNoFurth
     }
 
     ASSERT_EQ(events.size(), 2U) << "INTERNAL, then the first transport failure, and nothing after";
-    EXPECT_EQ(events[0].status, anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL);
-    EXPECT_EQ(events[1].status, anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED);
+    EXPECT_EQ(events[0].status, anolis::values::Status::Internal);
+    EXPECT_EQ(events[1].status, anolis::values::Status::DeadlineExceeded);
     EXPECT_GT(events[1].edge_seq, events[0].edge_seq);
 }
 
@@ -561,7 +562,7 @@ TEST_F(StateCacheReachabilityTest, DeviceDarkAcrossProviderRestartStillLatches) 
 
     ASSERT_EQ(events.size(), 1U) << "the first in-band failure after a provider restart is the loss edge";
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    EXPECT_EQ(events[0].status, anolis::values::Status::Unavailable);
 
     // And the board's return is still reported once.
     state_cache->poll_once(*provider_registry);
@@ -1093,19 +1094,18 @@ TEST_F(StateCacheEdgeOrderTest, LateLossEdgeStillLatchesAndReissues) {
     std::promise<void> return_applied;
     auto return_applied_f = return_applied.get_future();
 
-    state_cache->set_device_reachability_sink([&](const std::string &handle, bool reachable,
-                                                  anolis::deviceprovider::v1::Status_Code status,
-                                                  std::uint64_t edge_seq) {
-        if (!reachable) {
-            loss_made.set_value();
-            return_applied_f.wait();
+    state_cache->set_device_reachability_sink(
+        [&](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
+            if (!reachable) {
+                loss_made.set_value();
+                return_applied_f.wait();
+                runtime_sink(handle, reachable, status, edge_seq);
+                return;
+            }
             runtime_sink(handle, reachable, status, edge_seq);
-            return;
-        }
-        runtime_sink(handle, reachable, status, edge_seq);
-        EXPECT_EQ(reissues, 0) << "the return found the device unlatched";
-        return_applied.set_value();
-    });
+            EXPECT_EQ(reissues, 0) << "the return found the device unlatched";
+            return_applied.set_value();
+        });
 
     std::ostringstream discarded;  // the failed read logs an ERROR line
     std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
@@ -1191,15 +1191,14 @@ TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileLatchedReturnsWithAReturnEdge)
 TEST_F(StateCacheEdgeOrderTest, DeviceDroppedByARestartWhileItsProviderWasLostLatches) {
     bool available = true;
     EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
-    std::vector<anolis::deviceprovider::v1::Status_Code> loss_codes;
-    state_cache->set_device_reachability_sink([&](const std::string &handle, bool reachable,
-                                                  anolis::deviceprovider::v1::Status_Code status,
-                                                  std::uint64_t edge_seq) {
-        if (!reachable) {
-            loss_codes.push_back(status);
-        }
-        runtime_sink(handle, reachable, status, edge_seq);
-    });
+    std::vector<anolis::values::Status> loss_codes;
+    state_cache->set_device_reachability_sink(
+        [&](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
+            if (!reachable) {
+                loss_codes.push_back(status);
+            }
+            runtime_sink(handle, reachable, status, edge_seq);
+        });
 
     state_cache->poll_once(*provider_registry);  // 1. a good read
     available = false;                           // 2. the provider dies
@@ -1212,8 +1211,7 @@ TEST_F(StateCacheEdgeOrderTest, DeviceDroppedByARestartWhileItsProviderWasLostLa
     state_cache->rebuild_poll_configs("sim0");
     ASSERT_TRUE(state_cache->get_device_state("sim0/dev1") == nullptr);
     EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "a device dropped while unavailable latches";
-    EXPECT_EQ(loss_codes, (std::vector<anolis::deviceprovider::v1::Status_Code>{
-                              anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE}));
+    EXPECT_EQ(loss_codes, (std::vector<anolis::values::Status>{anolis::values::Status::Unavailable}));
 
     RegisterMockDevice();  // 4. it returns under the same id
     state_cache->rebuild_poll_configs("sim0");
@@ -1250,12 +1248,11 @@ TEST_F(StateCacheEdgeOrderTest, DeviceDroppedThenReturnedStillDarkReportsNoSecon
     bool available = true;
     EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
     int losses = 0;
-    state_cache->set_device_reachability_sink([&](const std::string &handle, bool reachable,
-                                                  anolis::deviceprovider::v1::Status_Code status,
-                                                  std::uint64_t edge_seq) {
-        losses += reachable ? 0 : 1;
-        runtime_sink(handle, reachable, status, edge_seq);
-    });
+    state_cache->set_device_reachability_sink(
+        [&](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
+            losses += reachable ? 0 : 1;
+            runtime_sink(handle, reachable, status, edge_seq);
+        });
 
     state_cache->poll_once(*provider_registry);
     available = false;
@@ -1305,8 +1302,7 @@ TEST_F(StateCacheEdgeOrderTest, DeviceDroppedAfterANonTransportLossLatches) {
 // device: no loss is on record, so its first read is not a return.
 TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileReachableReturnsWithNoEdge) {
     std::vector<bool> edges;
-    state_cache->set_device_reachability_sink([&edges](const std::string &, bool reachable,
-                                                       anolis::deviceprovider::v1::Status_Code,
+    state_cache->set_device_reachability_sink([&edges](const std::string &, bool reachable, anolis::values::Status,
                                                        std::uint64_t) { edges.push_back(reachable); });
 
     state_cache->poll_once(*provider_registry);
@@ -1327,8 +1323,7 @@ TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileReachableReturnsWithNoEdge) {
 // next return is not a second return edge.
 TEST_F(StateCacheEdgeOrderTest, DepartedRecordIsUsedOnce) {
     std::vector<bool> edges;
-    state_cache->set_device_reachability_sink([&edges](const std::string &, bool reachable,
-                                                       anolis::deviceprovider::v1::Status_Code,
+    state_cache->set_device_reachability_sink([&edges](const std::string &, bool reachable, anolis::values::Status,
                                                        std::uint64_t) { edges.push_back(reachable); });
 
     std::ostringstream discarded;
@@ -1362,7 +1357,7 @@ TEST_F(StateCacheEdgeOrderTest, EdgeNumbersFollowTheOrderEdgesWereDecided) {
     std::mutex edges_mutex;
     std::vector<std::pair<std::uint64_t, bool>> edges;
     state_cache->set_device_reachability_sink(
-        [&](const std::string &, bool reachable, anolis::deviceprovider::v1::Status_Code, std::uint64_t edge_seq) {
+        [&](const std::string &, bool reachable, anolis::values::Status, std::uint64_t edge_seq) {
             std::lock_guard<std::mutex> lock(edges_mutex);
             edges.emplace_back(edge_seq, reachable);
         });

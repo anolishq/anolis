@@ -13,11 +13,8 @@ anolis::registry::RegisteredDevice make_device(const std::string &provider_id, c
     anolis::registry::RegisteredDevice device;
     device.provider_id = provider_id;
     device.device_id = device_id;
-    device.capabilities.proto.set_device_id(device_id);
-
-    auto *proto_tags = device.capabilities.proto.mutable_tags();
     for (const auto &entry : tags) {
-        (*proto_tags)[entry.first] = entry.second;
+        device.capabilities.description.tags[entry.first] = entry.second;
     }
 
     return device;

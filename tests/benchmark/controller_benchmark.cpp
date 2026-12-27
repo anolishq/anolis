@@ -128,15 +128,18 @@ struct Provider : provider::IProviderHandle {
 // rose by 4 when the arguments became values::Value (#1098): the router builds
 // the provider's protobuf map at the send, two nodes and two argument names
 // too long for the short-string buffer. Step 5's ProviderSession moves that
-// conversion behind the provider.
+// conversion behind the provider. execute_call and refused_call fell by 17
+// when the registry's specs became native (#1098): each copies the device,
+// whose 8 functions hold 2 argument specs each, and a native spec copies with
+// fewer allocations than a protobuf one, with no protobuf description to copy.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 208}, Expected{"refused_call", 1, 106},  Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 92},     Expected{"execute_call", 64, 649}, Expected{"refused_call", 64, 106},
+    Expected{"execute_call", 1, 191}, Expected{"refused_call", 1, 89},   Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 92},     Expected{"execute_call", 64, 632}, Expected{"refused_call", 64, 89},
     Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 5642},
 };
 

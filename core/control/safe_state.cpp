@@ -25,13 +25,13 @@ int64_t now_epoch_ms() {
 // (bool/string/bytes) return nullopt: we refuse to invent a "zero" for them.
 // A bool has no knowable safe pole -- false disables an enable flag but
 // releases a brake flag -- so a function that needs one is reported, not sent.
-std::optional<values::Value> zero_value(anolis::deviceprovider::v1::ValueType type) {
+std::optional<values::Value> zero_value(values::ValueType type) {
     switch (type) {
-        case anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE:
+        case values::ValueType::Double:
             return values::Value{0.0};
-        case anolis::deviceprovider::v1::VALUE_TYPE_INT64:
+        case values::ValueType::Int64:
             return values::Value{int64_t{0}};
-        case anolis::deviceprovider::v1::VALUE_TYPE_UINT64:
+        case values::ValueType::Uint64:
             return values::Value{uint64_t{0}};
         default:
             return std::nullopt;
@@ -42,14 +42,14 @@ std::optional<values::Value> zero_value(anolis::deviceprovider::v1::ValueType ty
 // rung 3 cannot drive the function, or an empty string when `args` is complete.
 std::string build_zero_args(const registry::FunctionSpec &spec, std::map<std::string, values::Value> &args) {
     for (const auto &arg : spec.args) {
-        if (!arg.required()) {
+        if (!arg.required) {
             continue;
         }
-        auto zero = zero_value(arg.type());
+        auto zero = zero_value(arg.type);
         if (!zero.has_value()) {
-            return "cannot zero required non-numeric argument '" + arg.name() + "'";
+            return "cannot zero required non-numeric argument '" + arg.name + "'";
         }
-        args[arg.name()] = *zero;
+        args[arg.name] = *zero;
     }
 
     // Refuse to bare-invoke a function with nothing to zero: "zero the outputs"
@@ -107,7 +107,7 @@ std::vector<std::pair<std::string, registry::FunctionSpec>> actuating_functions_
     for (const auto &device : registry.get_all_devices()) {
         for (const auto &[name, spec] : device.capabilities.functions_by_id) {
             (void)name;
-            if (spec.category == anolis::deviceprovider::v1::FunctionPolicy_Category_CATEGORY_ACTUATE) {
+            if (spec.category == registry::FunctionCategory::Actuate) {
                 out.emplace_back(device.get_handle(), spec);
             }
         }
@@ -335,8 +335,8 @@ namespace {
 // (FAILED_PRECONDITION) and an unavailable provider are the runtime's state,
 // not the config's.
 FailureCause cause_of(const CallResult &res) {
-    if (!res.dispatched && (res.status_code == anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND ||
-                            res.status_code == anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT)) {
+    if (!res.dispatched &&
+        (res.status_code == values::Status::NotFound || res.status_code == values::Status::InvalidArgument)) {
         return FailureCause::Config;
     }
     return FailureCause::Run;

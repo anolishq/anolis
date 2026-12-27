@@ -18,9 +18,39 @@
 #include <vector>
 
 #include "logging/logger.hpp"
+#include "protocol.pb.h"
+#include "provider/value_codec.hpp"
 
 namespace anolis {
 namespace registry {
+
+namespace {
+
+namespace adpp = anolis::deviceprovider::v1;
+
+static_assert(static_cast<int>(FunctionCategory::Unspecified) == adpp::FunctionPolicy_Category_CATEGORY_UNSPECIFIED &&
+              static_cast<int>(FunctionCategory::Read) == adpp::FunctionPolicy_Category_CATEGORY_READ &&
+              static_cast<int>(FunctionCategory::Config) == adpp::FunctionPolicy_Category_CATEGORY_CONFIG &&
+              static_cast<int>(FunctionCategory::Actuate) == adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
+
+ArgSpec to_arg_spec(const adpp::ArgSpec &arg) {
+    ArgSpec spec;
+    spec.name = arg.name();
+    spec.type = provider::to_value_type(arg.type());
+    spec.unit = arg.unit();
+    spec.description = arg.description();
+    spec.required = arg.required();
+    if (arg.has_min_double()) spec.min_double = arg.min_double();
+    if (arg.has_max_double()) spec.max_double = arg.max_double();
+    if (arg.has_min_int64()) spec.min_int64 = arg.min_int64();
+    if (arg.has_max_int64()) spec.max_int64 = arg.max_int64();
+    if (arg.has_min_uint64()) spec.min_uint64 = arg.min_uint64();
+    if (arg.has_max_uint64()) spec.max_uint64 = arg.max_uint64();
+    spec.allowed_values.assign(arg.allowed_values().begin(), arg.allowed_values().end());
+    return spec;
+}
+
+}  // namespace
 
 namespace {
 
@@ -49,8 +79,8 @@ std::vector<std::pair<std::string, std::string>> remove_functions_with_duplicate
         std::unordered_set<std::string> seen;
         const std::string *duplicate = nullptr;
         for (const auto &arg : it->second.args) {
-            if (!seen.insert(arg.name()).second) {
-                duplicate = &arg.name();
+            if (!seen.insert(arg.name).second) {
+                duplicate = &arg.name;
                 break;
             }
         }
@@ -265,9 +295,12 @@ std::string DeviceRegistry::last_error() const {
 void DeviceRegistry::build_capabilities(const anolis::deviceprovider::v1::Device &proto_device,
                                         const anolis::deviceprovider::v1::CapabilitySet &proto_caps,
                                         DeviceCapabilitySet &caps) {
-    // Store the raw proto metadata for downstream consumers, then build the
-    // runtime's lookup maps used by validation, control routing, and HTTP.
-    caps.proto = proto_device;
+    // The description the runtime reads, then the lookup maps used by
+    // validation, control routing, and HTTP.
+    caps.description.label = proto_device.label();
+    caps.description.type_id = proto_device.type_id();
+    caps.description.type_version = proto_device.type_version();
+    caps.description.tags.insert(proto_device.tags().begin(), proto_device.tags().end());
 
     // Build signal lookup map
     for (const auto &signal : proto_caps.signals()) {
@@ -276,7 +309,7 @@ void DeviceRegistry::build_capabilities(const anolis::deviceprovider::v1::Device
         spec.label = signal.name();
         spec.unit = signal.unit();
         spec.description = signal.description();
-        spec.type = signal.value_type();
+        spec.type = provider::to_value_type(signal.value_type());
         spec.readable = true;                           // All signals readable in v0
         spec.writable = false;                          // No writable signals in v0
         spec.is_polled = (signal.poll_hint_hz() > 0);   // Polled if the provider gave a poll hint
@@ -293,18 +326,19 @@ void DeviceRegistry::build_capabilities(const anolis::deviceprovider::v1::Device
         spec.function_name = function.name();
         spec.label = function.description();
         // Retain the actuation classification. proto3 yields CATEGORY_UNSPECIFIED
-        // when policy is absent, which is the fail-closed default we want.
-        spec.category = function.policy().category();
+        // when policy is absent, which is the fail-closed default we want. By
+        // number, so a category the protocol does not name keeps it.
+        spec.category = static_cast<FunctionCategory>(static_cast<int>(function.policy().category()));
         spec.allowed_modes.assign(function.policy().allowed_modes().begin(), function.policy().allowed_modes().end());
         spec.min_interval_ms = function.policy().min_interval_ms();
         spec.requires_lease = function.policy().requires_lease();
-        if (spec.category == anolis::deviceprovider::v1::FunctionPolicy_Category_CATEGORY_UNSPECIFIED) {
+        if (spec.category == FunctionCategory::Unspecified) {
             LOG_WARN("[Registry] " << proto_device.device_id() << "/" << spec.function_name << " untagged; actuating");
         }
 
-        // Store full ArgSpec for validation (type, required, min/max constraints)
+        // Every ArgSpec, for validation (type, required, bounds, allowed values)
         for (const auto &arg : function.args()) {
-            spec.args.push_back(arg);
+            spec.args.push_back(to_arg_spec(arg));
         }
 
         caps.functions_by_id[spec.function_name] = spec;
@@ -312,8 +346,8 @@ void DeviceRegistry::build_capabilities(const anolis::deviceprovider::v1::Device
 }
 
 bool is_actuating(const FunctionSpec &spec) {
-    // Fail closed: only an explicit CATEGORY_READ is treated as non-actuating.
-    return spec.category != anolis::deviceprovider::v1::FunctionPolicy_Category_CATEGORY_READ;
+    // Fail closed: only an explicit Read is treated as non-actuating.
+    return spec.category != FunctionCategory::Read;
 }
 
 }  // namespace registry

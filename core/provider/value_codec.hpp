@@ -10,6 +10,7 @@
  */
 
 #include "protocol.pb.h"
+#include "values/status.hpp"
 #include "values/value.hpp"
 
 namespace anolis {
@@ -26,6 +27,9 @@ anolis::deviceprovider::v1::SignalValue_Quality to_proto_quality(values::Quality
 
 values::ValueType to_value_type(anolis::deviceprovider::v1::ValueType type);
 anolis::deviceprovider::v1::ValueType to_proto_value_type(values::ValueType type);
+/** @brief Converts by number, so a code the protocol does not name keeps it. */
+values::Status to_status(anolis::deviceprovider::v1::Status_Code code);
+anolis::deviceprovider::v1::Status_Code to_proto_status(values::Status status);
 
 }  // namespace provider
 }  // namespace anolis

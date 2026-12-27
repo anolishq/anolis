@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <iostream>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -49,6 +50,99 @@ std::shared_ptr<NiceMock<MockProviderHandle>> provider_listing(const std::string
 }
 
 }  // namespace
+
+// The registry converts a provider's description once, into native types
+// (#1098): every ArgSpec field, a bound only when the provider set it, a
+// category by number, and the description the runtime reads.
+TEST(DeviceRegistryTest, InspectionConvertsTheDescriptionToNativeTypes) {
+    namespace adpp = anolis::deviceprovider::v1;
+    // A category the protocol does not name is the point of this one.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    const auto unnamed_category = static_cast<adpp::FunctionPolicy_Category>(7);
+    auto provider = provider_listing("sim0", {"dev0"});
+    ON_CALL(*provider, describe_device(_, _))
+        .WillByDefault(Invoke([](const std::string &id, DescribeDeviceResponse &response) {
+            auto *device = response.mutable_device();
+            device->set_device_id(id);
+            device->set_label("Heater");
+            device->set_type_id("sim.heater");
+            device->set_type_version("2");
+            (*device->mutable_tags())["zone"] = "a";
+            (*device->mutable_tags())["anolis.claim"] = "bus0";
+            auto *caps = response.mutable_capabilities();
+            auto *sig = caps->add_signals();
+            sig->set_signal_id("temp");
+            sig->set_value_type(adpp::VALUE_TYPE_UINT64);
+
+            auto *bounded = caps->add_functions();
+            bounded->set_name("set");
+            bounded->set_function_id(1);
+            bounded->mutable_policy()->set_category(unnamed_category);
+            auto *duty = bounded->add_args();
+            duty->set_name("duty");
+            duty->set_type(adpp::VALUE_TYPE_DOUBLE);
+            duty->set_unit("%");
+            duty->set_description("Duty cycle");
+            duty->set_required(true);
+            duty->set_min_double(0.0);
+            duty->set_max_double(100.0);
+            duty->set_min_int64(-2);
+            duty->set_max_int64(2);
+            duty->set_min_uint64(1);
+            duty->set_max_uint64(9);
+            duty->add_allowed_values("low");
+            duty->add_allowed_values("high");
+            auto *note = bounded->add_args();
+            note->set_name("note");
+            note->set_type(adpp::VALUE_TYPE_STRING);
+
+            auto *read = caps->add_functions();
+            read->set_name("get");
+            read->set_function_id(2);
+            read->mutable_policy()->set_category(adpp::FunctionPolicy_Category_CATEGORY_READ);
+            return true;
+        }));
+    registry::DeviceRegistry registry;
+    ASSERT_TRUE(registry.discover_provider("sim0", *provider)) << registry.last_error();
+    const auto device = registry.get_device_copy("sim0", "dev0");
+    ASSERT_TRUE(device.has_value());
+
+    const auto &description = device->capabilities.description;
+    EXPECT_EQ(description.label, "Heater");
+    EXPECT_EQ(description.type_id, "sim.heater");
+    EXPECT_EQ(description.type_version, "2");
+    EXPECT_EQ(description.tags, (std::map<std::string, std::string>{{"anolis.claim", "bus0"}, {"zone", "a"}}));
+    EXPECT_EQ(device->capabilities.signals_by_id.at("temp").type, values::ValueType::Uint64);
+
+    const auto &set = device->capabilities.functions_by_id.at("set");
+    EXPECT_EQ(static_cast<int>(set.category), 7);
+    EXPECT_TRUE(registry::is_actuating(set));
+    ASSERT_EQ(set.args.size(), 2u);
+    const auto &duty = set.args[0];
+    EXPECT_EQ(duty.name, "duty");
+    EXPECT_EQ(duty.type, values::ValueType::Double);
+    EXPECT_EQ(duty.unit, "%");
+    EXPECT_EQ(duty.description, "Duty cycle");
+    EXPECT_TRUE(duty.required);
+    EXPECT_EQ(duty.min_double, 0.0);
+    EXPECT_EQ(duty.max_double, 100.0);
+    EXPECT_EQ(duty.min_int64, -2);
+    EXPECT_EQ(duty.max_int64, 2);
+    EXPECT_EQ(duty.min_uint64, 1u);
+    EXPECT_EQ(duty.max_uint64, 9u);
+    EXPECT_EQ(duty.allowed_values, (std::vector<std::string>{"low", "high"}));
+    const auto &note = set.args[1];
+    EXPECT_EQ(note.name, "note");
+    EXPECT_EQ(note.type, values::ValueType::String);
+    EXPECT_FALSE(note.required);
+    EXPECT_FALSE(note.min_double || note.max_double || note.min_int64 || note.max_int64 || note.min_uint64 ||
+                 note.max_uint64);
+    EXPECT_TRUE(note.allowed_values.empty());
+
+    const auto &get = device->capabilities.functions_by_id.at("get");
+    EXPECT_EQ(get.category, registry::FunctionCategory::Read);
+    EXPECT_FALSE(registry::is_actuating(get));
+}
 
 // anolishq/anolis#461: a provider that answers and lists no devices (bread on
 // an unpowered bus) is up with an empty inventory, not a failed discovery.

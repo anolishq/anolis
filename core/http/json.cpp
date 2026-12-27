@@ -66,39 +66,19 @@ std::string quality_to_string(values::Quality quality) {
     return events::quality_to_string(events::to_event_quality(quality));
 }
 
-std::string value_type_to_string(anolis::deviceprovider::v1::ValueType type) {
-    using VT = anolis::deviceprovider::v1::ValueType;
-    switch (type) {
-        case VT::VALUE_TYPE_DOUBLE:
-            return "double";
-        case VT::VALUE_TYPE_INT64:
-            return "int64";
-        case VT::VALUE_TYPE_UINT64:
-            return "uint64";
-        case VT::VALUE_TYPE_BOOL:
-            return "bool";
-        case VT::VALUE_TYPE_STRING:
-            return "string";
-        case VT::VALUE_TYPE_BYTES:
-            return "bytes";
-        default:
-            return "unknown";
-    }
-}
-
-std::string function_category_to_string(anolis::deviceprovider::v1::FunctionPolicy_Category category) {
-    using C = anolis::deviceprovider::v1::FunctionPolicy_Category;
+std::string function_category_to_string(registry::FunctionCategory category) {
+    using C = registry::FunctionCategory;
     switch (category) {
-        case C::FunctionPolicy_Category_CATEGORY_READ:
+        case C::Read:
             return "READ";
-        case C::FunctionPolicy_Category_CATEGORY_CONFIG:
+        case C::Config:
             return "CONFIG";
-        case C::FunctionPolicy_Category_CATEGORY_ACTUATE:
+        case C::Actuate:
             return "ACTUATE";
-        case C::FunctionPolicy_Category_CATEGORY_UNSPECIFIED:
-        default:
-            return "UNSPECIFIED";
+        case C::Unspecified:
+            break;
     }
+    return "UNSPECIFIED";  // also a category the protocol does not name
 }
 
 nlohmann::json encode_value(const values::Value &value) {
@@ -151,13 +131,13 @@ nlohmann::json encode_device_state(const state::DeviceState &state, const std::s
 }
 
 nlohmann::json encode_device_info(const registry::RegisteredDevice &device) {
-    // Extract display_name and type from proto if available
-    std::string display_name = device.capabilities.proto.label();
+    // display_name and type from the provider's description, if it gave them
+    std::string display_name = device.capabilities.description.label;
     if (display_name.empty()) {
         display_name = device.device_id;
     }
 
-    std::string type = device.capabilities.proto.type_id();
+    std::string type = device.capabilities.description.type_id;
     if (type.empty()) {
         type = "unknown";
     }
@@ -170,7 +150,7 @@ nlohmann::json encode_device_info(const registry::RegisteredDevice &device) {
 
 nlohmann::json encode_signal_spec(const registry::SignalSpec &spec) {
     nlohmann::json json = {
-        {"signal_id", spec.signal_id}, {"value_type", value_type_to_string(spec.type)}, {"label", spec.label}};
+        {"signal_id", spec.signal_id}, {"value_type", values::value_type_name(spec.type)}, {"label", spec.label}};
 
     // Unit and description are optional provider metadata; omit them when
     // empty, as encode_function_spec does for ArgSpec.
@@ -194,34 +174,33 @@ nlohmann::json encode_function_spec(const registry::FunctionSpec &spec) {
     for (size_t position = 0; position < spec.args.size(); ++position) {
         const auto &arg = spec.args[position];
         nlohmann::json arg_info = {
-            {"type", value_type_to_string(arg.type())}, {"required", arg.required()}, {"position", position}};
+            {"type", values::value_type_name(arg.type)}, {"required", arg.required}, {"position", position}};
 
         // Add description if present
-        if (!arg.description().empty()) {
-            arg_info["description"] = arg.description();
+        if (!arg.description.empty()) {
+            arg_info["description"] = arg.description;
         }
 
         // Add unit if present
-        if (!arg.unit().empty()) {
-            arg_info["unit"] = arg.unit();
+        if (!arg.unit.empty()) {
+            arg_info["unit"] = arg.unit;
         }
 
         // Add range constraints for numeric types - emit each bound independently.
-        if (arg.type() == anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE) {
-            if (arg.has_min_double()) arg_info["min"] = arg.min_double();
-            if (arg.has_max_double()) arg_info["max"] = arg.max_double();
-        } else if (arg.type() == anolis::deviceprovider::v1::VALUE_TYPE_INT64) {
-            if (arg.has_min_int64()) arg_info["min"] = arg.min_int64();
-            if (arg.has_max_int64()) arg_info["max"] = arg.max_int64();
-        } else if (arg.type() == anolis::deviceprovider::v1::VALUE_TYPE_UINT64) {
-            if (arg.has_min_uint64()) arg_info["min"] = arg.min_uint64();
-            if (arg.has_max_uint64()) arg_info["max"] = arg.max_uint64();
-        } else if (arg.type() == anolis::deviceprovider::v1::VALUE_TYPE_STRING && arg.allowed_values_size() > 0) {
-            arg_info["allowed_values"] =
-                std::vector<std::string>(arg.allowed_values().begin(), arg.allowed_values().end());
+        if (arg.type == values::ValueType::Double) {
+            if (arg.min_double) arg_info["min"] = *arg.min_double;
+            if (arg.max_double) arg_info["max"] = *arg.max_double;
+        } else if (arg.type == values::ValueType::Int64) {
+            if (arg.min_int64) arg_info["min"] = *arg.min_int64;
+            if (arg.max_int64) arg_info["max"] = *arg.max_int64;
+        } else if (arg.type == values::ValueType::Uint64) {
+            if (arg.min_uint64) arg_info["min"] = *arg.min_uint64;
+            if (arg.max_uint64) arg_info["max"] = *arg.max_uint64;
+        } else if (arg.type == values::ValueType::String && !arg.allowed_values.empty()) {
+            arg_info["allowed_values"] = arg.allowed_values;
         }
 
-        args[arg.name()] = arg_info;
+        args[arg.name] = arg_info;
     }
 
     return {{"function_id", spec.function_id},

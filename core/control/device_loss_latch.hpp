@@ -33,7 +33,6 @@
 #include <vector>
 
 #include "control/i_device_loss_latch.hpp"
-#include "protocol.pb.h"
 #include "state/state_cache.hpp"
 
 namespace anolis {
@@ -65,8 +64,8 @@ public:
      *         outside this lock: a current return of a latched device, or a
      *         stale transport loss as above.
      */
-    bool apply_reachability_edge(const std::string &device_handle, bool reachable,
-                                 anolis::deviceprovider::v1::Status_Code last_status, std::uint64_t edge_seq);
+    bool apply_reachability_edge(const std::string &device_handle, bool reachable, values::Status last_status,
+                                 std::uint64_t edge_seq);
 
     bool is_latched(const std::string &device_handle) const override;
 

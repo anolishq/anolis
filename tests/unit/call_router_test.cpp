@@ -434,7 +434,7 @@ TEST_F(CallRouterTest, ExecuteCallSuccess) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_TRUE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_OK);
+    EXPECT_EQ(result.status_code, anolis::values::Status::Ok);
 }
 
 TEST_F(CallRouterTest, ExecuteCallSuccessByFunctionId) {
@@ -448,7 +448,7 @@ TEST_F(CallRouterTest, ExecuteCallSuccessByFunctionId) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_TRUE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_OK);
+    EXPECT_EQ(result.status_code, anolis::values::Status::Ok);
 }
 
 TEST_F(CallRouterTest, ProviderUnavailable) {
@@ -465,7 +465,7 @@ TEST_F(CallRouterTest, ProviderUnavailable) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    EXPECT_EQ(result.status_code, anolis::values::Status::Unavailable);
 }
 
 TEST_F(CallRouterTest, InvalidFunction) {
@@ -477,7 +477,7 @@ TEST_F(CallRouterTest, InvalidFunction) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND);
+    EXPECT_EQ(result.status_code, anolis::values::Status::NotFound);
 }
 
 TEST_F(CallRouterTest, InvalidFunctionId) {
@@ -489,7 +489,7 @@ TEST_F(CallRouterTest, InvalidFunctionId) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND);
+    EXPECT_EQ(result.status_code, anolis::values::Status::NotFound);
     EXPECT_THAT(result.error_message, HasSubstr("Function ID not found"));
 }
 
@@ -525,7 +525,7 @@ TEST_F(CallRouterTest, PreconditionFailure) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
 }
 
 // #950: the provider's shared last error and code can already describe
@@ -547,7 +547,7 @@ TEST_F(CallRouterTest, AFailedCallReportsItsOwnErrorNotTheLastExchanges) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("reset refused"));
     EXPECT_THAT(result.error_message, Not(HasSubstr("dev2")));
 }
@@ -571,7 +571,7 @@ TEST_F(CallRouterTest, PolicyBlockInAuto) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("blocked in AUTO"));
 }
 
@@ -594,7 +594,7 @@ TEST_F(CallRouterTest, AutomatedCallsBypassBlock) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_TRUE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_OK);
+    EXPECT_EQ(result.status_code, anolis::values::Status::Ok);
 }
 
 TEST_F(CallRouterTest, PolicyOverrideInAuto) {
@@ -636,7 +636,7 @@ TEST_F(CallRouterTest, IdleModeBlocksControlOperations) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("blocked in IDLE"));
 }
 
@@ -656,7 +656,7 @@ TEST_F(CallRouterTest, WithoutAModeManagerAManualCallIsDispatchedAtStartup) {
 
     auto result = no_automation.execute_call(req, *provider_registry);
     EXPECT_TRUE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_OK);
+    EXPECT_EQ(result.status_code, anolis::values::Status::Ok);
 }
 
 TEST_F(CallRouterTest, IdleModeBlocksAutomatedCalls) {
@@ -676,7 +676,7 @@ TEST_F(CallRouterTest, IdleModeBlocksAutomatedCalls) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("blocked in IDLE"));
 }
 
@@ -718,7 +718,7 @@ TEST_F(CallRouterTest, InvalidArgumentPropagation) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT);
+    EXPECT_EQ(result.status_code, anolis::values::Status::InvalidArgument);
     EXPECT_THAT(result.error_message, HasSubstr("Invalid voltage"));
 }
 
@@ -1546,7 +1546,7 @@ TEST_F(CallRouterTest, DeviceLossLatchBlocksBehaviorTreeActuation) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("re-armed"));
 }
 
@@ -1649,7 +1649,7 @@ TEST_F(CallRouterTest, LatchBlocksActuatingCall) {
 
     auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("latched"));
 }
 
@@ -1846,7 +1846,7 @@ TEST_F(CallRouterTest, AllowedModesRefusesABehaviourTreeCallOutsideThem) {
 
     const auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("allowed only in MANUAL"));
     EXPECT_THAT(result.error_message, HasSubstr("AUTO"));
 }
@@ -1864,7 +1864,7 @@ TEST_F(CallRouterTest, AllowedModesRefusesAModeHookCallOutsideThem) {
 
     const auto result = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(result.success);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
 }
 
 TEST_F(CallRouterTest, AllowedModesAdmitsAManualCallInAnAllowedMode) {
@@ -1911,7 +1911,7 @@ TEST_F(CallRouterTest, AllowedModesWithoutAModeManagerJudgeTheCallAsManual) {
     auto_only.function_name = "auto_only";
     const auto refused = no_automation.execute_call(auto_only, *provider_registry);
     EXPECT_FALSE(refused.success);
-    EXPECT_EQ(refused.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(refused.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(refused.error_message, HasSubstr("allowed only in AUTO"));
 }
 
@@ -1928,7 +1928,7 @@ TEST_F(CallRouterTest, MinIntervalRefusesACallThatArrivesTooSoon) {
     ASSERT_TRUE(router->execute_call(req, *provider_registry).success);
     const auto too_soon = router->execute_call(req, *provider_registry);
     EXPECT_FALSE(too_soon.success);
-    EXPECT_EQ(too_soon.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(too_soon.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(too_soon.error_message, HasSubstr("once every 200 ms"));
     EXPECT_THAT(too_soon.error_message, HasSubstr("retry in"));
 
@@ -1952,7 +1952,7 @@ TEST_F(CallRouterTest, ACallIsRefusedWhenTheStopLatchesWhileItWaitsForTheSession
 
     EXPECT_FALSE(result.success);
     EXPECT_FALSE(result.dispatched);
-    EXPECT_EQ(result.status_code, anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION);
+    EXPECT_EQ(result.status_code, anolis::values::Status::FailedPrecondition);
     EXPECT_THAT(result.error_message, HasSubstr("latched by e-stop"));
 }
 
