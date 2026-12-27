@@ -34,6 +34,8 @@ Fields:
 1. `name` (string, optional)
 2. `shutdown_timeout_ms` (int, bounded)
 3. `startup_timeout_ms` (int, bounded)
+4. `data_dir` (string, optional)
+5. `data_dir_must_exist` (bool, optional, default `false`)
 
 Notes:
 

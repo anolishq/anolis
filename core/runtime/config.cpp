@@ -252,6 +252,13 @@ bool is_handle(const std::string &value, size_t parts) {
     return count == parts;
 }
 
+// Whether a `provider/device` handle's provider is one of `providers[]`.
+bool names_configured_provider(const RuntimeConfig &config, const std::string &handle) {
+    const std::string provider_id = handle.substr(0, handle.find('/'));
+    return std::any_of(config.providers.begin(), config.providers.end(),
+                       [&](const auto &provider) { return provider.id == provider_id; });
+}
+
 // `polling.min_rates` (#981). A malformed entry is an error, not a warning: a
 // requirement that is not checked must not look declared.
 bool parse_min_rates(const YAML::Node &node, std::vector<MinRateConfig> &min_rates, std::string &error) {
@@ -302,9 +309,7 @@ bool validate_min_rates(const RuntimeConfig &config, std::string &error) {
             error = std::format("{}.device_handle must be provider_id/device_id, got '{}'", path, rate.device_handle);
             return false;
         }
-        const std::string provider_id = rate.device_handle.substr(0, rate.device_handle.find('/'));
-        if (std::none_of(config.providers.begin(), config.providers.end(),
-                         [&](const auto &provider) { return provider.id == provider_id; })) {
+        if (!names_configured_provider(config, rate.device_handle)) {
             error = std::format("{}.device_handle '{}' names no provider in providers[]", path, rate.device_handle);
             return false;
         }
@@ -689,6 +694,11 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
                                             call.device_handle);
                         return false;
                     }
+                    if (!names_configured_provider(config, call.device_handle)) {
+                        error = std::format("{}.device_handle '{}' names no provider in providers[]", call_path,
+                                            call.device_handle);
+                        return false;
+                    }
                     if (call.function_id == 0 && call.function_name.empty()) {
                         error = call_path + " must provide function_id or function_name";
                         return false;
@@ -718,9 +728,14 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
                 error = call_path + ".device_handle is required";
                 return false;
             }
-            // The same shape excluded_signals and min_rates require (#1061).
+            // The same shape and provider check min_rates makes (#1061).
             if (!is_handle(call.device_handle, 2)) {
                 error = std::format("{}.device_handle must be provider_id/device_id, got '{}'", call_path,
+                                    call.device_handle);
+                return false;
+            }
+            if (!names_configured_provider(config, call.device_handle)) {
+                error = std::format("{}.device_handle '{}' names no provider in providers[]", call_path,
                                     call.device_handle);
                 return false;
             }
@@ -787,14 +802,18 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
             if (!ensure_mapping(yaml["runtime"], "runtime", error)) {
                 return false;
             }
-            warn_unknown_keys(yaml["runtime"], "runtime",
-                              {"name", "shutdown_timeout_ms", "startup_timeout_ms", "data_dir", "mode"});
+            warn_unknown_keys(
+                yaml["runtime"], "runtime",
+                {"name", "shutdown_timeout_ms", "startup_timeout_ms", "data_dir", "data_dir_must_exist", "mode"});
 
             if (yaml["runtime"]["name"]) {
                 config.runtime.name = yaml["runtime"]["name"].as<std::string>();
             }
             if (yaml["runtime"]["data_dir"]) {
                 config.runtime.data_dir = yaml["runtime"]["data_dir"].as<std::string>();
+            }
+            if (yaml["runtime"]["data_dir_must_exist"]) {
+                config.runtime.data_dir_must_exist = yaml["runtime"]["data_dir_must_exist"].as<bool>();
             }
             if (yaml["runtime"]["shutdown_timeout_ms"]) {
                 config.runtime.shutdown_timeout_ms = yaml["runtime"]["shutdown_timeout_ms"].as<int>();

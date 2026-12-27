@@ -1,0 +1,11 @@
+# runtime.data_dir_must_exist is a boolean the runtime reads (#1077).
+runtime:
+  data_dir: /var/lib/anolis
+  data_dir_must_exist: true
+
+providers:
+  - id: test0
+    command: ./provider-test
+
+logging:
+  level: info

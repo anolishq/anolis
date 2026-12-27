@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "parameter_types.hpp"
+#include "values/parameter_types.hpp"
 
 namespace anolis {
 namespace automation {

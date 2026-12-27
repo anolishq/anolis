@@ -339,6 +339,21 @@ runs, while status stays green. The installed config sets
 an install that warns `run registry NOT available` is one where that did not
 hold.
 
+Where it can vouch for that store, it also writes `<data_dir>/.anolis-store` and
+sets `runtime.data_dir_must_exist: true`, so a runtime whose disk is not mounted
+at a later start holds its stop and writes nothing there (#1077). It vouches for
+the prefix default, unless fstab mounts a disk there that is not mounted during
+the install; for a directory with a disk mounted on it; and for one that already
+holds a latch file or a non-empty run index. A bare `runs/` does not count: a
+runtime leaves one wherever it starts. Anywhere else, and for a `data_dir` that
+is missing, it creates nothing, leaves the key as it is, and warns. Once the
+right disk is mounted, `touch <data_dir>/.anolis-store` and set the key. A value
+the config already sets, `false` included, is kept, and a marker that is a
+symbolic link is not written through. A directory where a runtime has already
+recorded a stop or a run counts as holding data, even if it is on the wrong
+disk: check where such a store is before upgrading. The service unit has no
+mount dependency; a stop is held by the marker check, not by the unit.
+
 For providers it reads `/v0/providers/health` until every provider is
 `RUNNING` or `RECOVERING` or the health timeout elapses, then logs
 `providers: N of M running` and one warning per provider that is not running,
