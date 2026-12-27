@@ -2356,23 +2356,8 @@ TEST_F(ConfigTest, ABareBehaviorTreeFileNameIsBesideTheConfigFile) {
         << config.automation.behavior_tree;
 }
 
-// #804: a config written for the old rule, whose tree exists only relative to
-// the start directory, still finds it (with a deprecation warning).
-TEST_F(ConfigTest, ABehaviorTreeFoundOnlyFromTheStartDirectoryStillLoads) {
-    touch(temp_dir / "start" / "projects" / "tree.xml");
-    fs::create_directories(temp_dir / "cfg");
-    const auto path = create_config_file("cfg/runtime.yaml", automation_config("projects/tree.xml"));
-    const InDirectory in(temp_dir / "start");
-    RuntimeConfig config;
-    std::string error;
-    ASSERT_TRUE(load_config(path, config, error)) << error;
-    std::error_code ec;
-    EXPECT_TRUE(fs::equivalent(config.automation.behavior_tree, temp_dir / "start" / "projects" / "tree.xml", ec))
-        << config.automation.behavior_tree;
-}
-
 // #804: when the tree exists in neither place, the path the runtime reports is
-// the config-relative one, the rule a config should follow.
+// the config-relative one, the first step of the rule.
 TEST_F(ConfigTest, AMissingBehaviorTreeIsReportedRelativeToTheConfigFile) {
     fs::create_directories(temp_dir / "cfg");
     const auto path = create_config_file("cfg/runtime.yaml", automation_config("behaviors/missing.xml"));
@@ -2428,6 +2413,31 @@ std::string load_logging(const fs::path& temp_dir, const std::string& yaml, cons
 }
 
 }  // namespace
+
+// A tree found only from the start directory loads: the second step of the
+// rule, kept for paths written for where the runtime starts
+// (anolishq/.github#205). It is logged as information, and nothing is warned.
+TEST_F(ConfigTest, ABehaviorTreeFoundOnlyFromTheStartDirectoryStillLoads) {
+    touch(temp_dir / "start" / "projects" / "tree.xml");
+    RuntimeConfig config;
+    const auto log = load_logging(temp_dir, automation_config("projects/tree.xml"), temp_dir / "start", config);
+    std::error_code ec;
+    EXPECT_TRUE(fs::equivalent(config.automation.behavior_tree, temp_dir / "start" / "projects" / "tree.xml", ec))
+        << config.automation.behavior_tree;
+    // The message's own line carries the level: other INFO lines are logged on
+    // every load.
+    std::istringstream lines(log);
+    std::string line;
+    std::string found;
+    while (std::getline(lines, line)) {
+        if (line.find("relative to the start directory") != std::string::npos) {
+            found = line;
+        }
+    }
+    EXPECT_NE(found.find("[INFO]"), std::string::npos) << log;
+    EXPECT_EQ(log.find("deprecated"), std::string::npos) << log;
+    EXPECT_EQ(log.find("[WARN]"), std::string::npos) << log;
+}
 
 // Review of #898: the same tree copied to both places is not worth a warning.
 TEST_F(ConfigTest, AnIdenticalTreeInBothPlacesIsNotWarnedAbout) {

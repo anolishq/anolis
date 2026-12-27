@@ -539,8 +539,7 @@ TEST_F(CallRouterTest, AFailedCallReportsItsOwnErrorNotTheLastExchanges) {
     req.function_name = "reset";
 
     EXPECT_CALL(*mock_provider, call("dev1", _, "reset", _, _)).WillOnce(Return(false));
-    mock_provider->own_failure =
-        provider::ExchangeError{anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION, "reset refused"};
+    mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::FailedPrecondition, "reset refused"};
     EXPECT_CALL(*mock_provider, last_status_code())
         .WillRepeatedly(Return(anolis::deviceprovider::v1::Status_Code_CODE_OK));
     EXPECT_CALL(*mock_provider, last_error()).WillRepeatedly(Return("dev2 read timed out"));
@@ -2068,7 +2067,7 @@ TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     auto handle = std::make_shared<provider::ProviderHandle>("p0", PROVIDER_EMPTY_INVENTORY_HELPER_PATH,
                                                              std::vector<std::string>{"--stop-chain", dir.string()},
                                                              15000, 1000, 1000, 1000);
-    ASSERT_TRUE(handle->start()) << handle->last_error();
+    ASSERT_TRUE(handle->start(std::nullopt).ok()) << handle->last_error();
     provider::ProviderRegistry providers;
     registry::DeviceRegistry devices;
     ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();

@@ -14,102 +14,21 @@
 #include <unordered_map>
 #include <vector>
 
-#include "provider/i_provider_handle.hpp"  // Changed to interface
+#include "provider/provider_lifecycle.hpp"
+#include "values/device.hpp"
 #include "values/value.hpp"
 
 namespace anolis {
 namespace registry {
 
-/**
- * @brief Flattened signal metadata used for polling and validation.
- */
-struct SignalSpec {
-    std::string signal_id;
-    std::string label;
-    std::string unit;         // Provider-declared unit; empty = undeclared
-    std::string description;  // Provider-declared description; empty = undeclared
-    values::ValueType type = values::ValueType::Unspecified;
-    bool readable;
-    bool writable;
-    bool is_polled;               // Polled every interval: the provider gave a poll hint
-    uint32_t stale_after_ms = 0;  // Provider-declared freshness bound; 0 = unset => inherit liveness bound (#220)
-    double poll_hint_hz = 0.0;    // Provider's advisory poll rate; 0 = unset. Reported, never honoured (#269)
-};
-
-/**
- * @brief A function argument as the provider declares it.
- *
- * Each bound is checked only for an argument of its type, and only when set.
- */
-struct ArgSpec {
-    std::string name;
-    values::ValueType type = values::ValueType::Unspecified;
-    std::string unit;
-    std::string description;
-    bool required = false;
-    std::optional<double> min_double;
-    std::optional<double> max_double;
-    std::optional<int64_t> min_int64;
-    std::optional<int64_t> max_int64;
-    std::optional<uint64_t> min_uint64;
-    std::optional<uint64_t> max_uint64;
-    std::vector<std::string> allowed_values;  // For a string argument; empty admits any
-};
-
-/**
- * @brief A function's effect, as the provider classifies it.
- *
- * Numbered as the provider protocol numbers them; a number it does not name
- * is kept, and fails closed to actuating (is_actuating).
- */
-enum class FunctionCategory {
-    Unspecified = 0,
-    Read = 1,
-    Config = 2,
-    Actuate = 3,
-};
-
-/**
- * @brief Flattened function metadata used for selector resolution and arg validation.
- */
-struct FunctionSpec {
-    uint32_t function_id;
-    std::string function_name;
-    std::string label;
-    std::vector<ArgSpec> args;  // In the order the provider declared them
-    // Actuation classification from the provider's FunctionPolicy. Retained so
-    // safety gates (software safe-state, refuse-hookless) can tell which outputs
-    // actuate. Defaults to UNSPECIFIED so an untagged function fails closed.
-    FunctionCategory category = FunctionCategory::Unspecified;
-    // The rest of the FunctionPolicy (#566). The CallRouter enforces
-    // allowed_modes (empty: every mode) and min_interval_ms (0: none);
-    // requires_lease is kept for the capabilities surface only, since protocol
-    // v1 leases are not implemented.
-    std::vector<std::string> allowed_modes;
-    uint32_t min_interval_ms = 0;
-    bool requires_lease = false;
-};
-
-/**
- * @brief Fail-closed actuation predicate for a function.
- *
- * A function is treated as actuating unless it *explicitly* declares itself
- * read-only (`Read`). `Unspecified` (an untagged, e.g. third-party, provider),
- * `Config` (persistent effect), and any unknown future category all fail
- * closed to actuating. Safety gates must use this rather than checking
- * `== Actuate`.
- */
-bool is_actuating(const FunctionSpec &spec);
-
-/**
- * @brief What a provider says a device is, from its description.
- */
-struct DeviceDescription {
-    std::string label;
-    std::string type_id;
-    std::string type_version;
-    std::map<std::string, std::string> tags;
-};
+// Moved to values/ so provider/ can return them (#1101); the registry keeps
+// their names.
+using values::ArgSpec;
+using values::DeviceDescription;
+using values::FunctionCategory;
+using values::FunctionSpec;
+using values::is_actuating;
+using values::SignalSpec;
 
 /**
  * @brief Immutable capability snapshot for a discovered device.
@@ -174,7 +93,7 @@ public:
      * @param discovered_devices Output vector populated with discovered devices
      * @return false only when `ListDevices` fails
      */
-    bool inspect_provider_devices(const std::string &provider_id, anolis::provider::IProviderHandle &provider,
+    bool inspect_provider_devices(const std::string &provider_id, anolis::provider::ProviderLifecycle &provider,
                                   std::vector<RegisteredDevice> &discovered_devices);
 
     /**
@@ -203,7 +122,7 @@ public:
      * @param replace_existing Whether to replace the provider's existing published devices
      * @return the result of `inspect_provider_devices()`
      */
-    bool discover_provider(const std::string &provider_id, anolis::provider::IProviderHandle &provider,
+    bool discover_provider(const std::string &provider_id, anolis::provider::ProviderLifecycle &provider,
                            bool replace_existing = false);
 
     /**
@@ -248,10 +167,11 @@ private:
     // Thread safety: shared_mutex allows concurrent reads, exclusive writes
     mutable std::shared_mutex mutex_;
 
-    // Helper: build capability maps from protobuf. It cannot fail and touches no
-    // member state, so the lock-free inspect phase calls it without mutex_ (#553).
-    void build_capabilities(const anolis::deviceprovider::v1::Device &proto_device,
-                            const anolis::deviceprovider::v1::CapabilitySet &proto_caps, DeviceCapabilitySet &caps);
+    // Helper: build capability maps from a described device. It cannot fail and
+    // touches no member state, so the lock-free inspect phase calls it without
+    // mutex_ (#553).
+    void build_capabilities(const std::string &device_id, const provider::DescribedDevice &described,
+                            DeviceCapabilitySet &caps);
 };
 
 }  // namespace registry

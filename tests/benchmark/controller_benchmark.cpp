@@ -28,6 +28,7 @@
 #include "control/safe_state.hpp"
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
+#include "provider/device_codec.hpp"
 #include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
@@ -62,18 +63,20 @@ struct Provider : provider::IProviderHandle {
     int devices;
     double level = 0;
     std::string id = "bench0";
-    bool start() override { return true; }
+    provider::Result<provider::Handshake> start(std::optional<std::chrono::milliseconds>) override {
+        return provider::Handshake{};
+    }
     bool is_available() const override { return true; }
     bool stop() override { return true; }
-    bool list_devices(std::vector<adpp::Device> &out) override {
+    provider::Result<std::vector<std::string>> list_devices() override {
+        std::vector<std::string> ids;
         for (int i = 0; i < devices; ++i) {
-            adpp::Device d;
-            d.set_device_id("device" + std::to_string(i));
-            out.push_back(d);
+            ids.push_back("device" + std::to_string(i));
         }
-        return true;
+        return ids;
     }
-    bool describe_device(const std::string &dev, adpp::DescribeDeviceResponse &r) override {
+    provider::Result<provider::DescribedDevice> describe_device(const std::string &dev) override {
+        adpp::DescribeDeviceResponse r;
         r.mutable_device()->set_device_id(dev);
         for (int k = 0; k < 16; ++k) {
             auto *s = r.mutable_capabilities()->add_signals();
@@ -93,7 +96,7 @@ struct Provider : provider::IProviderHandle {
                 a->set_required(true);
             }
         }
-        return true;
+        return provider::to_described_device(r);
     }
     bool read_signals(const std::string &, const std::vector<std::string> &, adpp::ReadSignalsResponse &r,
                       adpp::Status_Code &s) override {

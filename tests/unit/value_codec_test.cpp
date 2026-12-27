@@ -7,10 +7,12 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "events/event_types.hpp"
+#include "provider/device_codec.hpp"
 #include "values/parameter_types.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
@@ -165,4 +167,114 @@ TEST(ValueCodecTest, EveryStatusCodeKeepsItsNumberAndName) {
     EXPECT_EQ(to_proto_status(to_status(kUnnamedWireStatus)), kUnnamedWireStatus);
     EXPECT_EQ(values::status_name(to_status(kUnnamedWireStatus)), adpp::Status_Code_Name(kUnnamedWireStatus));
     EXPECT_EQ(values::status_name(to_status(kUnnamedWireStatus)), "");
+}
+
+// The description keeps the provider's order, a duplicate id included: the
+// registry's rules run on these lists (#1101).
+TEST(DeviceCodecTest, TheDescriptionKeepsTheProvidersOrder) {
+    adpp::DescribeDeviceResponse response;
+    response.mutable_device()->set_label("Pump");
+    for (const char *id : {"flow", "pressure", "flow", "level"}) {
+        auto *signal = response.mutable_capabilities()->add_signals();
+        signal->set_signal_id(id);
+        signal->set_value_type(adpp::VALUE_TYPE_DOUBLE);
+    }
+    // A value type the protocol does not name is the point of this one.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    response.mutable_capabilities()->mutable_signals(1)->set_value_type(static_cast<adpp::ValueType>(42));
+    for (const char *name : {"stop", "run"}) {
+        auto *function = response.mutable_capabilities()->add_functions();
+        function->set_name(name);
+        for (const char *arg : {"b", "a"}) {
+            function->add_args()->set_name(arg);
+        }
+    }
+
+    const auto described = anolis::provider::to_described_device(response);
+
+    EXPECT_EQ(described.description.label, "Pump");
+    ASSERT_EQ(described.signals.size(), 4u);
+    EXPECT_EQ(described.signals[0].signal_id, "flow");
+    EXPECT_EQ(described.signals[1].signal_id, "pressure");
+    EXPECT_EQ(described.signals[2].signal_id, "flow");
+    EXPECT_EQ(described.signals[3].signal_id, "level");
+    EXPECT_EQ(described.signals[0].type, values::ValueType::Double);
+    EXPECT_EQ(described.signals[1].type, values::ValueType::Unspecified);
+    ASSERT_EQ(described.functions.size(), 2u);
+    EXPECT_EQ(described.functions[0].function_name, "stop");
+    EXPECT_EQ(described.functions[1].function_name, "run");
+    ASSERT_EQ(described.functions[1].args.size(), 2u);
+    EXPECT_EQ(described.functions[1].args[0].name, "b");
+    EXPECT_EQ(described.functions[1].args[1].name, "a");
+}
+
+// Every field of the description, a signal and a function converts (#1101).
+TEST(DeviceCodecTest, EveryFieldConverts) {
+    adpp::DescribeDeviceResponse response;
+    auto *device = response.mutable_device();
+    device->set_label("Heater");
+    device->set_type_id("sim.heater");
+    device->set_type_version("3");
+    (*device->mutable_tags())["zone"] = "a";
+    auto *signal = response.mutable_capabilities()->add_signals();
+    signal->set_signal_id("temp");
+    signal->set_name("Temperature");
+    signal->set_unit("C");
+    signal->set_description("Block temperature");
+    signal->set_value_type(adpp::VALUE_TYPE_DOUBLE);
+    signal->set_poll_hint_hz(2.5);
+    signal->set_stale_after_ms(1500);
+    auto *unhinted = response.mutable_capabilities()->add_signals();
+    unhinted->set_signal_id("setpoint");
+    unhinted->set_value_type(adpp::VALUE_TYPE_INT64);
+    auto *function = response.mutable_capabilities()->add_functions();
+    function->set_function_id(7);
+    function->set_name("set_duty");
+    function->set_description("Set the duty cycle");
+    function->mutable_policy()->set_category(adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
+    function->mutable_policy()->add_allowed_modes("MANUAL");
+    function->mutable_policy()->add_allowed_modes("AUTO");
+    function->mutable_policy()->set_min_interval_ms(250);
+    function->mutable_policy()->set_requires_lease(true);
+    auto *arg = function->add_args();
+    arg->set_name("duty");
+    arg->set_type(adpp::VALUE_TYPE_UINT64);
+    arg->set_required(true);
+    arg->set_max_uint64(100);
+
+    const auto described = anolis::provider::to_described_device(response);
+
+    EXPECT_EQ(described.description.label, "Heater");
+    EXPECT_EQ(described.description.type_id, "sim.heater");
+    EXPECT_EQ(described.description.type_version, "3");
+    EXPECT_EQ(described.description.tags, (std::map<std::string, std::string>{{"zone", "a"}}));
+    ASSERT_EQ(described.signals.size(), 2u);
+    const auto &temp = described.signals[0];
+    EXPECT_EQ(temp.signal_id, "temp");
+    EXPECT_EQ(temp.label, "Temperature");
+    EXPECT_EQ(temp.unit, "C");
+    EXPECT_EQ(temp.description, "Block temperature");
+    EXPECT_EQ(temp.type, values::ValueType::Double);
+    EXPECT_DOUBLE_EQ(temp.poll_hint_hz, 2.5);
+    EXPECT_TRUE(temp.is_polled);
+    EXPECT_EQ(temp.stale_after_ms, 1500u);
+    EXPECT_TRUE(temp.readable);
+    EXPECT_FALSE(temp.writable);
+    EXPECT_FALSE(described.signals[1].is_polled);
+    EXPECT_DOUBLE_EQ(described.signals[1].poll_hint_hz, 0.0);
+    ASSERT_EQ(described.functions.size(), 1u);
+    const auto &set = described.functions[0];
+    EXPECT_EQ(set.function_id, 7u);
+    EXPECT_EQ(set.function_name, "set_duty");
+    EXPECT_EQ(set.label, "Set the duty cycle");
+    EXPECT_EQ(set.category, values::FunctionCategory::Actuate);
+    EXPECT_EQ(set.allowed_modes, (std::vector<std::string>{"MANUAL", "AUTO"}));
+    EXPECT_EQ(set.min_interval_ms, 250u);
+    EXPECT_TRUE(set.requires_lease);
+    ASSERT_EQ(set.args.size(), 1u);
+    EXPECT_EQ(set.args[0].name, "duty");
+    EXPECT_EQ(set.args[0].type, values::ValueType::Uint64);
+    EXPECT_TRUE(set.args[0].required);
+    EXPECT_EQ(set.args[0].max_uint64, 100u);
+    EXPECT_FALSE(set.args[0].min_uint64.has_value());
 }

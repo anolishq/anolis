@@ -86,6 +86,14 @@ commit messages only.
   refuses them. This is a breaking change for such a config: move each key
   under `telemetry.influxdb`, dropping the `influx_` prefix. No project in
   anolis-projects uses them (anolishq/.github#205).
+- A relative `automation.behavior_tree` found only from the start directory
+  is logged as information, no longer as a deprecated fallback. That lookup,
+  after the one beside the config file, is a documented rule now, as for
+  provider paths. It serves paths written for where the runtime starts: the
+  project path token (`../anolis-projects/projects/<project>/...`) in a
+  source run, anolis-projects' `config-release/` configs launched from the
+  checkout's root, and workbench packages from 0.33.4 and earlier
+  (anolishq/.github#205).
 - **Breaking:** the runtime no longer loads a config with
   `automation.behavior_tree_path`, the old name of `automation.behavior_tree`.
   It was still read, with a warning, where `behavior_tree` was absent, and

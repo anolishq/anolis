@@ -588,7 +588,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
                 // One edge per outage, plus one more if the outage worsens to a
                 // transport failure: the latch ignores a non-transport loss, so
                 // an outage that began with one must still reach it (#764).
-                const bool transport = is_transport_failure(provider::to_status(failure.code));
+                const bool transport = is_transport_failure(failure.code);
                 if (!shutting_down && !provider_lost && device_reachability_sink_ &&
                     (!it->second.loss_reported || (transport && !it->second.loss_was_transport))) {
                     it->second.loss_reported = true;
@@ -604,7 +604,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         // poll. Notifying under `mutex_` would self-deadlock. `loss_seq` lets
         // the consumer drop this edge if a newer one reached it first (#403).
         if (report_loss) {
-            device_reachability_sink_(device_handle, false, provider::to_status(failure.code), loss_seq);
+            device_reachability_sink_(device_handle, false, failure.code, loss_seq);
         }
 
         return false;
