@@ -78,6 +78,8 @@ jobs:
               - '!tests/observability/**'
       # Separate OR-filter (default quantifier) for the C++ sources the clang-tidy
       # gate lints, so it skips (and the ok gate stays green) on non-C++ PRs.
+      # The build files and this workflow count too: they decide what the
+      # clang-tidy job configures and builds, so a change to them must run it.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: cppfilter
         with:
@@ -92,6 +94,9 @@ jobs:
               - '**/*.hpp'
               - '**/*.hxx'
               - '.clang-tidy'
+              - '.github/workflows/ci.yml'
+              - 'CMakePresets.json'
+              - '**/CMakeLists.txt'
       # The files the docs-check workflow lints, and the schemas it validates the
       # docs' config blocks against, so the docs gate skips (and ok stays green)
       # on PRs that touch none of them.
