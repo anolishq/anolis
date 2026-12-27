@@ -258,9 +258,7 @@ string one whose `allowed_values` is non-empty and leaves out `""`. An empty
 1. `before_transition` (array of hook objects)
 2. `after_transition` (array of hook objects)
 
-Compatibility alias:
-
-1. `behavior_tree_path` (accepted alias for `behavior_tree`).
+Refused: `behavior_tree_path`, the old name of `behavior_tree`.
 
 ## `safety`
 

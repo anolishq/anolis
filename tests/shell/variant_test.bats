@@ -221,17 +221,15 @@ _workbench_shows() { grep -E '(⚠|→).*config \(runtime\):.*preserved' <<< "${
 # #1003: the behaviour tree of the old project is never refreshed either.
 @test "1003: warns when the kept behaviour tree is another project's, and says how to switch" {
     _make_bundle _write_profile
-    local old="${PREFIX}/projects/old-proj" key value shown
-    for key in behavior_tree behavior_tree_path; do
-        for value in "${old}/behaviors/main.xml" "\"${old}/behaviors/main.xml\"  # the tree"; do
-            printf 'automation:\n  enabled: true\n  %s: %s\n' "${key}" "${value}" > "${PREFIX}/config/runtime.yaml"
-            run phase_config_runtime
-            [ "$status" -eq 0 ]
-            shown=$(_workbench_shows)
-            [[ "${shown}" == *"behaviour tree is still ${old}/behaviors/main.xml from project 'old-proj'"* ]]
-            [[ "${shown}" == *"replace ${old}/ with ${PREFIX}/projects/proj/ in it"* ]]
-            [[ "${shown}" == *"--replace-config"*"'manual'"*"--variant"*"does not start automation"*"telemetry"* ]]
-        done
+    local old="${PREFIX}/projects/old-proj" value shown
+    for value in "${old}/behaviors/main.xml" "\"${old}/behaviors/main.xml\"  # the tree"; do
+        printf 'automation:\n  enabled: true\n  behavior_tree: %s\n' "${value}" > "${PREFIX}/config/runtime.yaml"
+        run phase_config_runtime
+        [ "$status" -eq 0 ]
+        shown=$(_workbench_shows)
+        [[ "${shown}" == *"behaviour tree is still ${old}/behaviors/main.xml from project 'old-proj'"* ]]
+        [[ "${shown}" == *"replace ${old}/ with ${PREFIX}/projects/proj/ in it"* ]]
+        [[ "${shown}" == *"--replace-config"*"'manual'"*"--variant"*"does not start automation"*"telemetry"* ]]
     done
 }
 

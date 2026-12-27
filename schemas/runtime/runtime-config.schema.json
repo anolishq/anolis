@@ -196,17 +196,8 @@
       "then": {
         "properties": {
           "automation": {
-            "anyOf": [
-              {
-                "required": [
-                  "behavior_tree"
-                ]
-              },
-              {
-                "required": [
-                  "behavior_tree_path"
-                ]
-              }
+            "required": [
+              "behavior_tree"
             ],
             "properties": {
               "tick_rate_hz": {
@@ -592,8 +583,8 @@
           "type": "string"
         },
         "behavior_tree_path": {
-          "type": "string",
-          "deprecated": true
+          "description": "Refused: the old name of behavior_tree.",
+          "not": {}
         },
         "tick_rate_hz": {
           "type": "integer"
