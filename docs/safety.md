@@ -248,6 +248,9 @@ The runtime does enter FAULT autonomously in three cases:
   guard their inputs but not their outputs, and a script that reads a blackboard entry
   before anything has set it throws on that tick. A name nothing in the tree sets is
   refused when the tree loads (#809); one set by a node that has not run yet is not.
+  It also covers repeated call failures: when the same automation call fails
+  `automation.max_consecutive_call_failures` times in a row (default 3, #678), its
+  `CallDevice` node raises, and that tick enters FAULT the same way.
 - **A provider restart republishes an inventory that fails the refuse-hookless gate**
   while in AUTO (#233).
 - **An observed stop chain changes to `in_force` or `unknown`** after startup, on
