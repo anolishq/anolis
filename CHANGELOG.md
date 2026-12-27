@@ -47,6 +47,10 @@ commit messages only.
   once. The router, the stop chain and the behaviour tree already read the held
   value.
 
+- CI's compatibility lane, the soak test and the release's checks use
+  anolis-provider-sim v0.5.0, pinned in `.ci/dependency-pins.yml`. It was
+  v0.4.0. The docs snippet check validates against v0.5.0's config schema,
+  and the simulator quickstart downloads v0.5.0.
 - **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
   a request could still use for `label`. It was due to go after 0.9.x. A
   request that sends it is refused with `400 INVALID_ARGUMENT`, and no run
