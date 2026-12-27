@@ -12,10 +12,10 @@
 using anolis::control::DeviceLossLatch;
 
 namespace {
-constexpr auto kUnavailable = anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
-constexpr auto kDeadline = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
-constexpr auto kInternal = anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
-constexpr auto kOk = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+constexpr auto kUnavailable = anolis::values::Status::Unavailable;
+constexpr auto kDeadline = anolis::values::Status::DeadlineExceeded;
+constexpr auto kInternal = anolis::values::Status::Internal;
+constexpr auto kOk = anolis::values::Status::Ok;
 }  // namespace
 
 TEST(DeviceLossLatchTest, StartsUnlatchedAndEngagesPerDevice) {

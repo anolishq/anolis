@@ -13,11 +13,11 @@
 #include <optional>
 #include <string>
 
-#include "protocol.pb.h"
 #include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
+#include "values/status.hpp"
 #include "values/value.hpp"
 
 namespace anolis {
@@ -73,7 +73,7 @@ struct CallRequest {
 struct CallResult {
     bool success;
     std::string error_message;
-    anolis::deviceprovider::v1::Status_Code status_code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    values::Status status_code = values::Status::Ok;
     // True once the call was sent to its provider; false for a call refused
     // before that, by resolution, argument validation or gating (#616).
     bool dispatched = false;
@@ -255,11 +255,8 @@ private:
      */
     bool coerce_arguments(const registry::FunctionSpec &spec, std::map<std::string, values::Value> &args,
                           std::string &error) const;
-    bool validate_argument_type(const anolis::deviceprovider::v1::ArgSpec &spec, const values::Value &value,
-                                std::string &error) const;
-    bool validate_argument_range(const anolis::deviceprovider::v1::ArgSpec &spec, const values::Value &value,
-                                 std::string &error) const;
-    std::string value_type_to_string(anolis::deviceprovider::v1::ValueType type) const;
+    bool validate_argument_type(const registry::ArgSpec &spec, const values::Value &value, std::string &error) const;
+    bool validate_argument_range(const registry::ArgSpec &spec, const values::Value &value, std::string &error) const;
 
     // Helper: Parse device_handle into provider_id and device_id
     bool parse_device_handle(const std::string &device_handle, std::string &provider_id, std::string &device_id,

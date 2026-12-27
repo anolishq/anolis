@@ -47,21 +47,21 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
             StatusCode status = StatusCode::INTERNAL;
 
             switch (result.status_code) {
-                case anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT:
-                case anolis::deviceprovider::v1::Status_Code_CODE_OUT_OF_RANGE:
+                case values::Status::InvalidArgument:
+                case values::Status::OutOfRange:
                     status = StatusCode::INVALID_ARGUMENT;
                     break;
-                case anolis::deviceprovider::v1::Status_Code_CODE_NOT_FOUND:
+                case values::Status::NotFound:
                     status = StatusCode::NOT_FOUND;
                     break;
-                case anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION:
+                case values::Status::FailedPrecondition:
                     status = StatusCode::FAILED_PRECONDITION;
                     break;
-                case anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE:
-                case anolis::deviceprovider::v1::Status_Code_CODE_RESOURCE_EXHAUSTED:
+                case values::Status::Unavailable:
+                case values::Status::ResourceExhausted:
                     status = StatusCode::UNAVAILABLE;
                     break;
-                case anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED:
+                case values::Status::DeadlineExceeded:
                     status = StatusCode::DEADLINE_EXCEEDED;
                     break;
                 default:
@@ -69,8 +69,9 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
                     break;
             }
 
-            LOG_ERROR("[HTTP] Call failed: " << result.error_message << " (Code: " << result.status_code
-                                             << "), returning " << static_cast<int>(status));
+            LOG_ERROR("[HTTP] Call failed: " << result.error_message
+                                             << " (Code: " << static_cast<int>(result.status_code) << "), returning "
+                                             << static_cast<int>(status));
             // std::flush is implied by logging
             send_json(res, status, make_error_response(status, result.error_message));
             return;

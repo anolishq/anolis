@@ -35,6 +35,11 @@ commit messages only.
 
 ### Changed
 
+- A device that a provider describes with more than 32 tags shows the first 32
+  by key in `/v0/providers/health`'s `descriptor_tags` (#1098). Which 32 it
+  showed followed the order of the provider protocol's map, which is
+  unspecified.
+
 - A signal value in REST, SSE and telemetry shows the type the provider's value
   holds, not the type it declares (#1098). `value.proto` says the two agree, so
   for a provider that keeps to it nothing changes. For one that declares one

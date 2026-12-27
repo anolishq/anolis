@@ -74,6 +74,25 @@ adpp::SignalValue_Quality to_proto_quality(values::Quality quality) {
     return static_cast<adpp::SignalValue_Quality>(static_cast<int>(quality));
 }
 
+static_assert(static_cast<int>(values::Status::Unspecified) == adpp::Status_Code_CODE_UNSPECIFIED &&
+              static_cast<int>(values::Status::Ok) == adpp::Status_Code_CODE_OK &&
+              static_cast<int>(values::Status::InvalidArgument) == adpp::Status_Code_CODE_INVALID_ARGUMENT &&
+              static_cast<int>(values::Status::NotFound) == adpp::Status_Code_CODE_NOT_FOUND &&
+              static_cast<int>(values::Status::FailedPrecondition) == adpp::Status_Code_CODE_FAILED_PRECONDITION &&
+              static_cast<int>(values::Status::OutOfRange) == adpp::Status_Code_CODE_OUT_OF_RANGE &&
+              static_cast<int>(values::Status::Unimplemented) == adpp::Status_Code_CODE_UNIMPLEMENTED &&
+              static_cast<int>(values::Status::DeadlineExceeded) == adpp::Status_Code_CODE_DEADLINE_EXCEEDED &&
+              static_cast<int>(values::Status::Unavailable) == adpp::Status_Code_CODE_UNAVAILABLE &&
+              static_cast<int>(values::Status::ResourceExhausted) == adpp::Status_Code_CODE_RESOURCE_EXHAUSTED &&
+              static_cast<int>(values::Status::Internal) == adpp::Status_Code_CODE_INTERNAL &&
+              static_cast<int>(values::Status::DataLoss) == adpp::Status_Code_CODE_DATA_LOSS);
+
+values::Status to_status(adpp::Status_Code code) { return static_cast<values::Status>(static_cast<int>(code)); }
+
+adpp::Status_Code to_proto_status(values::Status status) {
+    return static_cast<adpp::Status_Code>(static_cast<int>(status));
+}
+
 values::ValueType to_value_type(adpp::ValueType type) {
     switch (type) {
         case adpp::VALUE_TYPE_BOOL:

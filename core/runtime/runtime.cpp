@@ -1369,8 +1369,7 @@ void Runtime::warn_unjudgeable_expectations() const {
         const auto &signals = device->capabilities.signals_by_id;
         if (expect == StopChainExpect::ReportsEstop) {
             const auto estop = signals.find("estop");
-            if (estop == signals.end() || !estop->second.is_polled ||
-                estop->second.type != anolis::deviceprovider::v1::VALUE_TYPE_BOOL) {
+            if (estop == signals.end() || !estop->second.is_polled || estop->second.type != values::ValueType::Bool) {
                 LOG_WARN("[Runtime] stop_chain: " << handle
                                                   << " expects reports_estop but has no polled bool estop signal; "
                                                      "a mismatch is never raised for it");

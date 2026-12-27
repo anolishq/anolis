@@ -240,8 +240,8 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
             // upstream is the 1 MiB provider frame — a buggy provider could put
             // a megabyte of identity on every device, re-serialized on every
             // health request and every telemetry tick.
-            ds.type_version = truncate_utf8(device.capabilities.proto.type_version(), kMaxIdentityLen);
-            for (const auto &[key, value] : device.capabilities.proto.tags()) {
+            ds.type_version = truncate_utf8(device.capabilities.description.type_version, kMaxIdentityLen);
+            for (const auto &[key, value] : device.capabilities.description.tags) {
                 if (ds.descriptor_tags.size() >= kMaxDescriptorTags) {
                     break;
                 }
@@ -338,7 +338,7 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(provider::Provid
             }
             const auto &functions = device->capabilities.functions_by_id;
             const bool actuates = std::any_of(functions.begin(), functions.end(), [](const auto &entry) {
-                return entry.second.category == adpp::FunctionPolicy_Category_CATEGORY_ACTUATE;
+                return entry.second.category == registry::FunctionCategory::Actuate;
             });
             if (!actuates) {
                 continue;

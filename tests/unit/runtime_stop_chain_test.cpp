@@ -380,8 +380,8 @@ TEST(DeviceLossLatchStopChainTest, ALossUnderAStopInForceIsReportedAsTheStop) {
 
     std::ostringstream captured;
     std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
-    latch.apply_reachability_edge("bread0/motor0", false, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE, 1);
-    latch.apply_reachability_edge("bread0/rlht0", false, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE, 2);
+    latch.apply_reachability_edge("bread0/motor0", false, anolis::values::Status::Unavailable, 1);
+    latch.apply_reachability_edge("bread0/rlht0", false, anolis::values::Status::Unavailable, 2);
     std::cerr.rdbuf(old);
     const auto log = captured.str();
 

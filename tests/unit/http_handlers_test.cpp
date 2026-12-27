@@ -513,7 +513,7 @@ TEST(SignalSpecEncoding, EmitsUnitAndDescriptionWhenDeclared) {
     registry::SignalSpec spec;
     spec.signal_id = "temp";
     spec.label = "Temperature";
-    spec.type = anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE;
+    spec.type = anolis::values::ValueType::Double;
     spec.unit = "C";
     spec.description = "Process temperature";
 
@@ -529,7 +529,7 @@ TEST(SignalSpecEncoding, OmitsEmptyUnitAndDescription) {
     registry::SignalSpec spec;
     spec.signal_id = "count";
     spec.label = "Count";
-    spec.type = anolis::deviceprovider::v1::VALUE_TYPE_INT64;
+    spec.type = anolis::values::ValueType::Int64;
 
     const auto json = encode_signal_spec(spec);
 
@@ -549,10 +549,10 @@ registry::FunctionSpec make_pid_spec() {
     spec.function_id = 7;
     spec.function_name = "set_pid_x10";
     for (const char* name : {"kp1", "ki1", "kd1", "kp2", "ki2", "kd2"}) {
-        anolis::deviceprovider::v1::ArgSpec arg;
-        arg.set_name(name);
-        arg.set_type(anolis::deviceprovider::v1::VALUE_TYPE_INT64);
-        arg.set_required(true);
+        registry::ArgSpec arg;
+        arg.name = name;
+        arg.type = anolis::values::ValueType::Int64;
+        arg.required = true;
         spec.args.push_back(arg);
     }
     return spec;
@@ -599,11 +599,11 @@ TEST(FunctionSpecEncoding, ArgsObjectDoesNotKeepDeclaredOrder) {
 TEST(FunctionSpecEncoding, DuplicateArgNameKeepsTheLastDeclaredArgAndItsPosition) {
     registry::FunctionSpec spec;
     spec.function_name = "f";
-    for (auto type : {anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE, anolis::deviceprovider::v1::VALUE_TYPE_BOOL,
-                      anolis::deviceprovider::v1::VALUE_TYPE_INT64}) {
-        anolis::deviceprovider::v1::ArgSpec arg;
-        arg.set_name(type == anolis::deviceprovider::v1::VALUE_TYPE_BOOL ? "other" : "x");
-        arg.set_type(type);
+    for (auto type :
+         {anolis::values::ValueType::Double, anolis::values::ValueType::Bool, anolis::values::ValueType::Int64}) {
+        registry::ArgSpec arg;
+        arg.name = type == anolis::values::ValueType::Bool ? "other" : "x";
+        arg.type = type;
         spec.args.push_back(arg);
     }
 
@@ -1904,7 +1904,7 @@ TEST_F(HttpRuntimeStatusLatchTest, ReportsEmptyArrayWhenNothingIsLatched) {
 }
 
 TEST_F(HttpRuntimeStatusLatchTest, ReportsLatchedDeviceHandles) {
-    latch->apply_reachability_edge("bread0/dcmt0", false, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE, 1);
+    latch->apply_reachability_edge("bread0/dcmt0", false, anolis::values::Status::Unavailable, 1);
 
     const auto json = get_status();
     ASSERT_TRUE(json["device_loss_latched"].is_array());
@@ -1913,10 +1913,10 @@ TEST_F(HttpRuntimeStatusLatchTest, ReportsLatchedDeviceHandles) {
 }
 
 TEST_F(HttpRuntimeStatusLatchTest, ClearsAfterRelease) {
-    latch->apply_reachability_edge("bread0/dcmt0", false, anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE, 1);
+    latch->apply_reachability_edge("bread0/dcmt0", false, anolis::values::Status::Unavailable, 1);
     ASSERT_EQ(1u, get_status()["device_loss_latched"].size());
 
-    latch->apply_reachability_edge("bread0/dcmt0", true, anolis::deviceprovider::v1::Status_Code_CODE_OK, 2);
+    latch->apply_reachability_edge("bread0/dcmt0", true, anolis::values::Status::Ok, 2);
     latch->release_reachable();
 
     EXPECT_TRUE(get_status()["device_loss_latched"].empty());

@@ -39,10 +39,10 @@ namespace adpp = anolis::deviceprovider::v1;
 
 namespace {
 
-constexpr auto kPrecondition = adpp::Status_Code_CODE_FAILED_PRECONDITION;  // HTTP 409
-constexpr auto kInvalid = adpp::Status_Code_CODE_INVALID_ARGUMENT;          // HTTP 400
-constexpr auto kNotFound = adpp::Status_Code_CODE_NOT_FOUND;                // HTTP 404
-constexpr auto kUnavailable = adpp::Status_Code_CODE_UNAVAILABLE;           // HTTP 503
+constexpr auto kPrecondition = anolis::values::Status::FailedPrecondition;  // HTTP 409
+constexpr auto kInvalid = anolis::values::Status::InvalidArgument;          // HTTP 400
+constexpr auto kNotFound = anolis::values::Status::NotFound;                // HTTP 404
+constexpr auto kUnavailable = anolis::values::Status::Unavailable;          // HTTP 503
 
 constexpr const char *kAutoEnded = "Automation has stopped";
 constexpr const char *kFaultDuring = "a FAULT was requested during this transition";
@@ -157,7 +157,7 @@ protected:
     }
 
     // Returns the result, for what else a test wants to ask of it.
-    control::CallResult expect_refused(const control::CallRequest &req, adpp::Status_Code code, const char *text) {
+    control::CallResult expect_refused(const control::CallRequest &req, anolis::values::Status code, const char *text) {
         const int before = sent;
         const auto result = router.execute_call(req, providers);
         EXPECT_FALSE(result.success);

@@ -58,9 +58,10 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    descriptor — the runtime interprets no key in them. Both are present but
    empty (`""` / `{}`) when the provider declared no identity, and for devices
    the provider reports but the registry does not carry, since no descriptor
-   exists for those. Bounded on ingest: at most 32 tags, keys longer than 128
-   bytes dropped, and values truncated to 128 **bytes** on a UTF-8 character
-   boundary, so a truncated value is still valid UTF-8.
+   exists for those. Bounded on ingest: at most 32 tags (the first 32 by
+   key), keys longer than 128 bytes dropped, and values truncated to 128
+   **bytes** on a UTF-8 character boundary, so a truncated value is still
+   valid UTF-8.
 6. `/v0/events` currently emits:
    - `state_update`, `device_availability`, `mode_change`, `parameter_change`, `automation_fault`, `automation_call_failed`, `device_removed`, `stop_chain_change`, `stop_chain_mismatch`.
    - The OpenAPI check (`validate-runtime-http-openapi.py`) fails when the event names in the `/v0/events` description are not exactly those `core/http/handlers/state_handlers.cpp` sends.

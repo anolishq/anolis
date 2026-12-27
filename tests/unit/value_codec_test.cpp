@@ -12,13 +12,16 @@
 
 #include "events/event_types.hpp"
 #include "values/parameter_types.hpp"
+#include "values/status.hpp"
 #include "values/value.hpp"
 
 namespace adpp = anolis::deviceprovider::v1;
 using anolis::provider::to_proto_quality;
+using anolis::provider::to_proto_status;
 using anolis::provider::to_proto_value;
 using anolis::provider::to_proto_value_type;
 using anolis::provider::to_quality;
+using anolis::provider::to_status;
 using anolis::provider::to_value;
 using anolis::provider::to_value_type;
 namespace values = anolis::values;
@@ -30,6 +33,9 @@ namespace {
 const auto kUnnamedWireQuality = static_cast<adpp::SignalValue_Quality>(99);
 // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
 const auto kUnnamedQuality = static_cast<values::Quality>(99);
+// A status code no enum value names, likewise.
+// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+const auto kUnnamedWireStatus = static_cast<adpp::Status_Code>(99);
 }  // namespace
 
 TEST(ValueCodecTest, EveryValueTypeRoundTripsAndDeclaresWhatItHolds) {
@@ -134,4 +140,29 @@ TEST(ValueCodecTest, AParameterIsAValueOfTheSameAlternative) {
     EXPECT_EQ(parameter_to_value(ParameterValue{int64_t{3}}), values::Value{int64_t{3}});
     EXPECT_EQ(parameter_to_value(ParameterValue{true}), values::Value{true});
     EXPECT_EQ(parameter_to_value(ParameterValue{std::string("x")}), values::Value{std::string("x")});
+}
+
+// Every status code keeps its number and its protocol name both ways; one the
+// protocol does not name keeps its number, and its name is empty, as
+// Status_Code_Name gives it (#1098).
+TEST(ValueCodecTest, EveryStatusCodeKeepsItsNumberAndName) {
+    int named = 0;
+    for (int raw = 0; raw <= adpp::Status_Code_Code_MAX; ++raw) {
+        if (!adpp::Status_Code_IsValid(raw)) {
+            continue;
+        }
+        ++named;
+        const auto wire = static_cast<adpp::Status_Code>(raw);
+        EXPECT_EQ(static_cast<int>(to_status(wire)), raw);
+        EXPECT_EQ(to_proto_status(to_status(wire)), wire);
+        EXPECT_EQ(values::status_name(to_status(wire)), adpp::Status_Code_Name(wire)) << raw;
+    }
+    EXPECT_EQ(named, 12);
+    EXPECT_EQ(to_status(adpp::Status_Code_CODE_UNAVAILABLE), values::Status::Unavailable);
+    EXPECT_EQ(to_status(adpp::Status_Code_CODE_DEADLINE_EXCEEDED), values::Status::DeadlineExceeded);
+
+    EXPECT_EQ(static_cast<int>(to_status(kUnnamedWireStatus)), 99);
+    EXPECT_EQ(to_proto_status(to_status(kUnnamedWireStatus)), kUnnamedWireStatus);
+    EXPECT_EQ(values::status_name(to_status(kUnnamedWireStatus)), adpp::Status_Code_Name(kUnnamedWireStatus));
+    EXPECT_EQ(values::status_name(to_status(kUnnamedWireStatus)), "");
 }

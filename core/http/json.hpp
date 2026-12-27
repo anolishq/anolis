@@ -3,7 +3,6 @@
 #include <chrono>
 #include <nlohmann/json.hpp>
 
-#include "protocol.pb.h"
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
 #include "values/value.hpp"
@@ -42,8 +41,7 @@ bool decode_call_request(const nlohmann::json& json, std::string& provider_id, s
                          uint32_t& function_id, std::map<std::string, values::Value>& args, std::string& error);
 
 // Quality conversions
-std::string value_type_to_string(anolis::deviceprovider::v1::ValueType type);
-std::string function_category_to_string(anolis::deviceprovider::v1::FunctionPolicy_Category category);
+std::string function_category_to_string(registry::FunctionCategory category);
 
 }  // namespace http
 }  // namespace anolis

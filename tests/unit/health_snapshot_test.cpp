@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <format>
 #include <map>
 #include <memory>
 #include <optional>
@@ -520,6 +521,50 @@ TEST_F(HealthSnapshotCollectorTest, DescriptorIdentitySurvivesIntoTheSnapshot) {
     ASSERT_TRUE(found->descriptor_tags.contains("module_version"));
     EXPECT_EQ(found->descriptor_tags.at("module_version"), "1.0.0");
     EXPECT_EQ(found->descriptor_tags.at("crumbs_version"), "1205");
+}
+
+// Over the cap, the tags kept are the first 32 by key (#1098). They were the
+// first 32 in protobuf's map order, which is unspecified.
+TEST_F(HealthSnapshotCollectorTest, OverTheTagCapTheFirstTagsByKeyAreKept) {
+    ON_CALL(*mock_provider, list_devices(_)).WillByDefault(Invoke([](std::vector<Device> &devices) {
+        Device dev;
+        dev.set_device_id("dev0");
+        devices.push_back(dev);
+        return true;
+    }));
+    ON_CALL(*mock_provider, describe_device(_, _))
+        .WillByDefault(Invoke([](const std::string &id, DescribeDeviceResponse &response) {
+            auto *device = response.mutable_device();
+            device->set_device_id(id);
+            for (int i = 39; i >= 0; --i) {
+                device->mutable_tags()->insert({std::format("tag{:02}", i), "v"});
+            }
+            auto *sig = response.mutable_capabilities()->add_signals();
+            sig->set_signal_id("temp");
+            sig->set_value_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+            sig->set_poll_hint_hz(1.0);
+            return true;
+        }));
+    registry->discover_provider("sim0", *mock_provider);
+    PollAndGetPollTime();
+
+    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0});
+
+    std::vector<std::string> kept;
+    for (const auto &ps : snap) {
+        for (const auto &ds : ps.devices) {
+            if (ds.device_id == "dev0") {
+                for (const auto &[key, value] : ds.descriptor_tags) {
+                    kept.push_back(key);
+                }
+            }
+        }
+    }
+    std::vector<std::string> expected;
+    for (int i = 0; i < 32; ++i) {
+        expected.push_back(std::format("tag{:02}", i));
+    }
+    EXPECT_EQ(kept, expected);
 }
 
 // ---------------------------------------------------------------------------

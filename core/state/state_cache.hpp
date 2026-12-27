@@ -21,6 +21,7 @@
 #include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "values/status.hpp"
 #include "values/value.hpp"
 
 // Forward declaration
@@ -65,9 +66,8 @@ struct CachedSignalValue {
  * Only these engage the device-loss latch. Anything else, such as a decode error
  * (INTERNAL), means the device answered.
  */
-inline bool is_transport_failure(anolis::deviceprovider::v1::Status_Code status) {
-    return status == anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE ||
-           status == anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+inline bool is_transport_failure(values::Status status) {
+    return status == values::Status::Unavailable || status == values::Status::DeadlineExceeded;
 }
 
 /**
@@ -167,9 +167,8 @@ public:
      *
      * Must be set before start_polling().
      */
-    using DeviceReachabilitySink =
-        std::function<void(const std::string &device_handle, bool reachable,
-                           anolis::deviceprovider::v1::Status_Code last_status, std::uint64_t edge_seq)>;
+    using DeviceReachabilitySink = std::function<void(const std::string &device_handle, bool reachable,
+                                                      values::Status last_status, std::uint64_t edge_seq)>;
     void set_device_reachability_sink(DeviceReachabilitySink sink);
 
     /**

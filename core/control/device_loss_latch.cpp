@@ -18,8 +18,7 @@ void log_engaged(const std::string &device_handle) {
 }  // namespace
 
 bool DeviceLossLatch::apply_reachability_edge(const std::string &device_handle, bool reachable,
-                                              anolis::deviceprovider::v1::Status_Code last_status,
-                                              std::uint64_t edge_seq) {
+                                              values::Status last_status, std::uint64_t edge_seq) {
     // Latch on TRANSPORT-level unreachability only. A decode or
     // frame-header mismatch reports INTERNAL and means the device
     // answered -- the reference rig produced three such reads in
@@ -104,8 +103,7 @@ std::vector<std::string> DeviceLossLatch::latched() const {
 state::StateCache::DeviceReachabilitySink make_reachability_sink(DeviceLossLatch &latch,
                                                                  std::function<void(const std::string &)> reissue) {
     return [&latch, reissue = std::move(reissue)](const std::string &device_handle, bool reachable,
-                                                  anolis::deviceprovider::v1::Status_Code last_status,
-                                                  std::uint64_t edge_seq) {
+                                                  values::Status last_status, std::uint64_t edge_seq) {
         if (latch.apply_reachability_edge(device_handle, reachable, last_status, edge_seq)) {
             reissue(device_handle);
         }
