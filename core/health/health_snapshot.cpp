@@ -10,7 +10,7 @@
 #include "../provider/provider_supervisor.hpp"
 #include "../registry/device_registry.hpp"
 #include "../state/state_cache.hpp"
-#include "../telemetry/health_line_protocol.hpp"
+#include "health_metrics.hpp"
 
 namespace anolis {
 namespace health {

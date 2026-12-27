@@ -118,9 +118,8 @@ target_link_libraries(anolis_runs PUBLIC
 )
 anolis_apply_warnings(anolis_runs)
 
-# Automation support library (mode/parameter facilities without BehaviorTree dependency)
+# Automation support library (parameter facilities without BehaviorTree dependency)
 add_library(anolis_automation_support STATIC
-    automation/mode_manager.cpp
     automation/parameter_manager.cpp
 )
 target_include_directories(anolis_automation_support PUBLIC
@@ -254,6 +253,7 @@ add_library(anolis_control STATIC
     control/call_router.cpp
     control/device_loss_latch.cpp
     control/latch_store.cpp
+    control/mode_manager.cpp
     control/reissue_worker.cpp
     control/safe_state.cpp
     control/stop_chain.cpp
@@ -269,7 +269,7 @@ target_link_libraries(anolis_control PUBLIC
     anolis_provider
     anolis_registry
     anolis_state
-    anolis_automation_support
+    anolis_logging
     protobuf::libprotobuf
     nlohmann_json::nlohmann_json
 )

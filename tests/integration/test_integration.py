@@ -30,6 +30,7 @@ from tests.integration.estop_suite import (
     EstopTester,
     FaultHookEstopTester,
     StartupSafeStateTester,
+    check_missing_store_starts_latched,
 )
 from tests.integration.http_suite import HTTP_CHECKS, HttpGatewayTester
 from tests.integration.provider_supervision_suite import SUPERVISION_CHECKS, SupervisionTester
@@ -173,6 +174,15 @@ def test_estop_fault_hooks(
         check_fn(tester)
     finally:
         tester.cleanup()
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("empty_mount_point", [False, True], ids=["missing", "empty-mount-point"])
+def test_missing_data_store_starts_latched(
+    runtime_exe: Path, provider_exe: Path, unique_port: int, tmp_path: Path, empty_mount_point: bool
+) -> None:
+    check_missing_store_starts_latched(runtime_exe, provider_exe, unique_port, tmp_path, empty_mount_point)
 
 
 @pytest.mark.integration

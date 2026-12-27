@@ -460,3 +460,54 @@ EstopCheck = Tuple[str, Callable[[EstopTester], None]]
 ESTOP_CHECKS: List[EstopCheck] = [
     ("estop_latch_cycle", EstopTester.check_estop_latch_cycle),
 ]
+
+
+class DataStoreTester(EstopTester):
+    """A runtime whose data_dir the test owns, so it survives a restart (#1077)."""
+
+    def __init__(self, runtime_path: Path, provider_path: Path, port: int, data_dir: Path):
+        super().__init__(runtime_path, provider_path, port=port)
+        config = self.fixture.config_dict
+        assert config is not None
+        config["runtime"] = {"data_dir": str(data_dir).replace("\\", "/"), "data_dir_must_exist": True}
+
+
+def check_missing_store_starts_latched(
+    runtime_path: Path, provider_path: Path, port: int, root: Path, empty_mount_point: bool
+) -> None:
+    """A stop engaged on a disk that is not there at the next start stays held, and nothing is written."""
+    disk = root / "mnt"
+    disk.mkdir()
+    (disk / ".anolis-store").touch()
+
+    first = DataStoreTester(runtime_path, provider_path, port, disk)
+    try:
+        first.start_runtime()
+        engaged = first.http_post("/v0/estop")
+        assert engaged["status_code"] == 200 and engaged["body"]["latched"] is True, engaged
+    finally:
+        first.cleanup()
+    assert any((disk / "estop").glob("*.json")), "the stop was not recorded on the disk"
+
+    disk.rename(root / "unplugged")
+    if empty_mount_point:
+        disk.mkdir()
+
+    second = DataStoreTester(runtime_path, provider_path, port, disk)
+    try:
+        second.start_runtime()
+        estop = second.http_get("/v0/runtime/status")["body"]["estop"]
+        assert estop["latched"] is True, estop
+        assert "the data store is not there" in (estop.get("restored_reason") or ""), estop
+
+        refused = second.http_post("/v0/estop/clear")
+        assert refused["status_code"] == 409, refused
+        assert second.http_get("/v0/runtime/status")["body"]["estop"]["latched"] is True
+
+        runs = second.http_post("/v0/runs")
+        assert runs["status_code"] == 503, runs
+        assert "the data store is not there" in runs["body"]["status"]["message"], runs
+    finally:
+        second.cleanup()
+    left = sorted(p.name for p in disk.iterdir()) if disk.exists() else None
+    assert left == ([] if empty_mount_point else None), f"written under the missing store: {left}"

@@ -21,9 +21,9 @@
 #include "control/stop_chain.hpp"
 #include "events/event_types.hpp"
 #include "health/health_snapshot.hpp"
+#include "http/http_config.hpp"
 #include "provider/i_provider_handle.hpp"  // Updated include
 #include "provider/provider_registry.hpp"
-#include "runtime/config.hpp"
 
 // Forward declarations
 namespace anolis {
@@ -84,6 +84,7 @@ struct HttpServerDependencies {
     automation::ParameterManager *parameter_manager = nullptr;
     telemetry::InfluxSink *telemetry_sink = nullptr;               // optional: telemetry health surface
     runs::RunJournal *run_journal = nullptr;                       // optional: run registry
+    std::string run_journal_unavailable;                           // why there is none, if one was expected
     control::SafeStateController *safe_state = nullptr;            // optional: e-stop safe-state + latch
     const control::IDeviceLossLatch *device_loss_latch = nullptr;  // optional: per-device loss latch (#285)
     const control::StopChainMonitor *stop_chain = nullptr;         // optional: observed emergency stop (#483)
@@ -196,6 +197,7 @@ private:
     automation::ModeManager *mode_manager_;               // optional
     telemetry::InfluxSink *telemetry_sink_;               // optional: nullptr when telemetry disabled
     runs::RunJournal *run_journal_;                       // optional: nullptr when run registry unavailable
+    std::string run_journal_unavailable_;                 // why it is unavailable, if known (#1077)
     control::SafeStateController *safe_state_;            // optional: e-stop safe-state + latch
     const control::IDeviceLossLatch *device_loss_latch_;  // optional: per-device loss latch (#285)
     const control::StopChainMonitor *stop_chain_;         // optional: observed emergency stop (#483)

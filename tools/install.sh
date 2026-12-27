@@ -707,10 +707,10 @@ _save_state() {
 }
 
 # True when this install will change the project or runtime.yaml. The installer
-# sets runtime.data_dir itself, so that line, or a block holding only it, is no
-# change.
+# sets runtime.data_dir and runtime.data_dir_must_exist itself, so those lines,
+# or a block holding only them, are no change.
 _install_changes_config() {
-    local incoming own='^[[:space:]]+data_dir:|^runtime:[[:space:]]*$'
+    local incoming own='^[[:space:]]+data_dir(_must_exist)?:|^runtime:[[:space:]]*$'
     incoming=$(_incoming_project)
     [[ -n "${incoming}" ]] || return 1
     diff -rq --no-dereference "${incoming}" "${PREFIX}/projects/${incoming##*/}" >/dev/null 2>&1 || return 0
@@ -991,16 +991,16 @@ _relative_data_dir() {
     fi
 }
 
-# Set runtime.data_dir to $2 in the config $1. Fails, changing nothing, when the
+# Set runtime.$2 to $3 in the config $1. Fails, changing nothing, when the
 # runtime block is written on one line.
-_set_runtime_data_dir() {
-    local cfg="$1" want="$2" current
+_set_runtime_key() {
+    local cfg="$1" key="$2" want="$3" current
     ! grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${cfg}" || return 1
-    current=$(_yaml_block_value "${cfg}" runtime data_dir)
-    local tmp="${cfg}.data-dir.$$"
+    current=$(_yaml_block_value "${cfg}" runtime "${key}")
+    local tmp="${cfg}.${key}.$$"
     # Through the environment: -v would read a backslash in the path as an escape.
-    want="${want}" awk '
-        BEGIN { want = ENVIRON["want"] }
+    want="${want}" key="${key}" awk '
+        BEGIN { want = ENVIRON["want"]; key = ENVIRON["key"] }
         NR == FNR {
             if (/^[^[:space:]#]/) { in_blk = ($1 == "runtime:") }
             else if (in_blk && indent == "" && /^[[:space:]]+[^[:space:]#]/) { match($0, /^[[:space:]]+/); indent = substr($0, 1, RLENGTH) }
@@ -1009,16 +1009,86 @@ _set_runtime_data_dir() {
         }
         FNR == 1 { if (indent == "") indent = "  "; in_blk = 0 }
         /^[^[:space:]#]/ { in_blk = ($1 == "runtime:") }
-        in_blk && $1 == "data_dir:" { print indent "data_dir: " want; done = 1; next }
+        in_blk && $1 == key ":" { print indent key ": " want; done = 1; next }
         { print }
-        /^runtime:/ && !done && !has_dd { print indent "data_dir: " want; done = 1 }
-        END { if (!has_blk) { print "runtime:"; print indent "data_dir: " want } }
+        /^runtime:/ && !done && !has_dd { print indent key ": " want; done = 1 }
+        END { if (!has_blk) { print "runtime:"; print indent key ": " want } }
     ' has_dd="${current:+1}" "${cfg}" has_dd="${current:+1}" "${cfg}" > "${tmp}" || { rm -f "${tmp}"; die "config (runtime): could not edit ${cfg}"; }
     # Callers test this function, which turns errexit off in it.
     if ! chown --reference="${cfg}" "${tmp}" || ! chmod --reference="${cfg}" "${tmp}" || ! mv "${tmp}" "${cfg}"; then
         rm -f "${tmp}"
         die "config (runtime): could not edit ${cfg}"
     fi
+}
+
+_set_runtime_data_dir() { _set_runtime_key "$1" data_dir "$2"; }
+
+# The file whose presence tells the runtime that data_dir is its store (#1077).
+readonly STORE_MARKER=".anolis-store"
+
+# A data_dir this install can vouch for, $1 being the config's: the prefix
+# default unless fstab mounts a disk there that is not mounted now, a directory
+# with a disk mounted on it, or one that already holds data. An empty directory
+# under a mount point that is not mounted is what the runtime would otherwise
+# start unlatched on, so it is never vouched for.
+_store_vouched_for() {
+    local dd="$1"
+    [[ -e "${dd}/${STORE_MARKER}" ]] && return 0
+    [[ -d "${dd}" ]] || return 1
+    if [[ "${dd}" == "${PREFIX}/anolis-data" ]]; then
+        mountpoint -q "${dd}" && return 0
+        findmnt --fstab -n -M "${dd}" >/dev/null 2>&1 && return 1
+        return 0
+    fi
+    mountpoint -q "${dd}" || _holds_runtime_data "${dd}"
+}
+
+# Write the marker into the config's data_dir and set runtime.data_dir_must_exist,
+# so the runtime holds a stop when that disk is not there at a later start
+# (#1077). Only where the store can be vouched for; elsewhere the key stays as it
+# is, with a warning that says how to turn it on.
+_vouch_for_store() {
+    local cfg="$1" dd must marker
+    dd=$(_yaml_block_value "${cfg}" runtime data_dir)
+    [[ "${dd}" == /* ]] || return 0
+    marker="${dd}/${STORE_MARKER}"
+    must=$(_yaml_block_value "${cfg}" runtime data_dir_must_exist)
+    # The spellings yaml-cpp reads as true are true here too.
+    case "${must}" in
+        true | True | TRUE | yes | Yes | YES | on | On | ON | y | Y) must=true ;;
+    esac
+    # An operator's own value stays: false is a choice, not a missing key.
+    if [[ -n "$(_yaml_block_value "${cfg}" runtime data_dir_must_exist present)" && "${must}" != true ]]; then
+        log_info "config (runtime): runtime.data_dir_must_exist is ${must:-empty} in ${cfg}; kept"
+        return 0
+    fi
+    # The installer runs as root in a directory the service user owns: it never
+    # writes through a link it did not make.
+    if [[ -L "${marker}" ]]; then
+        log_warn "config (runtime): ${marker} is a symbolic link; not written through, and runtime.data_dir_must_exist is left as it is"
+        return 0
+    fi
+    if ! _store_vouched_for "${dd}"; then
+        if [[ "${must}" == true ]]; then
+            log_warn "config (runtime): ${dd} has no ${STORE_MARKER}; the runtime will start latched until the disk is mounted, or until: touch ${dd}/${STORE_MARKER}"
+        else
+            log_warn "config (runtime): ${dd} is not a mounted disk and holds no data, so the runtime cannot tell it from a disk that failed to mount. Once the right disk is there: touch ${dd}/${STORE_MARKER}, and set runtime.data_dir_must_exist: true in ${cfg}"
+        fi
+        return 0
+    fi
+    if [[ ! -e "${marker}" ]]; then
+        # noclobber: a link put there after the check makes the write fail.
+        if ! (set -o noclobber && : >"${marker}") || ! chown -h "${ANOLIS_USER}:${ANOLIS_USER}" "${marker}"; then
+            log_warn "config (runtime): could not write ${marker}; runtime.data_dir_must_exist stays as it is"
+            return 0
+        fi
+    fi
+    [[ "${must}" == true ]] && return 0
+    if ! _set_runtime_key "${cfg}" data_dir_must_exist true; then
+        log_warn "config (runtime): ${cfg} has a one-line runtime block; add runtime.data_dir_must_exist: true to it"
+        return 0
+    fi
+    log_ok "config (runtime): runtime.data_dir_must_exist is true; ${dd} holds ${STORE_MARKER}"
 }
 
 _pin_runtime_data_dir() {
@@ -1054,6 +1124,7 @@ phase_config_runtime() {
         log_ok "config (runtime): replaced with variant '${variant}'"
         RUNTIME_CONFIG_NEW=1
         _pin_runtime_data_dir "${dest}" new
+        _vouch_for_store "${dest}"
     elif [[ -f "${dest}" ]]; then
         # Preserve an operator-edited/activated config across upgrades; only warn
         # if it is not inert (they may have activated automation from Operate).
@@ -1065,6 +1136,7 @@ phase_config_runtime() {
         verify_inert_runtime_config "${dest}" warn
         warn_kept_project_paths "${dest}"
         _pin_runtime_data_dir "${dest}" preserved
+        _vouch_for_store "${dest}"
     else
         verify_inert_runtime_config "${src}" die
         cp "${src}" "${dest}"
@@ -1072,6 +1144,7 @@ phase_config_runtime() {
         log_ok "config (runtime): installed variant '${variant}'"
         RUNTIME_CONFIG_NEW=1
         _pin_runtime_data_dir "${dest}" new
+        _vouch_for_store "${dest}"
     fi
 
     preflight_runtime_config "${dest}"

@@ -22,8 +22,8 @@
 #include <vector>
 
 #include "anolis_build_config.hpp"
-#include "automation/mode_manager.hpp"
 #include "control/device_loss_latch.hpp"
+#include "control/mode_manager.hpp"
 #include "events/event_types.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"

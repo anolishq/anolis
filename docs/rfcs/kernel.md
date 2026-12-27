@@ -112,6 +112,21 @@ A hardware provider on a desktop host stays a separate process. The same
 interface admits a provider in the runtime's own process, which the
 [derived-signals RFC](derived-signals.md) needs (its P6, #840).
 
+**Storage.** The kernel says what must survive a restart and how much it
+matters, never where it is kept. There are three kinds:
+
+- **Safety state**, the stop latch, through `StopStore`. Its `load` tells "no
+  stop recorded" from "the store is not there", and the kernel treats the
+  second as held, as it treats an unreadable record.
+- **Records**, the run journal, which the host keeps.
+- **Streams**, every reading, which the kernel hands to `EventSink`; the host
+  decides what to keep, forward or drop.
+
+Where each lives is the host's choice: an SD card, an SSD, another machine, or a
+microcontroller's flash for the latch with everything else sent away. A
+configured location that is missing is reported and never replaced silently by
+another one.
+
 ### D3. One value type. Proposed
 
 `events::TypedValue` already has the right six alternatives and becomes the one
@@ -327,7 +342,7 @@ Every step is at least one PR that leaves `main` working. No long-lived branch.
 | 8 | One loss record per device, and re-asserts run by the host in place of the worker thread, after a model of both | the model; compared with today's classes over random sequences, across threads; a failing test first for AUTO requested, and committed, during a re-assert | #794 first |
 | 9 | Authority and transitions as values, behind today's `ModeManager`; the model takes the code's rules; exploration in CI | D5; mode tests unchanged | #772 |
 | 10 | One admission; the stop, hooks and latches use it | dispatch and stop tests; recordings | enables #988; then #784, #739 |
-| 11 | `StopStore` | latch tests unchanged | then #748 |
+| 11 | `StopStore`; a store that is not there is held | latch tests unchanged, with #1077's | #1077 first; then #748 |
 | 12 | Polling threads move to the host; `EventSink` is given every read | suites; the longest gap between reads of a device; the event stream unchanged | #840 |
 | 13 | Steady ages | tests that step the clock, repeat deliveries and fail reads between them | #793, #796 |
 | 14 | `anolis_kernel` as its own library | built alone in CI, without vcpkg | |

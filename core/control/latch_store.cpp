@@ -165,7 +165,34 @@ std::filesystem::path LatchStore::path_for(const std::filesystem::path &data_dir
     return data_dir / "estop" / std::format("{:016x}.json", hash);
 }
 
+std::optional<std::string> LatchStore::missing_store(const std::filesystem::path &data_dir) {
+    std::error_code ec;
+    const auto dir = std::filesystem::status(data_dir, ec);
+    if (dir.type() == std::filesystem::file_type::not_found) {
+        return std::format("{} does not exist", data_dir.string());
+    }
+    if (ec || dir.type() != std::filesystem::file_type::directory) {
+        return ec ? std::format("{} cannot be checked: {}", data_dir.string(), ec.message())
+                  : std::format("{} is not a directory", data_dir.string());
+    }
+    const auto marker = std::filesystem::status(data_dir / kStoreMarker, ec);
+    if (marker.type() == std::filesystem::file_type::not_found) {
+        return std::format("{} has no {} marker", data_dir.string(), kStoreMarker);
+    }
+    if (ec) {
+        return std::format("{} cannot be checked: {}", (data_dir / kStoreMarker).string(), ec.message());
+    }
+    return std::nullopt;
+}
+
 PersistedLatch LatchStore::load() {
+    if (unavailable_) {
+        PersistedLatch result;
+        result.state = PersistedLatch::State::Unreadable;
+        result.detail = std::format("the data store is not there: {}", *unavailable_);
+        result.own_file = true;  // nothing is written while the store is missing
+        return result;
+    }
     PersistedLatch result = load_own();
     load_others(result);
     return result;
@@ -325,6 +352,10 @@ std::vector<std::string> LatchStore::cleared_marks() const {
 }
 
 bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error, bool found) const {
+    if (unavailable_) {
+        error = std::format("the data store is not there: {}", *unavailable_);
+        return false;
+    }
     nlohmann::json doc = {{"schema_version", kSchemaVersion},
                           {"latched", true},
                           {"latched_at_epoch_ms", latched_at_epoch_ms},
@@ -366,6 +397,10 @@ bool LatchStore::note_others_cleared(std::string &error) {
 }
 
 bool LatchStore::remove(std::string &error) {
+    if (unavailable_) {
+        error = std::format("the data store is not there: {}", *unavailable_);
+        return false;
+    }
     std::string others_error;
     const bool noted = note_others_cleared(others_error);
     const auto fail = [&](const std::string &why) {
