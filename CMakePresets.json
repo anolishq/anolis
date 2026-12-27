@@ -230,6 +230,11 @@
       "configurePreset": "ci-linux-release-strict"
     },
     {
+      "name": "ci-linux-release-strict-generated",
+      "configurePreset": "ci-linux-release-strict",
+      "targets": ["anolis_proto", "anolis_build_id"]
+    },
+    {
       "name": "ci-windows-release-strict",
       "configurePreset": "ci-windows-release-strict",
       "configuration": "Release"

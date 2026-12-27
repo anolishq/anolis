@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
+      - "justfile"
+      - ".ci/dependency-pins.yml"
       - "**/*.png"
       - "**/*.svg"
       - "**/*.jpg"
@@ -20,6 +22,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
+      - "justfile"
+      - ".ci/dependency-pins.yml"
       - "**/*.png"
       - "**/*.svg"
       - "**/*.jpg"
