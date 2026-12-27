@@ -1,11 +1,12 @@
 # RFC: control placement
 
-**Status:** accepted; not implemented. Tracked under anolishq/anolis#1090. The placement rule
-and each of R1 to R8 is **Decided** (a choice I have made); the one remaining
-question is **Open**, with what would settle it. It amends the accepted
-[derived-signals RFC](derived-signals.md) in three places (O0's two bullets
-and one sentence under Rejected) and depends on the accepted
-[controller-loss](controller-loss.md) and [kernel](kernel.md) RFCs. The rules
+**Status:** accepted; not implemented. Tracked under anolishq/anolis#1090.
+The placement rule and each of R1 to R8 is **Decided** (a choice I have
+made); the one remaining question is **Open**, with what would settle it. It
+amends the accepted [derived-signals RFC](derived-signals.md) in three places
+(O0's two bullets and one sentence under Rejected), adds two notes there, and
+depends on the accepted [controller-loss](controller-loss.md) and
+[kernel](kernel.md) RFCs. The rules
 state placement, not current behaviour: what they name that does not exist yet
 is listed under Work. Of controller-loss, only stage 1's provider side exists:
 the provisional ADPP messages, and the observe regime (heartbeat, silence
@@ -295,8 +296,8 @@ stage 1 (#987) is to measure detection times.
   device's reading: replaced by a pointer to R3 and R7. Its sentence "The
   layer is not a safety function" stays.
 - **derived-signals, "Computing in a device's own provider or firmware is not
-  rejected. O0 says what belongs there."**: it names R7's one rejection,
-  applying a fitted model in a provider, and points to this RFC.
+  rejected. O0 says what belongs there."**: it names what R7 rejects, applying
+  a fitted model or a filter in a provider, and points to this RFC.
 - **derived-signals, the "Thermocouple bias" row of O0's table and "O0's
   boundary rule stands beside this"** under O6: a note that R7 has since
   placed a fitted offset, and R3 for the boundary rule.
@@ -317,7 +318,7 @@ stage 1 (#987) is to measure detection times.
 
 ## Work this implies
 
-Filed as sub-issues of #1090:
+To be filed as sub-issues of #1090:
 
 - **anolis:**
   - a tick lateness metric (R1);

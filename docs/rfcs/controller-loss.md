@@ -33,7 +33,7 @@ How the runtime can go away, and what a provider sees:
 | Restart of one provider after an exchange outran `timeout_ms` | stdin EOF, then SIGKILL as above | the provider's own exit path; a new provider starts |
 | Crash | stdin EOF (the pipe's write end closes); under systemd, SIGTERM as well, since the unit stops | the provider's own exit path |
 | `systemctl stop` | SIGTERM to every process in the unit's cgroup (systemd's default `KillMode`) | the Python and Rust SDKs end the session in order; the C++ SDK has no SIGTERM handler and dies |
-| Hang of the tick thread | nothing: stdin stays open, and the poll threads keep reading | nothing: no runtime sends a heartbeat; the C++ SDK's observe regime (stage 1) only reports a silence |
+| Hang of the tick thread | nothing: stdin stays open, and the poll threads keep reading | nothing: no runtime sends SetWill or a heartbeat, so the C++ SDK's observe regime (stage 1) never starts its silence timer |
 | Hang of the whole process | nothing: stdin stays open, and the reads stop too | nothing in the provider |
 
 What each provider then does, as built:
