@@ -2415,8 +2415,8 @@ std::string load_logging(const fs::path& temp_dir, const std::string& yaml, cons
 }  // namespace
 
 // A tree found only from the start directory loads: the second step of the
-// rule, kept for the project path token (anolishq/.github#205). It is logged
-// as information, not as a deprecation warning.
+// rule, kept for paths written for where the runtime starts
+// (anolishq/.github#205). It is logged as information, and nothing is warned.
 TEST_F(ConfigTest, ABehaviorTreeFoundOnlyFromTheStartDirectoryStillLoads) {
     touch(temp_dir / "start" / "projects" / "tree.xml");
     RuntimeConfig config;
@@ -2436,6 +2436,7 @@ TEST_F(ConfigTest, ABehaviorTreeFoundOnlyFromTheStartDirectoryStillLoads) {
     }
     EXPECT_NE(found.find("[INFO]"), std::string::npos) << log;
     EXPECT_EQ(log.find("deprecated"), std::string::npos) << log;
+    EXPECT_EQ(log.find("[WARN]"), std::string::npos) << log;
 }
 
 // Review of #898: the same tree copied to both places is not worth a warning.
