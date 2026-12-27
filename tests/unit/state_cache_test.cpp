@@ -867,6 +867,35 @@ TEST_F(StateCacheAvailabilityEventTest, NoLossEventWhenProviderGoesDownDuringShu
     EXPECT_TRUE(availability().empty());
 }
 
+// #350, #801: a restart that marks its provider lost during shutdown reports no
+// device going unavailable, as the poll loop would not.
+TEST_F(StateCacheAvailabilityEventTest, NoUnavailableEventWhenTheProviderIsMarkedLostDuringShutdown) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
+    state_cache->poll_once(*provider_registry);
+    request_shutdown();
+
+    state_cache->mark_provider_lost("sim0");
+
+    ASSERT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
+    EXPECT_TRUE(availability().empty());
+}
+
+// #350, #801: a device dropped from the inventory during shutdown, while its
+// provider was lost, is the shutdown and not a board gone dark: no transport
+// loss edge.
+TEST_F(StateCacheAvailabilityEventTest, NoLossEdgeForADeviceDroppedDuringShutdown) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
+    state_cache->poll_once(*provider_registry);
+    state_cache->mark_provider_lost("sim0");
+    request_shutdown();
+
+    registry->commit_provider_devices("sim0", {}, true);
+    state_cache->rebuild_poll_configs("sim0");
+
+    ASSERT_TRUE(state_cache->get_device_state("sim0/dev1") == nullptr);
+    EXPECT_TRUE(events.empty()) << "a device dropped during shutdown is not a transport loss";
+}
+
 //=============================================================================
 // device_removed events (#402)
 //
