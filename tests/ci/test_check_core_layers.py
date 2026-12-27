@@ -61,6 +61,24 @@ def test_refused(tmp_path: pathlib.Path, name: str, text: str, message: str) -> 
     assert name in result.stdout, result.stdout
 
 
+def test_a_refusal_names_the_line(tmp_path: pathlib.Path) -> None:
+    files = dict(BASE)
+    files["core/control/router.cpp"] = '// first\n  #  include "runtime/config.hpp"  // a later folder\n'
+    result = run(checkout(tmp_path, files))
+    assert result.returncode == 1, result.stdout
+    assert "core/control/router.cpp:2: core/control includes core/runtime" in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize("prefix", [b"\xef\xbb\xbf", b"// caf\xe9\n"], ids=["byte-order-mark", "not-utf-8"])
+def test_an_encoding_does_not_hide_an_include(tmp_path: pathlib.Path, prefix: bytes) -> None:
+    root = checkout(tmp_path, dict(BASE))
+    (root / "core/control/router.cpp").write_bytes(prefix + b'#include "runtime/config.hpp"\n')
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    result = run(root)
+    assert result.returncode == 1, result.stdout
+    assert "core/control includes core/runtime" in result.stdout, result.stdout
+
+
 def test_cmake_and_markdown_are_not_read(tmp_path: pathlib.Path) -> None:
     files = dict(BASE)
     files["core/CMakeLists.txt"] = "#include runtime/config.hpp\n"

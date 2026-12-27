@@ -47,8 +47,8 @@ def module_of(core: pathlib.Path, file: pathlib.Path) -> str:
 def check(checkout: pathlib.Path) -> list[str]:
     core = checkout / "core"
     listed = subprocess.run(
-        ["git", "-C", str(checkout), "ls-files", "core"], check=True, capture_output=True, text=True
-    ).stdout.split("\n")
+        ["git", "-C", str(checkout), "ls-files", "-z", "core"], check=True, capture_output=True, text=True
+    ).stdout.split("\0")
     files = [(checkout / name).resolve() for name in listed if name and not SKIPPED.search(name)]
     tracked = set(files)
     core = core.resolve()
@@ -60,10 +60,9 @@ def check(checkout: pathlib.Path) -> list[str]:
         if module not in ORDER:
             refusals.append(f"{where}: folder core/{module} is not in ORDER in .ci/check-core-layers.py")
             continue
-        try:
-            text = file.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue  # not source
+        # Every file is read, whatever its encoding: an include is ASCII, and a
+        # file the check skipped would be a way past it.
+        text = file.read_bytes().decode("utf-8-sig", errors="replace")
         for number, line in enumerate(text.splitlines(), start=1):
             found = INCLUDE.match(line)
             if not found:
