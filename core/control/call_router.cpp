@@ -384,7 +384,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
             return result;  // refused, and may_dispatch said why
         }
         result.error_message = "Provider call failed: " + failure.message;
-        result.status_code = provider::to_status(failure.code);
+        result.status_code = failure.code;
         log_call_record(request, resolved_function_name, args, values::status_name(result.status_code));
         LOG_ERROR("[CallRouter] Call failed: " << result.error_message
                                                << " (Code: " << static_cast<int>(result.status_code) << ")");

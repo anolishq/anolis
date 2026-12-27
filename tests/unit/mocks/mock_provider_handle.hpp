@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "protocol.pb.h"
+#include "provider/device_codec.hpp"
 #include "provider/i_provider_handle.hpp"
 
 namespace anolis::tests {
@@ -26,12 +27,38 @@ using ValueMap = std::map<std::string, ProtoValue>;
 
 class MockProviderHandle : public provider::IProviderHandle {
 public:
-    MOCK_METHOD(bool, start, (), (override));
     MOCK_METHOD(bool, is_available, (), (const, override));
     MOCK_METHOD(bool, stop, (), (override));
 
-    MOCK_METHOD(bool, list_devices, (std::vector<Device> &), (override));
-    MOCK_METHOD(bool, describe_device, (const std::string &, DescribeDeviceResponse &), (override));
+    // Started: the runtime builds its own ProviderHandle to start; a mock is
+    // put in the registry already running.
+    provider::Result<provider::Handshake> start(std::optional<std::chrono::milliseconds>) override {
+        return provider::Handshake{};
+    }
+
+    // Discovery is mocked in the provider's own terms, as a provider answers
+    // it, and converted by the codec ProviderHandle uses (#1101). A failure
+    // reports last_error() and no code, as discovery read only that field.
+    MOCK_METHOD(bool, list_devices, (std::vector<Device> &));
+    MOCK_METHOD(bool, describe_device, (const std::string &, DescribeDeviceResponse &));
+    provider::Result<std::vector<std::string>> list_devices() override {
+        std::vector<Device> devices;
+        if (!list_devices(devices)) {
+            return provider::ExchangeError{values::Status::Unspecified, last_error()};
+        }
+        std::vector<std::string> ids;
+        for (const auto &device : devices) {
+            ids.push_back(device.device_id());
+        }
+        return ids;
+    }
+    provider::Result<provider::DescribedDevice> describe_device(const std::string &device_id) override {
+        DescribeDeviceResponse response;
+        if (!describe_device(device_id, response)) {
+            return provider::ExchangeError{values::Status::Unspecified, last_error()};
+        }
+        return provider::to_described_device(response);
+    }
     MOCK_METHOD(bool, read_signals,
                 (const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
                  anolis::deviceprovider::v1::Status_Code &),
@@ -58,7 +85,9 @@ public:
     std::optional<provider::ExchangeError> own_failure;
     bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
                       ReadSignalsResponse &response, provider::ExchangeError &error) override {
-        const bool ok = read_signals(device_id, signal_ids, response, error.code);
+        anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+        const bool ok = read_signals(device_id, signal_ids, response, code);
+        error.code = provider::to_status(code);
         if (!ok) {
             if (own_failure) {
                 error = *own_failure;
@@ -82,7 +111,7 @@ public:
             if (own_failure) {
                 error = *own_failure;
             } else {
-                error.code = last_status_code();
+                error.code = provider::to_status(last_status_code());
                 error.message = last_error();
             }
         }

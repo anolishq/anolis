@@ -26,7 +26,7 @@ printf '#define ANOLIS_ENABLE_AUTOMATION 1\n#define ANOLIS_VERSION "0"\n' >"${wo
 
 # By name, not by folder: step 3 of the RFC moves some of them (#1080), and the
 # script runs at 5649cba as well as after it.
-controller=(logger event_emitter mode_manager parameter_manager provider_registry provider_supervisor value_codec
+controller=(logger event_emitter mode_manager parameter_manager provider_registry provider_supervisor value_codec device_codec
     device_registry state_cache call_router safe_state stop_chain latch_store device_loss_latch
     reissue_worker actuation_gate ownership_validation poll_hint_check min_rate_check signal_handler)
 # Those of its tests that need nothing else. One that uses the real provider
@@ -39,8 +39,8 @@ sources=("${root}/tests/unit/main.cpp")
 sources_used=0
 for name in "${controller[@]}"; do
     found=$(find "${root}/core" -name "${name}.cpp" -print)
-    if [[ -z "${found}" && "${name}" == value_codec ]]; then
-        # Added by step 4 (#1098), after 5649cba.
+    if [[ -z "${found}" && ( "${name}" == value_codec || "${name}" == device_codec ) ]]; then
+        # Added by steps 4 and 5 (#1098, #1101), after 5649cba.
         echo "not in this checkout: ${name}.cpp"
         continue
     fi
