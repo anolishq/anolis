@@ -24,6 +24,14 @@ using anolis::provider::to_value_type;
 namespace values = anolis::values;
 namespace events = anolis::events;
 
+namespace {
+// A quality no enum value names is the point of these two (#526).
+// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+const auto kUnnamedWireQuality = static_cast<adpp::SignalValue_Quality>(99);
+// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+const auto kUnnamedQuality = static_cast<values::Quality>(99);
+}  // namespace
+
 TEST(ValueCodecTest, EveryValueTypeRoundTripsAndDeclaresWhatItHolds) {
     const std::vector<std::pair<values::Value, adpp::ValueType>> cases = {
         {values::Value{2.5}, adpp::VALUE_TYPE_DOUBLE},
@@ -83,9 +91,8 @@ TEST(ValueCodecTest, QualitiesKeepTheirNumberAndName) {
         EXPECT_EQ(to_proto_quality(to_quality(wire)), wire);
     }
     // A number the protocol does not name keeps it, and prints it (#526).
-    const auto unnamed = static_cast<adpp::SignalValue_Quality>(99);
-    EXPECT_EQ(values::quality_name(to_quality(unnamed)), "99");
-    EXPECT_EQ(to_proto_quality(to_quality(unnamed)), unnamed);
+    EXPECT_EQ(values::quality_name(to_quality(kUnnamedWireQuality)), "99");
+    EXPECT_EQ(to_proto_quality(to_quality(kUnnamedWireQuality)), kUnnamedWireQuality);
 }
 
 TEST(ValueCodecTest, TheApiReportsFourQualities) {
@@ -94,7 +101,7 @@ TEST(ValueCodecTest, TheApiReportsFourQualities) {
     EXPECT_EQ(events::to_event_quality(values::Quality::Fault), events::Quality::FAULT);
     EXPECT_EQ(events::to_event_quality(values::Quality::Unspecified), events::Quality::UNAVAILABLE);
     EXPECT_EQ(events::to_event_quality(values::Quality::Unknown), events::Quality::UNAVAILABLE);
-    EXPECT_EQ(events::to_event_quality(static_cast<values::Quality>(99)), events::Quality::UNAVAILABLE);
+    EXPECT_EQ(events::to_event_quality(kUnnamedQuality), events::Quality::UNAVAILABLE);
 }
 
 // A device's quality folds worse() over its signals from Ok, so an unspecified
@@ -105,7 +112,7 @@ TEST(ValueCodecTest, TheWorstPickFollowsTheProtocolOrder) {
     EXPECT_EQ(values::worse(Q::Ok, Q::Stale), Q::Stale);
     EXPECT_EQ(values::worse(Q::Stale, Q::Fault), Q::Fault);
     EXPECT_EQ(values::worse(Q::Fault, Q::Unknown), Q::Unknown);
-    EXPECT_EQ(values::worse(Q::Unknown, static_cast<Q>(99)), static_cast<Q>(99));
+    EXPECT_EQ(values::worse(Q::Unknown, kUnnamedQuality), kUnnamedQuality);
     EXPECT_EQ(values::worse(Q::Fault, Q::Stale), Q::Fault);
 }
 
