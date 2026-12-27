@@ -31,6 +31,7 @@
 #include "min_rate_check.hpp"
 #include "ownership_validation.hpp"
 #include "poll_hint_check.hpp"
+#include "provider/child_signals.hpp"
 #include "provider/provider_handle.hpp"  // Required for instantiation
 #include "provider/provider_supervisor.hpp"
 #include "runtime/actuation_gate.hpp"
@@ -72,7 +73,7 @@ bool Runtime::initialize(std::string &error) {
     LOG_INFO("[Runtime] Initializing Anolis Core");
     // Before any provider is spawned, and whether or not HTTP is enabled: the
     // HTTP server's construction used to be what left SIGPIPE ignored (#549).
-    SignalHandler::ignore_broken_pipe();
+    provider::ignore_broken_pipe();
     const auto startup_begin = std::chrono::steady_clock::now();
     const int startup_timeout_ms = config_.runtime.startup_timeout_ms;
 
@@ -202,7 +203,8 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     LOG_INFO("[Runtime] Event emitter created (max " << event_emitter_->max_subscribers() << " subscribers)");
 
     // Create state cache
-    state_cache_ = std::make_unique<state::StateCache>(*registry_, config_.polling.interval_ms);
+    state_cache_ = std::make_unique<state::StateCache>(*registry_, config_.polling.interval_ms,
+                                                       &SignalHandler::is_shutdown_requested);
 
     // Wire event emitter to state cache
     state_cache_->set_event_emitter(event_emitter_);
