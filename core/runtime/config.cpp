@@ -1243,20 +1243,22 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
             if (!ensure_mapping(yaml["automation"], "automation", error)) {
                 return false;
             }
+            // The old name of `behavior_tree` is no longer read
+            // (anolishq/.github#205). Refuse it, so a config that still uses it
+            // fails at load and does not run with automation unconfigured.
+            if (yaml["automation"]["behavior_tree_path"]) {
+                error = "automation.behavior_tree_path is no longer accepted; use automation.behavior_tree";
+                return false;
+            }
             warn_unknown_keys(yaml["automation"], "automation",
-                              {"enabled", "behavior_tree", "behavior_tree_path", "tick_rate_hz", "manual_gating_policy",
-                               "on_terminal", "max_consecutive_call_failures", "parameters", "mode_transition_hooks"});
+                              {"enabled", "behavior_tree", "tick_rate_hz", "manual_gating_policy", "on_terminal",
+                               "max_consecutive_call_failures", "parameters", "mode_transition_hooks"});
 
             if (yaml["automation"]["enabled"]) {
                 config.automation.enabled = yaml["automation"]["enabled"].as<bool>();
             }
             if (yaml["automation"]["behavior_tree"]) {
                 config.automation.behavior_tree = yaml["automation"]["behavior_tree"].as<std::string>();
-            } else if (yaml["automation"]["behavior_tree_path"]) {
-                LOG_WARN(
-                    "[Config] Deprecated automation key 'automation.behavior_tree_path' - use "
-                    "'automation.behavior_tree' instead");
-                config.automation.behavior_tree = yaml["automation"]["behavior_tree_path"].as<std::string>();
             }
             if (yaml["automation"]["tick_rate_hz"]) {
                 config.automation.tick_rate_hz = yaml["automation"]["tick_rate_hz"].as<int>();

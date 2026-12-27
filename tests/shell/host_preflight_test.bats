@@ -239,6 +239,15 @@ _with_env_file() {
     [[ "${output}" != *"line named"* ]]
 }
 
+@test "205: a refused automation.behavior_tree_path is blamed on runtime.yaml, not the tree" {
+    _runtime_yaml
+    _checking_runtime 1 "ERROR: automation.behavior_tree_path is no longer accepted; use automation.behavior_tree"
+    run phase_host_preflight
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"use automation.behavior_tree"* ]]
+    [[ "${output}" == *"fix it in ${PREFIX}/config/runtime.yaml"* ]]
+}
+
 # With errexit on, as in an install: run turns it off.
 @test "743: a refusal that names no error still says what it printed, and its exit status" {
     _runtime_yaml

@@ -1177,7 +1177,6 @@ warn_kept_project_paths() {
         log_warn "config (runtime): provider '${id}' still reads ${conf} from project '${project}', not ${target}$(_if_missing "${target}"); ${cfg} is preserved"
     done < <(_runtime_providers "${cfg}")
     tree=$(_yaml_block_value "${cfg}" automation behavior_tree)
-    [[ -n "${tree}" ]] || tree=$(_yaml_block_value "${cfg}" automation behavior_tree_path)
     project=$(_other_project "${tree}")
     if [[ -n "${project}" ]]; then
         others+="${project}"$'\n'
@@ -1418,7 +1417,10 @@ _print_config_refusal() {
     why="${why:-(it printed nothing)}"
     printf '    %s\n' "${why//$'\n'/$'\n    '}"
     log_info "  anolis-runtime --check-config exited $4"
-    [[ "${why}" != *automation.behavior_tree* ]] || return 0  # that names the tree, not this file
+    # A refusal of the tree itself starts "automation.behavior_tree: "; one of
+    # a key in this file, such as the old automation.behavior_tree_path, is
+    # this file's to fix.
+    [[ "${why}" != *"automation.behavior_tree: "* ]] || return 0
     if [[ ${RUNTIME_CONFIG_NEW} -eq 1 ]]; then
         log_info "  The file came from the project's $(basename "${RESOLVED_VARIANT_SRC:-variant}"); fix it there."
     else

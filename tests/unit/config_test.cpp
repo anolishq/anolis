@@ -516,35 +516,26 @@ automation:
     EXPECT_EQ(config.automation.parameters[0].name, "test_param");
 }
 
-TEST_F(ConfigTest, AutomationBehaviorTreePathAliasAccepted) {
-    std::string config_content = R"(
-runtime:
-
-http:
-  enabled: false
-
-providers:
-  - id: test
-    command: /path/to/provider
-
-logging:
-  level: info
-
-automation:
-  enabled: true
-  behavior_tree_path: /path/to/tree.xml
-)";
-
-    std::string config_path = create_config_file("automation_alias.yaml", config_content);
-    RuntimeConfig config;
-    std::string error;
-
-    ASSERT_TRUE(load_config(config_path, config, error)) << "Error: " << error;
-    EXPECT_TRUE(config.automation.enabled);
-    // On Windows "/path/to/tree.xml" has no drive, so it is resolved onto the
-    // config file's drive (#804); compare the part every platform keeps.
-    EXPECT_TRUE(fs::path(config.automation.behavior_tree).has_root_directory()) << config.automation.behavior_tree;
-    EXPECT_EQ(fs::path(config.automation.behavior_tree).relative_path().generic_string(), "path/to/tree.xml");
+TEST_F(ConfigTest, AutomationBehaviorTreePathIsRefused) {
+    // Alone, and beside the key it was renamed to, which used to win silently.
+    for (const auto& beside : {std::string(), std::string("  behavior_tree: /path/to/other.xml\n")}) {
+        SCOPED_TRACE(beside.empty() ? "alone" : "with automation.behavior_tree");
+        RuntimeConfig config;
+        std::string error;
+        const auto path = create_config_file(
+            "automation_old_key.yaml",
+            "providers:\n  - id: test\n    command: /path/to/provider\nautomation:\n  enabled: true\n"
+            "  behavior_tree_path: /path/to/tree.xml\n" +
+                beside);
+        std::ostringstream log;
+        std::streambuf* old = std::cerr.rdbuf(log.rdbuf());
+        const bool loaded = load_config(path, config, error);
+        std::cerr.rdbuf(old);
+        EXPECT_FALSE(loaded);
+        EXPECT_EQ(error, "automation.behavior_tree_path is no longer accepted; use automation.behavior_tree");
+        // Refused before the unknown-key pass, so not also logged as ignored.
+        EXPECT_EQ(log.str().find("will be ignored"), std::string::npos) << log.str();
+    }
 }
 
 TEST_F(ConfigTest, AutomationModeTransitionHooksConfiguration) {

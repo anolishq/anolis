@@ -86,6 +86,15 @@ commit messages only.
   refuses them. This is a breaking change for such a config: move each key
   under `telemetry.influxdb`, dropping the `influx_` prefix. No project in
   anolis-projects uses them (anolishq/.github#205).
+- **Breaking:** the runtime no longer loads a config with
+  `automation.behavior_tree_path`, the old name of `automation.behavior_tree`.
+  It was still read, with a warning, where `behavior_tree` was absent, and
+  ignored where both were set. `--check-config` and startup now fail, naming
+  the key to use, and the runtime-config schema refuses it. Rename the key to
+  `automation.behavior_tree`. Nothing in anolis-projects, the workbench's
+  workspaces or the installed configs checked uses it (anolishq/.github#205).
+  An install that keeps a `runtime.yaml` with the old key now stops, saying
+  to fix that file.
 
 ### Fixed
 

@@ -142,9 +142,8 @@ struct ParameterConfig {
 /**
  * @brief Automation subsystem settings from the `automation` YAML section.
  *
- * `behavior_tree` is the canonical config key. The loader may accept a small
- * set of deprecated aliases for backward compatibility, but the in-memory
- * representation uses this normalized form.
+ * `behavior_tree` is the config key; the loader refuses its old name,
+ * `behavior_tree_path`.
  */
 struct AutomationConfig {
     bool enabled = false;

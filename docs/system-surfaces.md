@@ -91,7 +91,7 @@ providers[], polling, telemetry, logging, automation, safety, health`) and
 `components:` pins are what `install.sh` installs and Renovate bumps).
 Authority note: the schemas are structural; the yaml-cpp loader
 (`core/runtime/config.cpp`) is semantically authoritative — unknown keys warn,
-deprecated aliases are honored ([schemas/README.md](https://github.com/anolishq/anolis/blob/main/schemas/README.md)).
+removed keys are refused ([schemas/README.md](https://github.com/anolishq/anolis/blob/main/schemas/README.md)).
 Point-in-time behavior freezes live in [docs/contracts/](contracts/README.md).
 
 **Schema consumers** (a schema change must be released, then propagated —
