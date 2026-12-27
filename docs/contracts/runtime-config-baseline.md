@@ -39,10 +39,9 @@ Freeze runtime YAML behavior used by `anolis-runtime --config` and `--check-conf
 ### Compatibility Commitments
 
 1. Unknown keys are warn-and-ignore (forward compatibility).
-2. Accepted deprecated aliases:
-   - `automation.behavior_tree_path`
-   - flat telemetry keys under `telemetry.*` (`influx_*`, `batch_size`, `flush_interval_ms`)
-3. Rejected legacy key: `runtime.mode`.
+2. Accepted deprecated alias: `automation.behavior_tree_path`.
+3. Rejected legacy keys: `runtime.mode`, and the flat telemetry keys under
+   `telemetry.*` (`influx_*`, `batch_size`, `flush_interval_ms`).
 4. Runtime parser behavior (`yaml-cpp`) is authoritative for semantic edge cases.
 
 ### Key Validation Invariants

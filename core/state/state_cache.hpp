@@ -123,8 +123,10 @@ public:
      *
      * @param registry Device registry used to build the poll plan
      * @param poll_interval_ms Period between poll cycles
+     * @param shutting_down Says whether the host is shutting down, when a failed
+     *        read is the shutdown and not a loss (#350). Never, when null.
      */
-    StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms = 500);
+    StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms = 500, bool (*shutting_down)() = nullptr);
 
     /** @brief Stop polling on destruction if the background thread is active. */
     ~StateCache();
@@ -319,6 +321,7 @@ private:
     std::atomic<bool> preinit_poll_warning_emitted_;
     std::vector<std::thread> polling_threads_;
     std::chrono::milliseconds poll_interval_;
+    bool (*shutting_down_)();  // set once, at construction
     // Longest gap between two successful reads of a provider's device before
     // a warning, by provider; when each device was last read successfully; and
     // when each provider last warned (#831). Guarded by `mutex_`.

@@ -132,6 +132,7 @@ anolis_apply_warnings(anolis_automation_support)
 
 # Provider host library
 add_library(anolis_provider STATIC
+    provider/child_signals.cpp
     provider/framed_stdio_client.cpp
     provider/provider_process.cpp
     provider/provider_handle.cpp
@@ -146,7 +147,6 @@ target_include_directories(anolis_provider PUBLIC
 target_link_libraries(anolis_provider PUBLIC
     anolis_proto
     anolis_logging
-    anolis_signal
     protobuf::libprotobuf
 )
 anolis_apply_warnings(anolis_provider)
@@ -199,7 +199,7 @@ target_link_libraries(anolis_telemetry PUBLIC
 )
 anolis_apply_warnings(anolis_telemetry)
 
-# Shutdown latch, read by the runtime main loop and by the poll loop (#350)
+# Shutdown latch, read by the runtime main loop, which passes it to the poll loop (#350)
 add_library(anolis_signal STATIC
     runtime/signal_handler.cpp
 )
@@ -222,7 +222,6 @@ target_link_libraries(anolis_state PUBLIC
     anolis_provider
     anolis_registry
     anolis_events
-    anolis_signal
     protobuf::libprotobuf
 )
 anolis_apply_warnings(anolis_state)
@@ -372,6 +371,7 @@ target_link_libraries(anolis_runtime PUBLIC
     anolis_health
     anolis_automation_support
     anolis_build_info
+    anolis_signal
     yaml-cpp::yaml-cpp
     protobuf::libprotobuf
 )

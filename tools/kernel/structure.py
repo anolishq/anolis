@@ -17,9 +17,11 @@ import pathlib
 import re
 import subprocess
 
-# Lowest first. An include from a module to a later one closes the loop.
-LAYERS = """logging events provider registry state control automation health
-telemetry runs http runtime src""".split()
+# Lowest first. An include from a module to a later one closes the loop. Files
+# directly in core/ are a module of their own, first. .ci/check-core-layers.py
+# holds the same order and refuses a wrong-way include in CI.
+LAYERS = """(core/) values logging events provider registry state control automation
+health telemetry runs http runtime src""".split()
 PROTOBUF = re.compile(r"deviceprovider::v1|protocol\.pb\.h|google::protobuf")
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 
@@ -53,7 +55,9 @@ def loops(edges: dict[str, set[str]], modules: list[str]) -> list[list[str]]:
 def measure(root: pathlib.Path) -> dict[str, object]:
     core = root / "core"
     files = [root / name for name in git(root, "ls-files", "core").split() if name.endswith((".cpp", ".hpp"))]
-    module_of = {file.resolve(): file.relative_to(core).parts[0] for file in files}
+    module_of = {
+        file.resolve(): (parts[0] if len(parts := file.relative_to(core).parts) > 1 else "(core/)") for file in files
+    }
     lines: collections.Counter[str] = collections.Counter()
     code = 0
     edges: dict[str, set[str]] = collections.defaultdict(set)
