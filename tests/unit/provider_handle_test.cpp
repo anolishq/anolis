@@ -70,7 +70,7 @@ TEST(ProviderHandleTest, StartReturnsTheHandshake) {
     handle.stop();
 }
 
-// A start that never gets an answer reports Unavailable, with why (#1101).
+// A start that fails before any exchange reports Unavailable, with why (#1101).
 TEST(ProviderHandleTest, AFailedStartIsUnavailableAndSaysWhy) {
     anolis::provider::ProviderHandle handle("missing", "/nonexistent/anolis-provider", {}, 1000, 1000, 1000, 1000);
     const auto started = handle.start(std::nullopt);
@@ -79,18 +79,20 @@ TEST(ProviderHandleTest, AFailedStartIsUnavailableAndSaysWhy) {
     EXPECT_FALSE(started.error().message.empty());
 }
 
-// The device ids come back in the order the provider lists them (#1101).
+// The device ids come back in the order the provider lists them, which is not
+// sorted: rlht1, dcmt3, gpio0, motor0 (#1101).
 TEST(ProviderHandleTest, ListDevicesKeepsTheProvidersOrder) {
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path dir = fs::temp_directory_path() / ("anolis_list_order_test-" + std::to_string(nonce));
     fs::create_directories(dir);
-    anolis::provider::ProviderHandle handle("p0", kEmptyInventoryProviderPath, {"--stop-chain", dir.string()}, 5000,
-                                            1000, 1000, 1000);
+    anolis::provider::ProviderHandle handle("p0", kEmptyInventoryProviderPath,
+                                            {"--mixed", "--allowed-values", "--stop-chain", dir.string()}, 5000, 1000,
+                                            1000, 1000);
     ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
     const auto listed = handle.list_devices();
     ASSERT_TRUE(listed.ok()) << listed.error().message;
-    EXPECT_EQ(listed.value(), (std::vector<std::string>{"gpio0", "motor0"}));
+    EXPECT_EQ(listed.value(), (std::vector<std::string>{"rlht1", "dcmt3", "gpio0", "motor0"}));
     handle.stop();
     std::error_code ec;
     fs::remove_all(dir, ec);

@@ -45,8 +45,10 @@ Result<Handshake> ProviderHandle::start(std::optional<std::chrono::milliseconds>
     }
     Handshake handshake;
     if (!start_impl(deadline, handshake)) {
-        // A provider's own refusal keeps its code; a start that never got an
-        // answer (no process, no reply, the budget gone) is Unavailable.
+        // The failed exchange's code: DeadlineExceeded when Hello or WaitReady
+        // did not answer in time, the budget included. A start that failed
+        // before any exchange, as when the process did not start, has none,
+        // and is Unavailable.
         const values::Status code = to_status(last_status_code());
         return ExchangeError{code == values::Status::Ok ? values::Status::Unavailable : code, last_error()};
     }
