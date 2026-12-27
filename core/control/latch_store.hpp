@@ -63,6 +63,19 @@ public:
 
     const std::filesystem::path &path() const { return file_; }
 
+    /** @brief The file whose presence says that a data directory is the store (#1077). */
+    static constexpr const char *kStoreMarker = ".anolis-store";
+
+    /** @brief Why `data_dir` is not the store: missing, or without kStoreMarker. Nothing if it is. */
+    static std::optional<std::string> missing_store(const std::filesystem::path &data_dir);
+
+    /**
+     * @brief The store is not there, for `why`. load() then reads as unreadable, so the
+     * runtime starts latched, and save() and remove() write nothing and fail.
+     */
+    void mark_unavailable(std::string why) { unavailable_ = std::move(why); }
+    const std::optional<std::string> &unavailable() const { return unavailable_; }
+
     /** @brief Read this directory's file, and the others for a stop left by a project that moved. */
     PersistedLatch load();
 
@@ -91,8 +104,9 @@ private:
     std::filesystem::path file_;
     std::string config_dir_;
     std::vector<Other> others_;
-    bool others_uncleared_ = false;  // others_ holds one that no clear has noted yet
-    std::string others_unread_;      // why the directory could not be listed, if it could not
+    bool others_uncleared_ = false;           // others_ holds one that no clear has noted yet
+    std::string others_unread_;               // why the directory could not be listed, if it could not
+    std::optional<std::string> unavailable_;  // why the store is not there, when it is not
 };
 
 }  // namespace control

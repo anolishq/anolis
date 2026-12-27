@@ -58,7 +58,7 @@
 #include <openssl/evp.h>
 
 #include "automation/bt_runtime.hpp"
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 #endif
 
 // HttpHandlersTest disabled under ThreadSanitizer due to cpp-httplib incompatibility.
@@ -1036,6 +1036,29 @@ TEST_F(HttpHandlersTest, GetRuntimeStatusCarriesTheStopChainWithItsExpectations)
     // The server holds a pointer to the monitor: stop it before the monitor goes.
     client.reset();
     server->stop();
+}
+
+// #1077: with no journal because the data store is not there, /v0/runs says so.
+TEST_F(HttpHandlersTest, RunsSayWhyTheRegistryIsUnavailable) {
+    client.reset();
+    server->stop();
+    runtime::HttpConfig http_config;
+    http_config.enabled = true;
+    http_config.bind = "127.0.0.1";
+    http_config.port = 0;
+    HttpServerDependencies dependencies(*registry, *state_cache, *call_router, *provider_registry);
+    dependencies.run_journal_unavailable = "the data store is not there: /mnt/data does not exist";
+    server = std::make_unique<HttpServer>(http_config, 100, std::move(dependencies));
+    std::string error;
+    ASSERT_TRUE(server->start(error)) << error;
+    client = std::make_unique<httplib::Client>("127.0.0.1", server->get_port());
+    client->set_connection_timeout(1, 0);
+
+    auto res = client->Post("/v0/runs", "{}", "application/json");
+    ASSERT_TRUE(res);
+    EXPECT_EQ(res->status, 503);
+    const auto message = nlohmann::json::parse(res->body)["status"]["message"].get<std::string>();
+    EXPECT_EQ(message, "Run registry unavailable: the data store is not there: /mnt/data does not exist");
 }
 
 // Review of #903: POST /v0/runs answers 409 only while another run is open,
@@ -2628,9 +2651,11 @@ protected:
         server.reset();
     }
 
-    // A device "sigdev" with one signal, `signal_id`, of `value`'s type, whose
-    // first read is `value`.
-    void RegisterOneSignalDevice(const std::string& signal_id, const anolis::deviceprovider::v1::Value& value) {
+    // A device "sigdev" with one signal, `signal_id`, declared as `declared_type`
+    // (`value`'s type when unset), whose first read is `value`.
+    void RegisterOneSignalDevice(const std::string& signal_id, const anolis::deviceprovider::v1::Value& value,
+                                 std::optional<anolis::deviceprovider::v1::ValueType> declared_type = std::nullopt) {
+        const auto signal_type = declared_type.value_or(value.type());
         EXPECT_CALL(*mock_provider, list_devices(_)).WillOnce(Invoke([](std::vector<Device>& devices) {
             Device dev;
             dev.set_device_id("sigdev");
@@ -2638,12 +2663,12 @@ protected:
             return true;
         }));
         EXPECT_CALL(*mock_provider, describe_device("sigdev", _))
-            .WillOnce(Invoke([signal_id, value](const std::string&, DescribeDeviceResponse& response) {
+            .WillOnce(Invoke([signal_id, signal_type](const std::string&, DescribeDeviceResponse& response) {
                 response.mutable_device()->set_device_id("sigdev");
                 auto* signal = response.mutable_capabilities()->add_signals();
                 signal->set_signal_id(signal_id);
                 signal->set_name(signal_id);
-                signal->set_value_type(value.type());
+                signal->set_value_type(signal_type);
                 signal->set_poll_hint_hz(1.0);  // polled by default
                 return true;
             }));
@@ -2753,6 +2778,33 @@ TEST_F(HttpEventStreamTest, BytesValueIsSentAsBase64AndTheStreamContinues) {
     EXPECT_EQ(data["value"], (nlohmann::json{{"type", "bytes"}, {"base64", "/wAQ"}})) << got[0].data;
     EXPECT_EQ(got[1].event, "mode_change") << "an event after the bytes value must still arrive";
     ExpectServerStillServing();
+}
+
+// A typed signal's reading can arrive with no value (a provider that omits it
+// on a fault, say). REST and the SSE stream both send it as null, so a client
+// cannot mistake it for a reading (#1063).
+TEST_F(HttpEventStreamTest, AReadingWithNoValueIsNullOnRestAndTheStream) {
+    RegisterOneSignalDevice("temp", anolis::deviceprovider::v1::Value{}, anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+    ASSERT_TRUE(state_cache->initialize());
+    Listen(1);
+
+    state_cache->poll_once(*provider_registry);
+
+    const auto got = Collected();
+    ASSERT_EQ(got.size(), 1U);
+    EXPECT_EQ(got[0].event, "state_update");
+    const auto frame = nlohmann::json::parse(got[0].data);
+    ASSERT_TRUE(frame.contains("value")) << got[0].data;
+    EXPECT_TRUE(frame["value"].is_null()) << got[0].data;
+
+    httplib::Client client("127.0.0.1", server->get_port());
+    auto res = client.Get("/v0/state/test_provider/sigdev");
+    ASSERT_TRUE(res);
+    ASSERT_EQ(200, res->status) << res->body;
+    const auto state = nlohmann::json::parse(res->body);
+    ASSERT_EQ(state["values"].size(), 1U) << res->body;
+    ASSERT_TRUE(state["values"][0].contains("value")) << res->body;
+    EXPECT_EQ(state["values"][0]["value"], frame["value"]) << res->body;
 }
 
 // A provider cannot send this today: the protobuf parser rejects a string

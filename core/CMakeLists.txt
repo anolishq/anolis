@@ -118,9 +118,8 @@ target_link_libraries(anolis_runs PUBLIC
 )
 anolis_apply_warnings(anolis_runs)
 
-# Automation support library (mode/parameter facilities without BehaviorTree dependency)
+# Automation support library (parameter facilities without BehaviorTree dependency)
 add_library(anolis_automation_support STATIC
-    automation/mode_manager.cpp
     automation/parameter_manager.cpp
 )
 target_include_directories(anolis_automation_support PUBLIC
@@ -133,6 +132,7 @@ anolis_apply_warnings(anolis_automation_support)
 
 # Provider host library
 add_library(anolis_provider STATIC
+    provider/child_signals.cpp
     provider/framed_stdio_client.cpp
     provider/provider_process.cpp
     provider/provider_handle.cpp
@@ -147,7 +147,6 @@ target_include_directories(anolis_provider PUBLIC
 target_link_libraries(anolis_provider PUBLIC
     anolis_proto
     anolis_logging
-    anolis_signal
     protobuf::libprotobuf
 )
 anolis_apply_warnings(anolis_provider)
@@ -200,7 +199,7 @@ target_link_libraries(anolis_telemetry PUBLIC
 )
 anolis_apply_warnings(anolis_telemetry)
 
-# Shutdown latch, read by the runtime main loop and by the poll loop (#350)
+# Shutdown latch, read by the runtime main loop, which passes it to the poll loop (#350)
 add_library(anolis_signal STATIC
     runtime/signal_handler.cpp
 )
@@ -223,7 +222,6 @@ target_link_libraries(anolis_state PUBLIC
     anolis_provider
     anolis_registry
     anolis_events
-    anolis_signal
     protobuf::libprotobuf
 )
 anolis_apply_warnings(anolis_state)
@@ -254,6 +252,7 @@ add_library(anolis_control STATIC
     control/call_router.cpp
     control/device_loss_latch.cpp
     control/latch_store.cpp
+    control/mode_manager.cpp
     control/reissue_worker.cpp
     control/safe_state.cpp
     control/stop_chain.cpp
@@ -269,7 +268,7 @@ target_link_libraries(anolis_control PUBLIC
     anolis_provider
     anolis_registry
     anolis_state
-    anolis_automation_support
+    anolis_logging
     protobuf::libprotobuf
     nlohmann_json::nlohmann_json
 )
@@ -372,6 +371,7 @@ target_link_libraries(anolis_runtime PUBLIC
     anolis_health
     anolis_automation_support
     anolis_build_info
+    anolis_signal
     yaml-cpp::yaml-cpp
     protobuf::libprotobuf
 )

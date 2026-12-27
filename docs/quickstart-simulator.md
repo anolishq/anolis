@@ -17,8 +17,8 @@ Set the two versions to the latest releases of
 and the architecture to `x86_64` or `arm64`:
 
 ```bash
-ANOLIS=0.18.0
-SIM=0.4.0
+ANOLIS=0.19.0
+SIM=0.5.0
 ARCH=x86_64
 
 mkdir anolis-try && cd anolis-try

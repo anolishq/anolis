@@ -51,7 +51,7 @@ namespace runtime {
  * `initialize()` constructs services, starts providers, performs discovery,
  * validates shared-bus ownership, and primes the initial state snapshot.
  * `run()` then starts background activity and enters the main supervision loop
- * until `stop()` or an external shutdown signal requests exit.
+ * until a shutdown signal requests exit.
  */
 class Runtime {
 public:
@@ -82,9 +82,6 @@ public:
      * supervises provider health/restart policy until shutdown is requested.
      */
     void run();
-
-    /** @brief Request that the main loop exit at its next shutdown check. */
-    void stop() { running_ = false; }
 
     /**
      * @brief Stop owned runtime services and clear registered providers.
@@ -218,6 +215,8 @@ private:
     std::unique_ptr<telemetry::InfluxSink> telemetry_sink_;
     std::unique_ptr<telemetry::HealthSnapshotTask> health_snapshot_task_;
     std::unique_ptr<runs::RunJournal> run_journal_;
+    std::string run_journal_unavailable_;       // why run_journal_ is null, for /v0/runs
+    std::optional<std::string> store_missing_;  // data_dir is not the store (data_dir_must_exist, #1077)
 #if ANOLIS_ENABLE_AUTOMATION
     std::unique_ptr<automation::ModeManager> mode_manager_;
     std::unique_ptr<automation::ParameterManager> parameter_manager_;

@@ -34,6 +34,8 @@ Fields:
 1. `name` (string, optional)
 2. `shutdown_timeout_ms` (int, bounded)
 3. `startup_timeout_ms` (int, bounded)
+4. `data_dir` (string, optional)
+5. `data_dir_must_exist` (bool, optional, default `false`)
 
 Notes:
 
@@ -168,13 +170,9 @@ Fields:
    a live provider GetHealth round-trip (a provider may answer with a live
    device query per device), so raise/lower deliberately.
 
-Deprecated keys (accepted with a deprecation warning, and applied; a nested
-`telemetry.influxdb.*` key wins over its flat counterpart, and a non-empty
-flat `influx_token` wins over `INFLUXDB_TOKEN` from the environment):
-
-1. Flat keys under `telemetry.*`:
-   - `influx_url`, `influx_org`, `influx_bucket`, `influx_token`
-   - `batch_size`, `flush_interval_ms`
+Refused keys: the flat `telemetry.influx_url`, `influx_org`, `influx_bucket`,
+`influx_token`, `batch_size` and `flush_interval_ms`. A config that has one
+fails to load, and the error names its key under `telemetry.influxdb`.
 
 ## `health`
 

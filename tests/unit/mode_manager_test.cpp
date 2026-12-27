@@ -10,7 +10,7 @@
  * - Edge cases (same mode, multiple callbacks)
  */
 
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 
 #include <gtest/gtest.h>
 

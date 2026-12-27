@@ -137,6 +137,7 @@ HttpServer::HttpServer(const runtime::HttpConfig &config, int polling_interval_m
       mode_manager_(dependencies.mode_manager),
       telemetry_sink_(dependencies.telemetry_sink),
       run_journal_(dependencies.run_journal),
+      run_journal_unavailable_(std::move(dependencies.run_journal_unavailable)),
       safe_state_(dependencies.safe_state),
       device_loss_latch_(dependencies.device_loss_latch),
       stop_chain_(dependencies.stop_chain),

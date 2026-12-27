@@ -16,9 +16,9 @@
 #include <vector>
 
 #include "automation/bt_nodes.hpp"
-#include "automation/mode_manager.hpp"
 #include "automation/parameter_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "events/event_emitter.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
@@ -257,7 +257,6 @@ TEST(BTRuntimeTest, ConcurrentStatusReadsDuringReloadAreRaceFree) {
                 (void)runtime.status();
                 (void)runtime.get_health();
                 (void)runtime.definition();
-                (void)runtime.get_tree_path();
             }
         });
     }

@@ -241,6 +241,11 @@
           "type": "string",
           "description": "Runtime data directory (e-stop latch, run journal). Absent => anolis-data beside the config file. A relative path is resolved against the config file's directory, not the working directory."
         },
+        "data_dir_must_exist": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, data_dir counts as the store only if it holds an .anolis-store file. Otherwise the runtime starts latched, refuses a clear, keeps no run journal and writes nothing under data_dir, as for a disk that is not mounted (#1077)."
+        },
         "mode": false
       },
       "additionalProperties": true
@@ -515,30 +520,19 @@
           "type": "integer",
           "minimum": 0,
           "description": "Provider/device health snapshot ingestion cadence in milliseconds (anolis_provider_health / anolis_device_health measurements). Each snapshot performs a live provider GetHealth round-trip. 0 disables ingestion. Default 15000."
-        },
-        "influx_url": {
-          "type": "string",
-          "deprecated": true
-        },
-        "influx_org": {
-          "type": "string",
-          "deprecated": true
-        },
-        "influx_bucket": {
-          "type": "string",
-          "deprecated": true
-        },
-        "influx_token": {
-          "type": "string",
-          "deprecated": true
-        },
-        "batch_size": {
-          "type": "integer",
-          "deprecated": true
-        },
-        "flush_interval_ms": {
-          "type": "integer",
-          "deprecated": true
+        }
+      },
+      "propertyNames": {
+        "description": "The flat keys are refused; each is named under telemetry.influxdb. This names the key and not its value, so a token's text is not printed.",
+        "not": {
+          "enum": [
+            "influx_url",
+            "influx_org",
+            "influx_bucket",
+            "influx_token",
+            "batch_size",
+            "flush_interval_ms"
+          ]
         }
       },
       "additionalProperties": true

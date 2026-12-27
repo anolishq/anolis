@@ -220,9 +220,10 @@ inline std::string format_line_protocol(const events::StateUpdateEvent &event,
                 line << "value_bool=" << (arg ? "true" : "false");
             } else if constexpr (std::is_same_v<T, std::string>) {
                 line << "value_string=\"" << escape_field_string(arg) << "\"";
-            } else if constexpr (std::is_same_v<T, events::BytesValue>) {
-                // The v1 contract has no field for bytes, and as text they would
-                // lose data and need not be valid UTF-8 (#500). Skip the value;
+            } else if constexpr (std::is_same_v<T, events::BytesValue> || std::is_same_v<T, std::monostate>) {
+                // Bytes: the v1 contract has no field for them, and as text they
+                // would lose data and need not be valid UTF-8 (#500). No value
+                // (#1063): line protocol has no null. Either way skip the value;
                 // we still write quality.
             } else {
                 static_assert(sizeof(T) == 0, "every TypedValue alternative needs a line-protocol field");

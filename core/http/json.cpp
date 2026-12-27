@@ -139,8 +139,8 @@ nlohmann::json encode_value(const anolis::deviceprovider::v1::Value &value) {
             result["base64"] = base64_encode(value.bytes_value());
             break;
         default:
-            result["type"] = "unknown";
-            break;
+            // A reading with no value is null, as on the SSE stream (#1063).
+            return nullptr;
     }
     return result;
 }

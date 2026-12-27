@@ -30,7 +30,6 @@ public:
     MOCK_METHOD(bool, is_available, (), (const, override));
     MOCK_METHOD(bool, stop, (), (override));
 
-    MOCK_METHOD(bool, hello, (anolis::deviceprovider::v1::HelloResponse &), (override));
     MOCK_METHOD(bool, list_devices, (std::vector<Device> &), (override));
     MOCK_METHOD(bool, describe_device, (const std::string &, DescribeDeviceResponse &), (override));
     MOCK_METHOD(bool, read_signals,

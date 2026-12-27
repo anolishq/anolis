@@ -24,8 +24,10 @@ python3 tools/kernel/structure.py <checkout>   # another one, at another commit
 
 At `5649cba` it gives 87 files, 23,789 lines, one loop through 9 of 13 folders
 that holds 21,585 lines, and 9 includes that point the wrong way. The order of the
-folders that decides "wrong" is `LAYERS` in the script. Step 3 of the RFC removes
-those nine.
+folders that decides "wrong" is `LAYERS` in the script. Step 3 of the RFC removed
+those nine (#1080): after it, the script finds no loop. `.ci/check-core-layers.py`
+holds the same order and refuses a new wrong-way include in CI. Files directly in
+`core/` are a module of their own, the lowest.
 
 It reads includes, not what the code does with them, so it shows coupling between
 files and not whether a dependency is needed.

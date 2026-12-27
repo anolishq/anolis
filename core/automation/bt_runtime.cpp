@@ -19,9 +19,9 @@
 #include <thread>
 
 #include "automation/bt_nodes.hpp"
-#include "automation/mode_manager.hpp"
 #include "automation/parameter_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "state/state_cache.hpp"
@@ -968,11 +968,6 @@ BTRuntime::ConfigCheck BTRuntime::check_against_config(const std::vector<std::st
         }
     }
     return check;
-}
-
-std::string BTRuntime::get_tree_path() const {
-    std::lock_guard<std::mutex> lock(def_mutex_);
-    return tree_path_;
 }
 
 AutomationHealth BTRuntime::get_health() const {

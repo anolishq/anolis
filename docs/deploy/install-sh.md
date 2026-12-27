@@ -64,12 +64,15 @@ is a complete example, and the workbench writes projects in the same layout.
   `auth_token_file`, is not the token. A config that is not valid YAML or not
   UTF-8 stops the bundle step too, since it cannot be checked, and so does a
   merge key (`<<`) that brings in its own mapping (#529).
-- No config may set the InfluxDB token, `telemetry.influxdb.token` or the flat
-  `telemetry.influx_token`, to anything but `""`, a null value included. The
-  runtime prefers it over `INFLUXDB_TOKEN` in `/etc/anolis/runtime.env`, so a
-  token in the config would replace each device's own. `--with-observability`
-  writes `INFLUXDB_TOKEN` there. For an InfluxDB of your own, add the line
-  after the install, which creates the file, and then
+- No config may set the InfluxDB token, `telemetry.influxdb.token`, to
+  anything but `""`, a null value included. The runtime prefers it over
+  `INFLUXDB_TOKEN` in `/etc/anolis/runtime.env`, so a token in the config would
+  replace each device's own. The flat `telemetry.influx_token` gets the same
+  scan, since its value would still be a token's text in the bundle, and the
+  runtime refuses a config that has it at all, `""` included.
+  `--with-observability` writes `INFLUXDB_TOKEN` into `runtime.env`. For an
+  InfluxDB of your own, add the line after the install, which creates the file,
+  and then
   `sudo systemctl restart anolis-runtime`. A file without the API token is
   replaced by the next install, but one that holds it is kept, the line
   included. Uninstalling removes the file, so add the line again after a
@@ -338,6 +341,21 @@ runs, while status stays green. The installed config sets
 `runtime.data_dir: <prefix>/anolis-data`, somewhere the service user can write;
 an install that warns `run registry NOT available` is one where that did not
 hold.
+
+Where it can vouch for that store, it also writes `<data_dir>/.anolis-store` and
+sets `runtime.data_dir_must_exist: true`, so a runtime whose disk is not mounted
+at a later start holds its stop and writes nothing there (#1077). It vouches for
+the prefix default, unless fstab mounts a disk there that is not mounted during
+the install; for a directory with a disk mounted on it; and for one that already
+holds a latch file or a non-empty run index. A bare `runs/` does not count: a
+runtime leaves one wherever it starts. Anywhere else, and for a `data_dir` that
+is missing, it creates nothing, leaves the key as it is, and warns. Once the
+right disk is mounted, `touch <data_dir>/.anolis-store` and set the key. A value
+the config already sets, `false` included, is kept, and a marker that is a
+symbolic link is not written through. A directory where a runtime has already
+recorded a stop or a run counts as holding data, even if it is on the wrong
+disk: check where such a store is before upgrading. The service unit has no
+mount dependency; a stop is held by the marker check, not by the unit.
 
 For providers it reads `/v0/providers/health` until every provider is
 `RUNNING` or `RECOVERING` or the health timeout elapses, then logs

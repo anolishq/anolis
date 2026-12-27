@@ -167,82 +167,40 @@ telemetry:
     EXPECT_EQ(config.telemetry.flush_interval_ms, 500);
 }
 
-// #548: the flat keys are documented deprecated aliases, but the loader only
-// warned about them and kept the defaults.
-TEST_F(ConfigTest, FlatTelemetryKeysAreMapped) {
-    std::string config_path = create_config_file("flat_telemetry.yaml", R"(
-providers:
-  - id: test
-    command: /path/to/provider
-telemetry:
-  enabled: true
-  influx_url: http://influx.example:9999
-  influx_org: flatorg
-  influx_bucket: flatbucket
-  influx_token: flat-token
-  batch_size: 7
-  flush_interval_ms: 333
-)");
-    RuntimeConfig config;
-    std::string error;
-
-    ASSERT_TRUE(load_config(config_path, config, error)) << "Error: " << error;
-    EXPECT_EQ(config.telemetry.influx_url, "http://influx.example:9999");
-    EXPECT_EQ(config.telemetry.influx_org, "flatorg");
-    EXPECT_EQ(config.telemetry.influx_bucket, "flatbucket");
-    EXPECT_EQ(config.telemetry.influx_token, "flat-token");
-    EXPECT_EQ(config.telemetry.batch_size, 7u);
-    EXPECT_EQ(config.telemetry.flush_interval_ms, 333);
-}
-
-TEST_F(ConfigTest, NestedTelemetryKeysOverrideFlatOnes) {
-    std::string config_path = create_config_file("flat_and_nested_telemetry.yaml", R"(
-providers:
-  - id: test
-    command: /path/to/provider
-telemetry:
-  enabled: true
-  influx_url: http://flat.example:9999
-  influx_org: flatorg
-  batch_size: 7
-  influxdb:
-    url: http://nested.example:8086
-    batch_size: 50
-)");
-    RuntimeConfig config;
-    std::string error;
-
-    ASSERT_TRUE(load_config(config_path, config, error)) << "Error: " << error;
-    EXPECT_EQ(config.telemetry.influx_url, "http://nested.example:8086");
-    EXPECT_EQ(config.telemetry.batch_size, 50u);
-    EXPECT_EQ(config.telemetry.influx_org, "flatorg");  // set only flat
-}
-
-TEST_F(ConfigTest, AFlatTokenStopsTheEnvironmentTokenFallback) {
-#ifdef _WIN32
-    _putenv_s("INFLUXDB_TOKEN", "env-token");
-#else
-    setenv("INFLUXDB_TOKEN", "env-token", 1);
-#endif
-    std::string config_path = create_config_file("flat_token.yaml", R"(
-providers:
-  - id: test
-    command: /path/to/provider
-telemetry:
-  enabled: true
-  influx_token: flat-token
-)");
-    RuntimeConfig config;
-    std::string error;
-
-    const bool loaded = load_config(config_path, config, error);
-#ifdef _WIN32
-    _putenv_s("INFLUXDB_TOKEN", "");
-#else
-    unsetenv("INFLUXDB_TOKEN");
-#endif
-    ASSERT_TRUE(loaded) << "Error: " << error;
-    EXPECT_EQ(config.telemetry.influx_token, "flat-token");
+// The flat telemetry keys were renamed under `telemetry.influxdb`
+// (anolishq/.github#205). Each is refused, naming its nested key, and a value
+// set under `telemetry.influxdb` as well does not let it through.
+TEST_F(ConfigTest, EachFlatTelemetryKeyIsRefused) {
+    const std::vector<std::pair<std::string, std::string>> flat_keys = {
+        {"influx_url: http://influx.example:9999",
+         "telemetry.influx_url is no longer accepted; use telemetry.influxdb.url"},
+        {"influx_org: flatorg", "telemetry.influx_org is no longer accepted; use telemetry.influxdb.org"},
+        {"influx_bucket: flatbucket", "telemetry.influx_bucket is no longer accepted; use telemetry.influxdb.bucket"},
+        {"influx_token: flat-token", "telemetry.influx_token is no longer accepted; use telemetry.influxdb.token"},
+        {"influx_token:", "telemetry.influx_token is no longer accepted; use telemetry.influxdb.token"},
+        {"batch_size: 7", "telemetry.batch_size is no longer accepted; use telemetry.influxdb.batch_size"},
+        {"flush_interval_ms: 333",
+         "telemetry.flush_interval_ms is no longer accepted; use telemetry.influxdb.flush_interval_ms"},
+    };
+    for (const auto& nested : {std::string(), std::string("  influxdb:\n    url: http://nested.example:8086\n")}) {
+        for (const auto& [line, expected] : flat_keys) {
+            SCOPED_TRACE(line + (nested.empty() ? "" : " with telemetry.influxdb"));
+            RuntimeConfig config;
+            std::string error;
+            const auto path = create_config_file(
+                "flat_telemetry.yaml",
+                "providers:\n  - id: test\n    command: /path/to/provider\ntelemetry:\n  enabled: true\n  " + line +
+                    "\n" + nested);
+            std::ostringstream log;
+            std::streambuf* old = std::cerr.rdbuf(log.rdbuf());
+            const bool loaded = load_config(path, config, error);
+            std::cerr.rdbuf(old);
+            EXPECT_FALSE(loaded);
+            EXPECT_EQ(error, expected);
+            // Refused before the unknown-key pass, so not also logged as ignored.
+            EXPECT_EQ(log.str().find("will be ignored"), std::string::npos) << log.str();
+        }
+    }
 }
 
 namespace {
@@ -279,8 +237,8 @@ const std::vector<std::string> kNullValues = {"", "~", "null", "Null", "NULL", "
 const std::vector<std::pair<std::string, std::string>> kNullLookingStrings = {
     {"\"null\"", "null"}, {"'null'", "null"}, {"\"~\"", "~"}, {"!!str null", "null"}};
 
-// The two keys that hold the InfluxDB token, up to the value.
-const std::vector<std::string> kInfluxTokenKeys = {"  influx_token: ", "  influxdb:\n    token: "};
+// The key that holds the InfluxDB token, up to the value.
+const std::string kInfluxTokenKey = "  influxdb:\n    token: ";
 
 // `value` is what follows `auth_token:`; nullopt leaves the key out.
 std::string http_auth_yaml(const std::optional<std::string>& value, bool auth_enabled = true) {
@@ -359,56 +317,36 @@ TEST_F(ConfigTest, QuotedNullHttpAuthTokenIsAConfiguredToken) {
 TEST_F(ConfigTest, NullInfluxTokensUseTheEnvironmentToken) {
     const ScopedEnv env("INFLUXDB_TOKEN", "env-token");
     for (const auto& value : kNullValues) {
-        for (const auto& key : kInfluxTokenKeys) {
-            SCOPED_TRACE(key + value);
-            RuntimeConfig config;
-            std::string error;
-            const auto path = create_config_file("null_influx.yaml", telemetry_yaml(key + value + "\n"));
-            EXPECT_TRUE(load_config(path, config, error)) << error;
-            EXPECT_EQ(config.telemetry.influx_token, "env-token");
-        }
+        SCOPED_TRACE(kInfluxTokenKey + value);
+        RuntimeConfig config;
+        std::string error;
+        const auto path = create_config_file("null_influx.yaml", telemetry_yaml(kInfluxTokenKey + value + "\n"));
+        EXPECT_TRUE(load_config(path, config, error)) << error;
+        EXPECT_EQ(config.telemetry.influx_token, "env-token");
     }
 }
 
 TEST_F(ConfigTest, NullInfluxTokensStayEmptyWithNoEnvironmentToken) {
     const ScopedEnv env("INFLUXDB_TOKEN", std::nullopt);
     for (const auto& value : kNullValues) {
-        for (const auto& key : kInfluxTokenKeys) {
-            SCOPED_TRACE(key + value);
-            RuntimeConfig config;
-            std::string error;
-            const auto path = create_config_file("null_influx_no_env.yaml", telemetry_yaml(key + value + "\n"));
-            EXPECT_TRUE(load_config(path, config, error)) << error;
-            EXPECT_EQ(config.telemetry.influx_token, "");
-        }
-    }
-}
-
-TEST_F(ConfigTest, ANullNestedInfluxTokenLeavesTheFlatTokenInPlace) {
-    const ScopedEnv env("INFLUXDB_TOKEN", "env-token");
-    for (const auto& value : kNullValues) {
-        SCOPED_TRACE("token: " + value);
+        SCOPED_TRACE(kInfluxTokenKey + value);
         RuntimeConfig config;
         std::string error;
-        const auto path =
-            create_config_file("null_nested_influx.yaml",
-                               telemetry_yaml("  influx_token: flat-token\n  influxdb:\n    token: " + value + "\n"));
+        const auto path = create_config_file("null_influx_no_env.yaml", telemetry_yaml(kInfluxTokenKey + value + "\n"));
         EXPECT_TRUE(load_config(path, config, error)) << error;
-        EXPECT_EQ(config.telemetry.influx_token, "flat-token");
+        EXPECT_EQ(config.telemetry.influx_token, "");
     }
 }
 
 TEST_F(ConfigTest, QuotedNullInfluxTokensAreConfiguredTokens) {
     const ScopedEnv env("INFLUXDB_TOKEN", "env-token");
     for (const auto& [value, expected] : kNullLookingStrings) {
-        for (const auto& key : kInfluxTokenKeys) {
-            SCOPED_TRACE(key + value);
-            RuntimeConfig config;
-            std::string error;
-            const auto path = create_config_file("quoted_influx.yaml", telemetry_yaml(key + value + "\n"));
-            EXPECT_TRUE(load_config(path, config, error)) << error;
-            EXPECT_EQ(config.telemetry.influx_token, expected);
-        }
+        SCOPED_TRACE(kInfluxTokenKey + value);
+        RuntimeConfig config;
+        std::string error;
+        const auto path = create_config_file("quoted_influx.yaml", telemetry_yaml(kInfluxTokenKey + value + "\n"));
+        EXPECT_TRUE(load_config(path, config, error)) << error;
+        EXPECT_EQ(config.telemetry.influx_token, expected);
     }
 }
 
@@ -617,7 +555,7 @@ http:
   enabled: false
 
 providers:
-  - id: test
+  - id: bread0
     command: /path/to/provider
 
 logging:
@@ -675,7 +613,7 @@ http:
   enabled: false
 
 providers:
-  - id: test
+  - id: sim0
     command: /path/to/provider
 
 automation:
@@ -2533,4 +2471,20 @@ TEST_F(ConfigTest, ADirectoryBesideTheConfigDoesNotHideTheTreeUnderTheStartDirec
     EXPECT_TRUE(fs::equivalent(config.automation.behavior_tree, temp_dir / "start" / "tree.xml", ec))
         << config.automation.behavior_tree;
     EXPECT_NE(log.find("relative to the start directory"), std::string::npos) << log;
+}
+
+// #1077: off unless the config sets it.
+TEST_F(ConfigTest, DataDirMustExistIsReadAndOffByDefault) {
+    const std::string base = "\nhttp:\n  enabled: false\nproviders:\n  - id: test\n    command: /path/to/provider\n";
+    RuntimeConfig config;
+    std::string error;
+    ASSERT_TRUE(load_config(create_config_file("dd_default.yaml", "runtime:\n  name: a\n" + base), config, error))
+        << error;
+    EXPECT_FALSE(config.runtime.data_dir_must_exist);
+
+    RuntimeConfig strict;
+    ASSERT_TRUE(load_config(create_config_file("dd_strict.yaml", "runtime:\n  data_dir_must_exist: true\n" + base),
+                            strict, error))
+        << error;
+    EXPECT_TRUE(strict.runtime.data_dir_must_exist);
 }

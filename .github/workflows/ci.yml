@@ -290,6 +290,13 @@ jobs:
       - name: Test the contract validators
         run: uv run pytest tests/contracts -q
 
+      # The folders of core/ include only earlier ones, so they cannot loop (#1080).
+      - name: Check the include order of core/
+        run: uv run python .ci/check-core-layers.py
+
+      - name: Test the include-order check
+        run: uv run pytest tests/ci -q
+
       - name: Validate machine profile contract
         run: uv run python tests/contracts/machine-profile/validate-machine-profiles.py
 
@@ -593,7 +600,10 @@ jobs:
     uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
     secrets: inherit
     with:
-      configure-preset: ci-linux-release
+      # The strict preset also builds tests/benchmark, so its files have
+      # compile commands; without them a changed line there fails as
+      # "file not found".
+      configure-preset: ci-linux-release-strict
       blocking: true
       # On a cold vcpkg cache (a new runner image, before main has saved
       # one) configure alone takes about 29 minutes here, past the default 30.

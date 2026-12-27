@@ -37,6 +37,6 @@ operator:
       items:
         - { parameter: dose1_interval_s, label: Every, unit: s }
         - { parameter: dose1_pulse_s, label: For, unit: s }
-  experiment:
+  run:
     start: { enable: [impeller_enable, dose1_enable], mode: AUTO }
     stop: { disable: [impeller_enable, dose1_enable], mode: AUTO }

@@ -43,7 +43,7 @@ C++20 control runtime for the Anolis system.
   against gtest macros). Don't "fix" test code to satisfy a check that the test
   config already suppresses.
 - **clang-tidy in CI is diff-based**: the `clang-tidy` job in `ci.yml` calls
-  the shared `clang-tidy-diff.yml` workflow (preset `ci-linux-release`,
+  the shared `clang-tidy-diff.yml` workflow (preset `ci-linux-release-strict`,
   blocking) and lints only the lines a PR changes. It is part of the `ok` gate
   and skips when no C++ file or `.clang-tidy` changed. No CI job runs
   clang-tidy over the whole repo; `just lint` does that locally.
@@ -52,6 +52,10 @@ C++20 control runtime for the Anolis system.
   the bind or weaken auth without intent.
 - **BehaviorTree automation** uses behaviortree-cpp; automation can be disabled
   via the `*-no-automation` presets.
+- **Renaming or removing anything** follows the organization's deprecation
+  rule ("Deprecation and breaking changes" in `anolishq/.github`'s
+  `CONTRIBUTING.md`): break by default, and where an old name has to stay,
+  mark it `DEPRECATED(remove-in: X.Y.Z)`.
 
 ## Backlog
 

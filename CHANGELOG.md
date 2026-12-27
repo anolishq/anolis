@@ -15,6 +15,91 @@ commit messages only.
 
 ### Added
 
+- `runtime.data_dir_must_exist: true` makes a `data_dir` that is missing, or
+  has no `.anolis-store` file, count as a disk that is not there (#1077). The
+  runtime then starts latched, with `estop.restored_reason` saying why, refuses
+  `POST /v0/estop/clear`, keeps no run journal (`/v0/runs` answers `503` with
+  the reason) and writes nothing under `data_dir`. Before, a stop engaged on a
+  disk that was not mounted at the next start was lost: the runtime started
+  unlatched and wrote its journal onto the disk underneath. The key is off by
+  default, so a config without it behaves as before. `/v0/runs` now also gives
+  the reason when the journal could not be opened.
+- `install.sh` writes `<data_dir>/.anolis-store` and sets
+  `runtime.data_dir_must_exist: true` where it can vouch for the store: the
+  prefix default, unless fstab mounts a disk there that is not mounted; a
+  mounted disk; or a directory holding a latch or a non-empty run index
+  (#1077). It warns, and changes nothing, for any other `data_dir`, including
+  an empty mount point or one holding only `runs/`, so an upgrade never latches
+  a machine whose store is there. It keeps a value the config already sets,
+  `false` included, and never writes the marker through a symbolic link.
+
+### Changed
+
+- CI's compatibility lane, the soak test and the release's checks use
+  anolis-provider-sim v0.5.0, pinned in `.ci/dependency-pins.yml`. It was
+  v0.4.0. The docs snippet check validates against v0.5.0's config schema,
+  and the simulator quickstart downloads v0.5.0.
+- **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
+  a request could still use for `label`. It was due to go after 0.9.x. A
+  request that sends it is refused with `400 INVALID_ARGUMENT`, and no run
+  opens. This is a breaking change for a client that names runs with
+  `experiment_label`: send `label`. A run record still carries `experiment_label` beside `label` until
+  0.21.0, for anolis-telemetry-export 0.2.0 and earlier, which read only that
+  name, and a stored record that has only `experiment_label` is still read
+  (anolishq/.github#205).
+- **Breaking:** the machine-profile schema no longer accepts
+  `operator.experiment`, the name of `operator.run` in 0.7.0 and 0.8.0. It was
+  due to go after 0.9.x. A profile that still uses it fails schema validation
+  at `operator`, naming `experiment`. This is a breaking change for such a
+  profile: rename the key to `run`; its shape is the same. No project in
+  anolis-projects uses it (anolishq/.github#205).
+- `install.sh` installs anolis-telemetry-export 0.3.0 when neither the machine
+  profile nor `TELEMETRY_EXPORT_VERSION` names a version. It was 0.2.0. 0.3.0
+  writes a run's label as `label` in run manifests and export output, where
+  0.2.0 wrote `experiment_label`, and still reads a manifest written before.
+  A profile that pins 0.2.0 keeps it, and a machine whose export venv exists
+  keeps the version it has. The runtime can stop sending `experiment_label` in
+  run records only once 0.3.0 is what installs get (anolishq/.github#205).
+  Renovate does not track this default (#1058).
+- **Breaking:** the runtime no longer loads a config with a flat telemetry
+  key: `telemetry.influx_url`, `influx_org`, `influx_bucket`, `influx_token`,
+  `batch_size` or `flush_interval_ms`. They were deprecated in favour of
+  `telemetry.influxdb.*` and still applied, with a warning. `--check-config`
+  and startup now fail, naming the key to use, and the runtime-config schema
+  refuses them. This is a breaking change for such a config: move each key
+  under `telemetry.influxdb`, dropping the `influx_` prefix. No project in
+  anolis-projects uses them (anolishq/.github#205).
+
+### Fixed
+
+- `--check-config` refuses a safety safe-state or mode-transition call whose
+  `device_handle` names a provider not in `providers[]`, as it already did for
+  `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
+  at startup or at a stop, as a missing device. A config that names an
+  undeclared provider in a call no longer loads.
+- A signal reading with no value is `"value": null` in `/v0/state` and in
+  `state_update`, and is written to telemetry with its quality and no value
+  field (#1063). REST sent `{"type": "unknown"}`, outside the OpenAPI
+  `ValueType` enum, and `state_update` and telemetry sent the string
+  `"<unknown>"`, which a client could not tell from a real string reading. A
+  client that read either form must now handle null.
+
+## [0.19.0] - 2026-12-26
+
+0.19.0 is a minor release because existing installs and configs behave
+differently (`docs/dependencies.md`: before 1.0, that bumps MINOR). Read these
+entries under Fixed before upgrading: `install.sh --rollback` now restores the
+project and `runtime.yaml` with the binaries (#225); `install.sh` opens every
+spelling of a loopback `http.bind` to the network unless the machine profile
+sets `network: loopback` (#525); `--project` and `--stage` refuse a project when
+any of its runtime configs, used or not, would fail the install preflight
+(#525); a bind such as `127.1` or `127.example.net` is refused with
+authentication off (#539); and the runtime-config schema refuses `http` values
+it used to accept (#521, #552). `install.sh` also installs
+anolis-telemetry-export 0.2.0 by default, which refuses keys 0.1.1 ignored.
+
+### Added
+
 - The runtime says which build it is (#577): `build`, with `version`, `git_sha`,
   `build_id` and `dirty`, in `GET /v0/runtime/status`, `GET /v0/automation/status`
   and each run record, and on a second line of `--version`. A run recorded

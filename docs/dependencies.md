@@ -91,14 +91,11 @@ Promotion rule:
 
 - Advisory lane can be promoted to required only after **10 consecutive green default-branch runs** and an explicit promotion PR.
 
-## Rollout Policy
+## Replacing a Legacy Path
 
-When replacing legacy build/test/CI paths:
-
-1. Run legacy and new paths in parallel.
-2. Minimum gate: **5 consecutive green runs**.
-3. Preferred gate: **10 runs**.
-4. Remove legacy path only after gate is met and approved.
+A legacy build, test or CI path is replaced in one change: the organization's
+deprecation rule ("Deprecation and breaking changes" in `anolishq/.github`'s
+`CONTRIBUTING.md`) applies, and an old path is kept only where it says.
 
 ## Preset Baseline and Exception Policy
 

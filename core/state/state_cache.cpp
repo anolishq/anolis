@@ -21,7 +21,6 @@
 
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
-#include "runtime/signal_handler.hpp"
 
 namespace anolis {
 namespace state {
@@ -52,13 +51,14 @@ std::chrono::milliseconds CachedSignalValue::age(std::chrono::system_clock::time
 }
 
 // StateCache implementation
-StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms)
+StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms, bool (*shutting_down)())
     : registry_(registry),
       event_emitter_(nullptr),
       polling_active_(false),
       initialized_(false),
       preinit_poll_warning_emitted_(false),
-      poll_interval_(poll_interval_ms) {}
+      poll_interval_(poll_interval_ms),
+      shutting_down_(shutting_down != nullptr ? shutting_down : [] { return false; }) {}
 
 StateCache::~StateCache() { stop_polling(); }
 
@@ -209,7 +209,7 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id) {
     // provider, that is gone. An outage already reported as a transport loss
     // needs no second edge (#764).
     std::vector<std::pair<std::string, std::uint64_t>> dropped_losses;
-    const bool shutting_down = runtime::SignalHandler::is_shutdown_requested();
+    const bool shutting_down = shutting_down_();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto [handle, prior] : carried) {
@@ -241,7 +241,7 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id) {
 void StateCache::mark_provider_lost(const std::string &provider_id) {
     // What poll_once does when it finds the provider unavailable: the devices go
     // unavailable, with a device_availability event, and the sink is not told.
-    const bool shutting_down = runtime::SignalHandler::is_shutdown_requested();
+    const bool shutting_down = shutting_down_();
     std::lock_guard<std::mutex> lock(mutex_);
     const std::string prefix = provider_id + "/";
     for (auto &[handle, state] : device_states_) {
@@ -372,7 +372,7 @@ void StateCache::poll_provider(const std::string &provider_id, const std::vector
                                provider::ProviderRegistry &provider_registry) {
     auto mark_provider_devices_unavailable = [&]() {
         // Providers exiting under a stop are the shutdown, not a loss (#350).
-        const bool shutting_down = runtime::SignalHandler::is_shutdown_requested();
+        const bool shutting_down = shutting_down_();
         {
             std::lock_guard<std::mutex> lock(mutex_);
             for (const auto *cfg : configs) {
@@ -544,7 +544,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         // (systemd's default KillMode=control-group) and exit under this loop.
         // A failed read then is the shutdown, not a device fault: it is not
         // an ERROR and not a device loss (#350).
-        const bool shutting_down = runtime::SignalHandler::is_shutdown_requested();
+        const bool shutting_down = shutting_down_();
         if (shutting_down) {
             LOG_DEBUG("[StateCache] ReadSignals failed for " << device_id << " during shutdown: " << failure.message);
         } else {
@@ -773,7 +773,7 @@ void StateCache::emit_state_update(const std::string &provider_id, const std::st
             typed_val = events::BytesValue{value.bytes_value()};
             break;
         default:
-            typed_val = std::string("<unknown>");
+            typed_val = std::monostate{};  // no value: null on the wires (#1063)
             break;
     }
 

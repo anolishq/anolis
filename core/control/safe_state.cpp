@@ -6,8 +6,8 @@
 #include <map>
 #include <thread>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "control/provider_value_bridge.hpp"
 #include "logging/logger.hpp"
 #include "provider/provider_registry.hpp"
@@ -325,11 +325,6 @@ SafeStatePlan plan_safe_state(const registry::DeviceRegistry &registry, const Ca
     return work_out_plan(registry, call_router, safety).summary;
 }
 
-SafeStateKind planned_safe_state_kind(const registry::DeviceRegistry &registry, const CallRouter &call_router,
-                                      const runtime::SafetyConfig &safety) {
-    return plan_safe_state(registry, call_router, safety).kind;
-}
-
 const char *failure_cause_to_string(FailureCause cause) {
     switch (cause) {
         case FailureCause::Run:
@@ -495,14 +490,14 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     std::lock_guard<std::mutex> lock(mutex_);
     latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
-    restored_reason_.reset();
+    reset_restored_reason();
     LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
     // On disk before the ladder runs, so a crash or restart mid-ladder still
     // comes back latched (#482).
     if (latch_store_ != nullptr) {
         std::string error;
         if (!latch_store_->save(*latched_at_ms_, reason, error)) {
-            LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); a restart would come back unlatched");
+            LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
         } else {
             found_only_ = false;
         }
@@ -573,6 +568,16 @@ std::optional<std::string> SafeStateController::clear() {
             return refusal;
         }
     }
+    // A stop engaged while the store is missing is held only in memory, and a
+    // clear could not be recorded either: the next start, with the disk back,
+    // would not know of it (#1077).
+    if (latch_store_ != nullptr) {
+        if (const auto &why = latch_store_->unavailable(); why.has_value()) {
+            auto refusal = std::format("the data store is not there ({}); mount it, then restart the runtime", *why);
+            LOG_WARN("[SafeState] E-stop latch clear refused: " << refusal);
+            return refusal;
+        }
+    }
     latched_.store(false, std::memory_order_release);
     latched_at_ms_.reset();
     restored_reason_.reset();
@@ -586,6 +591,20 @@ std::optional<std::string> SafeStateController::clear() {
         }
     }
     return std::nullopt;
+}
+
+void SafeStateController::reset_restored_reason() {
+    // While the store is missing, the status keeps saying so after a new stop:
+    // that is still why a clear is refused (#1077).
+    if (latch_store_ == nullptr || !latch_store_->unavailable()) {
+        restored_reason_.reset();
+    }
+}
+
+const char *SafeStateController::unpersisted_consequence() const {
+    return latch_store_ != nullptr && latch_store_->unavailable()
+               ? "it is held in memory, and a clear is refused until the store is back"
+               : "a restart would come back unlatched";
 }
 
 void SafeStateController::set_clear_guard(std::function<std::optional<std::string>()> guard) {
@@ -608,13 +627,13 @@ void SafeStateController::hold(const std::string &reason) {
         } else {
             latched_.store(true, std::memory_order_release);
             latched_at_ms_ = now_epoch_ms();
-            restored_reason_.reset();
+            reset_restored_reason();
             LOG_WARN("[SafeState] E-stop latch held: " << reason << ". No safe-state calls are sent.");
             if (latch_store_ != nullptr) {
                 std::string error;
                 if (!latch_store_->save(*latched_at_ms_, reason, error)) {
-                    LOG_ERROR("[SafeState] E-stop latch not persisted (" << error
-                                                                         << "); a restart would come back unlatched");
+                    LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); "
+                                                                         << unpersisted_consequence());
                 } else {
                     found_only_ = false;  // not before: the next hold() then tries again
                 }
