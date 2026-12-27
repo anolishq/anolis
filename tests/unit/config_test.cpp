@@ -191,8 +191,14 @@ TEST_F(ConfigTest, EachFlatTelemetryKeyIsRefused) {
                 "flat_telemetry.yaml",
                 "providers:\n  - id: test\n    command: /path/to/provider\ntelemetry:\n  enabled: true\n  " + line +
                     "\n" + nested);
-            EXPECT_FALSE(load_config(path, config, error));
+            std::ostringstream log;
+            std::streambuf* old = std::cerr.rdbuf(log.rdbuf());
+            const bool loaded = load_config(path, config, error);
+            std::cerr.rdbuf(old);
+            EXPECT_FALSE(loaded);
             EXPECT_EQ(error, expected);
+            // Refused before the unknown-key pass, so not also logged as ignored.
+            EXPECT_EQ(log.str().find("will be ignored"), std::string::npos) << log.str();
         }
     }
 }

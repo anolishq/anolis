@@ -70,9 +70,9 @@ is a complete example, and the workbench writes projects in the same layout.
   replace each device's own. The flat `telemetry.influx_token` gets the same
   scan, since its value would still be a token's text in the bundle, and the
   runtime refuses a config that has it at all, `""` included.
-  `--with-observability` writes `INFLUXDB_TOKEN` there. For an InfluxDB of your
-  own, add the line
-  after the install, which creates the file, and then
+  `--with-observability` writes `INFLUXDB_TOKEN` into `runtime.env`. For an
+  InfluxDB of your own, add the line after the install, which creates the file,
+  and then
   `sudo systemctl restart anolis-runtime`. A file without the API token is
   replaced by the next install, but one that holds it is kept, the line
   included. Uninstalling removes the file, so add the line again after a
