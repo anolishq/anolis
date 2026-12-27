@@ -43,6 +43,12 @@ commit messages only.
   0.21.0, for anolis-telemetry-export 0.2.0 and earlier, which read only that
   name, and a stored record that has only `experiment_label` is still read
   (anolishq/.github#205).
+- **Breaking:** the machine-profile schema no longer accepts
+  `operator.experiment`, the name of `operator.run` in 0.7.0 and 0.8.0. It was
+  due to go after 0.9.x. A profile that still uses it fails schema validation
+  at `operator`, naming `experiment`. This is a breaking change for such a
+  profile: rename the key to `run`; its shape is the same. No project in
+  anolis-projects uses it (anolishq/.github#205).
 
 ### Fixed
 
