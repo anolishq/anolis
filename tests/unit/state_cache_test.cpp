@@ -4,8 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
-#include <csignal>
 #include <cstdint>
 #include <future>
 #include <iostream>
@@ -25,7 +25,6 @@
 #include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
-#include "runtime/signal_handler.hpp"
 
 using namespace anolis;
 using namespace testing;
@@ -319,12 +318,20 @@ auto failed_read(anolis::deviceprovider::v1::Status_Code code) {
 
 }  // namespace
 
+// The host's shutdown flag, as StateCache is given it (#350). Only the
+// shutdown tests set it; every reachability test clears it in SetUp.
+namespace {
+std::atomic<bool> host_shutting_down{false};
+bool test_shutting_down() { return host_shutting_down.load(); }
+}  // namespace
+
 class StateCacheReachabilityTest : public StateCacheTest {
 protected:
     void SetUp() override {
         StateCacheTest::SetUp();
         RegisterMockDevice();
-        state_cache = std::make_unique<state::StateCache>(*registry, 100);
+        host_shutting_down.store(false);
+        state_cache = std::make_unique<state::StateCache>(*registry, 100, &test_shutting_down);
         state_cache->set_device_reachability_sink(
             [this](const std::string &handle, bool reachable, anolis::deviceprovider::v1::Status_Code status,
                    std::uint64_t edge_seq) { events.push_back({handle, reachable, status, edge_seq}); });
@@ -585,19 +592,7 @@ std::string poll_once_capturing_log(state::StateCache &cache, provider::Provider
 
 class StateCacheShutdownTest : public StateCacheReachabilityTest {
 protected:
-    void SetUp() override {
-        StateCacheReachabilityTest::SetUp();
-        runtime::SignalHandler::install();
-    }
-
-    // install() clears the latch, so later tests start with no shutdown pending.
-    void TearDown() override { runtime::SignalHandler::install(); }
-
-    static void request_shutdown() {
-        // raise() is synchronous: the handler has set the latch when it returns.
-        std::raise(SIGTERM);
-        ASSERT_TRUE(runtime::SignalHandler::is_shutdown_requested());
-    }
+    static void request_shutdown() { host_shutting_down.store(true); }
 };
 
 TEST_F(StateCacheShutdownTest, ReadFailureBeforeShutdownLogsErrorAndReportsLoss) {
