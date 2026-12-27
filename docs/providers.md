@@ -183,6 +183,9 @@ Then validate:
 
 ## Safe Initialization Contract
 
+What belongs in a provider, and what it may actuate on its own, is set out in
+[control placement](rfcs/control-placement.md); this contract is its R6.
+
 Providers must initialize hardware to safe defaults on process start.
 
 Required startup guarantees:

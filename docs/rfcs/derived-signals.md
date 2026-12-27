@@ -152,7 +152,7 @@ placed where it would go without a new layer:
 | --- | --- | --- |
 | Heater trip | The heater board's firmware | Over-temperature, sensor-fault and no-rise checks exist there, and its command watchdog covers a lost controller. Their limits are build flags, and the provider cannot yet read or clear a fault. |
 | Glitch removal | Firmware | Only the trip needed it. The firmware already waits for three readings in a row. |
-| Thermocouple bias | The provider's config, as an offset for that board | The provider has no calibration setting today. |
+| Thermocouple bias | The provider's config, as an offset for that board | The provider has no calibration setting today. [Control placement](control-placement.md) R7 has since placed a fitted offset in analysis, applied by the runtime. |
 | Relay duty | The provider | The firmware reports on-time and period for each cycle. The provider exposes the on-time and does not mark it for polling. |
 | "Is pH steady" | The workbench | It keeps ten minutes of each reading and already works out its range. |
 | Probe compensation | The behavior tree | Nothing. See below. |
@@ -188,11 +188,11 @@ about this rig:
 **What the test leaves behind: a rule for what goes where.**
 
 - Protection that must hold in every mode, and when the runtime is down,
-  belongs in the device: firmware, or failing that its provider. The layer
-  is not a safety function.
-- A correction to one device's own reading that every consumer wants, such
-  as a calibration offset or a glitch at the source, belongs in that
-  device's provider.
+  is placed by [control placement](control-placement.md) R3. The layer is
+  not a safety function.
+- A correction to one device's own reading, such as a calibration offset or
+  a glitch at the source, is placed by
+  [control placement](control-placement.md) R7.
 - Sequencing and decisions belong in the tree, which may compute for its own
   use with the scripting it already has.
 - A value computed from signals that should itself be a signal belongs in
@@ -920,8 +920,8 @@ and HTTP, and the tree acts on it in `AUTO` as it acts on any signal.
 `heater_guard.py` stays until that RFC lands: it stops in `MANUAL`, and
 on a failed HTTP read, which nothing inside the runtime can observe.
 
-O0's boundary rule stands beside this: protection that has to hold in
-every mode belongs in the device.
+[Control placement](control-placement.md) R3's boundary rule stands beside
+this: protection that has to hold in every mode belongs in the device.
 
 ### O7. Time
 
@@ -1231,8 +1231,10 @@ starts events, and the table above is the beginning of saying which.
   show a derived value. Nothing on the machine can act on it, and the
   definition would live outside the machine's configuration.
 
-Computing in a device's own provider or firmware is not rejected. O0 says
-what belongs there.
+Computing in a device's own provider or firmware is not rejected, except
+what [control placement](control-placement.md) R7 rejects: applying a fitted
+model or a filter in a provider, other than a workaround for a documented
+device defect. That RFC says what belongs where.
 
 ## Not in scope
 

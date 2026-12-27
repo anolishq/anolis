@@ -55,7 +55,8 @@ through the same router. See [Architecture](architecture.md).
 
 - Not real-time. Signals are polled, every 500 ms by default
   (`polling.interval_ms`), and the runtime gives no timing guarantee for a
-  read or a call.
+  read or a call. Which layer owns timing-critical work is set out in
+  [control placement](rfcs/control-placement.md).
 - Not a hardware emergency stop. Its software stop latches and drives outputs
   to a declared safe state; see [Safety](safety.md).
 - Not an operator interface. The runtime has no UI of its own; the workbench
