@@ -12,22 +12,11 @@
 #include <vector>
 
 #include "protocol.pb.h"
+#include "provider/provider_lifecycle.hpp"
+#include "provider/value_codec.hpp"
 
 namespace anolis {
 namespace provider {
-
-/**
- * @brief Why one exchange failed: its own status and message (#950).
- *
- * `last_error()` and `last_status_code()` are provider-wide and are read after
- * the exchange has released the session, so another thread's exchange can
- * overwrite them first. An exchange that fills this in never reports another
- * one's failure.
- */
-struct ExchangeError {
-    anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
-    std::string message;
-};
 
 /**
  * @brief Asked once a call has the session, immediately before it is sent.
@@ -53,43 +42,14 @@ using DispatchCheck = std::function<bool()>;
  * provider-declared non-OK status. Callers inspect `last_error()` and
  * `last_status_code()` for the most recent failure details.
  */
-class IProviderHandle {
+class IProviderHandle : public ProviderLifecycle {
 public:
-    virtual ~IProviderHandle() = default;
-
-    /**
-     * @brief Start the provider session and perform any required readiness handshake.
-     *
-     * A successful return means the handle is ready for normal RPC operations.
-     */
-    virtual bool start() = 0;
+    ~IProviderHandle() override = default;
 
     /**
      * @brief Report whether the provider session is currently usable.
      */
     virtual bool is_available() const = 0;
-
-    /**
-     * @brief Stop the provider process and mark the session unavailable.
-     *
-     * Idempotent. Used before a restart so a wedged process is gone before its
-     * replacement starts (#326).
-     *
-     * @return true once the process and everything it started have exited;
-     *         false if any of it is still running (#563)
-     */
-    virtual bool stop() = 0;
-
-    /**
-     * @brief List the devices currently exposed by the provider.
-     */
-    virtual bool list_devices(std::vector<anolis::deviceprovider::v1::Device> &devices) = 0;
-
-    /**
-     * @brief Fetch full capability metadata for one provider-local device.
-     */
-    virtual bool describe_device(const std::string &device_id,
-                                 anolis::deviceprovider::v1::DescribeDeviceResponse &response) = 0;
 
     /**
      * @brief Read one or more signals from a device.
@@ -116,7 +76,9 @@ public:
      */
     virtual bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
                               anolis::deviceprovider::v1::ReadSignalsResponse &response, ExchangeError &error) {
-        const bool ok = read_signals(device_id, signal_ids, response, error.code);
+        anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+        const bool ok = read_signals(device_id, signal_ids, response, code);
+        error.code = to_status(code);
         if (!ok) {
             error.message = last_error();
         }
@@ -156,7 +118,7 @@ public:
         }
         const bool ok = call(device_id, function_id, function_name, args, response);
         if (!ok) {
-            error.code = last_status_code();
+            error.code = to_status(last_status_code());
             error.message = last_error();
         }
         return ok;

@@ -16,6 +16,7 @@
 
 #include "anolis_build_config.hpp"
 #include "logging/logger.hpp"
+#include "provider/device_codec.hpp"
 
 namespace anolis {
 namespace provider {
@@ -37,10 +38,16 @@ bool ProviderHandle::stop() {
     return process_.shutdown();
 }
 
-bool ProviderHandle::start() { return start_impl(std::nullopt); }
-
-bool ProviderHandle::start_within(std::chrono::milliseconds budget) {
-    return start_impl(std::chrono::steady_clock::now() + budget);
+Result<Handshake> ProviderHandle::start(std::optional<std::chrono::milliseconds> budget) {
+    std::optional<std::chrono::steady_clock::time_point> deadline;
+    if (budget) {
+        deadline = std::chrono::steady_clock::now() + *budget;
+    }
+    Handshake handshake;
+    if (!start_impl(deadline, handshake)) {
+        return ExchangeError{to_status(last_status_code()), last_error()};
+    }
+    return handshake;
 }
 
 bool ProviderHandle::startup_wait(int own_timeout_ms, std::optional<std::chrono::steady_clock::time_point> deadline,
@@ -62,7 +69,7 @@ bool ProviderHandle::startup_wait(int own_timeout_ms, std::optional<std::chrono:
     return true;
 }
 
-bool ProviderHandle::start_impl(std::optional<std::chrono::steady_clock::time_point> deadline) {
+bool ProviderHandle::start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake) {
     LOG_INFO("[" << process_.provider_id() << "] Starting provider");
     session_healthy_.store(false, std::memory_order_release);
 
@@ -89,6 +96,10 @@ bool ProviderHandle::start_impl(std::optional<std::chrono::steady_clock::time_po
 
     // `WaitReady` is optional and capability-signaled so older or simpler
     // providers can still participate without a second startup RPC.
+    handshake.provider_name = hello_response.provider_name();
+    handshake.provider_version = hello_response.provider_version();
+    handshake.metadata.insert(hello_response.metadata().begin(), hello_response.metadata().end());
+
     bool supports_ready = hello_response.metadata().count("supports_wait_ready") &&
                           hello_response.metadata().at("supports_wait_ready") == "true";
 
@@ -176,50 +187,51 @@ bool ProviderHandle::wait_ready_within(anolis::deviceprovider::v1::WaitReadyResp
     return true;
 }
 
-bool ProviderHandle::list_devices(std::vector<anolis::deviceprovider::v1::Device> &devices) {
+Result<std::vector<std::string>> ProviderHandle::list_devices() {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
     request.mutable_list_devices();
 
     anolis::deviceprovider::v1::Response resp;
-    anolis::deviceprovider::v1::Status_Code status;
-    if (!send_request(request, resp, request_id, status)) {
-        return false;
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    std::string message;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message)) {
+        return ExchangeError{to_status(status), std::move(message)};
     }
 
     if (!resp.has_list_devices()) {
         set_error("Response missing list_devices field");
-        return false;
+        return ExchangeError{values::Status::Internal, "Response missing list_devices field"};
     }
 
-    devices.clear();
+    std::vector<std::string> ids;
+    ids.reserve(static_cast<size_t>(resp.list_devices().devices_size()));
     for (const auto &device : resp.list_devices().devices()) {
-        devices.push_back(device);
+        ids.push_back(device.device_id());
     }
-    return true;
+    return ids;
 }
 
-bool ProviderHandle::describe_device(const std::string &device_id,
-                                     anolis::deviceprovider::v1::DescribeDeviceResponse &response) {
+Result<DescribedDevice> ProviderHandle::describe_device(const std::string &device_id) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
     request.mutable_describe_device()->set_device_id(device_id);
 
     anolis::deviceprovider::v1::Response resp;
-    anolis::deviceprovider::v1::Status_Code status;
-    if (!send_request(request, resp, request_id, status)) {
-        return false;
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    std::string message;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message)) {
+        return ExchangeError{to_status(status), std::move(message)};
     }
 
     if (!resp.has_describe_device()) {
         set_error("Response missing describe_device field");
-        return false;
+        return ExchangeError{values::Status::Internal, "Response missing describe_device field"};
     }
 
-    response = resp.describe_device();
-    return true;
+    return to_described_device(resp.describe_device());
 }
 
 bool ProviderHandle::read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
@@ -227,7 +239,7 @@ bool ProviderHandle::read_signals(const std::string &device_id, const std::vecto
                                   anolis::deviceprovider::v1::Status_Code &status) {
     ExchangeError error;
     const bool ok = read_signals(device_id, signal_ids, response, error);
-    status = error.code;
+    status = to_proto_status(error.code);
     return ok;
 }
 
@@ -243,12 +255,15 @@ bool ProviderHandle::read_signals(const std::string &device_id, const std::vecto
     }
 
     anolis::deviceprovider::v1::Response resp;
-    if (!send_request(request, resp, request_id, error.code, std::nullopt, std::nullopt, &error.message)) {
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    const bool sent = send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &error.message);
+    error.code = to_status(status);
+    if (!sent) {
         return false;
     }
 
     if (!resp.has_read_signals()) {
-        error.code = anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
+        error.code = values::Status::Internal;
         error.message = "Response missing read_signals field";
         set_error(error.message);
         return false;
@@ -281,14 +296,17 @@ bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, co
     }
 
     anolis::deviceprovider::v1::Response resp;
-    if (!send_request(request, resp, request_id, error.code, std::nullopt, std::nullopt, &error.message,
-                      &may_dispatch)) {
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    const bool sent =
+        send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &error.message, &may_dispatch);
+    error.code = to_status(status);
+    if (!sent) {
         return false;
     }
 
     if (!resp.has_call()) {
         // A reply with no call in it is not a provider-declared OK.
-        error.code = anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
+        error.code = values::Status::Internal;
         error.message = "Response missing call field";
         set_error(error.message);
         return false;

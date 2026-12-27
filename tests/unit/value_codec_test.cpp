@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "events/event_types.hpp"
+#include "provider/device_codec.hpp"
 #include "values/parameter_types.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
@@ -165,4 +166,43 @@ TEST(ValueCodecTest, EveryStatusCodeKeepsItsNumberAndName) {
     EXPECT_EQ(to_proto_status(to_status(kUnnamedWireStatus)), kUnnamedWireStatus);
     EXPECT_EQ(values::status_name(to_status(kUnnamedWireStatus)), adpp::Status_Code_Name(kUnnamedWireStatus));
     EXPECT_EQ(values::status_name(to_status(kUnnamedWireStatus)), "");
+}
+
+// The description keeps the provider's order, a duplicate id included: the
+// registry's rules run on these lists (#1101).
+TEST(DeviceCodecTest, TheDescriptionKeepsTheProvidersOrder) {
+    adpp::DescribeDeviceResponse response;
+    response.mutable_device()->set_label("Pump");
+    for (const char *id : {"flow", "pressure", "flow", "level"}) {
+        auto *signal = response.mutable_capabilities()->add_signals();
+        signal->set_signal_id(id);
+        signal->set_value_type(adpp::VALUE_TYPE_DOUBLE);
+    }
+    // A value type the protocol does not name is the point of this one.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    response.mutable_capabilities()->mutable_signals(1)->set_value_type(static_cast<adpp::ValueType>(42));
+    for (const char *name : {"stop", "run"}) {
+        auto *function = response.mutable_capabilities()->add_functions();
+        function->set_name(name);
+        for (const char *arg : {"b", "a"}) {
+            function->add_args()->set_name(arg);
+        }
+    }
+
+    const auto described = anolis::provider::to_described_device(response);
+
+    EXPECT_EQ(described.description.label, "Pump");
+    ASSERT_EQ(described.signals.size(), 4u);
+    EXPECT_EQ(described.signals[0].signal_id, "flow");
+    EXPECT_EQ(described.signals[1].signal_id, "pressure");
+    EXPECT_EQ(described.signals[2].signal_id, "flow");
+    EXPECT_EQ(described.signals[3].signal_id, "level");
+    EXPECT_EQ(described.signals[0].type, values::ValueType::Double);
+    EXPECT_EQ(described.signals[1].type, values::ValueType::Unspecified);
+    ASSERT_EQ(described.functions.size(), 2u);
+    EXPECT_EQ(described.functions[0].function_name, "stop");
+    EXPECT_EQ(described.functions[1].function_name, "run");
+    ASSERT_EQ(described.functions[1].args.size(), 2u);
+    EXPECT_EQ(described.functions[1].args[0].name, "b");
+    EXPECT_EQ(described.functions[1].args[1].name, "a");
 }

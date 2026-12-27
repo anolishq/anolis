@@ -232,6 +232,10 @@ std::set<std::string> handles_of(const std::vector<registry::RegisteredDevice> &
 TEST(DeviceRegistryTest, ADeviceListedTwiceIsRegisteredOnce) {
     registry::DeviceRegistry registry;
     auto bread = provider_listing("bread0", {"dcmt0", "dcmt0", "rlht0"});
+    // Each id is described once, the second copy not at all: publishing keys
+    // devices by handle, so the count below holds either way.
+    EXPECT_CALL(*bread, describe_device("dcmt0", _)).Times(1);
+    EXPECT_CALL(*bread, describe_device("rlht0", _)).Times(1);
     ASSERT_TRUE(registry.discover_provider("bread0", *bread)) << registry.last_error();
 
     const auto devices = registry.get_all_devices();

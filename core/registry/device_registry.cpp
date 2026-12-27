@@ -18,39 +18,9 @@
 #include <vector>
 
 #include "logging/logger.hpp"
-#include "protocol.pb.h"
-#include "provider/value_codec.hpp"
 
 namespace anolis {
 namespace registry {
-
-namespace {
-
-namespace adpp = anolis::deviceprovider::v1;
-
-static_assert(static_cast<int>(FunctionCategory::Unspecified) == adpp::FunctionPolicy_Category_CATEGORY_UNSPECIFIED &&
-              static_cast<int>(FunctionCategory::Read) == adpp::FunctionPolicy_Category_CATEGORY_READ &&
-              static_cast<int>(FunctionCategory::Config) == adpp::FunctionPolicy_Category_CATEGORY_CONFIG &&
-              static_cast<int>(FunctionCategory::Actuate) == adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
-
-ArgSpec to_arg_spec(const adpp::ArgSpec &arg) {
-    ArgSpec spec;
-    spec.name = arg.name();
-    spec.type = provider::to_value_type(arg.type());
-    spec.unit = arg.unit();
-    spec.description = arg.description();
-    spec.required = arg.required();
-    if (arg.has_min_double()) spec.min_double = arg.min_double();
-    if (arg.has_max_double()) spec.max_double = arg.max_double();
-    if (arg.has_min_int64()) spec.min_int64 = arg.min_int64();
-    if (arg.has_max_int64()) spec.max_int64 = arg.max_int64();
-    if (arg.has_min_uint64()) spec.min_uint64 = arg.min_uint64();
-    if (arg.has_max_uint64()) spec.max_uint64 = arg.max_uint64();
-    spec.allowed_values.assign(arg.allowed_values().begin(), arg.allowed_values().end());
-    return spec;
-}
-
-}  // namespace
 
 namespace {
 
@@ -62,12 +32,11 @@ namespace {
 // take a working device off a running machine (review of #885).
 // The id of the first signal whose value type is unset or not one the runtime
 // knows, if any (#499).
-std::optional<std::string> signal_without_value_type(const anolis::deviceprovider::v1::CapabilitySet &caps) {
-    for (const auto &signal : caps.signals()) {
-        const auto type = signal.value_type();
-        if (type == anolis::deviceprovider::v1::VALUE_TYPE_UNSPECIFIED ||
-            !anolis::deviceprovider::v1::ValueType_IsValid(type)) {
-            return signal.signal_id();
+std::optional<std::string> signal_without_value_type(const std::vector<SignalSpec> &signals) {
+    // A type the protocol does not name converts to Unspecified too.
+    for (const auto &signal : signals) {
+        if (signal.type == values::ValueType::Unspecified) {
+            return signal.signal_id;
         }
     }
     return std::nullopt;
@@ -96,7 +65,7 @@ std::vector<std::pair<std::string, std::string>> remove_functions_with_duplicate
 
 }  // namespace
 
-bool DeviceRegistry::discover_provider(const std::string &provider_id, anolis::provider::IProviderHandle &provider,
+bool DeviceRegistry::discover_provider(const std::string &provider_id, anolis::provider::ProviderLifecycle &provider,
                                        bool replace_existing) {
     LOG_INFO("[Registry] Discovering provider: " << provider_id);
 
@@ -110,17 +79,18 @@ bool DeviceRegistry::discover_provider(const std::string &provider_id, anolis::p
 }
 
 bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
-                                              anolis::provider::IProviderHandle &provider,
+                                              anolis::provider::ProviderLifecycle &provider,
                                               std::vector<RegisteredDevice> &discovered_devices) {
     discovered_devices.clear();
 
     // Step 1: ListDevices
-    std::vector<anolis::deviceprovider::v1::Device> device_list;
-    if (!provider.list_devices(device_list)) {
-        error_ = "ListDevices failed: " + provider.last_error();
+    auto listed = provider.list_devices();
+    if (!listed) {
+        error_ = "ListDevices failed: " + listed.error().message;
         LOG_ERROR("[Registry] " << error_);
         return false;
     }
+    const std::vector<std::string> &device_list = listed.value();
 
     LOG_INFO("[Registry] Found " << device_list.size() << " devices");
 
@@ -140,8 +110,7 @@ bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
 
     // The registry only publishes devices that survive both ListDevices and an
     // individual DescribeDevice/capability parsing round-trip.
-    for (const auto &device_brief : device_list) {
-        const std::string &device_id = device_brief.device_id();
+    for (const auto &device_id : device_list) {
         if (!seen_ids.insert(device_id).second) {
             LOG_WARN("[Registry] Provider " << provider_id << " lists device " << device_id
                                             << " more than once; registering the first copy only");
@@ -149,17 +118,17 @@ bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
         }
         LOG_INFO("[Registry] Describing device: " << device_id);
 
-        anolis::deviceprovider::v1::DescribeDeviceResponse describe_response;
-        if (!provider.describe_device(device_id, describe_response)) {
+        auto described = provider.describe_device(device_id);
+        if (!described) {
             // Device unavailable - log warning and continue with other devices
-            LOG_WARN("[Registry] Device " << device_id << " unavailable: " << provider.last_error());
+            LOG_WARN("[Registry] Device " << device_id << " unavailable: " << described.error().message);
             continue;  // Skip this device, don't fail entire provider
         }
 
         // A signal needs a value type the runtime knows: one without was
         // registered and reported to HTTP as "unknown", outside the API's
         // value types (#499). Such a device is not registered.
-        if (const auto untyped = signal_without_value_type(describe_response.capabilities())) {
+        if (const auto untyped = signal_without_value_type(described.value().signals)) {
             LOG_ERROR("[Registry] " << provider_id << "/" << device_id << ": signal '" << *untyped
                                     << "' declares no value type the runtime knows; the device is not registered");
             continue;
@@ -170,7 +139,7 @@ bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
         reg_device.provider_id = provider_id;
         reg_device.device_id = device_id;
 
-        build_capabilities(describe_response.device(), describe_response.capabilities(), reg_device.capabilities);
+        build_capabilities(device_id, described.value(), reg_device.capabilities);
 
         // Two args with one name: that function is left out (#741), the device
         // is kept.
@@ -292,62 +261,21 @@ std::string DeviceRegistry::last_error() const {
     return error_;
 }
 
-void DeviceRegistry::build_capabilities(const anolis::deviceprovider::v1::Device &proto_device,
-                                        const anolis::deviceprovider::v1::CapabilitySet &proto_caps,
+void DeviceRegistry::build_capabilities(const std::string &device_id, const provider::DescribedDevice &described,
                                         DeviceCapabilitySet &caps) {
     // The description the runtime reads, then the lookup maps used by
-    // validation, control routing, and HTTP.
-    caps.description.label = proto_device.label();
-    caps.description.type_id = proto_device.type_id();
-    caps.description.type_version = proto_device.type_version();
-    caps.description.tags.insert(proto_device.tags().begin(), proto_device.tags().end());
-
-    // Build signal lookup map
-    for (const auto &signal : proto_caps.signals()) {
-        SignalSpec spec;
-        spec.signal_id = signal.signal_id();
-        spec.label = signal.name();
-        spec.unit = signal.unit();
-        spec.description = signal.description();
-        spec.type = provider::to_value_type(signal.value_type());
-        spec.readable = true;                           // All signals readable in v0
-        spec.writable = false;                          // No writable signals in v0
-        spec.is_polled = (signal.poll_hint_hz() > 0);   // Polled if the provider gave a poll hint
-        spec.stale_after_ms = signal.stale_after_ms();  // Provider-declared freshness bound (#220)
-        spec.poll_hint_hz = signal.poll_hint_hz();
-
+    // validation, control routing, and HTTP. A later entry with an id already
+    // seen replaces the earlier one.
+    caps.description = described.description;
+    for (const auto &spec : described.signals) {
         caps.signals_by_id[spec.signal_id] = spec;
     }
-
-    // Build function lookup map
-    for (const auto &function : proto_caps.functions()) {
-        FunctionSpec spec;
-        spec.function_id = function.function_id();
-        spec.function_name = function.name();
-        spec.label = function.description();
-        // Retain the actuation classification. proto3 yields CATEGORY_UNSPECIFIED
-        // when policy is absent, which is the fail-closed default we want. By
-        // number, so a category the protocol does not name keeps it.
-        spec.category = static_cast<FunctionCategory>(static_cast<int>(function.policy().category()));
-        spec.allowed_modes.assign(function.policy().allowed_modes().begin(), function.policy().allowed_modes().end());
-        spec.min_interval_ms = function.policy().min_interval_ms();
-        spec.requires_lease = function.policy().requires_lease();
+    for (const auto &spec : described.functions) {
         if (spec.category == FunctionCategory::Unspecified) {
-            LOG_WARN("[Registry] " << proto_device.device_id() << "/" << spec.function_name << " untagged; actuating");
+            LOG_WARN("[Registry] " << device_id << "/" << spec.function_name << " untagged; actuating");
         }
-
-        // Every ArgSpec, for validation (type, required, bounds, allowed values)
-        for (const auto &arg : function.args()) {
-            spec.args.push_back(to_arg_spec(arg));
-        }
-
         caps.functions_by_id[spec.function_name] = spec;
     }
-}
-
-bool is_actuating(const FunctionSpec &spec) {
-    // Fail closed: only an explicit Read is treated as non-actuating.
-    return spec.category != FunctionCategory::Read;
 }
 
 }  // namespace registry

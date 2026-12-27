@@ -49,19 +49,15 @@ public:
     /**
      * @brief Spawn the process, perform `Hello`, and optionally wait for `WaitReady`.
      *
-     * @return true when the provider session is ready for runtime use
-     */
-    bool start() override;
-
-    /**
-     * @brief start() with `budget` for the whole of it (#556).
+     * Returns what the provider said in `Hello`, or why the start failed.
      *
-     * The spawn, `Hello` and `WaitReady` share the budget: each RPC waits for
-     * the smaller of its own timeout and what is left, and `WaitReady`'s hint
-     * carries that wait. Fails, with the session unhealthy, when the budget runs
-     * out first; the process is left for stop() to reap.
+     * With `budget` (#556), the spawn, `Hello` and `WaitReady` share it: each
+     * RPC waits for the smaller of its own timeout and what is left, and
+     * `WaitReady`'s hint carries that wait. The start fails, with the session
+     * unhealthy, when the budget runs out first; the process is left for stop()
+     * to reap.
      */
-    bool start_within(std::chrono::milliseconds budget);
+    Result<Handshake> start(std::optional<std::chrono::milliseconds> budget) override;
 
     /** @brief Report whether the process is alive and the ADPP session is healthy. */
     bool is_available() const override {
@@ -71,11 +67,10 @@ public:
     /** @brief Close the session and shut the process down; waits for any in-flight request. */
     bool stop() override;
 
-    /** @brief Issue `ListDevices` and return the provider's device roster. */
-    bool list_devices(std::vector<anolis::deviceprovider::v1::Device> &devices) override;
-    /** @brief Issue `DescribeDevice` for one provider-local device ID. */
-    bool describe_device(const std::string &device_id,
-                         anolis::deviceprovider::v1::DescribeDeviceResponse &response) override;
+    /** @brief Issue `ListDevices` and return the provider's device ids, in its order. */
+    Result<std::vector<std::string>> list_devices() override;
+    /** @brief Issue `DescribeDevice` for one provider-local device ID, converted. */
+    Result<DescribedDevice> describe_device(const std::string &device_id) override;
     /** @brief Issue `ReadSignals` for one device and requested signal subset. */
     bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
                       anolis::deviceprovider::v1::ReadSignalsResponse &response,
@@ -199,7 +194,7 @@ private:
                          std::optional<std::chrono::milliseconds> lock_wait);
 
     /** @brief start(), with `Hello` and `WaitReady` cut short at `deadline` when given. */
-    bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline);
+    bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake);
 
     /**
      * @brief The wait for one startup RPC: `own_timeout_ms`, cut to what is left before `deadline`.
