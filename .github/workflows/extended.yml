@@ -15,20 +15,8 @@ on:
       - "tests/shell/**"
       - "observability/**"
       - "tests/observability/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "**/*.png"
-      - "**/*.svg"
-      - "**/*.jpg"
-      - "**/*.jpeg"
-      - "**/*.gif"
-      - "tools/**"
-      - "tests/shell/**"
-      - "observability/**"
-      - "tests/observability/**"
+  schedule:
+    - cron: "30 1 * * *" # Nightly 01:30 UTC, clear of the org's scheduled runs
   workflow_dispatch:
 
 concurrency:
@@ -121,8 +109,7 @@ jobs:
 
   coverage-linux:
     name: Coverage Analysis (Linux, Advisory)
-    # Advisory and up to 90 minutes: main only, not on pull requests (#504).
-    if: github.event_name != 'pull_request'
+    # Advisory and up to 90 minutes (#504).
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     # No continue-on-error: Extended is not a required check, and with it a
@@ -216,7 +203,7 @@ jobs:
     # failure no pull request ran into is still reported (#504).
     name: Report a failure on main
     needs: [sanitizer-linux, coverage-linux]
-    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: failure() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

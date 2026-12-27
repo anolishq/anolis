@@ -17,15 +17,8 @@ on:
       - "tests/shell/**"
       - "observability/**"
       - "tests/observability/**"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-      - "tools/**"
-      - "tests/shell/**"
-      - "observability/**"
-      - "tests/observability/**"
+  schedule:
+    - cron: "30 1 * * *" # Nightly 01:30 UTC, clear of the org's scheduled runs
   workflow_dispatch:
 
 concurrency:
@@ -66,7 +59,7 @@ jobs:
     # failure no pull request ran into is still reported (#504).
     name: Report a failure on main
     needs: [valgrind, fuzz]
-    if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: failure() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

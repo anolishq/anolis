@@ -95,6 +95,14 @@ commit messages only.
   workspaces or the installed configs checked uses it (anolishq/.github#205).
   An install that keeps a `runtime.yaml` with the old key now stops, saying
   to fix that file.
+- Extended Checks (ASan, UBSan, coverage) and Hardening (valgrind, fuzz) no
+  longer run on pull requests. They run on each push to `main`, nightly at
+  01:30 UTC and on demand, and a nightly failure opens or updates the
+  `ci-main` issue as a push failure does. The release workflow now builds and
+  publishes nothing until both have passed at the tagged commit; its first
+  job names each one that is missing, failed or still running. A commit
+  whose push changed only ignored paths has no run: dispatch both on the tag,
+  then re-run the release (`docs/dependencies.md`).
 
 ### Fixed
 

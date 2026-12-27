@@ -79,11 +79,17 @@ SDKs reach 1.0 separately, after they adopt controller-loss
   the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow, and the recorded behaviour), ThreadSanitizer, and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
   no-automation runs on `main` only; a CI failure on `main` opens a `ci-main` issue like the extended lanes do.
 - **Advisory lanes**: optional non-blocking lanes may be added as needed.
-- **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan), valgrind and fuzz run on every PR
-  to and push to `main` (path-filtered) through `extended.yml` and `hardening.yml`; coverage runs on `main` only. A
-  later push cancels a pull request's earlier run, but runs on `main` are never cancelled.
-  When one of them fails on `main`, the run opens an issue labelled `ci-main` titled `main: <workflow> failed`, or
-  comments on the one already open; close it once `main` is green again.
+- **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan), coverage, valgrind and fuzz run
+  through `extended.yml` and `hardening.yml` on each push to `main` (path-filtered), nightly at 01:30 UTC and on
+  `workflow_dispatch`, not on pull requests. Runs on `main` are never cancelled.
+  When one of them fails on a push to or the nightly run of `main`, the run opens an issue labelled `ci-main` titled
+  `main: <workflow> failed`, or comments on the one already open; close it once `main` is green again.
+- **Release gate**: `release.yml` builds and publishes nothing for a `v*` tag until Extended Checks and Hardening
+  both have a successful run at the tagged commit; its first job names each one that is missing, failed or still
+  running. Tag after both have passed on the commit. If one is still running, re-run the release once it passes. A
+  push that changed only ignored paths starts neither, so that commit has no run: run
+  `gh workflow run extended.yml --ref <tag>` and `gh workflow run hardening.yml --ref <tag>`, then re-run the
+  release's failed jobs once both pass.
 - **Periodic lanes**: weekly: the restart-churn soak (Sundays), dependency-scan and metrics (Mondays); metrics also runs
   on every push to `main`.
 
