@@ -49,6 +49,14 @@ commit messages only.
   at `operator`, naming `experiment`. This is a breaking change for such a
   profile: rename the key to `run`; its shape is the same. No project in
   anolis-projects uses it (anolishq/.github#205).
+- `install.sh` installs anolis-telemetry-export 0.3.0 when neither the machine
+  profile nor `TELEMETRY_EXPORT_VERSION` names a version. It was 0.2.0. 0.3.0
+  writes a run's label as `label` in run manifests and export output, where
+  0.2.0 wrote `experiment_label`, and still reads a manifest written before.
+  A profile that pins 0.2.0 keeps it, and a machine whose export venv exists
+  keeps the version it has. The runtime can stop sending `experiment_label` in
+  run records only once 0.3.0 is what installs get (anolishq/.github#205).
+  Renovate does not track this default (#1058).
 
 ### Fixed
 
