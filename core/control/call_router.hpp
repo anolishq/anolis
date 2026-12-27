@@ -18,6 +18,7 @@
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
+#include "values/value.hpp"
 
 namespace anolis {
 
@@ -41,7 +42,7 @@ struct CallRequest {
     std::string device_handle;  // "provider_id/device_id"
     uint32_t function_id = 0;   // Optional selector used by HTTP API
     std::string function_name;  // Optional selector used by automation/internal callers
-    std::map<std::string, anolis::deviceprovider::v1::Value> args;
+    std::map<std::string, values::Value> args;
     bool is_automated = false;  // true if called from BT automation, false if manual (HTTP/UI)
     // True only for calls issued by the behaviour tree's control loop. Narrower
     // than `is_automated`, which mode-transition hooks also set: the device-loss
@@ -67,12 +68,11 @@ struct CallRequest {
  * @brief Result of a routed device call.
  *
  * On failure, `success` is false and `status_code` / `error_message` describe
- * the reason. On success, `results` contains any provider-returned outputs.
+ * the reason.
  */
 struct CallResult {
     bool success;
     std::string error_message;
-    std::map<std::string, anolis::deviceprovider::v1::Value> results;
     anolis::deviceprovider::v1::Status_Code status_code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     // True once the call was sent to its provider; false for a call refused
     // before that, by resolution, argument validation or gating (#616).
@@ -211,8 +211,7 @@ private:
 
     // Log the call a provider received, with its source, arguments and result.
     void log_call_record(const CallRequest &request, const std::string &function_name,
-                         const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-                         const std::string &result);
+                         const std::map<std::string, values::Value> &args, const std::string &result);
 
     // The e-stop latch check execute_call makes, on a resolved function.
     bool latch_holds(const CallRequest &request, const registry::FunctionSpec &spec) const;
@@ -240,9 +239,8 @@ private:
     bool resolve_function_spec(const registry::RegisteredDevice &device, const CallRequest &request,
                                const registry::FunctionSpec *&out_spec, std::string &out_function_name,
                                std::string &error) const;
-    bool validate_arguments(const registry::FunctionSpec &spec,
-                            const std::map<std::string, anolis::deviceprovider::v1::Value> &args, std::string &error,
-                            ArgumentFault *argument_fault = nullptr) const;
+    bool validate_arguments(const registry::FunctionSpec &spec, const std::map<std::string, values::Value> &args,
+                            std::string &error, ArgumentFault *argument_fault = nullptr) const;
     /**
      * @brief Reconcile integer signedness of `args` against the resolved spec.
      *
@@ -255,12 +253,12 @@ private:
      * Widening only, and never silent: a negative for a uint64 parameter, or a
      * value above `INT64_MAX` for an int64 one, is refused rather than wrapped.
      */
-    bool coerce_arguments(const registry::FunctionSpec &spec,
-                          std::map<std::string, anolis::deviceprovider::v1::Value> &args, std::string &error) const;
-    bool validate_argument_type(const anolis::deviceprovider::v1::ArgSpec &spec,
-                                const anolis::deviceprovider::v1::Value &value, std::string &error) const;
-    bool validate_argument_range(const anolis::deviceprovider::v1::ArgSpec &spec,
-                                 const anolis::deviceprovider::v1::Value &value, std::string &error) const;
+    bool coerce_arguments(const registry::FunctionSpec &spec, std::map<std::string, values::Value> &args,
+                          std::string &error) const;
+    bool validate_argument_type(const anolis::deviceprovider::v1::ArgSpec &spec, const values::Value &value,
+                                std::string &error) const;
+    bool validate_argument_range(const anolis::deviceprovider::v1::ArgSpec &spec, const values::Value &value,
+                                 std::string &error) const;
     std::string value_type_to_string(anolis::deviceprovider::v1::ValueType type) const;
 
     // Helper: Parse device_handle into provider_id and device_id

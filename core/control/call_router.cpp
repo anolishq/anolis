@@ -15,12 +15,14 @@
 #include <format>
 #include <limits>
 #include <sstream>
+#include <type_traits>
 #include <unordered_map>
 
 #include "control/i_actuation_latch.hpp"
 #include "control/i_device_loss_latch.hpp"
 #include "control/mode_manager.hpp"
 #include "logging/logger.hpp"
+#include "provider/value_codec.hpp"
 
 namespace anolis {
 namespace control {
@@ -41,31 +43,31 @@ const char* call_source(const CallRequest& request) {
     return "HTTP";
 }
 
-std::string format_value(const anolis::deviceprovider::v1::Value& value) {
-    using anolis::deviceprovider::v1::Value;
-    switch (value.kind_case()) {
-        case Value::kBoolValue:
-            return value.bool_value() ? "true" : "false";
-        case Value::kInt64Value:
-            return std::to_string(value.int64_value());
-        case Value::kUint64Value:
-            return std::to_string(value.uint64_value());
-        case Value::kDoubleValue:
-            return std::format("{}", value.double_value());
-        case Value::kStringValue:
-            return "\"" + value.string_value() + "\"";
-        case Value::kBytesValue:
-            return std::format("<{} bytes>", value.bytes_value().size());
-        default:
-            return "<unset>";
-    }
+std::string format_value(const values::Value& value) {
+    return std::visit(
+        [](const auto& held) -> std::string {
+            using T = std::decay_t<decltype(held)>;
+            if constexpr (std::is_same_v<T, bool>) {
+                return held ? "true" : "false";
+            } else if constexpr (std::is_same_v<T, int64_t> || std::is_same_v<T, uint64_t>) {
+                return std::to_string(held);
+            } else if constexpr (std::is_same_v<T, double>) {
+                return std::format("{}", held);
+            } else if constexpr (std::is_same_v<T, std::string>) {
+                return "\"" + held + "\"";
+            } else if constexpr (std::is_same_v<T, values::BytesValue>) {
+                return std::format("<{} bytes>", held.bytes.size());
+            } else {
+                return "<unset>";
+            }
+        },
+        value);
 }
 
 }  // namespace
 
 void CallRouter::log_call_record(const CallRequest& request, const std::string& function_name,
-                                 const std::map<std::string, anolis::deviceprovider::v1::Value>& args,
-                                 const std::string& result) {
+                                 const std::map<std::string, values::Value>& args, const std::string& result) {
     std::string formatted;
     for (const auto& [name, value] : args) {
         formatted += (formatted.empty() ? "" : ", ") + name + "=" + format_value(value);
@@ -304,7 +306,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // A config-authored argument carries no declared type (YAML integers all
     // arrive as int64), so a uint64 parameter would otherwise be uncallable from
     // a hook. Widening only; out-of-range is an error, never a wrap.
-    std::map<std::string, anolis::deviceprovider::v1::Value> args = request.args;
+    std::map<std::string, values::Value> args = request.args;
     if (!coerce_arguments(*func_spec, args, result.error_message)) {
         result.status_code = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
         LOG_WARN("[CallRouter] Coercion failed: " << result.error_message);
@@ -371,7 +373,12 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // This call's own failure, not the provider's last one: a poll can run its
     // exchange between this one releasing the session and us looking (#950).
     provider::ExchangeError failure;
-    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, args, call_response, failure,
+    // The one conversion of the arguments to the provider's wire values.
+    std::map<std::string, anolis::deviceprovider::v1::Value> wire_args;
+    for (const auto& [name, value] : args) {
+        wire_args.emplace(name, provider::to_proto_value(value));
+    }
+    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, wire_args, call_response, failure,
                         may_dispatch)) {
         if (!result.dispatched) {
             return result;  // refused, and may_dispatch said why
@@ -384,10 +391,6 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
         return result;
     }
 
-    // Extract results
-    for (const auto& [key, value] : call_response.results()) {
-        result.results[key] = value;
-    }
     log_call_record(request, resolved_function_name, args, "OK");
 
     // Post-call state update: immediate poll of affected device
@@ -461,7 +464,7 @@ bool CallRouter::validate_call_impl(const CallRequest& request, std::string& err
 
     // Mirror execute_call: coerce integer signedness against the spec first, so a
     // dry-run validation accepts exactly what a real dispatch would.
-    std::map<std::string, anolis::deviceprovider::v1::Value> args = request.args;
+    std::map<std::string, values::Value> args = request.args;
     if (!coerce_arguments(*func_spec, args, error)) {
         // A value that cannot be converted to the argument's type is wrong in
         // the config as a wrong type is, so startup preflight refuses it too
@@ -480,8 +483,7 @@ bool CallRouter::validate_call_impl(const CallRequest& request, std::string& err
     return true;
 }
 
-bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec,
-                                  std::map<std::string, anolis::deviceprovider::v1::Value>& args,
+bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec, std::map<std::string, values::Value>& args,
                                   std::string& error) const {
     using ValueType = anolis::deviceprovider::v1::ValueType;
 
@@ -507,30 +509,28 @@ bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec,
             // int64 -> uint64. The only unrepresentable case is a negative, which
             // is a genuine authoring error: refuse rather than wrap to a huge duty.
             case ValueType::VALUE_TYPE_UINT64:
-                if (arg_value.has_int64_value()) {
-                    const int64_t raw = arg_value.int64_value();
+                if (const auto* held = std::get_if<int64_t>(&arg_value)) {
+                    const int64_t raw = *held;
                     if (raw < 0) {
                         error = "Argument '" + arg_name + "': " + std::to_string(raw) +
                                 " is negative but the parameter is uint64";
                         return false;
                     }
-                    arg_value.set_type(ValueType::VALUE_TYPE_UINT64);
-                    arg_value.set_uint64_value(static_cast<uint64_t>(raw));
+                    arg_value = static_cast<uint64_t>(raw);
                 }
                 break;
 
             // uint64 -> int64, for callers sending an unsigned value to a signed
             // parameter. Refuse above INT64_MAX rather than wrapping negative.
             case ValueType::VALUE_TYPE_INT64:
-                if (arg_value.has_uint64_value()) {
-                    const uint64_t raw = arg_value.uint64_value();
+                if (const auto* held = std::get_if<uint64_t>(&arg_value)) {
+                    const uint64_t raw = *held;
                     if (raw > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
                         error = "Argument '" + arg_name + "': " + std::to_string(raw) +
                                 " exceeds the maximum of an int64 parameter";
                         return false;
                     }
-                    arg_value.set_type(ValueType::VALUE_TYPE_INT64);
-                    arg_value.set_int64_value(static_cast<int64_t>(raw));
+                    arg_value = static_cast<int64_t>(raw);
                 }
                 break;
 
@@ -540,24 +540,22 @@ bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec,
             // `setpoint1_c: 0`. Writing a plain 0 is the obvious way to express
             // a safe value.
             case ValueType::VALUE_TYPE_DOUBLE:
-                if (arg_value.has_int64_value()) {
-                    const int64_t raw = arg_value.int64_value();
+                if (const auto* held = std::get_if<int64_t>(&arg_value)) {
+                    const int64_t raw = *held;
                     if (raw > kMaxExactDouble || raw < -kMaxExactDouble) {
                         error = "Argument '" + arg_name + "': " + std::to_string(raw) +
                                 " cannot be represented exactly as a double";
                         return false;
                     }
-                    arg_value.set_type(ValueType::VALUE_TYPE_DOUBLE);
-                    arg_value.set_double_value(static_cast<double>(raw));
-                } else if (arg_value.has_uint64_value()) {
-                    const uint64_t raw = arg_value.uint64_value();
+                    arg_value = static_cast<double>(raw);
+                } else if (const auto* unsigned_held = std::get_if<uint64_t>(&arg_value)) {
+                    const uint64_t raw = *unsigned_held;
                     if (raw > static_cast<uint64_t>(kMaxExactDouble)) {
                         error = "Argument '" + arg_name + "': " + std::to_string(raw) +
                                 " cannot be represented exactly as a double";
                         return false;
                     }
-                    arg_value.set_type(ValueType::VALUE_TYPE_DOUBLE);
-                    arg_value.set_double_value(static_cast<double>(raw));
+                    arg_value = static_cast<double>(raw);
                 }
                 break;
 
@@ -638,8 +636,8 @@ bool CallRouter::resolve_function_spec(const registry::RegisteredDevice& device,
 }
 
 bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
-                                    const std::map<std::string, anolis::deviceprovider::v1::Value>& args,
-                                    std::string& error, ArgumentFault* argument_fault) const {
+                                    const std::map<std::string, values::Value>& args, std::string& error,
+                                    ArgumentFault* argument_fault) const {
     // Build arg name to ArgSpec map for validation
     std::unordered_map<std::string, const anolis::deviceprovider::v1::ArgSpec*> spec_map;
     for (const auto& arg_spec : spec.args) {
@@ -715,52 +713,29 @@ bool CallRouter::validate_arguments(const registry::FunctionSpec& spec,
     return true;
 }
 
-bool CallRouter::validate_argument_type(const anolis::deviceprovider::v1::ArgSpec& spec,
-                                        const anolis::deviceprovider::v1::Value& value, std::string& error) const {
-    using ValueType = anolis::deviceprovider::v1::ValueType;
-
-    // Check that value type matches spec type
-    bool type_match = false;
-    switch (spec.type()) {
-        case ValueType::VALUE_TYPE_BOOL:
-            type_match = value.has_bool_value();
-            break;
-        case ValueType::VALUE_TYPE_INT64:
-            type_match = value.has_int64_value();
-            break;
-        case ValueType::VALUE_TYPE_UINT64:
-            type_match = value.has_uint64_value();
-            break;
-        case ValueType::VALUE_TYPE_DOUBLE:
-            type_match = value.has_double_value();
-            break;
-        case ValueType::VALUE_TYPE_STRING:
-            type_match = value.has_string_value();
-            break;
-        case ValueType::VALUE_TYPE_BYTES:
-            type_match = value.has_bytes_value();
-            break;
-        default:
-            error = "Unknown type in ArgSpec";
-            return false;
+bool CallRouter::validate_argument_type(const anolis::deviceprovider::v1::ArgSpec& spec, const values::Value& value,
+                                        std::string& error) const {
+    const values::ValueType expected = provider::to_value_type(spec.type());
+    if (expected == values::ValueType::Unspecified) {
+        error = "Unknown type in ArgSpec";
+        return false;
     }
-
-    if (!type_match) {
+    if (values::type_of(value) != expected) {
         error = "Type mismatch: expected " + value_type_to_string(spec.type()) + ", got " +
-                value_type_to_string(value.type());
+                values::value_type_name(values::type_of(value));
         return false;
     }
 
     return true;
 }
 
-bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSpec& spec,
-                                         const anolis::deviceprovider::v1::Value& value, std::string& error) const {
+bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSpec& spec, const values::Value& value,
+                                         std::string& error) const {
     using ValueType = anolis::deviceprovider::v1::ValueType;
 
     switch (spec.type()) {
         case ValueType::VALUE_TYPE_DOUBLE: {
-            double val = value.double_value();
+            const double val = std::get<double>(value);
             bool has_min = spec.has_min_double();
             bool has_max = spec.has_max_double();
 
@@ -779,7 +754,7 @@ bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSp
             break;
         }
         case ValueType::VALUE_TYPE_INT64: {
-            int64_t val = value.int64_value();
+            const int64_t val = std::get<int64_t>(value);
             bool has_min = spec.has_min_int64();
             bool has_max = spec.has_max_int64();
 
@@ -798,7 +773,7 @@ bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSp
             break;
         }
         case ValueType::VALUE_TYPE_UINT64: {
-            uint64_t val = value.uint64_value();
+            const uint64_t val = std::get<uint64_t>(value);
             bool has_min = spec.has_min_uint64();
             bool has_max = spec.has_max_uint64();
 
@@ -818,13 +793,14 @@ bool CallRouter::validate_argument_range(const anolis::deviceprovider::v1::ArgSp
         }
         case ValueType::VALUE_TYPE_STRING: {
             const auto& allowed = spec.allowed_values();
-            if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), value.string_value()) == allowed.end()) {
+            const auto& text = std::get<std::string>(value);
+            if (!allowed.empty() && std::find(allowed.begin(), allowed.end(), text) == allowed.end()) {
                 std::string list;
                 for (const auto& candidate : allowed) {
                     if (!list.empty()) list += ", ";
                     list += candidate;
                 }
-                error = std::format("Value '{}' not in allowed values: {}", value.string_value(), list);
+                error = std::format("Value '{}' not in allowed values: {}", text, list);
                 return false;
             }
             break;

@@ -8,7 +8,6 @@
 
 #include "control/call_router.hpp"
 #include "control/mode_manager.hpp"
-#include "control/provider_value_bridge.hpp"
 #include "logging/logger.hpp"
 #include "provider/provider_registry.hpp"
 
@@ -26,19 +25,14 @@ int64_t now_epoch_ms() {
 // (bool/string/bytes) return nullopt: we refuse to invent a "zero" for them.
 // A bool has no knowable safe pole -- false disables an enable flag but
 // releases a brake flag -- so a function that needs one is reported, not sent.
-std::optional<anolis::deviceprovider::v1::Value> zero_value(anolis::deviceprovider::v1::ValueType type) {
-    anolis::deviceprovider::v1::Value value;
-    value.set_type(type);
+std::optional<values::Value> zero_value(anolis::deviceprovider::v1::ValueType type) {
     switch (type) {
         case anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE:
-            value.set_double_value(0.0);
-            return value;
+            return values::Value{0.0};
         case anolis::deviceprovider::v1::VALUE_TYPE_INT64:
-            value.set_int64_value(0);
-            return value;
+            return values::Value{int64_t{0}};
         case anolis::deviceprovider::v1::VALUE_TYPE_UINT64:
-            value.set_uint64_value(0);
-            return value;
+            return values::Value{uint64_t{0}};
         default:
             return std::nullopt;
     }
@@ -46,8 +40,7 @@ std::optional<anolis::deviceprovider::v1::Value> zero_value(anolis::deviceprovid
 
 // Rung 3's arguments for `spec`: every required argument zeroed. Returns why
 // rung 3 cannot drive the function, or an empty string when `args` is complete.
-std::string build_zero_args(const registry::FunctionSpec &spec,
-                            std::map<std::string, anolis::deviceprovider::v1::Value> &args) {
+std::string build_zero_args(const registry::FunctionSpec &spec, std::map<std::string, values::Value> &args) {
     for (const auto &arg : spec.args) {
         if (!arg.required()) {
             continue;
@@ -77,7 +70,7 @@ CallRequest to_call_request(const runtime::ModeTransitionCallConfig &call) {
     request.is_automated = false;
     request.safe_state = true;
     for (const auto &[name, value] : call.args) {
-        request.args[name] = to_provider_value(value);
+        request.args[name] = automation::parameter_to_value(value);
     }
     return request;
 }

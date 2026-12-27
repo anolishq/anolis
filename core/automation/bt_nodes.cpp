@@ -7,9 +7,11 @@
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <stdexcept>
+#include <variant>
 
 #include "automation/parameter_manager.hpp"
 #include "control/call_router.hpp"
+#include "events/event_types.hpp"
 #include "logging/logger.hpp"
 #include "state/state_cache.hpp"
 
@@ -65,116 +67,50 @@ int64_t current_time_ms() {
 }
 }  // namespace
 
-// Helper: Convert protobuf Value to double (for output port). A string, bytes
-// or unset value has no number to give, so there is none: ReadSignal fails
-// rather than report 0.0 as a successful read (#816).
-static std::optional<double> value_to_double(const anolis::deviceprovider::v1::Value &val) {
-    switch (val.kind_case()) {
-        case anolis::deviceprovider::v1::Value::kDoubleValue:
-            return val.double_value();
-        case anolis::deviceprovider::v1::Value::kInt64Value:
-            return static_cast<double>(val.int64_value());
-        case anolis::deviceprovider::v1::Value::kUint64Value:
-            return static_cast<double>(val.uint64_value());
-        case anolis::deviceprovider::v1::Value::kBoolValue:
-            return val.bool_value() ? 1.0 : 0.0;
-        default:
-            return std::nullopt;
-    }
+// Helper: Convert a reading to double (for output port). A string, bytes or
+// unset value has no number to give, so there is none: ReadSignal fails rather
+// than report 0.0 as a successful read (#816).
+static std::optional<double> value_to_double(const values::Value &val) {
+    if (const auto *d = std::get_if<double>(&val)) return *d;
+    if (const auto *i = std::get_if<int64_t>(&val)) return static_cast<double>(*i);
+    if (const auto *u = std::get_if<uint64_t>(&val)) return static_cast<double>(*u);
+    if (const auto *b = std::get_if<bool>(&val)) return *b ? 1.0 : 0.0;
+    return std::nullopt;
 }
 
-static const char *value_kind_name(const anolis::deviceprovider::v1::Value &val) {
-    switch (val.kind_case()) {
-        case anolis::deviceprovider::v1::Value::kStringValue:
-            return "a string";
-        case anolis::deviceprovider::v1::Value::kBytesValue:
-            return "bytes";
-        default:
-            return "unset";
-    }
+static const char *value_kind_name(const values::Value &val) {
+    if (std::holds_alternative<std::string>(val)) return "a string";
+    if (std::holds_alternative<values::BytesValue>(val)) return "bytes";
+    return "unset";
 }
 
-// The quality a reading has as HTTP and events name it: an unknown quality,
-// or one the provider did not set, is UNAVAILABLE (#888 review).
-static anolis::deviceprovider::v1::SignalValue_Quality normalized_quality(
-    anolis::deviceprovider::v1::SignalValue_Quality q) {
-    switch (q) {
-        case anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK:
-        case anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_STALE:
-        case anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_FAULT:
-            return q;
-        default:
-            return anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_UNKNOWN;
-    }
-}
-
-// Helper: Convert quality enum to string, with the names HTTP and events use.
-static std::string quality_to_string(anolis::deviceprovider::v1::SignalValue_Quality q) {
-    switch (normalized_quality(q)) {
-        case anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK:
-            return "OK";
-        case anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_STALE:
-            return "STALE";
-        case anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_FAULT:
-            return "FAULT";
-        default:
-            return "UNAVAILABLE";
-    }
+// Helper: the quality's name as HTTP and events give it: an unknown quality, or
+// one the provider did not set, is UNAVAILABLE (#888 review).
+static std::string quality_to_string(values::Quality q) {
+    return events::quality_to_string(events::to_event_quality(q));
 }
 
 // Helper: Convert string to quality enum
 // The quality names CheckQuality accepts. UNAVAILABLE is the name HTTP and
 // events give QUALITY_UNKNOWN; UNKNOWN is kept for trees written before. Any
 // other text is not a quality (#797).
-static std::optional<anolis::deviceprovider::v1::SignalValue_Quality> string_to_quality(const std::string &s) {
+static std::optional<events::Quality> string_to_quality(const std::string &s) {
     if (s == "OK") {
-        return anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK;
+        return events::Quality::OK;
     }
     if (s == "STALE") {
-        return anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_STALE;
+        return events::Quality::STALE;
     }
     if (s == "FAULT") {
-        return anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_FAULT;
+        return events::Quality::FAULT;
     }
     if (s == "UNAVAILABLE" || s == "UNKNOWN") {
-        return anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_UNKNOWN;
+        return events::Quality::UNAVAILABLE;
     }
     return std::nullopt;
 }
 
 static constexpr const char *kQualityNames = "OK, STALE, FAULT, UNAVAILABLE";
-
-// Helper: Create protobuf Value from double
-static anolis::deviceprovider::v1::Value double_to_value(double d) {
-    anolis::deviceprovider::v1::Value val;
-    val.set_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
-    val.set_double_value(d);
-    return val;
-}
-
-// Helper: Create protobuf Value from int64
-static anolis::deviceprovider::v1::Value int64_to_value(int64_t i) {
-    anolis::deviceprovider::v1::Value val;
-    val.set_type(anolis::deviceprovider::v1::VALUE_TYPE_INT64);
-    val.set_int64_value(i);
-    return val;
-}
-
-// Helper: Create protobuf Value from bool
-static anolis::deviceprovider::v1::Value bool_to_value(bool b) {
-    anolis::deviceprovider::v1::Value val;
-    val.set_type(anolis::deviceprovider::v1::VALUE_TYPE_BOOL);
-    val.set_bool_value(b);
-    return val;
-}
-
-// Helper: Create protobuf Value from string
-static anolis::deviceprovider::v1::Value string_to_value(const std::string &s) {
-    anolis::deviceprovider::v1::Value val;
-    val.set_type(anolis::deviceprovider::v1::VALUE_TYPE_STRING);
-    val.set_string_value(s);
-    return val;
-}
 
 //-----------------------------------------------------------------------------
 // ReadSignalNode
@@ -382,14 +318,14 @@ BT::NodeStatus CallDeviceNode::tick() {
             }
             for (auto &[key, value] : json_args.items()) {
                 if (value.is_number_float()) {
-                    request.args[key] = double_to_value(value.get<double>());
+                    request.args[key] = values::Value{value.get<double>()};
                 } else if (value.is_number_integer()) {
                     // JSON integers could be int or uint - use int64 as safe default
-                    request.args[key] = int64_to_value(value.get<int64_t>());
+                    request.args[key] = values::Value{value.get<int64_t>()};
                 } else if (value.is_boolean()) {
-                    request.args[key] = bool_to_value(value.get<bool>());
+                    request.args[key] = values::Value{value.get<bool>()};
                 } else if (value.is_string()) {
-                    request.args[key] = string_to_value(value.get<std::string>());
+                    request.args[key] = values::Value{value.get<std::string>()};
                 } else {
                     return fail_args("Unsupported JSON type for arg '" + key + "'");
                 }
@@ -512,7 +448,7 @@ BT::NodeStatus CheckQualityNode::tick() {
         return BT::NodeStatus::FAILURE;
     }
 
-    if (normalized_quality(signal_value->quality) == *expected_quality) {
+    if (events::to_event_quality(signal_value->quality) == *expected_quality) {
         return BT::NodeStatus::SUCCESS;
     }
 

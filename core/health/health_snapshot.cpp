@@ -212,10 +212,9 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
                     const uint32_t declared =
                         spec_it != device.capabilities.signals_by_id.end() ? spec_it->second.stale_after_ms : 0;
                     const int64_t effective = effective_signal_stale_after_ms(declared, bounds.stale_ms);
-                    if (cached.quality == adpp::SignalValue_Quality_QUALITY_FAULT) {
+                    if (cached.quality == values::Quality::Fault) {
                         ++ds.fault_signal_count;
-                    } else if (cached.quality == adpp::SignalValue_Quality_QUALITY_STALE ||
-                               cached.quality == adpp::SignalValue_Quality_QUALITY_UNKNOWN ||
+                    } else if (cached.quality == values::Quality::Stale || cached.quality == values::Quality::Unknown ||
                                cached.age(now).count() > effective) {
                         ++ds.stale_signal_count;
                     }

@@ -6,6 +6,7 @@
 #include "protocol.pb.h"
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
+#include "values/value.hpp"
 
 namespace anolis {
 namespace http {
@@ -21,7 +22,9 @@ namespace http {
  */
 
 // Forward declarations
-nlohmann::json encode_value(const anolis::deviceprovider::v1::Value& value);
+nlohmann::json encode_value(const values::Value& value);
+// The quality a signal or device reports: OK, STALE, UNAVAILABLE or FAULT.
+std::string quality_to_string(values::Quality quality);
 nlohmann::json encode_signal_value(const state::CachedSignalValue& cached, const std::string& signal_id);
 nlohmann::json encode_device_state(const state::DeviceState& state, const std::string& provider_id,
                                    const std::string& device_id);
@@ -34,13 +37,11 @@ nlohmann::json encode_function_spec(const registry::FunctionSpec& spec);
 std::string base64_encode(const std::string& bytes);
 
 // Decode functions for incoming requests
-bool decode_value(const nlohmann::json& json, anolis::deviceprovider::v1::Value& value, std::string& error);
+bool decode_value(const nlohmann::json& json, values::Value& value, std::string& error);
 bool decode_call_request(const nlohmann::json& json, std::string& provider_id, std::string& device_id,
-                         uint32_t& function_id, std::map<std::string, anolis::deviceprovider::v1::Value>& args,
-                         std::string& error);
+                         uint32_t& function_id, std::map<std::string, values::Value>& args, std::string& error);
 
 // Quality conversions
-std::string quality_to_string(anolis::deviceprovider::v1::SignalValue_Quality quality);
 std::string value_type_to_string(anolis::deviceprovider::v1::ValueType type);
 std::string function_category_to_string(anolis::deviceprovider::v1::FunctionPolicy_Category category);
 

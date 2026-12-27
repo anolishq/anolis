@@ -21,6 +21,7 @@
 #include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "values/value.hpp"
 
 // Forward declaration
 namespace anolis {
@@ -40,9 +41,9 @@ namespace state {
  * degraded quality level.
  */
 struct CachedSignalValue {
-    anolis::deviceprovider::v1::Value value;
+    values::Value value;
     std::chrono::system_clock::time_point timestamp;
-    anolis::deviceprovider::v1::SignalValue_Quality quality;
+    values::Quality quality = values::Quality::Unspecified;
 
     /**
      * @brief Check whether the cached value should be treated as stale.
@@ -355,18 +356,9 @@ private:
                              const std::string &device_id,
                              const anolis::deviceprovider::v1::ReadSignalsResponse &response);
 
-    // Helper: Check if value changed (uses bitwise comparison for doubles)
-    bool value_changed(const anolis::deviceprovider::v1::Value &old_val,
-                       const anolis::deviceprovider::v1::Value &new_val) const;
-
-    // Helper: Check if quality changed
-    bool quality_changed(anolis::deviceprovider::v1::SignalValue_Quality old_q,
-                         anolis::deviceprovider::v1::SignalValue_Quality new_q) const;
-
     // Helper: Emit state update event
     void emit_state_update(const std::string &provider_id, const std::string &device_id, const std::string &signal_id,
-                           const anolis::deviceprovider::v1::Value &value,
-                           anolis::deviceprovider::v1::SignalValue_Quality quality);
+                           const values::Value &value, values::Quality quality);
 
     // Helper: Emit device availability event. Call WITH `mutex_` held, so the
     // edges reach subscribers in the order they were decided.

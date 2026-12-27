@@ -26,7 +26,7 @@ printf '#define ANOLIS_ENABLE_AUTOMATION 1\n#define ANOLIS_VERSION "0"\n' >"${wo
 
 # By name, not by folder: step 3 of the RFC moves some of them (#1080), and the
 # script runs at 5649cba as well as after it.
-controller=(logger event_emitter mode_manager parameter_manager provider_registry provider_supervisor
+controller=(logger event_emitter mode_manager parameter_manager provider_registry provider_supervisor value_codec
     device_registry state_cache call_router safe_state stop_chain latch_store device_loss_latch
     reissue_worker actuation_gate ownership_validation poll_hint_check min_rate_check signal_handler)
 # Those of its tests that need nothing else. One that uses the real provider
@@ -36,10 +36,17 @@ tests=(actuation_gate call_router device_loss_latch device_registry device_regis
     reissue_off_provider_lock reissue_worker runtime_ownership_validation safe_state state_cache)
 
 sources=("${root}/tests/unit/main.cpp")
+sources_used=0
 for name in "${controller[@]}"; do
     found=$(find "${root}/core" -name "${name}.cpp" -print)
-    [[ $(wc -l <<<"${found}") -eq 1 && -n "${found}" ]] || { echo "not one ${name}.cpp under core/" >&2; exit 2; }
+    if [[ -z "${found}" ]]; then
+        # Added after the checkout, as value_codec was in step 4 (#1098).
+        echo "not in this checkout: ${name}.cpp"
+        continue
+    fi
+    [[ $(wc -l <<<"${found}") -eq 1 ]] || { echo "more than one ${name}.cpp under core/" >&2; exit 2; }
     sources+=("${found}")
+    sources_used=$((sources_used + 1))
 done
 used=0
 for name in "${tests[@]}"; do
@@ -65,7 +72,7 @@ export here root work
 printf '%s\0' "${sources[@]}" | xargs -0 -P "$(nproc)" -I{} bash -c 'compile "$1"' _ {}
 g++ "${work}"/objects/*.o "${installed}/lib/libgmock.a" "${installed}/lib/libgtest.a" -pthread -o "${work}/controller_tests"
 
-echo "${#controller[@]} source files of the controller, ${used} of its test files"
+echo "${sources_used} source files of the controller, ${used} of its test files"
 nm -C "${work}/controller_tests" >"${work}/symbols"
 if grep -q 'google::protobuf' "${work}/symbols"; then
     echo "protobuf is linked in" >&2

@@ -7,6 +7,8 @@
 #include <string_view>
 #include <variant>
 
+#include "values/value.hpp"
+
 namespace anolis {
 namespace automation {
 
@@ -108,6 +110,11 @@ inline std::string parameter_value_to_string(const ParameterValue &value) {
         return std::get<std::string>(value);
     }
     return {};
+}
+
+/** @brief A parameter is a Value restricted to four of its alternatives (kernel RFC, D3). */
+inline values::Value parameter_to_value(const ParameterValue &value) {
+    return std::visit([](const auto &held) { return values::Value{held}; }, value);
 }
 
 }  // namespace automation

@@ -214,8 +214,7 @@ TEST_F(ReissueOffProviderLockTest, ManualCallWhosePostCallPollIsTheReturn) {
     control::CallRequest request;
     request.device_handle = "sim0/heater";
     request.function_name = "set_output";
-    request.args["pwm"].set_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
-    request.args["pwm"].set_double_value(0.5);
+    request.args["pwm"] = 0.5;
 
     const auto result =
         within_deadline("the manual call", [&] { return call_router->execute_call(request, *provider_registry); });

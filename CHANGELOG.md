@@ -35,6 +35,15 @@ commit messages only.
 
 ### Changed
 
+- A signal value in REST, SSE and telemetry shows the type the provider's value
+  holds, not the type it declares (#1098). `value.proto` says the two agree, so
+  for a provider that keeps to it nothing changes. For one that declares one
+  type and holds another, such as `int64` holding `2.5`, the value now reads
+  `{"type": "double", "double": 2.5}` where it read
+  `{"type": "int64", "int64": 0}`, and whether a reading counts as a change
+  follows the held value too. The router, the stop chain and the behaviour tree
+  already read the held value.
+
 - **Breaking:** `POST /v0/runs` no longer accepts `experiment_label`, the name
   a request could still use for `label`. It was due to go after 0.9.x. A
   request that sends it is refused with `400 INVALID_ARGUMENT`, and no run

@@ -25,7 +25,6 @@
 #include "control/mode_manager.hpp"
 #include "values/parameter_types.hpp"
 #endif
-#include "control/provider_value_bridge.hpp"
 #include "health/health_snapshot.hpp"
 #include "logging/logger.hpp"
 #include "min_rate_check.hpp"
@@ -493,7 +492,7 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
         // set to values that would imply this dry run models real gating.
 
         for (const auto &[name, value] : call.args) {
-            request.args[name] = control::to_provider_value(value);
+            request.args[name] = automation::parameter_to_value(value);
         }
 
         ++checked;

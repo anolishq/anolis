@@ -63,8 +63,8 @@
     "signal_id": "speed",
     "timestamp_ms": "<now>",
     "value": {
-     "int64": 0,
-     "type": "int64"
+     "double": 2.5,
+     "type": "double"
     }
    },
    {
@@ -252,8 +252,8 @@
         "signal_id": "speed",
         "timestamp_epoch_ms": "<now>",
         "value": {
-         "int64": 0,
-         "type": "int64"
+         "double": 2.5,
+         "type": "double"
         }
        }
       ]

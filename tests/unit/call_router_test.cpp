@@ -26,6 +26,7 @@
 #include "mocks/mock_provider_handle.hpp"
 #include "provider/provider_handle.hpp"
 #include "provider/provider_registry.hpp"
+#include "provider/value_codec.hpp"
 #include "registry/device_registry.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
@@ -260,7 +261,7 @@ TEST_F(CallRouterTest, CoercesInRangeInt64IntoUnsignedParameter) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 1;
-    request.args["pct"] = Int64Value(42);
+    request.args["pct"] = provider::to_value(Int64Value(42));
 
     const auto result = router->execute_call(request, *provider_registry);
     EXPECT_TRUE(result.success) << result.error_message;
@@ -273,7 +274,7 @@ TEST_F(CallRouterTest, RefusesNegativeIntoUnsignedParameterRatherThanWrapping) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 1;
-    request.args["pct"] = Int64Value(-5);
+    request.args["pct"] = provider::to_value(Int64Value(-5));
 
     const auto result = router->execute_call(request, *provider_registry);
     ASSERT_FALSE(result.success);
@@ -290,7 +291,7 @@ TEST_F(CallRouterTest, RangeBoundsStillApplyAfterCoercion) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 1;
-    request.args["pct"] = Int64Value(200);  // within uint64, outside the declared 0..100
+    request.args["pct"] = provider::to_value(Int64Value(200));  // within uint64, outside the declared 0..100
 
     const auto result = router->execute_call(request, *provider_registry);
     ASSERT_FALSE(result.success);
@@ -312,7 +313,7 @@ TEST_F(CallRouterTest, CoercesUnsignedIntoSignedParameter) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 2;
-    request.args["delta"] = Uint64Value(7);
+    request.args["delta"] = provider::to_value(Uint64Value(7));
 
     const auto result = router->execute_call(request, *provider_registry);
     EXPECT_TRUE(result.success) << result.error_message;
@@ -325,7 +326,8 @@ TEST_F(CallRouterTest, RefusesUnsignedAboveInt64MaxRatherThanWrapping) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 2;
-    request.args["delta"] = Uint64Value(static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1);
+    request.args["delta"] =
+        provider::to_value(Uint64Value(static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1));
 
     const auto result = router->execute_call(request, *provider_registry);
     ASSERT_FALSE(result.success);
@@ -341,14 +343,14 @@ TEST_F(CallRouterTest, ValidateCallAcceptsWhatExecuteCallWouldDispatch) {
     control::CallRequest ok;
     ok.device_handle = "sim0/dev1";
     ok.function_id = 1;
-    ok.args["pct"] = Int64Value(42);
+    ok.args["pct"] = provider::to_value(Int64Value(42));
     std::string error;
     EXPECT_TRUE(router->validate_call(ok, error)) << error;
 
     control::CallRequest bad;
     bad.device_handle = "sim0/dev1";
     bad.function_id = 1;
-    bad.args["pct"] = Int64Value(-5);
+    bad.args["pct"] = provider::to_value(Int64Value(-5));
     EXPECT_FALSE(router->validate_call(bad, error));
     EXPECT_THAT(error, HasSubstr("negative"));
 }
@@ -410,13 +412,13 @@ TEST_F(CallRouterTest, AFunctionDeclaringTwoArgsWithOneNameIsLeftOutAndTheDevice
     control::CallRequest bad;
     bad.device_handle = "sim0/dev1";
     bad.function_id = 1;
-    bad.args["x"] = Int64Value(3);
+    bad.args["x"] = provider::to_value(Int64Value(3));
     EXPECT_FALSE(router->validate_call(bad, error));
 
     control::CallRequest ok;
     ok.device_handle = "sim0/dev1";
     ok.function_name = "g";
-    ok.args["y"] = Int64Value(3);
+    ok.args["y"] = provider::to_value(Int64Value(3));
     EXPECT_TRUE(router->validate_call(ok, error)) << error;
 }
 
@@ -760,7 +762,7 @@ TEST_F(CallRouterTest, EachCallSourceIsLoggedWithItsArgumentsAndResult) {
         control::CallRequest req;
         req.device_handle = "sim0/dev1";
         req.function_name = "set_duty";
-        req.args["pct"] = Uint64Value(40);
+        req.args["pct"] = provider::to_value(Uint64Value(40));
         mark(req);
         CerrCapture log;
         ASSERT_TRUE(router->execute_call(req, *provider_registry).success);
@@ -780,7 +782,7 @@ TEST_F(CallRouterTest, AProviderFailureIsLoggedWithItsCode) {
     control::CallRequest req;
     req.device_handle = "sim0/dev1";
     req.function_name = "set_duty";
-    req.args["pct"] = Uint64Value(40);
+    req.args["pct"] = provider::to_value(Uint64Value(40));
     CerrCapture log;
     EXPECT_FALSE(router->execute_call(req, *provider_registry).success);
     EXPECT_THAT(log.text(), HasSubstr("call sim0/dev1 set_duty(pct=40) from HTTP: CODE_FAILED_PRECONDITION"));
@@ -796,7 +798,7 @@ TEST_F(CallRouterTest, ABehaviorTreeCallIsLoggedOnlyWhenItChanges) {
         control::CallRequest req;
         req.device_handle = "sim0/dev1";
         req.function_name = "set_duty";
-        req.args["pct"] = Uint64Value(pct);
+        req.args["pct"] = provider::to_value(Uint64Value(pct));
         req.is_automated = true;
         req.is_behavior_tree = true;
         return router->execute_call(req, *provider_registry).success;
@@ -950,7 +952,7 @@ TEST_F(CallRouterValidationTest, ValidCallWithRequiredArgs) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(50.0);
+    req.args["value"] = provider::to_value(make_double(50.0));
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -960,8 +962,8 @@ TEST_F(CallRouterValidationTest, ValidCallWithOptionalArgs) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(50.0);
-    req.args["unit"] = make_string("C");
+    req.args["value"] = provider::to_value(make_double(50.0));
+    req.args["unit"] = provider::to_value(make_string("C"));
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -982,7 +984,7 @@ TEST_F(CallRouterValidationTest, TypeMismatchDouble) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_string("not a number");  // Wrong type
+    req.args["value"] = provider::to_value(make_string("not a number"));  // Wrong type
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -994,7 +996,7 @@ TEST_F(CallRouterValidationTest, TypeMismatchInt64) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_index";
-    req.args["index"] = make_double(5.0);  // Wrong type (double instead of int64)
+    req.args["index"] = provider::to_value(make_double(5.0));  // Wrong type (double instead of int64)
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1006,7 +1008,7 @@ TEST_F(CallRouterValidationTest, TypeMismatchBool) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_flag";
-    req.args["enabled"] = make_int64(1);  // Wrong type (int instead of bool)
+    req.args["enabled"] = provider::to_value(make_int64(1));  // Wrong type (int instead of bool)
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1018,7 +1020,7 @@ TEST_F(CallRouterValidationTest, DoubleOutOfRangeTooLow) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(-10.0);  // Below min (0.0)
+    req.args["value"] = provider::to_value(make_double(-10.0));  // Below min (0.0)
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1029,7 +1031,7 @@ TEST_F(CallRouterValidationTest, DoubleOutOfRangeTooHigh) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(150.0);  // Above max (100.0)
+    req.args["value"] = provider::to_value(make_double(150.0));  // Above max (100.0)
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1042,12 +1044,12 @@ TEST_F(CallRouterValidationTest, DoubleAtBoundaries) {
     req.function_name = "set_temperature";
 
     // Test min boundary
-    req.args["value"] = make_double(0.0);
+    req.args["value"] = provider::to_value(make_double(0.0));
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
 
     // Test max boundary
-    req.args["value"] = make_double(100.0);
+    req.args["value"] = provider::to_value(make_double(100.0));
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
 }
 
@@ -1055,7 +1057,7 @@ TEST_F(CallRouterValidationTest, Int64OutOfRangeTooLow) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_index";
-    req.args["index"] = make_int64(0);  // Below min (1)
+    req.args["index"] = provider::to_value(make_int64(0));  // Below min (1)
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1066,7 +1068,7 @@ TEST_F(CallRouterValidationTest, Int64OutOfRangeTooHigh) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_index";
-    req.args["index"] = make_int64(20);  // Above max (10)
+    req.args["index"] = provider::to_value(make_int64(20));  // Above max (10)
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1079,12 +1081,12 @@ TEST_F(CallRouterValidationTest, Int64AtBoundaries) {
     req.function_name = "set_index";
 
     // Test min boundary
-    req.args["index"] = make_int64(1);
+    req.args["index"] = provider::to_value(make_int64(1));
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
 
     // Test max boundary
-    req.args["index"] = make_int64(10);
+    req.args["index"] = provider::to_value(make_int64(10));
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
 }
 
@@ -1092,8 +1094,8 @@ TEST_F(CallRouterValidationTest, UnknownArgument) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(50.0);
-    req.args["unknown_param"] = make_string("oops");  // Not in function spec
+    req.args["value"] = provider::to_value(make_double(50.0));
+    req.args["unknown_param"] = provider::to_value(make_string("oops"));  // Not in function spec
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1106,9 +1108,9 @@ TEST_F(CallRouterValidationTest, StringInAllowedValues) {
     req.function_name = "set_mode";
 
     std::string error;
-    req.args["mode"] = make_string("open_loop");
+    req.args["mode"] = provider::to_value(make_string("open_loop"));
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
-    req.args["mode"] = make_string("closed_speed");
+    req.args["mode"] = provider::to_value(make_string("closed_speed"));
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
 }
 
@@ -1116,7 +1118,7 @@ TEST_F(CallRouterValidationTest, StringOutsideAllowedValues) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_mode";
-    req.args["mode"] = make_string("Open_Loop");  // Exact match only
+    req.args["mode"] = provider::to_value(make_string("Open_Loop"));  // Exact match only
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1127,8 +1129,8 @@ TEST_F(CallRouterValidationTest, StringWithoutAllowedValuesIsUnconstrained) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(50.0);
-    req.args["unit"] = make_string("anything at all");
+    req.args["value"] = provider::to_value(make_double(50.0));
+    req.args["unit"] = provider::to_value(make_string("anything at all"));
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -1138,7 +1140,7 @@ TEST_F(CallRouterValidationTest, OptionalArgumentCanBeOmitted) {
     control::CallRequest req;
     req.device_handle = "sim0/testdev";
     req.function_name = "set_temperature";
-    req.args["value"] = make_double(50.0);
+    req.args["value"] = provider::to_value(make_double(50.0));
     // Omit optional "unit" argument
 
     std::string error;
@@ -1408,7 +1410,7 @@ TEST_F(CallRouterRangeBugTest, MinOnlyDouble_InRangeValuePasses) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "min_only_double";
-    req.args["val"] = make_double(10.0);  // above min=5.0, no upper bound
+    req.args["val"] = provider::to_value(make_double(10.0));  // above min=5.0, no upper bound
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -1419,7 +1421,7 @@ TEST_F(CallRouterRangeBugTest, MinOnlyDouble_BelowMinFails) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "min_only_double";
-    req.args["val"] = make_double(4.9);  // below min=5.0
+    req.args["val"] = provider::to_value(make_double(4.9));  // below min=5.0
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1431,7 +1433,7 @@ TEST_F(CallRouterRangeBugTest, MaxOnlyDouble_InRangeNegativeValuePasses) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "max_only_double";
-    req.args["val"] = make_double(-10.0);  // below max=50.0, no lower bound
+    req.args["val"] = provider::to_value(make_double(-10.0));  // below max=50.0, no lower bound
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -1442,7 +1444,7 @@ TEST_F(CallRouterRangeBugTest, MaxOnlyDouble_AboveMaxFails) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "max_only_double";
-    req.args["val"] = make_double(51.0);  // above max=50.0
+    req.args["val"] = provider::to_value(make_double(51.0));  // above max=50.0
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1457,7 +1459,7 @@ TEST_F(CallRouterRangeBugTest, ZeroMinDouble_BelowZeroFails) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "zero_min_double";
-    req.args["val"] = make_double(-1.0);  // below min=0.0
+    req.args["val"] = provider::to_value(make_double(-1.0));  // below min=0.0
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1469,7 +1471,7 @@ TEST_F(CallRouterRangeBugTest, ZeroMinDouble_AtZeroPasses) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "zero_min_double";
-    req.args["val"] = make_double(0.0);  // exactly at min=0.0
+    req.args["val"] = provider::to_value(make_double(0.0));  // exactly at min=0.0
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -1482,7 +1484,7 @@ TEST_F(CallRouterRangeBugTest, MinOnlyInt64_InRangeValuePasses) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "min_only_int64";
-    req.args["idx"] = make_int64(5);  // above min=1, no upper bound
+    req.args["idx"] = provider::to_value(make_int64(5));  // above min=1, no upper bound
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -1493,7 +1495,7 @@ TEST_F(CallRouterRangeBugTest, MinOnlyInt64_BelowMinFails) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "min_only_int64";
-    req.args["idx"] = make_int64(0);  // below min=1
+    req.args["idx"] = provider::to_value(make_int64(0));  // below min=1
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1505,7 +1507,7 @@ TEST_F(CallRouterRangeBugTest, MaxOnlyInt64_InRangeNegativeValuePasses) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "max_only_int64";
-    req.args["idx"] = make_int64(-5);  // below max=10, no lower bound
+    req.args["idx"] = provider::to_value(make_int64(-5));  // below max=10, no lower bound
 
     std::string error;
     EXPECT_TRUE(router->validate_call(req, error)) << "Error: " << error;
@@ -1516,7 +1518,7 @@ TEST_F(CallRouterRangeBugTest, MaxOnlyInt64_AboveMaxFails) {
     control::CallRequest req;
     req.device_handle = "sim0/rangedev";
     req.function_name = "max_only_int64";
-    req.args["idx"] = make_int64(11);  // above max=10
+    req.args["idx"] = provider::to_value(make_int64(11));  // above max=10
 
     std::string error;
     EXPECT_FALSE(router->validate_call(req, error));
@@ -1764,7 +1766,7 @@ TEST_F(CallRouterTest, CoercesInt64IntoDoubleParameter) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 3;
-    request.args["celsius"] = Int64Value(0);
+    request.args["celsius"] = provider::to_value(Int64Value(0));
 
     const auto result = router->execute_call(request, *provider_registry);
     EXPECT_TRUE(result.success) << result.error_message;
@@ -1779,7 +1781,7 @@ TEST_F(CallRouterTest, RefusesInt64ThatCannotBeRepresentedExactlyAsDouble) {
     request.function_id = 3;
     // 2^53 + 1: the first integer a double cannot hold. Silently rounding it
     // would send the hardware a different number than the operator wrote.
-    request.args["celsius"] = Int64Value((1LL << 53) + 1);
+    request.args["celsius"] = provider::to_value(Int64Value((1LL << 53) + 1));
 
     const auto result = router->execute_call(request, *provider_registry);
     ASSERT_FALSE(result.success);
@@ -1803,7 +1805,7 @@ TEST_F(CallRouterTest, AcceptsUnsignedExactlyAtInt64Max) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 2;
-    request.args["delta"] = Uint64Value(static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
+    request.args["delta"] = provider::to_value(Uint64Value(static_cast<uint64_t>(std::numeric_limits<int64_t>::max())));
 
     const auto result = router->execute_call(request, *provider_registry);
     EXPECT_TRUE(result.success) << result.error_message;
@@ -1821,7 +1823,7 @@ TEST_F(CallRouterTest, DoesNotNarrowDoubleIntoIntegerParameter) {
     control::CallRequest request;
     request.device_handle = "sim0/dev1";
     request.function_id = 2;
-    request.args["delta"] = fractional;
+    request.args["delta"] = provider::to_value(fractional);
 
     const auto result = router->execute_call(request, *provider_registry);
     ASSERT_FALSE(result.success);
@@ -2088,8 +2090,7 @@ TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     control::CallRequest req;
     req.device_handle = "p0/motor0";
     req.function_name = "set_pwm";
-    req.args["pwm"].set_type(anolis::deviceprovider::v1::VALUE_TYPE_INT64);
-    req.args["pwm"].set_int64_value(50);
+    req.args["pwm"] = int64_t{50};
     auto call = std::async(std::launch::async, [&] { return calls.execute_call(req, providers); });
     // Long enough for the call to pass the router's checks. On a slower host it
     // is refused there instead, and the test still holds.

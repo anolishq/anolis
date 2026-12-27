@@ -225,11 +225,8 @@ bool run(Bench &bench, int devices) {
     control::CallRequest call;
     call.device_handle = "bench0/device0";
     call.function_name = "function_number_3";
-    adpp::Value value;
-    value.set_type(adpp::VALUE_TYPE_DOUBLE);
-    value.set_double_value(1.5);
-    call.args["argument_number_0"] = value;
-    call.args["argument_number_1"] = value;
+    call.args["argument_number_0"] = 1.5;
+    call.args["argument_number_1"] = 1.5;
     auto incomplete = call;
     incomplete.args.erase("argument_number_1");
     if (!router.execute_call(call, providers).success || router.execute_call(incomplete, providers).success ||

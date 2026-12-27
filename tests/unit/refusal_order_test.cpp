@@ -141,8 +141,7 @@ protected:
     }
 
     static control::CallRequest with_level(control::CallRequest req) {
-        req.args["level"].set_type(adpp::VALUE_TYPE_INT64);
-        req.args["level"].set_int64_value(1);
+        req.args["level"] = int64_t{1};
         return req;
     }
 

@@ -21,6 +21,8 @@
 #include <string>
 #include <variant>
 
+#include "values/value.hpp"
+
 namespace anolis {
 namespace events {
 
@@ -55,36 +57,31 @@ inline const char *quality_to_string(Quality q) {
     }
 }
 
-/**
- * @brief The raw bytes of a `bytes` signal value.
- *
- * A distinct type, not a std::string alternative of TypedValue, so a bytes
- * value is never mistaken for text. The bytes are arbitrary and need not be
- * valid UTF-8; each consumer encodes them for its own wire (the SSE stream
- * sends base64, as the REST API does).
- */
-struct BytesValue {
-    std::string bytes;
+/** @brief The raw bytes of a `bytes` signal value; see values::BytesValue. */
+using BytesValue = values::BytesValue;
 
-    bool operator==(const BytesValue &) const = default;
-};
+/** @brief A signal value; see values::Value (kernel RFC, D3). */
+using TypedValue = values::Value;
 
 /**
- * @brief Typed value union
+ * @brief The four qualities the API and events report, from the provider's five.
  *
- * Uses std::variant for type-safe value storage.
- * Matches the JSON format: {"type": "double", "double": 23.5}
- * std::monostate is a reading with no value (the provider sent none): null on
- * the JSON wires, and no value field in telemetry (#1063).
+ * Ok, Stale and Fault pass through; Unspecified and Unknown are UNAVAILABLE.
  */
-using TypedValue = std::variant<double,         // "double"
-                                int64_t,        // "int64"
-                                uint64_t,       // "uint64"
-                                bool,           // "bool"
-                                std::string,    // "string"
-                                BytesValue,     // "bytes" (raw; base64 on the JSON wire)
-                                std::monostate  // no value: null
-                                >;
+inline Quality to_event_quality(values::Quality quality) {
+    switch (quality) {
+        case values::Quality::Ok:
+            return Quality::OK;
+        case values::Quality::Stale:
+            return Quality::STALE;
+        case values::Quality::Fault:
+            return Quality::FAULT;
+        case values::Quality::Unspecified:
+        case values::Quality::Unknown:
+            break;
+    }
+    return Quality::UNAVAILABLE;
+}
 
 /**
  * @brief State update event emitted when a signal value or quality changes

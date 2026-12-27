@@ -4,6 +4,10 @@
 #include <iomanip>
 #include <optional>
 #include <sstream>
+#include <type_traits>
+#include <variant>
+
+#include "events/event_types.hpp"
 
 namespace anolis {
 namespace http {
@@ -58,20 +62,8 @@ static std::optional<std::string> base64_decode(const std::string &encoded) {
     return decoded;
 }
 
-std::string quality_to_string(anolis::deviceprovider::v1::SignalValue_Quality quality) {
-    using Q = anolis::deviceprovider::v1::SignalValue_Quality;
-    switch (quality) {
-        case Q::SignalValue_Quality_QUALITY_OK:
-            return "OK";
-        case Q::SignalValue_Quality_QUALITY_STALE:
-            return "STALE";
-        case Q::SignalValue_Quality_QUALITY_UNKNOWN:
-            return "UNAVAILABLE";
-        case Q::SignalValue_Quality_QUALITY_FAULT:
-            return "FAULT";
-        default:
-            return "UNAVAILABLE";
-    }
+std::string quality_to_string(values::Quality quality) {
+    return events::quality_to_string(events::to_event_quality(quality));
 }
 
 std::string value_type_to_string(anolis::deviceprovider::v1::ValueType type) {
@@ -109,40 +101,22 @@ std::string function_category_to_string(anolis::deviceprovider::v1::FunctionPoli
     }
 }
 
-nlohmann::json encode_value(const anolis::deviceprovider::v1::Value &value) {
-    nlohmann::json result;
-
-    using VT = anolis::deviceprovider::v1::ValueType;
-    switch (value.type()) {
-        case VT::VALUE_TYPE_DOUBLE:
-            result["type"] = "double";
-            result["double"] = value.double_value();
-            break;
-        case VT::VALUE_TYPE_INT64:
-            result["type"] = "int64";
-            result["int64"] = value.int64_value();
-            break;
-        case VT::VALUE_TYPE_UINT64:
-            result["type"] = "uint64";
-            result["uint64"] = value.uint64_value();
-            break;
-        case VT::VALUE_TYPE_BOOL:
-            result["type"] = "bool";
-            result["bool"] = value.bool_value();
-            break;
-        case VT::VALUE_TYPE_STRING:
-            result["type"] = "string";
-            result["string"] = value.string_value();
-            break;
-        case VT::VALUE_TYPE_BYTES:
-            result["type"] = "bytes";
-            result["base64"] = base64_encode(value.bytes_value());
-            break;
-        default:
-            // A reading with no value is null, as on the SSE stream (#1063).
-            return nullptr;
-    }
-    return result;
+nlohmann::json encode_value(const values::Value &value) {
+    // The held value, whatever type the provider declared (kernel RFC, D3).
+    return std::visit(
+        [](const auto &held) -> nlohmann::json {
+            using T = std::decay_t<decltype(held)>;
+            if constexpr (std::is_same_v<T, values::BytesValue>) {
+                return {{"type", "bytes"}, {"base64", base64_encode(held.bytes)}};
+            } else if constexpr (std::is_same_v<T, std::monostate>) {
+                // A reading with no value is null, as on the SSE stream (#1063).
+                return nullptr;
+            } else {
+                const char *name = values::value_type_name(values::type_of(values::Value{held}));
+                return {{"type", name}, {name, held}};
+            }
+        },
+        value);
 }
 
 nlohmann::json encode_signal_value(const state::CachedSignalValue &cached, const std::string &signal_id) {
@@ -163,14 +137,11 @@ nlohmann::json encode_device_state(const state::DeviceState &state, const std::s
     nlohmann::json values = nlohmann::json::array();
 
     // Determine worst-case quality for device-level quality
-    auto worst_quality = anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK;
+    auto worst_quality = values::Quality::Ok;
 
     for (const auto &[signal_id, cached] : state.signals) {
         values.push_back(encode_signal_value(cached, signal_id));
-        // Track worst quality
-        if (cached.quality > worst_quality) {
-            worst_quality = cached.quality;
-        }
+        worst_quality = values::worse(worst_quality, cached.quality);
     }
 
     // If provider is unavailable, device quality is UNAVAILABLE
@@ -300,7 +271,7 @@ nlohmann::json encode_capabilities(const registry::DeviceCapabilitySet &caps) {
     return {{"signals", signals}, {"functions", functions}};
 }
 
-bool decode_value(const nlohmann::json &json, anolis::deviceprovider::v1::Value &value, std::string &error) {
+bool decode_value(const nlohmann::json &json, values::Value &value, std::string &error) {
     try {
         if (!json.contains("type")) {
             error = "Value missing 'type' field";
@@ -309,43 +280,36 @@ bool decode_value(const nlohmann::json &json, anolis::deviceprovider::v1::Value 
 
         std::string type = json.at("type").get<std::string>();
 
-        using VT = anolis::deviceprovider::v1::ValueType;
-
         if (type == "double") {
             if (!json.contains("double")) {
                 error = "Value type 'double' missing 'double' field";
                 return false;
             }
-            value.set_type(VT::VALUE_TYPE_DOUBLE);
-            value.set_double_value(json.at("double").get<double>());
+            value = json.at("double").get<double>();
         } else if (type == "int64") {
             if (!json.contains("int64")) {
                 error = "Value type 'int64' missing 'int64' field";
                 return false;
             }
-            value.set_type(VT::VALUE_TYPE_INT64);
-            value.set_int64_value(json.at("int64").get<int64_t>());
+            value = json.at("int64").get<int64_t>();
         } else if (type == "uint64") {
             if (!json.contains("uint64")) {
                 error = "Value type 'uint64' missing 'uint64' field";
                 return false;
             }
-            value.set_type(VT::VALUE_TYPE_UINT64);
-            value.set_uint64_value(json.at("uint64").get<uint64_t>());
+            value = json.at("uint64").get<uint64_t>();
         } else if (type == "bool") {
             if (!json.contains("bool")) {
                 error = "Value type 'bool' missing 'bool' field";
                 return false;
             }
-            value.set_type(VT::VALUE_TYPE_BOOL);
-            value.set_bool_value(json.at("bool").get<bool>());
+            value = json.at("bool").get<bool>();
         } else if (type == "string") {
             if (!json.contains("string")) {
                 error = "Value type 'string' missing 'string' field";
                 return false;
             }
-            value.set_type(VT::VALUE_TYPE_STRING);
-            value.set_string_value(json.at("string").get<std::string>());
+            value = json.at("string").get<std::string>();
         } else if (type == "bytes") {
             if (!json.contains("base64")) {
                 error = "Value type 'bytes' missing 'base64' field";
@@ -356,8 +320,7 @@ bool decode_value(const nlohmann::json &json, anolis::deviceprovider::v1::Value 
                 error = "Invalid Base64 encoding in 'base64' field";
                 return false;
             }
-            value.set_type(VT::VALUE_TYPE_BYTES);
-            value.set_bytes_value(decoded.value());
+            value = values::BytesValue{decoded.value()};
         } else {
             error = "Unknown value type: " + type;
             return false;
@@ -371,8 +334,7 @@ bool decode_value(const nlohmann::json &json, anolis::deviceprovider::v1::Value 
 }
 
 bool decode_call_request(const nlohmann::json &json, std::string &provider_id, std::string &device_id,
-                         uint32_t &function_id, std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-                         std::string &error) {
+                         uint32_t &function_id, std::map<std::string, values::Value> &args, std::string &error) {
     try {
         if (!json.contains("provider_id")) {
             error = "Missing 'provider_id'";
@@ -400,7 +362,7 @@ bool decode_call_request(const nlohmann::json &json, std::string &provider_id, s
             }
 
             for (const auto &[key, val] : args_json.items()) {
-                anolis::deviceprovider::v1::Value value;
+                values::Value value;
                 if (!decode_value(val, value, error)) {
                     std::string message;
                     message.reserve(key.size() + error.size() + 23);
