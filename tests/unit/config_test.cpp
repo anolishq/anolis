@@ -2357,7 +2357,7 @@ TEST_F(ConfigTest, ABareBehaviorTreeFileNameIsBesideTheConfigFile) {
 }
 
 // #804: when the tree exists in neither place, the path the runtime reports is
-// the config-relative one, the rule a config should follow.
+// the config-relative one, the first step of the rule.
 TEST_F(ConfigTest, AMissingBehaviorTreeIsReportedRelativeToTheConfigFile) {
     fs::create_directories(temp_dir / "cfg");
     const auto path = create_config_file("cfg/runtime.yaml", automation_config("behaviors/missing.xml"));
@@ -2424,10 +2424,18 @@ TEST_F(ConfigTest, ABehaviorTreeFoundOnlyFromTheStartDirectoryStillLoads) {
     std::error_code ec;
     EXPECT_TRUE(fs::equivalent(config.automation.behavior_tree, temp_dir / "start" / "projects" / "tree.xml", ec))
         << config.automation.behavior_tree;
-    EXPECT_NE(log.find("[INFO]"), std::string::npos) << log;
-    EXPECT_NE(log.find("relative to the start directory"), std::string::npos) << log;
+    // The message's own line carries the level: other INFO lines are logged on
+    // every load.
+    std::istringstream lines(log);
+    std::string line;
+    std::string found;
+    while (std::getline(lines, line)) {
+        if (line.find("relative to the start directory") != std::string::npos) {
+            found = line;
+        }
+    }
+    EXPECT_NE(found.find("[INFO]"), std::string::npos) << log;
     EXPECT_EQ(log.find("deprecated"), std::string::npos) << log;
-    EXPECT_EQ(log.find("[WARN]"), std::string::npos) << log;
 }
 
 // Review of #898: the same tree copied to both places is not worth a warning.

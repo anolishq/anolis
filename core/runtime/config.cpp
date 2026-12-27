@@ -1493,9 +1493,10 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
 
         // A relative behavior_tree is looked up beside the config file first,
         // as data_dir is (#804), then from the start directory, as provider
-        // args are. The second step serves the project path token
-        // (`../anolis-projects/projects/<p>/...`), which tools rewrite and a
-        // source run reads from a sibling directory (anolishq/.github#205).
+        // args are. The second step serves paths written for where the runtime
+        // starts: the project path token (`../anolis-projects/projects/<p>/...`)
+        // in a source run, configs launched from a checkout's root, and older
+        // workbench packages (anolishq/.github#205).
         if (!config.automation.behavior_tree.empty()) {
             const std::filesystem::path tree(config.automation.behavior_tree);
             if (!tree.is_absolute()) {
@@ -1512,11 +1513,10 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                              << from_cwd.string() << "), not beside the config file.");
                     config.automation.behavior_tree = from_cwd.string();
                 } else {
-                    // A tree beside the config wins. A different file at the old
-                    // start-directory location is likely the one a config written
-                    // for the old rule meant, so say which was chosen (review of
-                    // #892), when automation will load it and the two differ
-                    // (review of #898).
+                    // A tree beside the config wins. A different file under the
+                    // start directory may be the one the config meant, so say
+                    // which was chosen (review of #892), when automation will
+                    // load it and the two differ (review of #898).
                     if (config.automation.enabled && std::filesystem::is_regular_file(from_config, ec) &&
                         !from_cwd.empty() && std::filesystem::is_regular_file(from_cwd, ec) &&
                         !std::filesystem::equivalent(from_config, from_cwd, ec) &&
