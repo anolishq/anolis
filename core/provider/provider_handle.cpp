@@ -45,7 +45,10 @@ Result<Handshake> ProviderHandle::start(std::optional<std::chrono::milliseconds>
     }
     Handshake handshake;
     if (!start_impl(deadline, handshake)) {
-        return ExchangeError{to_status(last_status_code()), last_error()};
+        // A provider's own refusal keeps its code; a start that never got an
+        // answer (no process, no reply, the budget gone) is Unavailable.
+        const values::Status code = to_status(last_status_code());
+        return ExchangeError{code == values::Status::Ok ? values::Status::Unavailable : code, last_error()};
     }
     return handshake;
 }

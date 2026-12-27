@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "anolis_build_config.hpp"
 
@@ -67,6 +68,32 @@ TEST(ProviderHandleTest, StartReturnsTheHandshake) {
     EXPECT_EQ(started.value().provider_version, "0.0.1");
     EXPECT_EQ(started.value().metadata, (std::map<std::string, std::string>{{"supports_wait_ready", "true"}}));
     handle.stop();
+}
+
+// A start that never gets an answer reports Unavailable, with why (#1101).
+TEST(ProviderHandleTest, AFailedStartIsUnavailableAndSaysWhy) {
+    anolis::provider::ProviderHandle handle("missing", "/nonexistent/anolis-provider", {}, 1000, 1000, 1000, 1000);
+    const auto started = handle.start(std::nullopt);
+    ASSERT_FALSE(started.ok());
+    EXPECT_EQ(started.error().code, anolis::values::Status::Unavailable);
+    EXPECT_FALSE(started.error().message.empty());
+}
+
+// The device ids come back in the order the provider lists them (#1101).
+TEST(ProviderHandleTest, ListDevicesKeepsTheProvidersOrder) {
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("anolis_list_order_test-" + std::to_string(nonce));
+    fs::create_directories(dir);
+    anolis::provider::ProviderHandle handle("p0", kEmptyInventoryProviderPath, {"--stop-chain", dir.string()}, 5000,
+                                            1000, 1000, 1000);
+    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    const auto listed = handle.list_devices();
+    ASSERT_TRUE(listed.ok()) << listed.error().message;
+    EXPECT_EQ(listed.value(), (std::vector<std::string>{"gpio0", "motor0"}));
+    handle.stop();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 TEST(ProviderHandleTest, TryGetHealthAnswersOnAnIdleSession) {
