@@ -46,7 +46,9 @@ struct ReadSignalsResponse { R(SignalValue, values) };
 using ValueMap = std::map<std::string, Value>;
 struct CallResponse { M(ValueMap, results) };
 struct HelloResponse {};
-struct GetHealthResponse {};
+struct ProviderHealth { enum State { STATE_UNSPECIFIED, STATE_OK, STATE_DEGRADED, STATE_FAULT }; F(State, state) F(std::string, message) M(StrMap, metrics) };
+struct DeviceHealth { enum State { STATE_UNSPECIFIED, STATE_OK, STATE_STALE, STATE_UNREACHABLE, STATE_FAULT }; F(std::string, device_id) F(State, state) F(std::string, message) O(Timestamp, last_seen) M(StrMap, metrics) };
+struct GetHealthResponse { M(ProviderHealth, provider) R(DeviceHealth, devices) };
 #undef F
 #undef M
 #undef O

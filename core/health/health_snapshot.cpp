@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <optional>
 #include <unordered_map>
 
 #include "../provider/i_provider_handle.hpp"
@@ -16,8 +17,6 @@ namespace anolis {
 namespace health {
 
 namespace {
-
-namespace adpp = anolis::deviceprovider::v1;
 
 std::string derive_lifecycle_state(bool is_available,
                                    const provider::ProviderSupervisor::ProviderSupervisionSnapshot &snap) {
@@ -43,17 +42,14 @@ std::string derive_lifecycle_state(bool is_available,
 constexpr size_t kMaxIdentityLen = 128;
 constexpr size_t kMaxDescriptorTags = 32;
 
-ReportedDeviceHealth reported_device_health(const adpp::DeviceHealth &dh) {
+ReportedDeviceHealth reported_device_health(const provider::DeviceReport &dh) {
     ReportedDeviceHealth out;
-    out.state = adpp::DeviceHealth::State_Name(dh.state());
-    out.message = dh.message();
-    for (const auto &[key, value] : dh.metrics()) {
+    out.state = provider::device_state_name(dh.state);
+    out.message = dh.message;
+    for (const auto &[key, value] : dh.metrics) {
         out.metrics[key] = value;
     }
-    if (dh.has_last_seen()) {
-        out.last_seen_epoch_ms =
-            static_cast<int64_t>(dh.last_seen().seconds()) * 1000 + dh.last_seen().nanos() / 1000000;
-    }
+    out.last_seen_epoch_ms = dh.last_seen_epoch_ms;
     return out;
 }
 
@@ -134,8 +130,14 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
         // Bounded wait for the session (#411): behind a stuck call the
         // provider's report is left out, and the rows below still come from
         // the state cache, rather than this request waiting out the call.
-        adpp::GetHealthResponse reported;
-        bool has_reported = provider->is_available() && provider->try_get_health(reported, kGetHealthSessionWait);
+        std::optional<provider::ProviderReport> reported;
+        if (provider->is_available()) {
+            auto read = provider->health(kGetHealthSessionWait);
+            if (read) {
+                reported = std::move(read.value());
+            }
+        }
+        bool has_reported = reported.has_value();
 
         // GetHealth can wait behind an in-flight call for up to the provider's
         // timeout (#411). Read availability and the clock after it returns, so
@@ -152,12 +154,11 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
         // cycle cost so a healthy multi-device bus stops false-flapping STALE.
         const StalenessBounds bounds = resolve_staleness_bounds(staleness_policy, devices.size());
 
-        std::map<std::string, const adpp::DeviceHealth *> reported_by_id;
+        std::map<std::string, const provider::DeviceReport *> reported_by_id;
         if (has_reported) {
-            for (const auto &dh : reported.devices()) {
-                reported_by_id[dh.device_id()] = &dh;
-                if (dh.state() == adpp::DeviceHealth::STATE_UNREACHABLE ||
-                    dh.state() == adpp::DeviceHealth::STATE_FAULT) {
+            for (const auto &dh : reported->devices) {
+                reported_by_id[dh.device_id] = &dh;
+                if (dh.state == provider::DeviceState::Unreachable || dh.state == provider::DeviceState::Fault) {
                     ++ps.failed_device_count;
                 }
             }
@@ -302,15 +303,14 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
         // a failed/unreachable device or a self-reported DEGRADED/FAULT state.
         if (has_reported) {
             ReportedProviderHealth rp;
-            rp.state = adpp::ProviderHealth::State_Name(reported.provider().state());
-            rp.message = reported.provider().message();
-            for (const auto &[key, value] : reported.provider().metrics()) {
+            rp.state = provider::provider_state_name(reported->state);
+            rp.message = reported->message;
+            for (const auto &[key, value] : reported->metrics) {
                 rp.metrics[key] = value;
             }
             ps.reported = std::move(rp);
-            ps.degraded = ps.failed_device_count > 0 ||
-                          reported.provider().state() == adpp::ProviderHealth::STATE_DEGRADED ||
-                          reported.provider().state() == adpp::ProviderHealth::STATE_FAULT;
+            ps.degraded = ps.failed_device_count > 0 || reported->state == provider::ProviderState::Degraded ||
+                          reported->state == provider::ProviderState::Fault;
         }
 
         result.push_back(std::move(ps));
@@ -323,16 +323,19 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(provider::Provid
                                                                 const registry::DeviceRegistry &device_registry) {
     WatchdogArmedPreflight out;
     for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
-        adpp::GetHealthResponse reported;
-        if (!provider->is_available() || !provider->get_health(reported)) {
+        if (!provider->is_available()) {
             continue;
         }
-        for (const auto &dh : reported.devices()) {
-            const auto armed = dh.metrics().find("watchdog_armed");
-            if (armed == dh.metrics().end()) {
+        const auto reported = provider->health(std::nullopt);
+        if (!reported) {
+            continue;
+        }
+        for (const auto &dh : reported.value().devices) {
+            const auto armed = dh.metrics.find("watchdog_armed");
+            if (armed == dh.metrics.end()) {
                 continue;  // absent means unknown, not disarmed
             }
-            const auto device = device_registry.get_device_copy(provider_id, dh.device_id());
+            const auto device = device_registry.get_device_copy(provider_id, dh.device_id);
             if (!device.has_value()) {
                 continue;
             }
@@ -343,10 +346,10 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(provider::Provid
             if (!actuates) {
                 continue;
             }
-            const std::string handle = provider_id + "/" + dh.device_id();
-            const auto age = dh.metrics().find("watchdog_status_age_ms");
+            const std::string handle = provider_id + "/" + dh.device_id;
+            const auto age = dh.metrics.find("watchdog_status_age_ms");
             int64_t age_ms = 0;
-            if (age != dh.metrics().end() &&
+            if (age != dh.metrics.end() &&
                 (!telemetry::parse_metric_int(age->second, age_ms) || age_ms > kWatchdogReadingMaxAgeMs)) {
                 out.too_old.push_back(std::format("{} (watchdog_status_age_ms={})", handle, age->second));
                 continue;
@@ -365,25 +368,28 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(provider::ProviderR
     std::vector<std::string> out;
     const int64_t margin = 2 * static_cast<int64_t>(polling_interval_ms);
     for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
-        adpp::GetHealthResponse reported;
-        if (!provider->is_available() || !provider->get_health(reported)) {
+        if (!provider->is_available()) {
             continue;
         }
-        for (const auto &dh : reported.devices()) {
-            const auto found = dh.metrics().find("watchdog_timeout_ms");
+        const auto reported = provider->health(std::nullopt);
+        if (!reported) {
+            continue;
+        }
+        for (const auto &dh : reported.value().devices) {
+            const auto found = dh.metrics.find("watchdog_timeout_ms");
             int64_t timeout_ms = 0;
-            if (found == dh.metrics().end() || !telemetry::parse_metric_int(found->second, timeout_ms) ||
+            if (found == dh.metrics.end() || !telemetry::parse_metric_int(found->second, timeout_ms) ||
                 timeout_ms == 0 || timeout_ms >= margin) {
                 continue;
             }
-            if (!device_registry.get_device_copy(provider_id, dh.device_id()).has_value()) {
+            if (!device_registry.get_device_copy(provider_id, dh.device_id).has_value()) {
                 continue;
             }
             out.push_back(std::format(
                 "preflight: {}/{} reports watchdog_timeout_ms={}, under twice polling.interval_ms={}, so a late poll "
                 "can trip its watchdog and leave every SET refused; raise the device's watchdog timeout to at least "
                 "{} ms, or lower polling.interval_ms to at most {} ms",
-                provider_id, dh.device_id(), timeout_ms, polling_interval_ms, margin, timeout_ms / 2));
+                provider_id, dh.device_id, timeout_ms, polling_interval_ms, margin, timeout_ms / 2));
         }
     }
     return out;
@@ -393,18 +399,21 @@ std::map<std::string, int64_t> shortest_watchdog_timeouts(provider::ProviderRegi
                                                           const registry::DeviceRegistry &device_registry) {
     std::map<std::string, int64_t> out;
     for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
-        adpp::GetHealthResponse reported;
-        if (!provider->is_available() || !provider->get_health(reported)) {
+        if (!provider->is_available()) {
             continue;
         }
-        for (const auto &dh : reported.devices()) {
-            const auto found = dh.metrics().find("watchdog_timeout_ms");
+        const auto reported = provider->health(std::nullopt);
+        if (!reported) {
+            continue;
+        }
+        for (const auto &dh : reported.value().devices) {
+            const auto found = dh.metrics.find("watchdog_timeout_ms");
             int64_t timeout_ms = 0;
-            if (found == dh.metrics().end() || !telemetry::parse_metric_int(found->second, timeout_ms) ||
+            if (found == dh.metrics.end() || !telemetry::parse_metric_int(found->second, timeout_ms) ||
                 timeout_ms <= 0) {
                 continue;
             }
-            if (!device_registry.get_device_copy(provider_id, dh.device_id()).has_value()) {
+            if (!device_registry.get_device_copy(provider_id, dh.device_id).has_value()) {
                 continue;
             }
             auto [it, inserted] = out.try_emplace(provider_id, timeout_ms);

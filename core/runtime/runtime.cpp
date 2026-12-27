@@ -374,14 +374,14 @@ void Runtime::refresh_poll_gap_limits() {
 control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, std::string> *unreadable) const {
     control::AbsentDevices absent;
     for (const auto &[provider_id, provider] : provider_registry_.get_all_providers()) {
-        anolis::deviceprovider::v1::GetHealthResponse health;
         if (!provider->is_available()) {
             if (unreadable != nullptr) {
                 (*unreadable)[provider_id] = "the provider is unavailable";
             }
             continue;
         }
-        if (!provider->get_health(health)) {
+        const auto health = provider->health(std::nullopt);
+        if (!health) {
             // Not last_error(): after a restart another exchange can have set it
             // since (#950).
             if (unreadable != nullptr) {
@@ -389,13 +389,13 @@ control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, s
             }
             continue;
         }
-        for (const auto &device : health.devices()) {
-            if (device.state() != anolis::deviceprovider::v1::DeviceHealth::STATE_UNREACHABLE ||
-                registry_->get_device_copy(provider_id, device.device_id()).has_value()) {
+        for (const auto &device : health.value().devices) {
+            if (device.state != provider::DeviceState::Unreachable ||
+                registry_->get_device_copy(provider_id, device.device_id).has_value()) {
                 continue;
             }
-            absent[provider_id + "/" + device.device_id()] =
-                device.message().empty() ? "reported unreachable by its provider" : device.message();
+            absent[provider_id + "/" + device.device_id] =
+                device.message.empty() ? "reported unreachable by its provider" : device.message;
         }
     }
     return absent;

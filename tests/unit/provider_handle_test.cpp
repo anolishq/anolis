@@ -102,13 +102,12 @@ TEST(ProviderHandleTest, TryGetHealthAnswersOnAnIdleSession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
                                             1000);
     ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
-    adpp::GetHealthResponse response;
-    EXPECT_TRUE(handle.try_get_health(response, 250ms)) << handle.last_error();
+    EXPECT_TRUE(handle.health(250ms).ok()) << handle.last_error();
     handle.stop();
 }
 
-// #411: behind a call that holds the session, try_get_health gives up after
-// its wait instead of the call's timeout.
+// #411: behind a call that holds the session, a health read with a wait gives
+// up after it instead of the call's timeout.
 TEST(ProviderHandleTest, TryGetHealthGivesUpOnABusySession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
                                             1000);
@@ -116,8 +115,9 @@ TEST(ProviderHandleTest, TryGetHealthGivesUpOnABusySession) {
     auto stuck = start_stuck_read(handle);
 
     const auto start = std::chrono::steady_clock::now();
-    adpp::GetHealthResponse response;
-    EXPECT_FALSE(handle.try_get_health(response, 250ms));
+    const auto read = handle.health(250ms);
+    ASSERT_FALSE(read.ok());
+    EXPECT_EQ(read.error().code, anolis::values::Status::DeadlineExceeded);
     const auto waited = elapsed_since(start);
     EXPECT_GE(waited, 250ms);
     EXPECT_LT(waited, 1000ms) << "waited out the stuck read";
@@ -126,8 +126,8 @@ TEST(ProviderHandleTest, TryGetHealthGivesUpOnABusySession) {
     handle.stop();
 }
 
-// The plain get_health still queues behind the stuck read, which is what the
-// startup watchdog preflight relies on.
+// A health read without a wait still queues behind the stuck read, which is
+// what the startup watchdog preflight relies on.
 TEST(ProviderHandleTest, GetHealthWaitsForABusySession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
                                             1000);
@@ -135,8 +135,7 @@ TEST(ProviderHandleTest, GetHealthWaitsForABusySession) {
     auto stuck = start_stuck_read(handle);
 
     const auto start = std::chrono::steady_clock::now();
-    adpp::GetHealthResponse response;
-    handle.get_health(response);
+    (void)handle.health(std::nullopt);
     EXPECT_GE(elapsed_since(start), 1000ms) << "did not wait for the stuck read";
 
     EXPECT_FALSE(stuck.get());

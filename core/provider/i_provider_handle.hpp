@@ -8,11 +8,13 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "protocol.pb.h"
 #include "provider/provider_lifecycle.hpp"
+#include "provider/provider_report.hpp"
 #include "provider/value_codec.hpp"
 
 namespace anolis {
@@ -125,30 +127,18 @@ public:
     }
 
     /**
-     * @brief Fetch provider-reported health via the ADPP GetHealth RPC.
+     * @brief The provider's own report of its health and its devices', from GetHealth.
      *
-     * The response carries the provider's own view: provider-level state and
-     * metrics plus per-device DeviceHealth entries, including devices the
-     * provider expected but could not bring up (reported UNREACHABLE) that are
-     * therefore absent from the runtime registry.
-     */
-    virtual bool get_health(anolis::deviceprovider::v1::GetHealthResponse &response) = 0;
-
-    /**
-     * @brief GetHealth that gives up when the session stays busy for `max_wait`.
+     * It includes devices the provider expected but could not bring up
+     * (reported unreachable), which are therefore absent from the registry.
      *
-     * One exchange is in flight per session, so a plain get_health() queues
-     * behind a stuck call for up to that call's timeout (#411). This waits at
-     * most `max_wait` for the session and returns false without sending
-     * anything when it is still busy. Once sent, the exchange keeps the
-     * normal timeout: cutting it short would mark the session unhealthy.
-     * The default has no session to wait on and calls get_health().
+     * With `max_wait`, gives up when the session stays busy that long: one
+     * exchange is in flight per session, so a read without it queues behind a
+     * stuck call for up to that call's timeout (#411). It then sends nothing
+     * and fails. Once sent, the exchange keeps the normal timeout: cutting it
+     * short would mark the session unhealthy.
      */
-    virtual bool try_get_health(anolis::deviceprovider::v1::GetHealthResponse &response,
-                                std::chrono::milliseconds max_wait) {
-        (void)max_wait;
-        return get_health(response);
-    }
+    virtual Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) = 0;
 
     /**
      * @brief Get the most recent human-readable failure string.

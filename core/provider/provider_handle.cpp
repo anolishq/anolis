@@ -17,6 +17,7 @@
 #include "anolis_build_config.hpp"
 #include "logging/logger.hpp"
 #include "provider/device_codec.hpp"
+#include "provider/health_codec.hpp"
 
 namespace anolis {
 namespace provider {
@@ -321,35 +322,25 @@ bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, co
     return true;
 }
 
-bool ProviderHandle::get_health(anolis::deviceprovider::v1::GetHealthResponse &response) {
-    return get_health_impl(response, std::nullopt);
-}
-
-bool ProviderHandle::try_get_health(anolis::deviceprovider::v1::GetHealthResponse &response,
-                                    std::chrono::milliseconds max_wait) {
-    return get_health_impl(response, max_wait);
-}
-
-bool ProviderHandle::get_health_impl(anolis::deviceprovider::v1::GetHealthResponse &response,
-                                     std::optional<std::chrono::milliseconds> lock_wait) {
+Result<ProviderReport> ProviderHandle::health(std::optional<std::chrono::milliseconds> max_wait) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
     request.mutable_get_health();
 
     anolis::deviceprovider::v1::Response resp;
-    anolis::deviceprovider::v1::Status_Code status;
-    if (!send_request(request, resp, request_id, status, lock_wait)) {
-        return false;
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    std::string message;
+    if (!send_request(request, resp, request_id, status, max_wait, std::nullopt, &message)) {
+        return ExchangeError{to_status(status), std::move(message)};
     }
 
     if (!resp.has_get_health()) {
         set_error("Response missing get_health field");
-        return false;
+        return ExchangeError{values::Status::Internal, "Response missing get_health field"};
     }
 
-    response = resp.get_health();
-    return true;
+    return to_provider_report(resp.get_health());
 }
 
 bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &request,
