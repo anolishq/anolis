@@ -49,7 +49,7 @@ lint:
     uv run ruff check . --output-format=github
     uv run mypy .
 
-# Lint the docs as CI's Docs job does: same files, config and version (needs Node).
+# Lint the docs as CI's Docs job does: same files, config and version (needs Node 22+).
 docs:
     npx --yes {{markdownlint_cli2}} 'docs/**/*.md' README.md CONTRIBUTING.md
 
