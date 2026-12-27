@@ -1,0 +1,10 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+telemetry:
+  enabled: true
+  batch_size: 7
+
+http:
+  enabled: false

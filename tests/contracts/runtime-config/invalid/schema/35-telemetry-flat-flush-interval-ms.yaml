@@ -1,0 +1,10 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+telemetry:
+  enabled: true
+  flush_interval_ms: 333
+
+http:
+  enabled: false

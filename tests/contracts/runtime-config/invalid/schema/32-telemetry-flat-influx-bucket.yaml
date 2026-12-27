@@ -1,0 +1,10 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+telemetry:
+  enabled: true
+  influx_bucket: flatbucket
+
+http:
+  enabled: false

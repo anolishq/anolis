@@ -5,15 +5,6 @@ providers:
 telemetry:
   enabled: true
   influx_url: http://influx.example:9999
-  influx_org: flatorg
-  influx_bucket: flatbucket
-  influx_token: dev-token
-  batch_size: 7
-  flush_interval_ms: 333
 
 http:
   enabled: false
-
-logging:
-  level: info
-
