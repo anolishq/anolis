@@ -389,6 +389,13 @@ ruff check --fix .
 ruff format .
 ```
 
+### Docs Quality
+
+`just docs` lints `docs/**/*.md`, `README.md` and `CONTRIBUTING.md` with the
+markdownlint-cli2 version CI's Docs job runs, and `just check` runs it last.
+It needs Node 22 or later for `npx`, and network access the first time, to
+fetch the package.
+
 ### Sanitizers
 
 #### AddressSanitizer (ASAN)
