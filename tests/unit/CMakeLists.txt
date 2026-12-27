@@ -14,6 +14,7 @@ set(ANOLIS_UNIT_TEST_SOURCES
     reissue_off_provider_lock_test.cpp
     actuation_gate_test.cpp
     config_test.cpp
+    config_schema_defaults_test.cpp
     runtime_ownership_validation_test.cpp
     poll_hint_check_test.cpp
     http_handlers_test.cpp

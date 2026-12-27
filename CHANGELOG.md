@@ -32,6 +32,12 @@ commit messages only.
   an empty mount point or one holding only `runs/`, so an upgrade never latches
   a machine whose store is there. It keeps a value the config already sets,
   `false` included, and never writes the marker through a symbolic link.
+- The runtime-config schema gives every property a `title` and a
+  `description`, and a `default` wherever the runtime applies a fixed value
+  for an absent key (#293), so a client can explain a config without keeping
+  its own copy. A unit test fails when a schema default differs from what
+  `load_config` applies, and the contract validator fails on a property with
+  no title or description. The accepted configs are unchanged.
 
 ### Changed
 
