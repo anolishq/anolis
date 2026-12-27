@@ -6,8 +6,8 @@
 #include <map>
 #include <thread>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 #include "control/provider_value_bridge.hpp"
 #include "logging/logger.hpp"
 #include "provider/provider_registry.hpp"
@@ -571,11 +571,12 @@ std::optional<std::string> SafeStateController::clear() {
     // A stop engaged while the store is missing is held only in memory, and a
     // clear could not be recorded either: the next start, with the disk back,
     // would not know of it (#1077).
-    if (latch_store_ != nullptr && latch_store_->unavailable()) {
-        auto refusal = std::format("the data store is not there ({}); mount it, then restart the runtime",
-                                   *latch_store_->unavailable());
-        LOG_WARN("[SafeState] E-stop latch clear refused: " << refusal);
-        return refusal;
+    if (latch_store_ != nullptr) {
+        if (const auto &why = latch_store_->unavailable(); why.has_value()) {
+            auto refusal = std::format("the data store is not there ({}); mount it, then restart the runtime", *why);
+            LOG_WARN("[SafeState] E-stop latch clear refused: " << refusal);
+            return refusal;
+        }
     }
     latched_.store(false, std::memory_order_release);
     latched_at_ms_.reset();

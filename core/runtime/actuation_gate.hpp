@@ -16,9 +16,9 @@
 #include <string>
 #include <vector>
 
-#include "automation/mode_manager.hpp"
 #include "control/call_router.hpp"
 #include "control/i_actuation_latch.hpp"
+#include "control/mode_manager.hpp"
 
 namespace anolis {
 

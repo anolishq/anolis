@@ -4,7 +4,7 @@
 #include <sstream>
 #include <string>
 
-#include "automation/mode_manager.hpp"
+#include "control/mode_manager.hpp"
 #include "control/provider_value_bridge.hpp"
 #include "control/safe_state.hpp"
 #include "logging/logger.hpp"

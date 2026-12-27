@@ -19,9 +19,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "automation/mode_manager.hpp"
 #include "control/i_actuation_latch.hpp"
 #include "control/i_device_loss_latch.hpp"
+#include "control/mode_manager.hpp"
 #include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "provider/provider_handle.hpp"
