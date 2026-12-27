@@ -240,10 +240,12 @@ Conditions; the rest are Actions.
                          pulse_s="{sample_pulse_s}" active="{sample_active}" queued="{sample_queued}"/>
    ```
 
-   Both pulse nodes time a pulse on the tree's ticks, so a late tick can
-   shorten, lengthen or miss one. A project states the error it tolerates
-   and what bounds the pulse, or uses a device's own timed command where it
-   has one ([control placement](rfcs/control-placement.md), R1).
+   `PeriodicPulseWindow` and `RequestedPulseWindow` both time a pulse on
+   the tree's ticks, so a late tick can shorten, lengthen or miss one.
+   Where a device offers a timed command, the pulse ends in the device;
+   otherwise it is best effort, and the project states the error it
+   tolerates and whether anything bounds the pulse
+   ([control placement](rfcs/control-placement.md), R1).
 
 10. `EmitOnChangeOrInterval`: writes `emit=true` on its first tick, when
     `key` changes (no sooner than `min_spacing_ms` after the last emit),

@@ -38,9 +38,6 @@ Schema source: `proto/anolis/deviceprovider/v1/envelope.proto` in the anolis-pro
 2. Runtime owns shared machine state (`StateCache`) and call validation (`CallRouter`).
 3. External layers (HTTP/UI/automation) must go through runtime APIs, never directly to provider processes.
 
-What belongs in a provider, and what it may actuate on its own, is set out in
-[control placement](rfcs/control-placement.md).
-
 Practical consequences:
 
 1. Provider crashes isolate to that provider.
@@ -185,6 +182,9 @@ Then validate:
 4. Restart/circuit behavior via forced provider failure.
 
 ## Safe Initialization Contract
+
+What belongs in a provider, and what it may actuate on its own, is set out in
+[control placement](rfcs/control-placement.md); this contract is its R6.
 
 Providers must initialize hardware to safe defaults on process start.
 

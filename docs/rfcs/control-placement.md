@@ -1,6 +1,6 @@
 # RFC: control placement
 
-**Status:** proposed. Tracked under anolishq/anolis#1090. The placement rule
+**Status:** accepted; not implemented. Tracked under anolishq/anolis#1090. The placement rule
 and each of R1 to R8 is **Decided** (a choice I have made); the one remaining
 question is **Open**, with what would settle it. It amends the accepted
 [derived-signals RFC](derived-signals.md) in three places (O0's two bullets
@@ -295,25 +295,29 @@ stage 1 (#987) is to measure detection times.
   device's reading: replaced by a pointer to R3 and R7. Its sentence "The
   layer is not a safety function" stays.
 - **derived-signals, "Computing in a device's own provider or firmware is not
-  rejected. O0 says what belongs there."**: fitted models and filtering are now
-  R7's.
+  rejected. O0 says what belongs there."**: it names R7's one rejection,
+  applying a fitted model in a provider, and points to this RFC.
+- **derived-signals, the "Thermocouple bias" row of O0's table and "O0's
+  boundary rule stands beside this"** under O6: a note that R7 has since
+  placed a fitted offset, and R3 for the boundary rule.
 - **`core/automation/README.md`**, the summary line "BT is NOT for hard
   real-time control": gains a pointer to R1.
 - **[automation.md](../automation.md)**, the pulse window nodes: a pointer to
   R1 for the error a project states.
 - **[safety.md](../safety.md)**, "software controls do not replace interlocks":
-  a pointer to R3 and R4.
+  a pointer to R3, and a note that R4's interlocks are not implemented.
 - **[providers.md](../providers.md), [safety.md](../safety.md) and
   [concept.md](../concept.md)** each point to this RFC for what goes where.
   The RFC is the rule's home; there is no separate page.
 - **[docs/index.md](../index.md)** lists this RFC with its status.
-- **controller-loss's status line ("not implemented") and its docs/index.md
-  entry ("Nothing implemented")**: stage 1's provider side has shipped in the
-  C++ SDK and the sim provider.
+- **controller-loss's status line ("not implemented"), its docs/index.md entry
+  ("Nothing implemented") and its "What runs today" cell for a hung tick ("no
+  SDK has a silence timer")**: stage 1's provider side has shipped in the C++
+  SDK and the sim provider.
 
 ## Work this implies
 
-Filed as sub-issues of #1090 once this is accepted:
+Filed as sub-issues of #1090:
 
 - **anolis:**
   - a tick lateness metric (R1);
