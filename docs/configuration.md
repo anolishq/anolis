@@ -233,11 +233,14 @@ declare, since such an entry excludes nothing.
    The JSON schema allows unknown keys everywhere, as the runtime does.
 2. `automation.behavior_tree_path`, the old name of `automation.behavior_tree`,
    is refused: loading fails and names the key to use.
-   A relative tree path is resolved against the config file's directory, as
-   `runtime.data_dir` is. A tree found only relative to the working directory
-   still loads, with a deprecation warning naming the path to use. A tree that
-   exists in both places loads from beside the config file, with a warning
-   naming both.
+   A relative tree path is looked up beside the config file first, as
+   `runtime.data_dir` is, then from the working directory, as provider paths
+   are; the second step is logged as information. That serves paths written
+   for where the runtime starts: the project path token
+   (`../anolis-projects/projects/<project>/behaviors/...`) in a source run,
+   configs launched from a checkout's root, and workbench packages exported
+   by 0.33.4 and earlier. A tree that exists in both places loads from beside the
+   config file, with a warning naming both.
 3. `runtime.mode` in YAML is rejected.
 
 ## Related References
