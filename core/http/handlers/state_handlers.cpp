@@ -262,6 +262,8 @@ std::string HttpServer::format_sse_event(const events::Event &event) {
                         } else if constexpr (std::is_same_v<V, events::BytesValue>) {
                             // As the REST API encodes it (`Value` in the OpenAPI contract).
                             data["value"] = {{"type", "bytes"}, {"base64", base64_encode(val.bytes)}};
+                        } else if constexpr (std::is_same_v<V, std::monostate>) {
+                            data["value"] = nullptr;  // no value, as the REST API sends it (#1063)
                         } else {
                             static_assert(sizeof(V) == 0, "every TypedValue alternative needs an SSE encoding");
                         }

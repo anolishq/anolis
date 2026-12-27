@@ -65,6 +65,12 @@ commit messages only.
   `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
   at startup or at a stop, as a missing device. A config that names an
   undeclared provider in a call no longer loads.
+- A signal reading with no value is `"value": null` in `/v0/state` and in
+  `state_update`, and is written to telemetry with its quality and no value
+  field (#1063). REST sent `{"type": "unknown"}`, outside the OpenAPI
+  `ValueType` enum, and `state_update` and telemetry sent the string
+  `"<unknown>"`, which a client could not tell from a real string reading. A
+  client that read either form must now handle null.
 
 ## [0.19.0] - 2026-12-26
 
