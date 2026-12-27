@@ -21,6 +21,7 @@
 
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
+#include "provider/value_codec.hpp"
 
 namespace anolis {
 namespace state {
@@ -32,9 +33,7 @@ constexpr auto kOutageLogInterval = std::chrono::seconds(30);
 // CachedSignalValue methods
 bool CachedSignalValue::is_stale(std::chrono::milliseconds timeout, std::chrono::system_clock::time_point now) const {
     // Check quality-based staleness
-    if (quality == anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_STALE ||
-        quality == anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_FAULT ||
-        quality == anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_UNKNOWN) {
+    if (quality == values::Quality::Stale || quality == values::Quality::Fault || quality == values::Quality::Unknown) {
         return true;
     }
 
@@ -624,8 +623,8 @@ void StateCache::update_device_state(const std::string &device_handle, const std
     // Collect events to emit outside lock
     struct PendingEvent {
         std::string signal_id;
-        anolis::deviceprovider::v1::Value value;
-        anolis::deviceprovider::v1::SignalValue_Quality quality;
+        values::Value value;
+        values::Quality quality;
     };
     std::vector<PendingEvent> pending_events;
     bool report_return = false;
@@ -657,16 +656,17 @@ void StateCache::update_device_state(const std::string &device_handle, const std
         // Update signal values with change detection
         for (const auto &signal_value : response.values()) {
             const std::string &signal_id = signal_value.signal_id();
-            const auto &new_value = signal_value.value();
-            auto new_quality = signal_value.quality();
+            // The one conversion of a reading (kernel RFC, D3).
+            values::Value new_value = provider::to_value(signal_value.value());
+            const values::Quality new_quality = provider::to_quality(signal_value.quality());
 
             // Check for existing value
             auto sig_it = state.signals.find(signal_id);
             bool is_new = (sig_it == state.signals.end());
 
             // Detect changes
-            bool val_changed = is_new || value_changed(sig_it->second.value, new_value);
-            bool qual_changed = is_new || quality_changed(sig_it->second.quality, new_quality);
+            bool val_changed = is_new || values::value_changed(sig_it->second.value, new_value);
+            bool qual_changed = is_new || sig_it->second.quality != new_quality;
 
             // Update cached value
             CachedSignalValue cached;
@@ -704,100 +704,16 @@ void StateCache::update_device_state(const std::string &device_handle, const std
     }
 }
 
-bool StateCache::value_changed(const anolis::deviceprovider::v1::Value &old_val,
-                               const anolis::deviceprovider::v1::Value &new_val) const {
-    // Different types = changed
-    if (old_val.type() != new_val.type()) {
-        return true;
-    }
-
-    using VT = anolis::deviceprovider::v1::ValueType;
-    switch (old_val.type()) {
-        case VT::VALUE_TYPE_DOUBLE: {
-            // Bitwise comparison for deterministic NaN/+/-0 handling
-            double old_d = old_val.double_value();
-            double new_d = new_val.double_value();
-            uint64_t old_bits, new_bits;
-            std::memcpy(&old_bits, &old_d, sizeof(double));
-            std::memcpy(&new_bits, &new_d, sizeof(double));
-            return old_bits != new_bits;
-        }
-        case VT::VALUE_TYPE_INT64:
-            return old_val.int64_value() != new_val.int64_value();
-        case VT::VALUE_TYPE_UINT64:
-            return old_val.uint64_value() != new_val.uint64_value();
-        case VT::VALUE_TYPE_BOOL:
-            return old_val.bool_value() != new_val.bool_value();
-        case VT::VALUE_TYPE_STRING:
-            return old_val.string_value() != new_val.string_value();
-        case VT::VALUE_TYPE_BYTES:
-            return old_val.bytes_value() != new_val.bytes_value();
-        default:
-            // Unknown type - assume changed
-            return true;
-    }
-}
-
-bool StateCache::quality_changed(anolis::deviceprovider::v1::SignalValue_Quality old_q,
-                                 anolis::deviceprovider::v1::SignalValue_Quality new_q) const {
-    return old_q != new_q;
-}
-
 void StateCache::emit_state_update(const std::string &provider_id, const std::string &device_id,
-                                   const std::string &signal_id, const anolis::deviceprovider::v1::Value &value,
-                                   anolis::deviceprovider::v1::SignalValue_Quality quality) {
+                                   const std::string &signal_id, const values::Value &value, values::Quality quality) {
     if (!event_emitter_) {
         return;  // No emitter attached, skip
     }
 
-    // Convert protobuf Value to TypedValue
-    events::TypedValue typed_val;
-    using VT = anolis::deviceprovider::v1::ValueType;
-    switch (value.type()) {
-        case VT::VALUE_TYPE_DOUBLE:
-            typed_val = value.double_value();
-            break;
-        case VT::VALUE_TYPE_INT64:
-            typed_val = value.int64_value();
-            break;
-        case VT::VALUE_TYPE_UINT64:
-            typed_val = value.uint64_value();
-            break;
-        case VT::VALUE_TYPE_BOOL:
-            typed_val = value.bool_value();
-            break;
-        case VT::VALUE_TYPE_STRING:
-            typed_val = value.string_value();
-            break;
-        case VT::VALUE_TYPE_BYTES:
-            typed_val = events::BytesValue{value.bytes_value()};
-            break;
-        default:
-            typed_val = std::monostate{};  // no value: null on the wires (#1063)
-            break;
-    }
-
-    // Convert protobuf quality to event quality
-    events::Quality event_quality;
-    using Q = anolis::deviceprovider::v1::SignalValue_Quality;
-    switch (quality) {
-        case Q::SignalValue_Quality_QUALITY_OK:
-            event_quality = events::Quality::OK;
-            break;
-        case Q::SignalValue_Quality_QUALITY_STALE:
-            event_quality = events::Quality::STALE;
-            break;
-        case Q::SignalValue_Quality_QUALITY_FAULT:
-            event_quality = events::Quality::FAULT;
-            break;
-        default:
-            event_quality = events::Quality::UNAVAILABLE;
-            break;
-    }
-
     // Create and emit event (event_id assigned by emitter)
-    auto event = events::StateUpdateEvent::create(0,  // event_id assigned by emitter
-                                                  provider_id, device_id, signal_id, typed_val, event_quality);
+    auto event =
+        events::StateUpdateEvent::create(0,  // event_id assigned by emitter
+                                         provider_id, device_id, signal_id, value, events::to_event_quality(quality));
 
     event_emitter_->emit(event);
 }

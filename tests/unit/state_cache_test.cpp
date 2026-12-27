@@ -110,7 +110,7 @@ TEST_F(StateCacheTest, PollAndRead) {
 
     auto result = state_cache->get_signal_value("sim0/dev1", "temp");
     ASSERT_TRUE(result != nullptr);
-    EXPECT_DOUBLE_EQ(result->value.double_value(), 25.5);
+    EXPECT_DOUBLE_EQ(std::get<double>(result->value), 25.5);
     EXPECT_FALSE(result->is_stale(std::chrono::seconds(2)));
 }
 
@@ -218,7 +218,7 @@ TEST_F(StateCacheTest, ConcurrencyStress) {
                 try {
                     auto res = state_cache->get_signal_value("sim0/dev1", "temp");
                     // Just access it to ensure no segfault
-                    if (res && res->value.double_value() < -1) failed = true;
+                    if (res && std::get<double>(res->value) < -1) failed = true;
                 } catch (...) {
                     failed = true;
                 }

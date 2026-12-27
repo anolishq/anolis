@@ -35,6 +35,18 @@ commit messages only.
 
 ### Changed
 
+- A signal value in REST, SSE and telemetry shows the type the provider's value
+  holds, not the type it declares (#1098). `value.proto` says the two agree, so
+  for a provider that keeps to it nothing changes. For one that declares one
+  type and holds another, such as `int64` holding `2.5`, the value now reads
+  `{"type": "double", "double": 2.5}` where it read
+  `{"type": "int64", "int64": 0}`, and whether a reading counts as a change
+  follows the held value too. A reading that declares a type and holds nothing
+  reads `null`, and counts as a change at every poll, as a reading of no
+  declared type always has; it read as a zero of the declared type, changed
+  once. The router, the stop chain and the behaviour tree already read the held
+  value.
+
 - CI's compatibility lane, the soak test and the release's checks use
   anolis-provider-sim v0.5.0, pinned in `.ci/dependency-pins.yml`. It was
   v0.4.0. The docs snippet check validates against v0.5.0's config schema,

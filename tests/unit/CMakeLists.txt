@@ -39,6 +39,7 @@ set(ANOLIS_UNIT_TEST_SOURCES
     run_journal_test.cpp
     signal_handler_test.cpp
     child_signals_test.cpp
+    value_codec_test.cpp
 )
 
 if(ANOLIS_ENABLE_AUTOMATION)

@@ -13,18 +13,11 @@ int64_t now_epoch_ms() {
         .count();
 }
 
-std::string quality_name(anolis::deviceprovider::v1::SignalValue_Quality quality) {
-    const auto &name = anolis::deviceprovider::v1::SignalValue_Quality_Name(quality);
-    return name.empty() ? std::to_string(static_cast<int>(quality)) : name;
-}
-
 // The status signal and a reports_estop device's estop are judged only when
 // their provider asserted QUALITY_OK. Unlike device health, this check does not
 // treat UNSPECIFIED (a provider that never sets quality) or an unrecognised
 // value as OK (#526).
-bool is_ok(const state::CachedSignalValue &value) {
-    return value.quality == anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK;
-}
+bool is_ok(const state::CachedSignalValue &value) { return value.quality == values::Quality::Ok; }
 
 }  // namespace
 
@@ -75,19 +68,20 @@ std::pair<StopChainState, std::string> StopChainMonitor::classify() const {
     }
     if (value->is_stale(stale_after_)) {
         return {StopChainState::Unknown, std::format("{} is stale ({} ms old, quality {})", signal,
-                                                     value->age().count(), quality_name(value->quality))};
+                                                     value->age().count(), values::quality_name(value->quality))};
     }
     if (!is_ok(*value)) {
         return {StopChainState::Unknown,
-                std::format("{} has quality {}, not QUALITY_OK", signal, quality_name(value->quality))};
+                std::format("{} has quality {}, not QUALITY_OK", signal, values::quality_name(value->quality))};
     }
-    if (!value->value.has_bool_value()) {
+    const bool *reading = std::get_if<bool>(&value->value);
+    if (reading == nullptr) {
         return {StopChainState::Unknown, std::format("{} is not a bool", signal)};
     }
-    if (value->value.bool_value() == config_.status->active) {
-        return {StopChainState::InForce, std::format("{} reads {}", signal, value->value.bool_value())};
+    if (*reading == config_.status->active) {
+        return {StopChainState::InForce, std::format("{} reads {}", signal, *reading)};
     }
-    return {StopChainState::Clear, std::format("{} reads {}", signal, value->value.bool_value())};
+    return {StopChainState::Clear, std::format("{} reads {}", signal, *reading)};
 }
 
 std::optional<std::pair<StopChainSnapshot, StopChainSnapshot>> StopChainMonitor::update() {
@@ -133,8 +127,8 @@ std::optional<std::string> StopChainMonitor::contradiction(const std::string &de
     // reports_estop: only a fresh, OK estop=false contradicts it. No reading, or
     // a stale one, is a device that may have lost power, not the stop failing.
     const auto estop = cache_.get_signal_value(device_handle, "estop");
-    if (estop == nullptr || !is_ok(*estop) || estop->is_stale(stale_after_) || !estop->value.has_bool_value() ||
-        estop->value.bool_value()) {
+    const bool *reading = estop == nullptr ? nullptr : std::get_if<bool>(&estop->value);
+    if (reading == nullptr || !is_ok(*estop) || estop->is_stale(stale_after_) || *reading) {
         return std::nullopt;
     }
     return std::format("{}/estop reads false", device_handle);

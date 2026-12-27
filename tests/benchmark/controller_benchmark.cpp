@@ -124,15 +124,19 @@ struct Provider : provider::IProviderHandle {
 // protobuf update can move them too.
 //
 // execute_call grows with the number of devices because the read after a call
-// copies every device's poll plan to find one (docs/rfcs/kernel.md, D7).
+// copies every device's poll plan to find one (docs/rfcs/kernel.md, D7). It
+// rose by 4 when the arguments became values::Value (#1098): the router builds
+// the provider's protobuf map at the send, two nodes and two argument names
+// too long for the short-string buffer. Step 5's ProviderSession moves that
+// conversion behind the provider.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 204}, Expected{"refused_call", 1, 106},  Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 92},     Expected{"execute_call", 64, 645}, Expected{"refused_call", 64, 106},
+    Expected{"execute_call", 1, 208}, Expected{"refused_call", 1, 106},  Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 92},     Expected{"execute_call", 64, 649}, Expected{"refused_call", 64, 106},
     Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 5642},
 };
 
@@ -225,11 +229,8 @@ bool run(Bench &bench, int devices) {
     control::CallRequest call;
     call.device_handle = "bench0/device0";
     call.function_name = "function_number_3";
-    adpp::Value value;
-    value.set_type(adpp::VALUE_TYPE_DOUBLE);
-    value.set_double_value(1.5);
-    call.args["argument_number_0"] = value;
-    call.args["argument_number_1"] = value;
+    call.args["argument_number_0"] = 1.5;
+    call.args["argument_number_1"] = 1.5;
     auto incomplete = call;
     incomplete.args.erase("argument_number_1");
     if (!router.execute_call(call, providers).success || router.execute_call(incomplete, providers).success ||

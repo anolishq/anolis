@@ -84,7 +84,7 @@ void HttpServer::handle_get_device_state(const httplib::Request &req, httplib::R
     // Build filtered or full state
     nlohmann::json values = nlohmann::json::array();
 
-    auto worst_quality = anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK;
+    auto worst_quality = values::Quality::Ok;
 
     for (const auto &[signal_id, cached] : state->signals) {
         // Apply filter if specified
@@ -100,9 +100,7 @@ void HttpServer::handle_get_device_state(const httplib::Request &req, httplib::R
         }
 
         values.push_back(encode_signal_value(cached, signal_id));
-        if (cached.quality > worst_quality) {
-            worst_quality = cached.quality;
-        }
+        worst_quality = values::worse(worst_quality, cached.quality);
     }
 
     std::string device_quality = state->provider_available ? quality_to_string(worst_quality) : "UNAVAILABLE";

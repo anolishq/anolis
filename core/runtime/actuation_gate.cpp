@@ -5,7 +5,6 @@
 #include <string>
 
 #include "control/mode_manager.hpp"
-#include "control/provider_value_bridge.hpp"
 #include "control/safe_state.hpp"
 #include "logging/logger.hpp"
 #include "registry/device_registry.hpp"
@@ -39,7 +38,7 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
     request.is_automated = true;
     request.fault_entry_hook = next == automation::RuntimeMode::FAULT;
     for (const auto &[arg_name, arg_value] : call.args) {
-        request.args[arg_name] = control::to_provider_value(arg_value);
+        request.args[arg_name] = automation::parameter_to_value(arg_value);
     }
     return request;
 }

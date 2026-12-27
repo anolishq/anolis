@@ -1,0 +1,31 @@
+#pragma once
+
+/**
+ * @file value_codec.hpp
+ * @brief Every conversion between protobuf values and the runtime's own (kernel RFC, D3).
+ *
+ * Nothing outside provider/ converts a value. A protobuf value can declare one
+ * type and hold another; the held value wins, as value.proto requires them to
+ * agree and as the router and the stop chain have always read it.
+ */
+
+#include "protocol.pb.h"
+#include "values/value.hpp"
+
+namespace anolis {
+namespace provider {
+
+/** @brief The value a protobuf value holds; none when it holds nothing. */
+values::Value to_value(const anolis::deviceprovider::v1::Value &value);
+
+/** @brief A protobuf value declaring the type it holds; none declares Unspecified. */
+anolis::deviceprovider::v1::Value to_proto_value(const values::Value &value);
+
+values::Quality to_quality(anolis::deviceprovider::v1::SignalValue_Quality quality);
+anolis::deviceprovider::v1::SignalValue_Quality to_proto_quality(values::Quality quality);
+
+values::ValueType to_value_type(anolis::deviceprovider::v1::ValueType type);
+anolis::deviceprovider::v1::ValueType to_proto_value_type(values::ValueType type);
+
+}  // namespace provider
+}  // namespace anolis
