@@ -802,14 +802,18 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
             if (!ensure_mapping(yaml["runtime"], "runtime", error)) {
                 return false;
             }
-            warn_unknown_keys(yaml["runtime"], "runtime",
-                              {"name", "shutdown_timeout_ms", "startup_timeout_ms", "data_dir", "mode"});
+            warn_unknown_keys(
+                yaml["runtime"], "runtime",
+                {"name", "shutdown_timeout_ms", "startup_timeout_ms", "data_dir", "data_dir_must_exist", "mode"});
 
             if (yaml["runtime"]["name"]) {
                 config.runtime.name = yaml["runtime"]["name"].as<std::string>();
             }
             if (yaml["runtime"]["data_dir"]) {
                 config.runtime.data_dir = yaml["runtime"]["data_dir"].as<std::string>();
+            }
+            if (yaml["runtime"]["data_dir_must_exist"]) {
+                config.runtime.data_dir_must_exist = yaml["runtime"]["data_dir_must_exist"].as<bool>();
             }
             if (yaml["runtime"]["shutdown_timeout_ms"]) {
                 config.runtime.shutdown_timeout_ms = yaml["runtime"]["shutdown_timeout_ms"].as<int>();

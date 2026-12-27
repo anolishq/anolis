@@ -89,6 +89,15 @@ automation:
    resolved path is logged at startup as `[Config] Data dir:`.
 2. `install.sh` writes `<prefix>/anolis-data` into the installed config, and
    adds it on upgrade to a kept config that has none.
+3. With `runtime.data_dir_must_exist: true`, `data_dir` counts as the store
+   only if it holds a file named `.anolis-store`. A `data_dir` that is missing,
+   or has no marker, is treated as a disk that is not mounted (#1077): the
+   runtime starts latched, with `estop.restored_reason` saying why, refuses
+   `POST /v0/estop/clear`, keeps no run journal (`/v0/runs` answers `503` with
+   the reason), and writes nothing under `data_dir`. Mount the disk and restart
+   the runtime. To start a new store on an empty disk on purpose, create the
+   marker: `touch <data_dir>/.anolis-store`. Without the key, a missing
+   `data_dir` is created, as before.
 
 ### HTTP and CORS
 

@@ -512,3 +512,39 @@ TEST(LatchStoreTest, TheFileNameIsAStableHashOfTheConfigDirectory) {
     EXPECT_EQ(LatchStore::path_for("data", "/opt/anolis/config"),
               std::filesystem::path("data") / "estop" / "6480874c9c5e048b.json");
 }
+
+// #1077: with runtime.data_dir_must_exist, a data_dir that is missing or has no
+// marker is a disk that is not there, not a new store.
+TEST(LatchStoreTest, MissingStoreNamesAMissingDirectoryAndAMissingMarker) {
+    const auto dir = fresh_dir("anolis-1077-missing");
+    auto why = LatchStore::missing_store(dir);
+    ASSERT_TRUE(why.has_value());
+    EXPECT_NE(why->find("does not exist"), std::string::npos) << *why;
+
+    std::filesystem::create_directories(dir / "runs");  // what the bug leaves on the wrong disk
+    why = LatchStore::missing_store(dir);
+    ASSERT_TRUE(why.has_value());
+    EXPECT_NE(why->find("has no .anolis-store marker"), std::string::npos) << *why;
+
+    std::ofstream(dir / LatchStore::kStoreMarker).put('\n');
+    EXPECT_FALSE(LatchStore::missing_store(dir).has_value());
+}
+
+TEST(LatchStoreTest, AnUnavailableStoreReadsAsHeldAndWritesNothing) {
+    const auto dir = fresh_dir("anolis-1077-unavailable");
+    LatchStore store(dir, "cfg");
+    store.mark_unavailable("the disk is not mounted");
+
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Unreadable);
+    EXPECT_TRUE(loaded.own_file);
+    EXPECT_NE(loaded.detail.find("the disk is not mounted"), std::string::npos) << loaded.detail;
+
+    std::string error;
+    EXPECT_FALSE(store.save(1234, "operator", error));
+    EXPECT_NE(error.find("the disk is not mounted"), std::string::npos) << error;
+    error.clear();
+    EXPECT_FALSE(store.remove(error));
+    EXPECT_NE(error.find("the disk is not mounted"), std::string::npos) << error;
+    EXPECT_FALSE(std::filesystem::exists(dir));
+}
