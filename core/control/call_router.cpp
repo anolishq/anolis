@@ -97,11 +97,6 @@ void CallRouter::set_actuation_latch(const IActuationLatch* latch) { actuation_l
 
 void CallRouter::set_device_loss_latch(const IDeviceLossLatch* latch) { device_loss_latch_ = latch; }
 
-CallRouter::ProviderLock CallRouter::get_or_create_provider_lock(const std::string& provider_id) {
-    std::lock_guard<std::mutex> map_lock(provider_locks_mutex_);
-    return provider_locks_.try_emplace(provider_id, std::make_shared<std::mutex>()).first->second;
-}
-
 bool CallRouter::automation_stopped_refuses(const CallRequest& request, CallResult& result) const {
     if (request.safe_state || !request.is_behavior_tree || mode_manager_ == nullptr ||
         mode_manager_->automation_may_dispatch()) {
@@ -320,44 +315,23 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
         return result;
     }
 
-    // Per-provider serialization: lock-table lookup is synchronized and lock lifetime is explicit.
-    ProviderLock provider_lock_handle = get_or_create_provider_lock(provider_id);
-    std::lock_guard<std::mutex> provider_lock(*provider_lock_handle);
-
-    // What allowed the call may have changed while it waited for the lock. Asked
-    // again once it has the session, which is what decides (#1004). Asked here
-    // too, so a call that can no longer run does not wait for the session with
-    // the lock the stop's own calls need.
+    // The gates once before the wait for the provider's turn, so a call that
+    // can no longer run does not queue behind the exchanges ahead of it. They
+    // are asked again once it has the turn, which is what decides (#1004).
     if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
         return result;
     }
 
-    // Refuse a call sooner than the function's min_interval_ms after the last
-    // one dispatched (#566), with the time remaining: refused, not deferred, so
-    // the caller decides whether to retry. Under the provider lock, so two calls
-    // cannot both pass. Safe-state calls are exempt, and are still recorded.
-    const auto now = std::chrono::steady_clock::now();
     const std::string interval_key = request.device_handle + "/" + std::to_string(func_spec->function_id);
-    if (func_spec->min_interval_ms > 0) {
-        std::lock_guard<std::mutex> lock(last_dispatch_mutex_);
-        const auto last = last_dispatch_.find(interval_key);
-        if (!request.safe_state && last != last_dispatch_.end()) {
-            const auto interval = std::chrono::milliseconds(func_spec->min_interval_ms);
-            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last->second);
-            if (elapsed < interval) {
-                result.error_message =
-                    std::format("{} may be called once every {} ms; retry in {} ms", resolved_function_name,
-                                func_spec->min_interval_ms, (interval - elapsed).count());
-                result.status_code = values::Status::FailedPrecondition;
-                LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
-                return result;
-            }
-        }
-    }
 
-    // Asked by the session once nothing else can make the call wait (#1004).
-    // A session that fails the call without asking (one no longer healthy,
-    // #1117) has not dispatched it, and the failure is its own.
+    // Asked by the session once the call has the provider's turn (#1004,
+    // #1117): the gates again, then the min_interval_ms check (#566), its
+    // clock read and the record of the dispatch, together under
+    // last_dispatch_mutex_, so two calls cannot both pass the interval. A call
+    // is refused, not deferred, so the caller decides whether to retry.
+    // Safe-state calls are exempt, and are still recorded. A session that
+    // fails the call without asking (one no longer healthy) has not
+    // dispatched it, and the failure is its own.
     bool asked = false;
     const auto may_dispatch = [&] {
         asked = true;
@@ -365,7 +339,21 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
             return false;
         }
         if (func_spec->min_interval_ms > 0) {
+            const auto now = std::chrono::steady_clock::now();
             std::lock_guard<std::mutex> lock(last_dispatch_mutex_);
+            const auto last = last_dispatch_.find(interval_key);
+            if (!request.safe_state && last != last_dispatch_.end()) {
+                const auto interval = std::chrono::milliseconds(func_spec->min_interval_ms);
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last->second);
+                if (elapsed < interval) {
+                    result.error_message =
+                        std::format("{} may be called once every {} ms; retry in {} ms", resolved_function_name,
+                                    func_spec->min_interval_ms, (interval - elapsed).count());
+                    result.status_code = values::Status::FailedPrecondition;
+                    LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
+                    return false;
+                }
+            }
             last_dispatch_[interval_key] = now;
         }
         result.dispatched = true;

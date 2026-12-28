@@ -1,9 +1,9 @@
 """Device-loss latch checks against a real runtime and provider-sim (#285, #427, #429).
 
 A latched device whose first good read since a transport loss is the
-post-call read of a manual call: the return edge is delivered on the thread
-that holds the provider's lock. The safe-state re-assert must not run there,
-or the call never returns (#427). These checks drive that path end to end:
+post-call read of a manual call: the return edge is delivered on that call's
+thread, which held the router's lock for the provider until #1117. The
+safe-state re-assert must not run there, or the call never returned (#427). These checks drive that path end to end:
 provider-sim's inject_device_unreachable makes the device's reads fail with
 CODE_UNAVAILABLE, which latches it, and a long poll interval leaves the
 manual call's post-call read as the first good one after the fault clears.

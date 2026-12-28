@@ -1,7 +1,8 @@
 // A latched device's return edge can be delivered by CallRouter's post-call
-// poll, on the thread that holds the provider's lock. The safe-state re-assert
-// goes back through CallRouter to the same provider, so run on that thread it
-// blocks on the lock it already holds (#427).
+// read. Until #1117 that ran on the thread that held the router's lock for the
+// provider, and a safe-state re-assert run there, which goes back through
+// CallRouter to the same provider, blocked on the lock it already held (#427).
+// The read is its own turn now, and the re-assert still runs off that thread.
 //
 // Wiring is Runtime's: CallRouter over StateCache, SafeStateController over
 // CallRouter (also the actuation latch), DeviceLossLatch on the router, and
@@ -57,7 +58,7 @@ auto within_deadline(const char *what, F &&body) {
     if (done_f.wait_for(kDeadline) == std::future_status::timeout) {
         std::cout << "HANG: " << what << " did not return within " << kDeadline.count() << " s" << std::endl;
         std::fflush(nullptr);
-        std::_Exit(3);  // the stuck thread holds a provider lock; nothing can be torn down
+        std::_Exit(3);  // the stuck thread holds a provider's turn; nothing can be torn down
     }
     worker.join();
     return done_f.get();

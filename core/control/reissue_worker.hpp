@@ -6,10 +6,11 @@
  *        caller's thread (anolishq/anolis#427).
  *
  * A reachability edge can be delivered on the thread of CallRouter's post-call
- * poll, which holds that provider's lock. The re-assert goes back through
- * CallRouter to the same provider, and on that thread would block on the lock
- * it already holds. post() only queues; one worker thread, which holds no
- * provider lock when it starts a re-assert, runs them in order.
+ * read, which held that provider's router lock until #1117: the re-assert goes
+ * back through CallRouter to the same provider, and on that thread blocked on
+ * the lock it already held. No re-assert starts while its thread holds a turn
+ * (kernel RFC, D6). post() only queues; one worker thread, which holds no turn
+ * when it starts a re-assert, runs them in order.
  *
  * Every posted handle is re-asserted at least once after the post:
  * - A handle already waiting is not queued twice; the one run covers both.
@@ -19,9 +20,8 @@
  *   polling, HTTP and automation have stopped, so nothing posts then.
  * - An exception from the re-assert is logged and the worker carries on.
  *
- * Lock order: `mutex_` is a leaf. post() takes it, possibly under a
- * provider lock, and takes nothing else; the worker releases it before
- * calling the re-assert.
+ * Lock order: `mutex_` is a leaf. post() takes it and takes nothing else;
+ * the worker releases it before calling the re-assert.
  */
 
 #include <condition_variable>

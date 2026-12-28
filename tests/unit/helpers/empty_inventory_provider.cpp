@@ -45,7 +45,10 @@
 // refused" and every ReadSignals UNAVAILABLE "<device> did not answer" (#950);
 // with `--bare-calls`, every Call gets an OK reply with no call field; with
 // `--async-calls`, every Call gets an OK reply with operation_id "op-7", as a
-// provider still running it would send (#1059).
+// provider still running it would send (#1059). With `--log-requests <file>`
+// it appends a line to <file> for every request it answers, in the order it
+// answers them: "read <device>" or "call <device>/<function_id>" (#1117).
+// With `--min-interval-ms <n>`, motor0's set_pwm declares that interval.
 
 #include <array>
 #include <chrono>
@@ -209,6 +212,8 @@ int main(int argc, char **argv) {
     bool fail_calls = false;
     bool bare_calls = false;
     bool async_calls = false;
+    std::string log_requests;
+    std::uint32_t min_interval_ms = 0;
     bool fail_health = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
@@ -254,6 +259,10 @@ int main(int argc, char **argv) {
             fail_calls = true;
         } else if (std::string(argv[i]) == "--bare-calls") {
             bare_calls = true;
+        } else if (std::string(argv[i]) == "--log-requests" && i + 1 < argc) {
+            log_requests = argv[i + 1];
+        } else if (std::string(argv[i]) == "--min-interval-ms" && i + 1 < argc) {
+            min_interval_ms = static_cast<std::uint32_t>(std::stoul(argv[i + 1]));
         } else if (std::string(argv[i]) == "--async-calls") {
             async_calls = true;
         } else if (std::string(argv[i]) == "--fail-health") {
@@ -307,6 +316,14 @@ int main(int argc, char **argv) {
 
     adpp::Request request;
     while (read_request(request)) {
+        if (!log_requests.empty() && (request.has_read_signals() || request.has_call())) {
+            std::ofstream log(log_requests, std::ios::app);
+            if (request.has_read_signals()) {
+                log << "read " << request.read_signals().device_id() << "\n";
+            } else {
+                log << "call " << request.call().device_id() << "/" << request.call().function_id() << "\n";
+            }
+        }
         adpp::Response response;
         response.set_request_id(request.request_id());
         response.mutable_status()->set_code(adpp::Status_Code_CODE_OK);
@@ -442,6 +459,7 @@ int main(int argc, char **argv) {
                 fn->set_name("set_pwm");
                 fn->set_function_id(1);
                 fn->mutable_policy()->set_category(adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
+                fn->mutable_policy()->set_min_interval_ms(min_interval_ms);
                 auto *pwm = fn->add_args();  // numeric, so the zero rung can drive it
                 pwm->set_name("pwm");
                 pwm->set_type(adpp::VALUE_TYPE_INT64);

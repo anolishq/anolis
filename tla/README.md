@@ -14,7 +14,7 @@ Markdown.
 How these interleave, for two ordinary `set_mode` callers and one FAULT caller:
 
 - `ModeManager`'s request, before-callback, commit and after-callback phases
-- the behaviour tree's tick and a node waiting for the provider lock
+- the behaviour tree's tick and a node waiting for its provider's turn
 - a leave-AUTO hook declared before or after the commit
 - the software-stop latch and its ladder, and a restart that leaves AUTO uncovered
 
@@ -22,7 +22,7 @@ Each guard under test is a named operator. A file in `regressions/` replaces one
 with the behaviour of a past or suspected bug.
 
 The code paths it stands for are `core/control/mode_manager.cpp`,
-`core/control/call_router.cpp` (from the provider lock onwards),
+`core/control/call_router.cpp` (from the wait for the provider's turn onwards),
 `core/automation/bt_runtime.cpp` (the tick loop) and
 `core/runtime/actuation_gate.cpp`.
 

@@ -148,15 +148,17 @@ struct Provider : provider::Provider {
 // poll_once rose by 7 a device, and execute_call, which polls after the call,
 // by 7, when the session began returning native samples (#1101): the samples'
 // vector, and 6 of the 16 signal ids, signal_number_10 to _15, too long for
-// the short-string buffer.
+// the short-string buffer. execute_call fell by 1 when the router's own lock
+// went (#1117): its lookup made a std::mutex for every call, as an argument to
+// try_emplace, and threw it away when the provider already had one.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 198}, Expected{"refused_call", 1, 89},   Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 99},     Expected{"execute_call", 64, 639}, Expected{"refused_call", 64, 89},
+    Expected{"execute_call", 1, 197}, Expected{"refused_call", 1, 89},   Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 99},     Expected{"execute_call", 64, 638}, Expected{"refused_call", 64, 89},
     Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 6090},
 };
 

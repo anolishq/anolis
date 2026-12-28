@@ -108,9 +108,9 @@ control::CallRequest manual_call(const std::string &function) {
     return req;
 }
 
-// is_engaged() is first asked after the router's mode gates and before it takes
-// the provider lock: exactly where a call waiting on that lock sits while
-// another thread changes the mode.
+// is_engaged() is first asked after the router's mode gates and before the call
+// waits for its provider's turn (#1117): exactly where a call sits while another
+// thread changes the mode.
 struct ModeChangingLatch : control::IActuationLatch {
     automation::ModeManager *mode = nullptr;
     RuntimeMode target = RuntimeMode::FAULT;
@@ -216,9 +216,9 @@ TEST(ModeDispatchTest, TreeCallRefusedOnceTransitionToManualHasStarted) {
     expect_tree_refused_during_transition(RuntimeMode::MANUAL);
 }
 
-// In the router: FAULT commits while the tree's call waits for the provider
-// lock.
-TEST(ModeDispatchTest, TreeCallWaitingForProviderLockIsRefusedAfterFault) {
+// In the router: FAULT commits while the tree's call is about to wait for its
+// turn.
+TEST(ModeDispatchTest, TreeCallAboutToWaitForItsTurnIsRefusedAfterFault) {
     Rig rig(RuntimeMode::AUTO);
     ModeChangingLatch latch;
     latch.mode = &rig.mode;
@@ -232,9 +232,9 @@ TEST(ModeDispatchTest, TreeCallWaitingForProviderLockIsRefusedAfterFault) {
     EXPECT_TRUE(rig.order.empty()) << "dispatched after FAULT committed";
 }
 
-// Same window, for a manual call under BLOCK: the mode gates are re-run after
-// the provider lock, not only the latches.
-TEST(ModeDispatchTest, ManualCallWaitingForProviderLockIsRefusedAfterAuto) {
+// Same window, for a manual call under BLOCK: the mode gates are re-run before
+// the call waits for its turn, not only the latches.
+TEST(ModeDispatchTest, ManualCallAboutToWaitForItsTurnIsRefusedAfterAuto) {
     Rig rig(RuntimeMode::MANUAL, "BLOCK");
     ModeChangingLatch latch;
     latch.mode = &rig.mode;
@@ -814,9 +814,9 @@ TEST(ModeDispatchTest, AutoIsRefusedAtCommitWhenAFaultCameAndWentDuringIt) {
     EXPECT_EQ(rig.mode.current_mode(), RuntimeMode::MANUAL);
 }
 
-// The check after the provider lock: the FAULT is requested after the router's
-// first gates passed and before it takes the lock.
-TEST(ModeDispatchTest, AnEntryHookIsRefusedAfterTheProviderLockWhenAFaultStartsMeanwhile) {
+// The check before the turn: the FAULT is requested after the router's first
+// gates passed and before the call waits for its turn.
+TEST(ModeDispatchTest, AnEntryHookIsRefusedBeforeTheTurnWhenAFaultStartsMeanwhile) {
     Rig rig(RuntimeMode::MANUAL);
     ModeChangingLatch latch;
     latch.mode = &rig.mode;

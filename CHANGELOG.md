@@ -41,6 +41,17 @@ commit messages only.
 
 ### Changed
 
+- The call router no longer holds a lock of its own for a provider across a
+  call and the read that follows it (#1117). A call waits only for the
+  provider's turn, so another call, as well as a poll, can come between a call
+  and its read; the router still reads the device before the call returns. A
+  function's `min_interval_ms` is asked once the call has its turn, with the
+  other checks made then: a call whose turn comes after the interval has passed
+  is sent, one refused is told once its turn comes, and one during whose wait
+  the mode left AUTO is refused for that. A call inside its interval that finds
+  the provider's session no longer healthy is told `UNAVAILABLE` ("Provider
+  session not healthy") where it was told to retry in so many milliseconds.
+
 - One provider's exchanges take turns in the order they arrive (#1117), in
   place of the provider handle's own lock. A health read that waits at most
   250 ms for its turn, as `/v0/providers/health` does, now waits behind every
