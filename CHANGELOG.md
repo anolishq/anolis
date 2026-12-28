@@ -148,20 +148,22 @@ commit messages only.
   protector and fortified libc calls (#97). The published binaries already have
   all of these, from the defaults of Ubuntu's GCC, and nothing checked that they
   stay.
+- **Breaking:** the runtime no longer loads a config whose safety safe-state or
+  mode-transition call has a `device_handle` naming a provider not in
+  `providers[]` (#1061); `polling.min_rates` already required it. Such a call
+  passed `--check-config` and failed only when it ran, at startup or at a stop,
+  as a missing device. Declare the provider, or correct or remove the call.
+- **Breaking:** the runtime no longer loads a config with a
+  `safety.stop_chain` status signal or device, or a `health.excluded_signals`
+  entry, on a provider not in `providers[]` (#1079). Such a status signal read
+  `unknown`, so the machine started with its stop latch held; such a device or
+  exclusion had no effect. This is a breaking change for a config that still
+  names a provider it no longer declares: declare the provider, or remove the
+  entry. The behaviour tree check now words this refusal the same way:
+  `names no provider in providers[]`.
 
 ### Fixed
 
-- `--check-config` refuses a safety safe-state or mode-transition call whose
-  `device_handle` names a provider not in `providers[]`, as it already did for
-  `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
-  at startup or at a stop, as a missing device. A config that names an
-  undeclared provider in a call no longer loads.
-- `--check-config` also refuses a `safety.stop_chain` status signal or device,
-  and a `health.excluded_signals` entry, whose provider is not in `providers[]`
-  (#1079). Such a status signal read `unknown`, so the machine started with its
-  stop latch held; such a device or exclusion had no effect. A config with one
-  no longer loads. The behaviour tree check words the same refusal the same
-  way, `names no provider in providers[]`.
 - A signal reading with no value is `"value": null` in `/v0/state` and in
   `state_update`, and is written to telemetry with its quality and no value
   field (#1063). REST sent `{"type": "unknown"}`, outside the OpenAPI

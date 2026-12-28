@@ -1051,7 +1051,7 @@
       "properties": {
         "device_handle": {
           "title": "Device",
-          "description": "Device handle, provider_id/device_id.",
+          "description": "Device handle, provider_id/device_id. The provider must be in providers[].",
           "type": "string",
           "minLength": 1,
           "pattern": "^[^/]+/[^/]+$"

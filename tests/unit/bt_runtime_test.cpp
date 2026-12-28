@@ -1383,7 +1383,8 @@ TEST(BTRuntimeConfigCheckTest, ADeviceOfAnUndeclaredProviderIsRefused) {
     for (const std::string node : {R"(<CallDevice device_handle="ghost0/dev" function_name="f"/>)",
                                    R"(<ReadSignal device_handle="ghost0/dev" signal_id="s" value="{v}"/>)",
                                    R"(<CheckQuality device_handle="ghost0/dev" signal_id="s"/>)"}) {
-        EXPECT_TRUE(mentions(check_one_node(node), "ghost0")) << node;
+        EXPECT_TRUE(mentions(check_one_node(node), "device_handle 'ghost0/dev' names no provider in providers[]"))
+            << node;
     }
     for (const std::string handle : {"nodevice", "/dev", "sim0/"}) {
         EXPECT_TRUE(mentions(check_one_node(R"(<CallDevice device_handle=")" + handle + R"(" function_name="f"/>)"),
