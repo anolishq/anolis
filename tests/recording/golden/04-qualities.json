@@ -309,7 +309,7 @@
          },
          "state": "STATE_OK"
         },
-        "stale_signal_count": 3,
+        "stale_signal_count": 4,
         "staleness_ms": "<short>",
         "type_version": "1"
        },

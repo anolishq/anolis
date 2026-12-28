@@ -59,11 +59,10 @@ enum class ValueType {
 /**
  * @brief A provider-reported signal quality, in the provider protocol's order.
  *
- * A device's quality is the worst of its signals' by this order, starting from
- * Ok, so Unspecified never makes a device worse than Ok (#524). Unspecified and
- * Unknown stay apart: the health snapshot treats an unspecified quality as
- * neutral, and the stop chain names it. A number the protocol does not name is
- * kept as it is, so it orders, maps and prints as it always has.
+ * The protocol forbids a value with an unset quality, so one that comes is
+ * reported as Unknown is: nobody vouched for the value (#524). The two stay
+ * apart because the stop chain names which it was. A number the protocol does
+ * not name is kept as it is, so it prints as it always has.
  */
 enum class Quality {
     Unspecified = 0,
@@ -90,15 +89,24 @@ inline std::string quality_name(Quality quality) {
     return std::to_string(static_cast<int>(quality));
 }
 
-/**
- * @brief The worse of two qualities, by the protocol's order.
- *
- * A device's quality folds this over its signals' starting from Ok, so an
- * Unspecified signal never makes a device worse than Ok (#524).
- */
-inline Quality worse(Quality current, Quality next) {
-    return static_cast<int>(next) > static_cast<int>(current) ? next : current;
+/** @brief How bad a quality is: Ok, Stale, Fault, then any that does not say (#524). */
+inline int severity(Quality quality) {
+    switch (quality) {
+        case Quality::Ok:
+            return 0;
+        case Quality::Stale:
+            return 1;
+        case Quality::Fault:
+            return 2;
+        case Quality::Unknown:
+        case Quality::Unspecified:
+            break;
+    }
+    return 3;
 }
+
+/** @brief The worse of two qualities by severity(); a device's folds this over its signals', from Ok. */
+inline Quality worse(Quality current, Quality next) { return severity(next) > severity(current) ? next : current; }
 
 /** @brief The type a value holds; Unspecified for a value with none. */
 inline ValueType type_of(const Value &value) {

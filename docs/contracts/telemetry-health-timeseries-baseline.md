@@ -45,7 +45,7 @@ so they cannot drift.
    only once the device has actually been polled: a missing/never-polled device
    must not read as 0 ms fresh with zero degraded signals. The two counts
    (integers, ≥ 0) tally cached signals that are freshness-stale (degraded
-   quality or older than their effective `stale_after_ms`) vs `QUALITY_FAULT`;
+   or unset quality, or older than their effective `stale_after_ms`) vs `QUALITY_FAULT`;
    a non-zero `fault_signal_count` is why a freshly-polled device reads `FAULT`
    (#220).
 4. `type_version` (string, non-empty) is present when the provider declared one
