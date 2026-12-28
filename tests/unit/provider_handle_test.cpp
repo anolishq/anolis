@@ -8,6 +8,7 @@
 #include <fstream>
 #include <future>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -403,6 +404,44 @@ TEST(ProviderHandleTest, ACallSendsTheSpecsFunctionId) {
     EXPECT_EQ(recorded, "motor0/7");
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+// #1117: a call on a stopped session fails at once, without asking the
+// dispatch check and without waiting for the turn.
+TEST(ProviderHandleTest, ACallOnAStoppedSessionFailsWithoutAskingTheDispatchCheck) {
+    anolis::provider::ProviderHandle handle("stopped", kEmptyInventoryProviderPath, {}, 1000, 1000, 1000, 1000);
+    ASSERT_TRUE(started(handle));
+    ASSERT_TRUE(handle.stop());
+    int asked = 0;
+    const auto called = handle.call("dev0", function(1, "f"), {}, [&] {
+        ++asked;
+        return true;
+    });
+    ASSERT_FALSE(called.ok());
+    EXPECT_EQ(0, asked);
+    EXPECT_EQ(anolis::values::Status::Unavailable, called.error().code);
+    EXPECT_EQ("Provider session not healthy", called.error().message);
+}
+
+// #1117: two handles given one turn, as a provider's old and new handles are,
+// make one exchange at a time between them.
+TEST(ProviderHandleTest, HandlesGivenOneTurnWaitForEachOther) {
+    auto turn = std::make_shared<anolis::provider::ProviderTurn>();
+    anolis::provider::ProviderHandle old_handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
+                                                1000, turn);
+    anolis::provider::ProviderHandle new_handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
+                                                1000, turn);
+    ASSERT_TRUE(started(old_handle));
+    ASSERT_TRUE(started(new_handle));
+    auto stuck = start_stuck_read(old_handle);
+    const auto read = new_handle.health(250ms);
+    EXPECT_FALSE(read.ok()) << "the new handle was served while the old one held the turn";
+    if (!read.ok()) {
+        EXPECT_EQ(anolis::values::Status::DeadlineExceeded, read.error().code);
+    }
+    EXPECT_FALSE(stuck.get());
+    old_handle.stop();
+    new_handle.stop();
 }
 
 // A reply with no call in it fails the call as INTERNAL, not as the envelope's OK.

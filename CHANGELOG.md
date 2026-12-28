@@ -41,6 +41,15 @@ commit messages only.
 
 ### Changed
 
+- One provider's exchanges take turns in the order they arrive (#1117), in
+  place of the provider handle's own lock. A health read that waits at most
+  250 ms for its turn, as `/v0/providers/health` does, now waits behind every
+  exchange queued before it, so it leaves out a busy provider's reported block
+  more often. A provider's old and new handles share its turn across a
+  restart. A call on a session that is no longer healthy fails before it waits,
+  with the same `UNAVAILABLE` error and call record as before, and no longer
+  counts toward the function's `min_interval_ms`.
+
 - A call reply with `CODE_OK` and `operation_id` set, which says the provider
   accepted the call and is still running it, is a failed call (#1059). It read
   as a finished one. The call fails with `UNIMPLEMENTED`, which HTTP answers as

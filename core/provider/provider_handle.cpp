@@ -25,17 +25,18 @@ namespace provider {
 
 ProviderHandle::ProviderHandle(const std::string &provider_id, const std::string &executable_path,
                                const std::vector<std::string> &args, int timeout_ms, int hello_timeout_ms,
-                               int ready_timeout_ms, int shutdown_timeout_ms)
+                               int ready_timeout_ms, int shutdown_timeout_ms, std::shared_ptr<ProviderTurn> turn)
     : process_(provider_id, executable_path, args, shutdown_timeout_ms),
       next_request_id_(1),
+      turn_(turn ? std::move(turn) : std::make_shared<ProviderTurn>()),
       timeout_ms_(timeout_ms),
       hello_timeout_ms_(hello_timeout_ms),
       ready_timeout_ms_(ready_timeout_ms) {}
 
 bool ProviderHandle::stop() {
-    // Under mutex_ so an in-flight request finishes before its pipes close, and
-    // the flag first so every later request and is_available() see it.
-    std::lock_guard<std::timed_mutex> lock(mutex_);
+    // Under the turn so an in-flight request finishes before its pipes close,
+    // and the flag first so every later request and is_available() see it.
+    const auto held = turn_->take();
     session_healthy_.store(false, std::memory_order_release);
     return process_.shutdown();
 }
@@ -333,14 +334,34 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
                                   anolis::deviceprovider::v1::Status_Code &status,
                                   std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms,
                                   std::string *failure_message, const DispatchCheck *may_dispatch) {
-    std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
-    if (!lock_wait) {
-        lock.lock();
-    } else if (!lock.try_lock_for(*lock_wait)) {
-        // Another exchange still holds the session. Nothing was sent, and
-        // error_/last_status_code_ describe that exchange, so leave them.
-        status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+    std::string message;
+    const auto failed = [&](anolis::deviceprovider::v1::Status_Code code) {
+        status = code;
+        record_failure(code, message);
+        if (failure_message != nullptr) {
+            *failure_message = message;
+        }
         return false;
+    };
+
+    // A session no longer healthy fails before the wait (#1117), with the
+    // error it would get once served: a stopped handle stays registered until
+    // its replacement is published, and must not wait behind that one's start.
+    if (!session_healthy_.load(std::memory_order_acquire)) {
+        message = "Provider session not healthy";
+        return failed(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    }
+
+    ProviderTurn::Held held;
+    if (!lock_wait) {
+        held = turn_->take();
+    } else {
+        held = turn_->take_within(*lock_wait);
+        if (!held) {
+            // Another exchange still has the turn. Nothing was sent.
+            status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+            return false;
+        }
     }
 
     // The last wait before the send is over, so this is the check that counts.
@@ -349,27 +370,25 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         return false;
     }
 
-    const bool ok = exchange_locked(request, response, request_id, status, timeout_ms);
-    if (!ok && failure_message != nullptr) {
-        *failure_message = error_;  // still under mutex_, so this exchange's own
+    if (!exchange_locked(request, response, request_id, status, timeout_ms, message)) {
+        return failed(status);
     }
-    return ok;
+    return true;
 }
 
 bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &request,
                                      anolis::deviceprovider::v1::Response &response, uint64_t request_id,
-                                     anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms) {
+                                     anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
+                                     std::string &message) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
-    // Every exit below assigns `status` and mirrors it into last_status_code_
-    // while still holding the lock, so the shared view and the per-call value
-    // can never disagree for this exchange. A transport failure is a status of
-    // its own, not "whatever the previous exchange returned".
-    const auto fail = [&](anolis::deviceprovider::v1::Status_Code code, std::string message) {
+    // Every exit below assigns `status` and, on failure, this exchange's own
+    // message. A transport failure is a status of its own, not "whatever the
+    // previous exchange returned".
+    const auto fail = [&](anolis::deviceprovider::v1::Status_Code code, std::string why) {
         status = code;
-        last_status_code_ = code;
-        error_ = std::move(message);
+        message = std::move(why);
         return false;
     };
 
@@ -410,19 +429,17 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     }
 
     // Wait for response with request_id validation. On failure it has already
-    // set error_ and the transport-class status.
-    if (!wait_for_response(response, request_id, timeout_to_use, status)) {
-        last_status_code_ = status;
+    // set the message and the transport-class status.
+    if (!wait_for_response(response, request_id, timeout_to_use, status, message)) {
         return false;
     }
 
     // Capture status code
     status = response.status().code();
-    last_status_code_ = status;
 
     // Check status code
     if (status != anolis::deviceprovider::v1::Status_Code_CODE_OK) {
-        error_ = "Provider returned error: " + response.status().message();
+        message = "Provider returned error: " + response.status().message();
         return false;
     }
 
@@ -430,7 +447,8 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 }
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
-                                       int timeout_ms, anolis::deviceprovider::v1::Status_Code &status) {
+                                       int timeout_ms, anolis::deviceprovider::v1::Status_Code &status,
+                                       std::string &message) {
     using anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
@@ -444,9 +462,9 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
         if (elapsed_ms >= timeout_ms) {
             session_healthy_.store(false, std::memory_order_release);
-            error_ = "Timeout waiting for response (" + std::to_string(timeout_ms) + "ms)";
+            message = "Timeout waiting for response (" + std::to_string(timeout_ms) + "ms)";
             status = Status_Code_CODE_DEADLINE_EXCEEDED;
-            LOG_ERROR("[" << process_.provider_id() << "] " << error_);
+            LOG_ERROR("[" << process_.provider_id() << "] " << message);
             return false;
         }
 
@@ -469,7 +487,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                 // Parse response
                 if (!response.ParseFromArray(frame_data.data(), static_cast<int>(frame_data.size()))) {
                     session_healthy_.store(false, std::memory_order_release);
-                    error_ = "Failed to parse response protobuf";
+                    message = "Failed to parse response protobuf";
                     status = Status_Code_CODE_INTERNAL;
                     return false;
                 }
@@ -479,10 +497,10 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                 // session is no longer trustworthy.
                 if (response.request_id() != expected_request_id) {
                     session_healthy_.store(false, std::memory_order_release);
-                    error_ = "Response request_id mismatch (expected " + std::to_string(expected_request_id) +
-                             ", got " + std::to_string(response.request_id()) + ")";
+                    message = "Response request_id mismatch (expected " + std::to_string(expected_request_id) +
+                              ", got " + std::to_string(response.request_id()) + ")";
                     status = Status_Code_CODE_INTERNAL;
-                    LOG_ERROR("[" << process_.provider_id() << "] " << error_);
+                    LOG_ERROR("[" << process_.provider_id() << "] " << message);
                     return false;
                 }
 
@@ -491,16 +509,16 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
 
             if (!process_.client().last_error().empty()) {
                 session_healthy_.store(false, std::memory_order_release);
-                error_ = "Failed to read response: " + process_.client().last_error();
+                message = "Failed to read response: " + process_.client().last_error();
                 status = Status_Code_CODE_UNAVAILABLE;
             } else {
-                error_ = "Timed out reading response payload";
+                message = "Timed out reading response payload";
                 status = Status_Code_CODE_DEADLINE_EXCEEDED;
             }
             return false;
         } else if (!process_.client().last_error().empty()) {
             session_healthy_.store(false, std::memory_order_release);
-            error_ = "Failed waiting for response: " + process_.client().last_error();
+            message = "Failed waiting for response: " + process_.client().last_error();
             status = Status_Code_CODE_UNAVAILABLE;
             return false;
         }
@@ -508,7 +526,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
         // Check if process died
         if (!process_.is_running()) {
             session_healthy_.store(false, std::memory_order_release);
-            error_ = "Provider process died while waiting for response";
+            message = "Provider process died while waiting for response";
             status = Status_Code_CODE_UNAVAILABLE;
             return false;
         }

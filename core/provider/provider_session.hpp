@@ -69,9 +69,12 @@ public:
     /**
      * @brief Call a device function, asking `may_dispatch` last (#1004).
      *
-     * The call can wait for the session behind a poll or a health read, so what
-     * allowed it may no longer hold when its turn comes. When `may_dispatch`
-     * returns false, nothing is sent and the call fails; the caller knows why.
+     * The call can wait for the provider's turn behind a poll or a health
+     * read, so what allowed it may no longer hold when its turn comes. When
+     * `may_dispatch` returns false, nothing is sent and the call fails; the
+     * caller knows why. A session that fails the call before asking
+     * `may_dispatch` at all, as one no longer healthy does (#1117), sent
+     * nothing either, and its error says why.
      */
     virtual Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
                               const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) = 0;
