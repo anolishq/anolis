@@ -20,9 +20,9 @@ class StateCache;
 namespace control {
 class CallRouter;
 }
-namespace provider {
+namespace registry {
 class ProviderRegistry;
-}  // namespace provider
+}  // namespace registry
 
 namespace automation {
 

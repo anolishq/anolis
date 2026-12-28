@@ -10,7 +10,7 @@ class StateCache;
 namespace control {
 class CallRouter;
 }
-namespace provider {
+namespace registry {
 class ProviderRegistry;
 }
 namespace automation {
@@ -21,7 +21,7 @@ class ParameterManager;
 struct BTServiceContext {
     state::StateCache* state_cache = nullptr;
     control::CallRouter* call_router = nullptr;
-    provider::ProviderRegistry* provider_registry = nullptr;
+    registry::ProviderRegistry* provider_registry = nullptr;
     /// Read-only: `ParameterManager::set` journals synchronously, which the
     /// tick thread must not do (#425).
     const ParameterManager* parameter_manager = nullptr;

@@ -17,8 +17,8 @@
 #include "control/latch_store.hpp"
 #include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runtime/actuation_gate.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
@@ -47,7 +47,7 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
@@ -97,7 +97,7 @@ protected:
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::shared_ptr<MockProviderHandle> mock_provider;
 };
 

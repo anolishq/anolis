@@ -19,8 +19,8 @@
 #include "control/call_router.hpp"
 #include "logging/logger.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
 
 namespace {
@@ -165,7 +165,7 @@ protected:
     anolis::registry::DeviceRegistry registry_;
     anolis::state::StateCache state_cache_{registry_, 100};
     anolis::control::CallRouter call_router_{registry_, state_cache_};
-    anolis::provider::ProviderRegistry provider_registry_;
+    anolis::registry::ProviderRegistry provider_registry_{registry_};
     anolis::automation::ParameterManager parameter_manager_;
 
     static void register_nodes(BT::BehaviorTreeFactory &factory) {
@@ -795,7 +795,7 @@ protected:
     }
 
     anolis::registry::DeviceRegistry registry_;
-    anolis::provider::ProviderRegistry provider_registry_;
+    anolis::registry::ProviderRegistry provider_registry_{registry_};
     std::shared_ptr<::testing::NiceMock<anolis::tests::MockProviderHandle>> mock_provider_;
     std::unique_ptr<anolis::state::StateCache> state_cache_;
 };

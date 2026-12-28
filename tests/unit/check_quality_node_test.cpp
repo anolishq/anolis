@@ -14,8 +14,8 @@
 #include "automation/bt_nodes.hpp"
 #include "automation/bt_services.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
 
 namespace {
@@ -84,7 +84,7 @@ protected:
 
     BT::BehaviorTreeFactory factory_;
     anolis::registry::DeviceRegistry registry_;
-    anolis::provider::ProviderRegistry provider_registry_;
+    anolis::registry::ProviderRegistry provider_registry_{registry_};
     std::shared_ptr<::testing::NiceMock<anolis::tests::MockProviderHandle>> mock_provider_;
     std::unique_ptr<anolis::state::StateCache> state_cache_;
 };

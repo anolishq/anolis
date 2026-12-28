@@ -1,14 +1,17 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 
 using namespace anolis;
 using namespace testing;
@@ -564,4 +567,109 @@ TEST_F(DeviceRegistryConcurrencyTest, MixedOperationsStress) {
     std::cout << "  get_device_copy: " << get_device_calls.load() << "\n";
     std::cout << "  get_all_devices: " << get_all_calls.load() << "\n";
     std::cout << "  get_by_handle_copy: " << get_by_handle_calls.load() << "\n";
+}
+
+namespace {
+
+// One device of provider p0, named for the publish it came from.
+registry::RegisteredDevice device_of_publish(size_t publish, const std::string &suffix) {
+    registry::RegisteredDevice device;
+    device.provider_id = "p0";
+    device.device_id = "publish" + std::to_string(publish) + suffix;
+    return device;
+}
+
+}  // namespace
+
+// #1131: a provider's session, its devices and their generation are published
+// in one swap, so a reader never finds the new session with the old devices or
+// the reverse, however a restart interleaves with it.
+TEST_F(DeviceRegistryConcurrencyTest, ASessionAndItsDevicesAreReadFromOnePublish) {
+    constexpr size_t kSessions = 4;
+    std::vector<std::shared_ptr<provider::Provider>> sessions;
+    for (size_t i = 0; i < kSessions; ++i) {
+        sessions.push_back(std::make_shared<NiceMock<MockProviderHandle>>());
+    }
+    registry->publish_provider("p0", sessions[0], {device_of_publish(0, "a"), device_of_publish(0, "b")});
+
+    constexpr int kReaders = 4;
+    std::atomic<bool> publishing{true};
+    std::atomic<int> ready{0};
+    std::atomic<int> mismatches{0};
+    std::atomic<int> generation_went_back{0};
+    std::atomic<int> reads{0};
+    std::vector<std::thread> readers;
+    for (int r = 0; r < kReaders; ++r) {
+        readers.emplace_back([&] {
+            std::uint64_t last_generation = 0;
+            ++ready;
+            while (publishing.load()) {
+                const auto inventory = registry->inventory();
+                const auto *published = inventory->find_provider("p0");
+                ASSERT_NE(published, nullptr);
+                const auto it = std::find(sessions.begin(), sessions.end(), published->session);
+                ASSERT_NE(it, sessions.end());
+                const auto publish = static_cast<size_t>(it - sessions.begin());
+                std::vector<std::string> ids;
+                for (const auto &device : inventory->devices()) {
+                    ids.push_back(device.device_id);
+                }
+                const std::vector<std::string> expected = {"publish" + std::to_string(publish) + "a",
+                                                           "publish" + std::to_string(publish) + "b"};
+                if (ids != expected) {
+                    ++mismatches;
+                }
+                if (published->generation < last_generation) {
+                    ++generation_went_back;
+                }
+                last_generation = published->generation;
+                ++reads;
+            }
+        });
+    }
+
+    // The publishes start once every reader is in its loop, and go on until
+    // the readers have read many times while they ran, so the two overlap.
+    while (ready.load() < kReaders) {
+        std::this_thread::yield();
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    size_t k = 1;
+    for (; k < 2000 || (reads.load() < 20000 && std::chrono::steady_clock::now() < deadline); ++k) {
+        const size_t publish = k % kSessions;
+        registry->publish_provider("p0", sessions[publish],
+                                   {device_of_publish(publish, "a"), device_of_publish(publish, "b")});
+    }
+    publishing = false;
+    for (auto &reader : readers) {
+        reader.join();
+    }
+
+    EXPECT_GE(reads.load(), 20000) << "control: the readers must have read while " << k << " publishes ran";
+    EXPECT_EQ(mismatches.load(), 0) << "a reader found a session with another publish's devices";
+    EXPECT_EQ(generation_went_back.load(), 0);
+}
+
+// #1131: publishing a session keeps the provider's devices, and the provider
+// registry lists only providers with a session, as before the two were one
+// inventory.
+TEST_F(DeviceRegistryConcurrencyTest, ASessionIsPublishedBesideTheDevicesItDoesNotReplace) {
+    registry->commit_provider_devices("p0", {device_of_publish(0, "a")});
+    registry::ProviderRegistry providers{*registry};
+    EXPECT_EQ(providers.get_provider("p0"), nullptr) << "devices alone publish no session";
+    EXPECT_TRUE(providers.get_provider_ids().empty());
+    EXPECT_EQ(providers.provider_count(), 0U);
+
+    const auto before = registry->inventory()->find_provider("p0")->generation;
+    auto session = std::make_shared<NiceMock<MockProviderHandle>>();
+    providers.add_provider("p0", session);
+    const auto inventory = registry->inventory();
+    EXPECT_EQ(inventory->find_provider("p0")->session, session);
+    EXPECT_GT(inventory->find_provider("p0")->generation, before);
+    ASSERT_NE(inventory->find_device("p0/publish0a"), nullptr) << "the devices stay";
+    EXPECT_EQ(providers.get_provider_ids(), std::vector<std::string>{"p0"});
+
+    providers.clear();
+    EXPECT_EQ(providers.get_provider("p0"), nullptr);
+    EXPECT_NE(registry->inventory()->find_device("p0/publish0a"), nullptr) << "clearing the sessions keeps the devices";
 }

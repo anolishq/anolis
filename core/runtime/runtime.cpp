@@ -192,9 +192,6 @@ bool Runtime::initialize(std::string &error) {
 }
 
 bool Runtime::init_core_services(std::string & /*error*/) {
-    // Create registry
-    registry_ = std::make_unique<registry::DeviceRegistry>();
-
     // Create event emitter
     // Subscriber budget:
     //   32  SSE clients   (HttpServer::MAX_SSE_CLIENTS)
@@ -300,13 +297,14 @@ bool Runtime::init_providers(std::string &error) {
         // Register provider with supervisor
         supervisor_->register_provider(provider_config.id, provider_config.restart_policy);
 
-        // Discover devices
-        if (!registry_->discover_provider(provider_config.id, *provider)) {
+        // Discover devices, then publish them with the session (#1131).
+        LOG_INFO("[Registry] Discovering provider: " << provider_config.id);
+        std::vector<registry::RegisteredDevice> devices;
+        if (!registry_->inspect_provider_devices(provider_config.id, *provider, devices)) {
             error = "Discovery failed for provider '" + provider_config.id + "': " + registry_->last_error();
             return false;
         }
-
-        provider_registry_.add_provider(provider_config.id, provider);
+        registry_->publish_provider(provider_config.id, provider, std::move(devices));
     }
 
     const auto all_devices = registry_->get_all_devices();
@@ -355,7 +353,7 @@ bool Runtime::init_providers(std::string &error) {
     // The firmware command watchdog is what stops a device when the runtime or
     // its provider is lost (#297). Keyed on the SDK-reserved watchdog_armed
     // metric; a device that does not report it makes no claim and stays quiet.
-    const auto watchdogs = health::actuating_devices_with_watchdog_disarmed(provider_registry_, *registry_);
+    const auto watchdogs = health::actuating_devices_with_watchdog_disarmed(provider_registry_);
     for (const auto &handle : watchdogs.disarmed) {
         LOG_WARN("[Runtime] preflight: " << handle
                                          << " has ACTUATE functions and reports watchdog_armed=false; its firmware "
@@ -369,7 +367,7 @@ bool Runtime::init_providers(std::string &error) {
     }
     // Polling feeds those watchdogs once the runtime runs (#599).
     for (const auto &line :
-         health::watchdog_timeouts_under_poll_margin(provider_registry_, *registry_, config_.polling.interval_ms)) {
+         health::watchdog_timeouts_under_poll_margin(provider_registry_, config_.polling.interval_ms)) {
         LOG_WARN("[Runtime] " << line);
     }
     refresh_poll_gap_limits();
@@ -382,7 +380,7 @@ void Runtime::refresh_poll_gap_limits() {
     // Three quarters of the timeout leaves #599's margin quiet: a 5000 ms
     // board polled every 2500 ms warns from 3750 ms.
     std::map<std::string, std::chrono::milliseconds> gap_limits;
-    for (const auto &[provider_id, timeout_ms] : health::shortest_watchdog_timeouts(provider_registry_, *registry_)) {
+    for (const auto &[provider_id, timeout_ms] : health::shortest_watchdog_timeouts(provider_registry_)) {
         gap_limits.emplace(provider_id, std::chrono::milliseconds(timeout_ms * 3 / 4));
     }
     state_cache_->set_poll_gap_limits(std::move(gap_limits));
@@ -1069,8 +1067,8 @@ bool Runtime::init_telemetry(std::string & /*error*/) {
                                                       config_.health.staleness.stale_after_ms};
                 health_policy.excluded_signals = config_.health.excluded_signals;
                 health_snapshot_task_ = std::make_unique<telemetry::HealthSnapshotTask>(
-                    config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *registry_,
-                    *state_cache_, supervisor_.get(), *telemetry_sink_, std::move(health_policy));
+                    config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *state_cache_,
+                    supervisor_.get(), *telemetry_sink_, std::move(health_policy));
                 health_snapshot_task_->start();
             }
         }
@@ -1631,18 +1629,15 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
         return false;
     }
 
-    registry_->commit_provider_devices(provider_id, std::move(replacement_devices), true);
-
-    // Rebuild the cache poll plan before swapping the live provider handle so
-    // subsequent reads and post-call refreshes observe the replacement device
-    // inventory immediately after publication. The provider was lost, so its
-    // devices are unavailable first, even when no poll has seen the loss yet: a
-    // device the new inventory drops is then latched (#801).
+    // The cache first, from the replacement devices, then the session and its
+    // devices in one publish (#1131), so no poll reaches the new session before
+    // the devices are marked lost. The provider was lost, so its devices are
+    // unavailable first, even when no poll has seen the loss yet: a device the
+    // new inventory drops is then latched (#801). Meanwhile the old session,
+    // which no longer answers, stays published with the old devices.
     state_cache_->mark_provider_lost(provider_id);
-    state_cache_->rebuild_poll_configs(provider_id);
-
-    // Swap registry entry only after replacement provider startup + discovery succeeds.
-    provider_registry_.add_provider(provider_id, provider);
+    state_cache_->rebuild_poll_configs(provider_id, replacement_devices);
+    registry_->publish_provider(provider_id, provider, std::move(replacement_devices));
 
     LOG_INFO("[Runtime] Provider " << provider_id << " restarted and devices rediscovered");
 
@@ -1697,7 +1692,7 @@ bool check_behavior_tree(const RuntimeConfig &config, bool &checked, int &unchec
     registry::DeviceRegistry registry;
     state::StateCache state_cache(registry, config.polling.interval_ms);
     control::CallRouter call_router(registry, state_cache);
-    provider::ProviderRegistry provider_registry;
+    registry::ProviderRegistry provider_registry{registry};
     automation::ModeManager mode_manager(automation::RuntimeMode::MANUAL);
     automation::ParameterManager parameter_manager;
     // The tree is loaded against the config's parameters, as at start.

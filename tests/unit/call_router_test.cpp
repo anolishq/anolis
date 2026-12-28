@@ -26,9 +26,9 @@
 #include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "provider/provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "provider/value_codec.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
 
@@ -57,7 +57,7 @@ protected:
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         router = std::make_unique<control::CallRouter>(*registry, *state_cache);
         mode_manager = std::make_unique<automation::ModeManager>();
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
 
         // Default: Connect router to mode manager with NO blocking
         router->set_mode_manager(mode_manager.get(), "OVERRIDE");
@@ -236,7 +236,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> router;
     std::unique_ptr<automation::ModeManager> mode_manager;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::shared_ptr<MockProviderHandle> mock_provider;
 };
 
@@ -2062,10 +2062,11 @@ TEST(CallRouterSessionTest, TwoCallsRacingOneMinimumIntervalSendOne) {
         std::vector<std::string>{"--stop-chain", dir.string(), "--min-interval-ms", "60000"}, 5000, 1000, 1000, 1000);
     const auto started = handle->start(std::nullopt);
     ASSERT_TRUE(started.ok()) << started.error().message;
-    provider::ProviderRegistry providers;
     registry::DeviceRegistry devices;
-    ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();
-    providers.add_provider("p0", handle);
+    registry::ProviderRegistry providers{devices};
+    std::vector<registry::RegisteredDevice> discovered;
+    ASSERT_TRUE(devices.inspect_provider_devices("p0", *handle, discovered)) << devices.last_error();
+    devices.publish_provider("p0", handle, std::move(discovered));
     state::StateCache cache(devices, 500);
     ASSERT_TRUE(cache.initialize());
     control::CallRouter calls(devices, cache);
@@ -2112,10 +2113,11 @@ TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
                                                              15000, 1000, 1000, 1000);
     const auto started = handle->start(std::nullopt);
     ASSERT_TRUE(started.ok()) << started.error().message;
-    provider::ProviderRegistry providers;
     registry::DeviceRegistry devices;
-    ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();
-    providers.add_provider("p0", handle);
+    registry::ProviderRegistry providers{devices};
+    std::vector<registry::RegisteredDevice> discovered;
+    ASSERT_TRUE(devices.inspect_provider_devices("p0", *handle, discovered)) << devices.last_error();
+    devices.publish_provider("p0", handle, std::move(discovered));
     state::StateCache cache(devices, 500);
     ASSERT_TRUE(cache.initialize());
     control::CallRouter calls(devices, cache);

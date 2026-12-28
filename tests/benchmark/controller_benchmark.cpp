@@ -29,10 +29,10 @@
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "provider/device_codec.hpp"
-#include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"
 #include "provider/value_codec.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
 
@@ -151,14 +151,17 @@ struct Provider : provider::Provider {
 // the short-string buffer. execute_call fell by 1 when the router's own lock
 // went (#1117): its lookup made a std::mutex for every call, as an argument to
 // try_emplace, and threw it away when the provider already had one.
+// execute_call and refused_call fell by 78 when the router began reading one
+// published inventory (#1131): each copied the called device, its description
+// and both maps, and now finds it in place.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 197}, Expected{"refused_call", 1, 89},   Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 99},     Expected{"execute_call", 64, 638}, Expected{"refused_call", 64, 89},
+    Expected{"execute_call", 1, 119}, Expected{"refused_call", 1, 11},   Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 99},     Expected{"execute_call", 64, 560}, Expected{"refused_call", 64, 11},
     Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 6090},
 };
 
@@ -225,8 +228,8 @@ private:
 // False when the rig does not behave as the operations below assume.
 bool run(Bench &bench, int devices) {
     auto provider = std::make_shared<Provider>(devices);
-    provider::ProviderRegistry providers;
     registry::DeviceRegistry registry;
+    registry::ProviderRegistry providers{registry};
     // The runtime always attaches one. Here nobody is subscribed to it.
     const auto events = std::make_shared<events::EventEmitter>();
     state::StateCache cache(registry);

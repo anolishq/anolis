@@ -23,6 +23,10 @@ commit messages only.
   `terminal_failure` for a fault must look for `engine_fault`.
   `execution_status` is still `failed` for all of them.
 
+- `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
+  order of provider id (#1131). The order was that of a hash map, and not
+  specified.
+
 ### Fixed
 
 - `GET /v0/events` holds to its limit of 32 clients when they connect at the same

@@ -371,7 +371,7 @@ std::string sent_nothing_writes(const BT::Tree &tree) {
 }  // namespace
 
 BTRuntime::BTRuntime(state::StateCache &state_cache, control::CallRouter &call_router,
-                     provider::ProviderRegistry &provider_registry, ModeManager &mode_manager,
+                     registry::ProviderRegistry &provider_registry, ModeManager &mode_manager,
                      ParameterManager *parameter_manager)
     : state_cache_(state_cache),
       call_router_(call_router),

@@ -32,7 +32,7 @@ namespace anolis {
 namespace automation {
 class ModeManager;
 }
-namespace provider {
+namespace registry {
 class ProviderRegistry;
 }
 
@@ -105,6 +105,10 @@ struct SafeStatePlan {
 SafeStatePlan plan_safe_state(const registry::DeviceRegistry &registry, const CallRouter &call_router,
                               const runtime::SafetyConfig &safety);
 
+/** @brief As above, against the given inventory, which is all it reads (#1131). */
+SafeStatePlan plan_safe_state(const registry::Inventory &inventory, const CallRouter &call_router,
+                              const runtime::SafetyConfig &safety);
+
 const char *safe_state_kind_to_string(SafeStateKind kind);
 
 /**
@@ -118,6 +122,11 @@ const char *safe_state_kind_to_string(SafeStateKind kind);
  * to a safe value: a hook that sets a duty to 100 covers that function.
  */
 std::vector<std::string> uncovered_actuating_functions(const registry::DeviceRegistry &registry,
+                                                       const CallRouter &call_router,
+                                                       const std::vector<runtime::ModeTransitionCallConfig> &calls);
+
+/** @brief As above, against the given inventory (#1131). */
+std::vector<std::string> uncovered_actuating_functions(const registry::Inventory &inventory,
                                                        const CallRouter &call_router,
                                                        const std::vector<runtime::ModeTransitionCallConfig> &calls);
 
@@ -214,7 +223,7 @@ struct StartupSafeStateReport {
 class SafeStateController : public IActuationLatch {
 public:
     SafeStateController(const registry::DeviceRegistry &registry, CallRouter &call_router,
-                        provider::ProviderRegistry &provider_registry, const runtime::SafetyConfig &safety);
+                        registry::ProviderRegistry &provider_registry, const runtime::SafetyConfig &safety);
 
     /** @brief Attach the mode manager (nullptr when automation is disabled). */
     void set_mode_manager(automation::ModeManager *mode_manager);
@@ -336,7 +345,7 @@ private:
 
     const registry::DeviceRegistry &registry_;
     CallRouter &call_router_;
-    provider::ProviderRegistry &provider_registry_;
+    registry::ProviderRegistry &provider_registry_;
     const runtime::SafetyConfig &safety_;
     automation::ModeManager *mode_manager_ = nullptr;  // optional
 

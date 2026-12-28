@@ -180,6 +180,44 @@ TEST(RuntimeRestartBudgetTest, ARestartedProviderKeepsItsTurn) {
     std::filesystem::remove_all(dir);
 }
 
+// #1131: a restart publishes the new session and its devices in one step, so
+// the provider's generation moves by one for it; publishing the devices and
+// the session apart would move it by two, with a moment between in which the
+// new devices sat beside the old session.
+TEST(RuntimeRestartBudgetTest, ARestartPublishesTheSessionAndItsDevicesInOneStep) {
+    const auto dir = scratch_dir("anolis-1131-publish");
+    const auto trigger = dir / "exit-now";
+    // A sensor device in both inventories: the file that would drop it never exists.
+    anolis::runtime::Runtime runtime(load(
+        dir,
+        config_yaml("{}", "\"--exit-when\", " + quoted(trigger) + ", \"--sensor-unless\", " + quoted(dir / "never"),
+                    2000, 5000, "")));
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    const auto before = runtime.get_registry().inventory();
+    const auto *published = before->find_provider("bread0");
+    ASSERT_NE(published, nullptr);
+    const auto first = published->session;
+    const auto generation = published->generation;
+    const auto devices = before->devices().size();
+    ASSERT_GT(devices, 0U);
+
+    std::shared_ptr<const anolis::registry::Inventory> after;
+    std::string log;
+    const bool restarted = run_until(
+        runtime, trigger, std::chrono::seconds(30),
+        [&] {
+            after = runtime.get_registry().inventory();
+            const auto *now = after->find_provider("bread0");
+            return now != nullptr && now->session != nullptr && now->session != first && now->session->is_available();
+        },
+        log);
+    ASSERT_TRUE(restarted) << "the provider was not restarted within 30 s\n" << log;
+    EXPECT_EQ(after->find_provider("bread0")->generation, generation + 1);
+    EXPECT_EQ(after->devices().size(), devices);
+    std::filesystem::remove_all(dir);
+}
+
 // #981: a restart checks the declared rates of the provider it replaced. A
 // signal that is gone is an error in the log, and the runtime keeps running.
 // Another provider that is down cannot say its device is missing, so its

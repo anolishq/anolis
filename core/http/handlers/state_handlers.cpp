@@ -21,10 +21,10 @@ void HttpServer::handle_get_state(const httplib::Request &, httplib::Response &r
     auto now = std::chrono::system_clock::now();
     auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 
-    auto devices = registry_.get_all_devices();  // Returns vector<RegisteredDevice> by value
+    const auto inventory = registry_.inventory();
     nlohmann::json devices_json = nlohmann::json::array();
 
-    for (const auto &device : devices) {
+    for (const auto &device : inventory->devices()) {
         auto state = state_cache_.get_device_state(device.get_handle());
         if (state) {
             devices_json.push_back(encode_device_state(*state, device.provider_id, device.device_id));
@@ -48,13 +48,14 @@ void HttpServer::handle_get_device_state(const httplib::Request &req, httplib::R
         return;
     }
 
-    auto device_opt = registry_.get_device_copy(provider_id, device_id);
-    if (!device_opt.has_value()) {
+    const auto inventory = registry_.inventory();
+    const registry::RegisteredDevice *entry = inventory->find_device(provider_id, device_id);
+    if (entry == nullptr) {
         send_json(res, StatusCode::NOT_FOUND,
                   make_error_response(StatusCode::NOT_FOUND, "Device not found: " + provider_id + "/" + device_id));
         return;
     }
-    const auto &device = device_opt.value();
+    const auto &device = *entry;
 
     auto state = state_cache_.get_device_state(device.get_handle());
     if (!state) {

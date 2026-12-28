@@ -22,9 +22,9 @@
 #include "control/reissue_worker.hpp"
 #include "events/event_emitter.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 
 using namespace anolis;
 using namespace testing;
@@ -34,7 +34,7 @@ class StateCacheTest : public Test {
 protected:
     void SetUp() override {
         registry = std::make_unique<registry::DeviceRegistry>();
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
         provider_registry->add_provider("sim0", mock_provider);
@@ -70,7 +70,7 @@ protected:
     }
 
     std::unique_ptr<registry::DeviceRegistry> registry;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::shared_ptr<MockProviderHandle> mock_provider;
     std::unique_ptr<state::StateCache> state_cache;
 };
@@ -580,7 +580,7 @@ TEST_F(StateCacheReachabilityTest, DeviceDarkAcrossProviderRestartStillLatches) 
 
 namespace {
 
-std::string poll_once_capturing_log(state::StateCache &cache, provider::ProviderRegistry &providers) {
+std::string poll_once_capturing_log(state::StateCache &cache, registry::ProviderRegistry &providers) {
     std::ostringstream captured;
     std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
     cache.poll_once(providers);
@@ -1402,7 +1402,7 @@ TEST(StateCachePollingTest, SlowProviderDoesNotDelayAnotherProvidersPolls) {
     constexpr auto kSlowRead = std::chrono::milliseconds(600);
 
     registry::DeviceRegistry registry;
-    provider::ProviderRegistry providers;
+    registry::ProviderRegistry providers{registry};
     auto add_provider = [&](const std::string &provider_id, const std::string &device_id) {
         auto provider = std::make_shared<NiceMock<MockProviderHandle>>();
         provider->_id = provider_id;
@@ -1475,7 +1475,7 @@ TEST(StateCachePollingTest, WarnsWhenAProviderGoesPastItsPollGapLimit) {
     constexpr int kIntervalMs = 50;
 
     registry::DeviceRegistry registry;
-    provider::ProviderRegistry providers;
+    registry::ProviderRegistry providers{registry};
     std::vector<std::shared_ptr<NiceMock<MockProviderHandle>>> keep;
     auto add_provider = [&](const std::string &provider_id, std::chrono::milliseconds read_time) {
         auto provider = std::make_shared<NiceMock<MockProviderHandle>>();

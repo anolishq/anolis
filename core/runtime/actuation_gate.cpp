@@ -98,7 +98,9 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &reg
     // Collect actuating outputs, fail-closed: any function not explicitly
     // read-only counts (registry::is_actuating). No actuators -> nothing unsafe
     // can happen in AUTO, so a hookless automation config is allowed.
-    for (const auto &device : registry.get_all_devices()) {
+    // One inventory for the list and the note below (#1131).
+    const auto inventory = registry.inventory();
+    for (const auto &device : inventory->devices()) {
         for (const auto &[name, spec] : device.capabilities.functions_by_id) {
             (void)name;
             if (registry::is_actuating(spec)) {
@@ -130,7 +132,7 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &reg
     // already scrolled past. Text only: the verdict does not depend on
     // safety.safe_state, because the ladder fires on operator request, never
     // autonomously.
-    if (control::plan_safe_state(registry, call_router, safety).drives_no_output()) {
+    if (control::plan_safe_state(*inventory, call_router, safety).drives_no_output()) {
         msg << ". Note: that hook satisfies this gate but is NOT the e-stop's safe state — POST /v0/estop runs "
                "safety.safe_state, and on this inventory it would drive no actuating output, so the e-stop would "
                "run only the -> FAULT hooks that match the mode it is pressed in (in IDLE, only after_transition "

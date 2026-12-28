@@ -21,8 +21,8 @@
 #include "control/i_device_loss_latch.hpp"
 #include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -120,8 +120,9 @@ protected:
             ++sent;
             return true;
         }));
-        providers.add_provider("sim0", mock);
-        ASSERT_TRUE(registry.discover_provider("sim0", *mock));
+        std::vector<registry::RegisteredDevice> devices;
+        ASSERT_TRUE(registry.inspect_provider_devices("sim0", *mock, devices));
+        registry.publish_provider("sim0", mock, std::move(devices));
         router.set_mode_manager(&mode, "BLOCK");
         router.set_actuation_latch(&stop);
         router.set_device_loss_latch(&loss);
@@ -170,7 +171,7 @@ protected:
     registry::DeviceRegistry registry;
     state::StateCache state_cache{registry, 100};
     control::CallRouter router{registry, state_cache};
-    provider::ProviderRegistry providers;
+    registry::ProviderRegistry providers{registry};
     automation::ModeManager mode{RuntimeMode::IDLE};
     StopLatch stop;
     LossLatch loss;

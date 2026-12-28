@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "provider/provider_lifecycle.hpp"
+#include "registry/inventory.hpp"
 #include "values/device.hpp"
 #include "values/value.hpp"
 
@@ -31,32 +32,6 @@ using values::is_actuating;
 using values::SignalSpec;
 
 /**
- * @brief Immutable capability snapshot for a discovered device.
- *
- * Holds the device's description plus lookup maps keyed by signal ID and
- * function name, converted once from the provider's reply.
- *
- * The distinct name avoids the Windows `DeviceCapabilities` macro collision.
- */
-struct DeviceCapabilitySet {
-    DeviceDescription description;
-    std::unordered_map<std::string, SignalSpec> signals_by_id;
-    std::unordered_map<std::string, FunctionSpec> functions_by_id;
-};
-
-/**
- * @brief Registry entry for a single discovered device.
- */
-struct RegisteredDevice {
-    std::string provider_id;  // Configured name (e.g., "sim0")
-    std::string device_id;    // Provider-local ID (e.g., "tempctl0")
-    DeviceCapabilitySet capabilities;
-
-    /** @brief Return the canonical `provider_id/device_id` handle. */
-    std::string get_handle() const { return provider_id + "/" + device_id; }
-};
-
-/**
  * @brief Live inventory of discovered devices and their immutable capabilities.
  *
  * DeviceRegistry separates discovery from publication. Provider I/O happens in
@@ -65,8 +40,9 @@ struct RegisteredDevice {
  * single exclusive update via `commit_provider_devices()`.
  *
  * Threading:
- * Published inventory reads and commits are synchronized. Lookup APIs return
- * copies so callers can safely use results after later registry updates.
+ * What is published is one immutable `Inventory` (#1131), swapped whole under
+ * the lock: `inventory()` hands it out, and a reader that keeps it sees one
+ * publish however long it keeps it. The copying lookups below read it too.
  *
  * Invariants:
  * Device handles are globally unique by `provider_id/device_id`.
@@ -126,6 +102,29 @@ public:
                            bool replace_existing = false);
 
     /**
+     * @brief Publish a provider's session and its devices together, in place
+     *        of whatever was published for it.
+     *
+     * One swap, so no reader sees the new devices with the old session or the
+     * reverse (#1131).
+     */
+    void publish_provider(const std::string &provider_id, std::shared_ptr<provider::Provider> session,
+                          std::vector<RegisteredDevice> discovered_devices);
+
+    /**
+     * @brief Publish a session for a provider, keeping its devices.
+     *
+     * Null publishes the provider without one.
+     */
+    void publish_session(const std::string &provider_id, std::shared_ptr<provider::Provider> session);
+
+    /** @brief Publish every provider without its session, keeping the devices. */
+    void clear_sessions();
+
+    /** @brief What is published now. Never null. */
+    std::shared_ptr<const Inventory> inventory() const;
+
+    /**
      * @brief Look up a device by provider ID and device ID.
      *
      * Returns a copy so callers remain insulated from later registry mutation.
@@ -158,13 +157,17 @@ public:
     std::string last_error() const;
 
 private:
-    // Storage: vector for stable pointers, map for fast lookup
-    std::vector<RegisteredDevice> devices_;
-    std::unordered_map<std::string, size_t> handle_to_index_;  // "provider/device" -> index
+    // The next inventory: a copy of the current one, changed by `change`, then
+    // published under the lock.
+    template <typename Change>
+    void publish(Change &&change);
+
+    std::shared_ptr<const Inventory> current_ = std::make_shared<const Inventory>();
 
     std::string error_;
 
-    // Thread safety: shared_mutex allows concurrent reads, exclusive writes
+    // Guards current_ and error_. Writers hold it exclusively across building
+    // the next inventory, so two publishes cannot lose each other's change.
     mutable std::shared_mutex mutex_;
 
     // Helper: build capability maps from a described device. It cannot fail and

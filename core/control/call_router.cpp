@@ -199,7 +199,7 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
     return false;
 }
 
-CallResult CallRouter::execute_call(const CallRequest& request, provider::ProviderRegistry& provider_registry) {
+CallResult CallRouter::execute_call(const CallRequest& request, registry::ProviderRegistry& provider_registry) {
     CallResult result;
     result.success = false;
 
@@ -218,8 +218,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
         return result;
     }
 
-    // Get provider handle
-    auto provider = provider_registry.get_provider(provider_id);
+    // The session, its availability and the device all come from one published
+    // inventory, held until the call returns (#1131).
+    const auto inventory = provider_registry.inventory();
+    const registry::PublishedProvider* published = inventory->find_provider(provider_id);
+    std::shared_ptr<provider::Provider> provider = published == nullptr ? nullptr : published->session;
     if (!provider) {
         result.error_message = "Provider not found: " + provider_id;
         result.status_code = values::Status::NotFound;
@@ -235,13 +238,13 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     }
 
     // Get device and function spec for function_id
-    auto device_opt = registry_.get_device_copy(provider_id, device_id);
-    if (!device_opt.has_value()) {
+    const registry::RegisteredDevice* device_entry = inventory->find_device(provider_id, device_id);
+    if (device_entry == nullptr) {
         result.error_message = "Device not found in registry";
         result.status_code = values::Status::NotFound;
         return result;
     }
-    const auto& device = device_opt.value();
+    const auto& device = *device_entry;
 
     const registry::FunctionSpec* func_spec = nullptr;
     std::string resolved_function_name;
@@ -399,31 +402,38 @@ bool CallRouter::latch_refuses(const CallRequest& request) const {
     if (!parse_device_handle(request.device_handle, provider_id, device_id, error)) {
         return false;
     }
-    auto device_opt = registry_.get_device_copy(provider_id, device_id);
-    if (!device_opt.has_value()) {
+    const auto inventory = registry_.inventory();
+    const registry::RegisteredDevice* device = inventory->find_device(provider_id, device_id);
+    if (device == nullptr) {
         return false;
     }
     const registry::FunctionSpec* func_spec = nullptr;
     std::string resolved_function_name;
-    if (!resolve_function_spec(device_opt.value(), request, func_spec, resolved_function_name, error)) {
+    if (!resolve_function_spec(*device, request, func_spec, resolved_function_name, error)) {
         return false;
     }
     return latch_holds(request, *func_spec);
 }
 
 bool CallRouter::validate_call(const CallRequest& request, std::string& error) const {
-    return validate_call_impl(request, error, nullptr);
+    return validate_call_impl(*registry_.inventory(), request, error, nullptr);
 }
 
 bool CallRouter::validate_call(const CallRequest& request, std::string& error, ArgumentFault& argument_fault) const {
     argument_fault = ArgumentFault::None;
-    return validate_call_impl(request, error, &argument_fault);
+    return validate_call_impl(*registry_.inventory(), request, error, &argument_fault);
 }
 
-bool CallRouter::validate_call_impl(const CallRequest& request, std::string& error,
-                                    ArgumentFault* argument_fault) const {
+bool CallRouter::validate_call(const registry::Inventory& inventory, const CallRequest& request,
+                               std::string& error) const {
+    return validate_call_impl(inventory, request, error, nullptr);
+}
+
+bool CallRouter::validate_call_impl(const registry::Inventory& inventory, const CallRequest& request,
+                                    std::string& error, ArgumentFault* argument_fault) const {
     // Check device exists
-    if (!validate_device_exists(request.device_handle, error)) {
+    if (inventory.find_device(request.device_handle) == nullptr) {
+        error = "Device not found: " + request.device_handle;
         return false;
     }
 
@@ -434,12 +444,12 @@ bool CallRouter::validate_call_impl(const CallRequest& request, std::string& err
     }
 
     // Get device
-    auto device_opt = registry_.get_device_copy(provider_id, device_id);
-    if (!device_opt.has_value()) {
+    const registry::RegisteredDevice* device_entry = inventory.find_device(provider_id, device_id);
+    if (device_entry == nullptr) {
         error = "Device not found in registry: " + request.device_handle;
         return false;
     }
-    const auto& device = device_opt.value();
+    const auto& device = *device_entry;
 
     // Resolve function selector (ID or name)
     const registry::FunctionSpec* func_spec = nullptr;
@@ -553,15 +563,6 @@ bool CallRouter::coerce_arguments(const registry::FunctionSpec& spec, std::map<s
         }
     }
 
-    return true;
-}
-
-bool CallRouter::validate_device_exists(const std::string& device_handle, std::string& error) const {
-    auto device_opt = registry_.get_device_by_handle_copy(device_handle);
-    if (!device_opt.has_value()) {
-        error = "Device not found: " + device_handle;
-        return false;
-    }
     return true;
 }
 
