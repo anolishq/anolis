@@ -32,6 +32,11 @@ commit messages only.
 - `GET /v0/events` holds to its limit of 32 clients when they connect at the same
   moment (#581). With telemetry off, one more could get in. Each stream also has
   its own `sse-N` name in the log; a name could repeat.
+- A behaviour tree is built from the same read of its file that gives its
+  digest and `GET /v0/automation/tree` (#571). The file was read again to build
+  the tree, so an edit between the two reads ran a tree that neither described,
+  and a run recorded the wrong digest. An `<include>` still resolves against the
+  directory of the file that names it.
 
 ## [0.20.0] - 2026-12-28
 

@@ -38,7 +38,7 @@ permissions:
 jobs:
   valgrind:
     name: Valgrind leak-check
-    uses: anolishq/.github/.github/workflows/valgrind-leak.yml@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3.7
+    uses: anolishq/.github/.github/workflows/valgrind-leak.yml@940f42859d1c3b4ad485cf620f63e197a18d5228 # v3.8
     secrets: inherit
     with:
       build-preset: ci-linux-release
@@ -48,7 +48,7 @@ jobs:
 
   fuzz:
     name: Fuzz (libFuzzer)
-    uses: anolishq/.github/.github/workflows/fuzz.yml@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3.7
+    uses: anolishq/.github/.github/workflows/fuzz.yml@940f42859d1c3b4ad485cf620f63e197a18d5228 # v3.8
     secrets: inherit
     with:
       build-preset: ci-fuzz

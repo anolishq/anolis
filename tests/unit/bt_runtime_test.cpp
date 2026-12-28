@@ -26,7 +26,9 @@
 #include "state/state_cache.hpp"
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -1937,6 +1939,62 @@ TEST(BTRuntimeTest, ANewAutoRunDoesNotReadAnIncludedFileAgain) {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
+
+#ifndef _WIN32
+// #571: the digest and the served definition came from one read of the file and
+// the tree from another, so an edit between the two ran a tree they did not
+// describe. A pipe gives every read after the first something else.
+TEST(BTRuntimeTest, TheTreeRunsTheBytesThatAreDigested) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::provider::ProviderRegistry provider_registry;
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
+
+    // The include is relative, so the definition's directory still counts.
+    const auto nonce = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto dir = std::filesystem::temp_directory_path() / ("anolis-571-" + nonce);
+    std::filesystem::create_directories(dir / "sub");
+    std::ofstream(dir / "sub" / "inner.xml", std::ios::binary)
+        << R"(<root BTCPP_format="4"><BehaviorTree ID="Inner"><AlwaysSuccess/></BehaviorTree></root>)";
+    const std::string first = R"(<root BTCPP_format="4" main_tree_to_execute="Main"><include path="sub/inner.xml"/>)"
+                              R"(<BehaviorTree ID="Main"><SubTree ID="Inner"/></BehaviorTree></root>)";
+    const std::string later =
+        R"(<root BTCPP_format="4" main_tree_to_execute="Main"><BehaviorTree ID="Main"><AlwaysFailure/></BehaviorTree></root>)";
+    const auto pipe = dir / "main.xml";
+    ASSERT_EQ(0, ::mkfifo(pipe.c_str(), 0600));
+
+    std::atomic<bool> done{false};
+    std::atomic<int> reads{0};
+    std::thread writer([&] {
+        while (!done.load()) {
+            const int fd = ::open(pipe.c_str(), O_WRONLY | O_NONBLOCK);  // fails until a reader has it open
+            if (fd >= 0) {
+                const std::string& text = reads.fetch_add(1) == 0 ? first : later;
+                EXPECT_EQ(static_cast<ssize_t>(text.size()), ::write(fd, text.data(), text.size()));
+                ::close(fd);
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));  // let that reader reach the end
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    const auto outcome = runtime.load(AutomationDefinitionRef{pipe.string()});
+    done.store(true);
+    writer.join();
+
+    EXPECT_TRUE(outcome.ok) << outcome.error;
+    EXPECT_EQ(1, reads.load()) << "the definition was read again";
+    const auto served = runtime.definition();
+    ASSERT_TRUE(served.has_value());
+    EXPECT_EQ(first, served->bytes);
+    EXPECT_EQ(BT::NodeStatus::SUCCESS, runtime.tick());
+
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+#endif
 
 // anolis#811: a load refused after parsing leaves its trees registered, not
 // the active definition's. A new AUTO run then keeps the last tree and halts
