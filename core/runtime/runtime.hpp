@@ -21,8 +21,8 @@
 #include "control/stop_chain.hpp"
 #include "events/event_emitter.hpp"
 #include "http/server.hpp"
-#include "provider/i_provider_handle.hpp"  // Changed to interface
 #include "provider/provider_registry.hpp"
+#include "provider/provider_session.hpp"  // Changed to interface
 #include "provider/provider_supervisor.hpp"
 #include "registry/device_registry.hpp"
 #include "runs/run_journal.hpp"

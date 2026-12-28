@@ -11,7 +11,7 @@
 namespace anolis {
 namespace provider {
 
-void ProviderRegistry::add_provider(const std::string& provider_id, std::shared_ptr<IProviderHandle> provider) {
+void ProviderRegistry::add_provider(const std::string& provider_id, std::shared_ptr<Provider> provider) {
     // Replacement is by shared_ptr swap, so existing readers keep their old
     // handle alive until they release it.
     std::unique_lock<std::shared_mutex> lock(mutex_);
@@ -24,7 +24,7 @@ bool ProviderRegistry::remove_provider(const std::string& provider_id) {
     return providers_.erase(provider_id) > 0;
 }
 
-std::shared_ptr<IProviderHandle> ProviderRegistry::get_provider(const std::string& provider_id) const {
+std::shared_ptr<Provider> ProviderRegistry::get_provider(const std::string& provider_id) const {
     // Shared read access - multiple threads can read concurrently
     std::shared_lock<std::shared_mutex> lock(mutex_);
 
@@ -35,7 +35,7 @@ std::shared_ptr<IProviderHandle> ProviderRegistry::get_provider(const std::strin
     return nullptr;
 }
 
-std::unordered_map<std::string, std::shared_ptr<IProviderHandle>> ProviderRegistry::get_all_providers() const {
+std::unordered_map<std::string, std::shared_ptr<Provider>> ProviderRegistry::get_all_providers() const {
     // Return by value so callers can iterate over a stable snapshot without
     // holding the registry lock across provider work.
     std::shared_lock<std::shared_mutex> lock(mutex_);

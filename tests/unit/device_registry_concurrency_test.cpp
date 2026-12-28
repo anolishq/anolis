@@ -22,7 +22,6 @@ protected:
     std::shared_ptr<MockProviderHandle> create_mock_provider_with_devices(const std::string &provider_id) {
         auto mock = std::make_shared<StrictMock<MockProviderHandle>>();
         mock->_id = provider_id;
-        EXPECT_CALL(*mock, provider_id()).WillRepeatedly(ReturnRef(mock->_id));
 
         // Setup ListDevices response
         EXPECT_CALL(*mock, list_devices(_)).WillRepeatedly(Invoke([](std::vector<Device> &devices) {

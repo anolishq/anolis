@@ -31,7 +31,7 @@ namespace control {
 class CallRouter;
 }
 namespace provider {
-class IProviderHandle;
+class Provider;
 class ProviderRegistry;
 }  // namespace provider
 namespace events {

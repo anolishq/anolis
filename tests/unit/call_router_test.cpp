@@ -67,7 +67,6 @@ protected:
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
 
         provider_registry->add_provider("sim0", mock_provider);
@@ -506,12 +505,8 @@ TEST_F(CallRouterTest, PreconditionFailure) {
 
     EXPECT_CALL(*mock_provider, call("dev1", _, "reset", _, _))
         .WillOnce(Invoke([](const std::string&, uint32_t, const std::string&, const ValueMap&, CallResponse&) {
-            // Note: CallResponse doesn't have status code in DPV0 if it fails?
-            // Checking protocol.pb.h above, CallResponse has `results` and `operation_id`.
-            // STATUS is defined in the top-level Response envelope
-            // (anolis-protocol/proto/anolis/deviceprovider/v1/envelope.proto). However, the provider interface
-            // (IProviderHandle) returns bool. If it returns false, the router checks last_status_code() of the provider
-            // handle? Let's check IProviderHandle again.
+            // The status is in the reply's envelope, not in CallResponse; the
+            // mock reports it as the call's own error, from last_status_code().
             return false;  // Provider indicates failure
         }));
 
@@ -828,7 +823,6 @@ protected:
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
 
         providers["sim0"] = mock_provider;
@@ -944,7 +938,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> router;
     std::shared_ptr<MockProviderHandle> mock_provider;
-    std::unordered_map<std::string, std::shared_ptr<provider::IProviderHandle>> providers;
+    std::unordered_map<std::string, std::shared_ptr<provider::Provider>> providers;
 };
 
 TEST_F(CallRouterValidationTest, ValidCallWithRequiredArgs) {
@@ -1193,7 +1187,6 @@ TEST_F(CallRouterTest, ConcurrentCallsMultipleProviders) {
 
     auto mock_provider2 = std::make_shared<StrictMock<MockProviderHandle>>();
     mock_provider2->_id = "sim1";
-    EXPECT_CALL(*mock_provider2, provider_id()).WillRepeatedly(ReturnRef(mock_provider2->_id));
     EXPECT_CALL(*mock_provider2, is_available()).WillRepeatedly(Return(true));
     provider_registry->add_provider("sim1", mock_provider2);
 
@@ -1282,7 +1275,6 @@ protected:
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
 
         providers["sim0"] = mock_provider;
@@ -1399,7 +1391,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> router;
     std::shared_ptr<MockProviderHandle> mock_provider;
-    std::unordered_map<std::string, std::shared_ptr<provider::IProviderHandle>> providers;
+    std::unordered_map<std::string, std::shared_ptr<provider::Provider>> providers;
 };
 
 // ---- Bug 1: one-sided double bounds ----
@@ -2067,7 +2059,8 @@ TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     auto handle = std::make_shared<provider::ProviderHandle>("p0", PROVIDER_EMPTY_INVENTORY_HELPER_PATH,
                                                              std::vector<std::string>{"--stop-chain", dir.string()},
                                                              15000, 1000, 1000, 1000);
-    ASSERT_TRUE(handle->start(std::nullopt).ok()) << handle->last_error();
+    const auto started = handle->start(std::nullopt);
+    ASSERT_TRUE(started.ok()) << started.error().message;
     provider::ProviderRegistry providers;
     registry::DeviceRegistry devices;
     ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();

@@ -93,6 +93,25 @@ adpp::Status_Code to_proto_status(values::Status status) {
     return static_cast<adpp::Status_Code>(static_cast<int>(status));
 }
 
+std::vector<Sample> to_samples(const adpp::ReadSignalsResponse &response) {
+    std::vector<Sample> samples;
+    samples.reserve(static_cast<size_t>(response.values_size()));
+    for (const auto &signal_value : response.values()) {
+        Sample sample;
+        sample.signal_id = signal_value.signal_id();
+        sample.value = to_value(signal_value.value());
+        sample.quality = to_quality(signal_value.quality());
+        if (signal_value.has_timestamp()) {
+            const auto &proto_ts = signal_value.timestamp();
+            auto duration = std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                std::chrono::seconds(proto_ts.seconds()) + std::chrono::nanoseconds(proto_ts.nanos()));
+            sample.timestamp = std::chrono::system_clock::time_point(duration);
+        }
+        samples.push_back(std::move(sample));
+    }
+    return samples;
+}
+
 values::ValueType to_value_type(adpp::ValueType type) {
     switch (type) {
         case adpp::VALUE_TYPE_BOOL:

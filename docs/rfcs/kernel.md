@@ -1,7 +1,7 @@
 # RFC: a kernel for the runtime
 
 **Status:** accepted. Tracked under anolishq/anolis#1009, in the steps below;
-steps 0 and 1 are done. Measured at anolis `5649cba`, before either. Each item is
+steps 0 to 5 are done. Measured at anolis `5649cba`, before any. Each item is
 **Decided** (a choice I have made), **Proposed** (with its evidence; the steps
 test it) or **Open** (with what would settle it). The sizes and loops of `core/`,
 the files that name protobuf types, the tests that pass without protobuf and the
@@ -311,6 +311,7 @@ the changelog. The ones I know of:
 | Change | Step |
 | --- | --- |
 | JSON and events show the held value when a provider's types disagree | 4 |
+| A call reply with `operation_id` set, accepted and still running, is a failure that says the call was sent; it read as done (#1059) | 5 |
 | Another call can come between a call and the read that follows it; polls already can | 6 |
 | A call that waited through a provider's replacement is refused as unavailable, with its own message | 7 |
 | `device_availability` can come up to one poll before a restart finishes | 7 |

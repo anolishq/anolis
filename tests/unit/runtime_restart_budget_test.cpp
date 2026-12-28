@@ -135,7 +135,7 @@ TEST(RuntimeRestartBudgetTest, AProviderSlowerToBeReadyThanTheOldDefaultRestarts
     ASSERT_NE(first, nullptr);
     std::ofstream(slow) << "slow";  // boot was fast; every restart waits 31 s for WaitReady
 
-    std::shared_ptr<anolis::provider::IProviderHandle> current;
+    std::shared_ptr<anolis::provider::Provider> current;
     std::string log;
     const bool restarted = run_until(
         runtime, trigger, std::chrono::seconds(45),
@@ -249,7 +249,7 @@ TEST(RuntimeRestartBudgetTest, ARestartThatCannotBeReadyWithinTimeoutMsIsRefused
     pid_t replacement = 0;
     std::chrono::steady_clock::time_point spawned;
     bool reaped = false;
-    std::shared_ptr<anolis::provider::IProviderHandle> registered;
+    std::shared_ptr<anolis::provider::Provider> registered;
     std::string log;
     run_until(
         runtime, trigger, std::chrono::seconds(15),
@@ -310,7 +310,7 @@ TEST(RuntimeRestartBudgetTest, ARestartWhoseDiscoveryOutlastsTimeoutMsIsRefusedA
     pid_t replacement = 0;
     std::chrono::steady_clock::time_point spawned;
     bool reaped = false;
-    std::shared_ptr<anolis::provider::IProviderHandle> registered;
+    std::shared_ptr<anolis::provider::Provider> registered;
     std::string log;
     run_until(
         runtime, trigger, std::chrono::seconds(15),

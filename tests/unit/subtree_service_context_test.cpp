@@ -38,7 +38,6 @@ protected:
         using ::testing::ReturnRef;
 
         mock_provider_ = std::make_shared<::testing::NiceMock<anolis::tests::MockProviderHandle>>();
-        ON_CALL(*mock_provider_, provider_id()).WillByDefault(ReturnRef(mock_provider_->_id));
         ON_CALL(*mock_provider_, is_available()).WillByDefault(Return(true));
         ON_CALL(*mock_provider_, get_health(_)).WillByDefault(Return(false));
         ON_CALL(*mock_provider_, list_devices(_)).WillByDefault(Invoke([](std::vector<Device> &devices) {

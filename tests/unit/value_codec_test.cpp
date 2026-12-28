@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -342,4 +343,37 @@ TEST(HealthCodecTest, EveryFieldConverts) {
     EXPECT_EQ(report.devices[1].state, anolis::provider::DeviceState::Unreachable);
     EXPECT_FALSE(report.devices[1].last_seen_epoch_ms.has_value());
     EXPECT_EQ(report.devices[2].device_id, "pump0");
+}
+
+// A reading keeps its value, quality and the provider's timestamp, and has no
+// timestamp when the provider gave none: the state cache stamps those itself
+// (#1101).
+TEST(ValueCodecTest, SamplesKeepTheProvidersTimestampOnlyWhenGiven) {
+    adpp::ReadSignalsResponse response;
+    auto *stamped = response.add_values();
+    stamped->set_signal_id("temp");
+    stamped->mutable_value()->set_type(adpp::VALUE_TYPE_DOUBLE);
+    stamped->mutable_value()->set_double_value(21.5);
+    stamped->set_quality(adpp::SignalValue_Quality_QUALITY_OK);
+    stamped->mutable_timestamp()->set_seconds(1700000000);
+    stamped->mutable_timestamp()->set_nanos(250000000);
+    auto *unstamped = response.add_values();
+    unstamped->set_signal_id("count");
+    unstamped->mutable_value()->set_type(adpp::VALUE_TYPE_INT64);
+    unstamped->mutable_value()->set_int64_value(3);
+    unstamped->set_quality(adpp::SignalValue_Quality_QUALITY_STALE);
+
+    const auto samples = anolis::provider::to_samples(response);
+
+    ASSERT_EQ(samples.size(), 2u);
+    EXPECT_EQ(samples[0].signal_id, "temp");
+    EXPECT_EQ(samples[0].value, values::Value{21.5});
+    EXPECT_EQ(samples[0].quality, values::Quality::Ok);
+    ASSERT_TRUE(samples[0].timestamp.has_value());
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::milliseconds>(samples[0].timestamp->time_since_epoch()).count(),
+              int64_t{1700000000250});
+    EXPECT_EQ(samples[1].signal_id, "count");
+    EXPECT_EQ(samples[1].value, values::Value{int64_t{3}});
+    EXPECT_EQ(samples[1].quality, values::Quality::Stale);
+    EXPECT_FALSE(samples[1].timestamp.has_value());
 }

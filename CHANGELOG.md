@@ -41,6 +41,14 @@ commit messages only.
 
 ### Changed
 
+- A call reply with `CODE_OK` and `operation_id` set, which says the provider
+  accepted the call and is still running it, is a failed call (#1059). It read
+  as a finished one. The call fails with `UNIMPLEMENTED`, which HTTP answers as
+  `INTERNAL` with 500, and its message names the provider and the operation id
+  and says the call was sent and may still be running: the device acts on it,
+  and the runtime does not wait for it. No provider sets `operation_id`;
+  asynchronous calls are not supported.
+
 - A device that a provider describes with more than 32 tags shows the first 32
   by key in `/v0/providers/health`'s `descriptor_tags` (#1098). Which 32 it
   showed followed the order of the provider protocol's map, which is
