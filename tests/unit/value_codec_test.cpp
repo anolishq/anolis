@@ -69,9 +69,11 @@ TEST(ValueCodecTest, TheHeldValueWinsOverTheDeclaredType) {
 }
 
 TEST(ValueCodecTest, AValueHoldingNothingIsNoneBothWays) {
-    adpp::Value declared_only;
-    declared_only.set_type(adpp::VALUE_TYPE_DOUBLE);
-    EXPECT_TRUE(std::holds_alternative<std::monostate>(to_value(declared_only)));
+    for (int raw = 0; raw <= 6; ++raw) {
+        adpp::Value declared_only;
+        declared_only.set_type(static_cast<adpp::ValueType>(raw));
+        EXPECT_TRUE(std::holds_alternative<std::monostate>(to_value(declared_only))) << raw;
+    }
 
     const adpp::Value wire = to_proto_value(values::Value{std::monostate{}});
     EXPECT_EQ(wire.type(), adpp::VALUE_TYPE_UNSPECIFIED);

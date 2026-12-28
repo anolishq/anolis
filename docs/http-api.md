@@ -419,10 +419,10 @@ ADPP value payload format:
 | `bytes` | `{"type":"bytes","base64":"AAECAw=="}` |
 
 A signal reading that arrives with no value has `"value": null`, in `/v0/state`
-and in `state_update` alike. Releases before #1063 sent `{"type":"unknown"}` in
-`/v0/state` and `{"type":"string","string":"<unknown>"}` in `state_update`.
-A reading that sets its type but holds no value is one of these: it is null,
-not that type's zero, which releases up to 0.19.0 sent (#1087).
+and in `state_update` alike, whether or not it sets the value's type. Releases
+up to 0.19.0 sent the type's zero for one that sets a type (#1087). For one that
+does not, they sent `{"type":"unknown"}` in `/v0/state` and
+`{"type":"string","string":"<unknown>"}` in `state_update` (#1063).
 
 ## Quality Semantics
 

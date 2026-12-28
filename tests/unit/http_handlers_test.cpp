@@ -2816,15 +2816,15 @@ TEST_F(HttpEventStreamTest, BytesValueIsSentAsBase64AndTheStreamContinues) {
 }
 
 // A typed signal's reading can arrive with no value (a provider that omits it
-// on a fault, say). REST and the SSE stream both send it as null, so a client
-// cannot mistake it for a reading (#1063).
-TEST_F(HttpEventStreamTest, AReadingWithNoValueIsNullOnRestAndTheStream) {
+// on a fault, say). REST and the SSE stream both send it as null, and telemetry
+// writes no value field, so a client cannot mistake it for a reading (#1063).
+TEST_F(HttpEventStreamTest, AReadingWithNoValueIsSentAsNoValue) {
     ExpectReadAsNoValue(anolis::deviceprovider::v1::Value{});
 }
 
 // The same absent value with its type still set: it must not read as that
 // type's zero (#1087).
-TEST_F(HttpEventStreamTest, AReadingThatSetsOnlyItsTypeIsNullToo) {
+TEST_F(HttpEventStreamTest, AReadingThatSetsOnlyItsTypeIsSentAsNoValueToo) {
     anolis::deviceprovider::v1::Value type_only;
     type_only.set_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
     ExpectReadAsNoValue(type_only);
