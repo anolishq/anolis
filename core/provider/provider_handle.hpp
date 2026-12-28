@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -14,6 +15,7 @@
 
 #include "protocol.pb.h"
 #include "provider/provider_session.hpp"
+#include "provider/provider_turn.hpp"
 #include "provider_process.hpp"
 
 namespace anolis {
@@ -37,10 +39,17 @@ namespace provider {
  */
 class ProviderHandle : public Provider {
 public:
-    /** @brief Construct a provider handle with operation-specific timeouts. */
+    /**
+     * @brief Construct a provider handle with operation-specific timeouts.
+     *
+     * `turn` is the provider's turn (#1117): the runtime gives every handle it
+     * makes for one provider id the same one, so exchanges on an old and a new
+     * handle wait for each other. Without one, the handle has its own.
+     */
     ProviderHandle(const std::string &provider_id, const std::string &executable_path,
                    const std::vector<std::string> &args = {}, int timeout_ms = 5000, int hello_timeout_ms = 5000,
-                   int ready_timeout_ms = 60000, int shutdown_timeout_ms = 2000);
+                   int ready_timeout_ms = 60000, int shutdown_timeout_ms = 2000,
+                   std::shared_ptr<ProviderTurn> turn = nullptr);
     ~ProviderHandle() override = default;
 
     ProviderHandle(const ProviderHandle &) = delete;
@@ -83,79 +92,83 @@ public:
     Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
                       const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) override;
 
+    /** @brief The turn this handle's exchanges take (#1117). */
+    const std::shared_ptr<ProviderTurn> &turn() const { return turn_; }
+
     /** @brief GetHealth, converted; with `max_wait`, waits at most that for a busy session (#411). */
     Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override;
 
 private:
     /**
-     * @brief The last client-side or provider-reported error, for start()'s own failure.
+     * @brief The last error an exchange or a start step recorded, for start()'s own failure.
      *
-     * Under `mutex_`: it is written in send_request under the lock. Only start()
-     * reads it, before the handle is shared; an exchange on a running session
-     * reports its own error instead (#950).
+     * Only start() reads it, before the handle is shared; an exchange on a
+     * running session hands back its own message instead (#950).
      */
     std::string last_error() const {
-        std::lock_guard<std::timed_mutex> lock(mutex_);
+        std::lock_guard<std::mutex> lock(error_mutex_);
         return error_;
     }
 
-    /** @brief The last ADPP status code observed, under `mutex_` as last_error() is. */
+    /** @brief The last ADPP status code an exchange recorded, under `error_mutex_` as last_error() is. */
     anolis::deviceprovider::v1::Status_Code last_status_code() const {
-        std::lock_guard<std::timed_mutex> lock(mutex_);
+        std::lock_guard<std::mutex> lock(error_mutex_);
         return last_status_code_;
     }
 
     ProviderProcess process_;
     std::atomic<bool> session_healthy_{false};
+    std::atomic<uint32_t> next_request_id_;
+    // Who may make the next exchange (#1117): held for each one, and by stop().
+    std::shared_ptr<ProviderTurn> turn_;
+    // Guards only error_ and last_status_code_, never an exchange.
+    mutable std::mutex error_mutex_;
     std::string error_;
     anolis::deviceprovider::v1::Status_Code last_status_code_ = anolis::deviceprovider::v1::Status_Code_CODE_OK;
-    std::atomic<uint32_t> next_request_id_;
-    // Guards error_ and serializes the one-in-flight request. `mutable` so the
-    // const last_error() can copy error_ under the lock; timed so
-    // health(max_wait) can stop waiting for it.
-    mutable std::timed_mutex mutex_;
 
     int timeout_ms_;        // ADPP operation timeout
     int hello_timeout_ms_;  // Process liveness check timeout
     int ready_timeout_ms_;  // Hardware initialization timeout
 
-    /**
-     * @brief Set error_ under mutex_.
-     *
-     * For the failure paths OUTSIDE send_request (which already holds mutex_
-     * while writing error_ directly — calling this there would self-deadlock).
-     */
+    /** @brief Record an error for start()'s own failure. */
     void set_error(std::string message) {
-        std::lock_guard<std::timed_mutex> lock(mutex_);
+        std::lock_guard<std::mutex> lock(error_mutex_);
         error_ = std::move(message);
+    }
+
+    /** @brief Record an exchange's failure for start()'s own failure. */
+    void record_failure(anolis::deviceprovider::v1::Status_Code code, const std::string &message) {
+        std::lock_guard<std::mutex> lock(error_mutex_);
+        last_status_code_ = code;
+        error_ = message;
     }
 
     /**
      * @brief Serialize, send, and validate one ADPP request/response exchange.
      *
-     * `status` is set on EVERY path, under `mutex_`, to the code for this
-     * exchange: the provider's own code when a response completed, otherwise a
+     * `status` is set on every path to the code for this exchange: the
+     * provider's own code when a response completed, otherwise a
      * transport-class code (UNAVAILABLE for a dead or unwritable session,
-     * DEADLINE_EXCEEDED for a timeout, INTERNAL for a malformed reply). It is
-     * the per-call value; `last_status_code_` is the shared last-value view of
-     * the same thing, which a concurrent RPC on another thread can overwrite
-     * before the caller reads it back.
+     * DEADLINE_EXCEEDED for a timeout, INTERNAL for a malformed reply).
      *
-     * With `lock_wait`, gives up when `mutex_` is still held after that long:
-     * returns false with DEADLINE_EXCEEDED, sends nothing, and leaves
-     * error_ and last_status_code_ alone, since they belong to the exchange
-     * that holds the lock.
+     * A session no longer healthy fails with UNAVAILABLE before the turn is
+     * waited for (#1117): a stopped handle stays in the registry until its
+     * replacement is published, and an exchange on it must not wait behind
+     * the new handle's start. It is checked again once the turn is held,
+     * before `may_dispatch` is asked, since the exchange served before this
+     * one may have ended the session.
+     *
+     * With `lock_wait`, gives up when the turn is not served after that long:
+     * returns false with DEADLINE_EXCEEDED and sends nothing.
      *
      * With `timeout_ms`, the exchange waits that long instead of the timeout
      * its request type selects.
      *
-     * With `failure_message`, a failed exchange copies its own message there
-     * while it still holds `mutex_`, so no other exchange can replace it
-     * first (#950).
+     * With `failure_message`, a failed exchange hands back its own message,
+     * built by this exchange, so no other exchange can replace it (#950).
      *
-     * With `may_dispatch`, asks it once `mutex_` is held. If it refuses,
-     * returns false with FAILED_PRECONDITION, sends nothing, and leaves
-     * error_, last_status_code_ and `failure_message` alone (#1004).
+     * With `may_dispatch`, asks it once the turn is held. If it refuses,
+     * returns false with FAILED_PRECONDITION and sends nothing (#1004).
      */
     bool send_request(const anolis::deviceprovider::v1::Request &request,
                       anolis::deviceprovider::v1::Response &response, uint64_t request_id,
@@ -164,10 +177,11 @@ private:
                       std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr,
                       const DispatchCheck *may_dispatch = nullptr);
 
-    /** @brief The body of send_request(), run with `mutex_` held. */
+    /** @brief The body of send_request(), run with the turn held; a failure's message goes to `message`. */
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
                          anolis::deviceprovider::v1::Response &response, uint64_t request_id,
-                         anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms);
+                         anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
+                         std::string &message);
 
     /** @brief start(), with `Hello` and `WaitReady` cut short at `deadline` when given. */
     bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake);
@@ -187,7 +201,7 @@ private:
 
     /** @brief Wait for one correlated response frame within the given timeout. */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           anolis::deviceprovider::v1::Status_Code &status);
+                           anolis::deviceprovider::v1::Status_Code &status, std::string &message);
 };
 
 }  // namespace provider

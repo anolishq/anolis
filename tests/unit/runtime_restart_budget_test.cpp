@@ -24,6 +24,7 @@
 #include <cerrno>
 #endif
 
+#include "provider/provider_handle.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"
@@ -147,6 +148,35 @@ TEST(RuntimeRestartBudgetTest, AProviderSlowerToBeReadyThanTheOldDefaultRestarts
 
     EXPECT_TRUE(restarted) << "the provider was not restarted within 45 s\n" << log;
     EXPECT_EQ(log.find("Restart timeout exceeded"), std::string::npos) << log;
+    std::filesystem::remove_all(dir);
+}
+
+// #1117: a restarted provider's new handle is given the old one's turn, so
+// exchanges on the two wait for each other.
+TEST(RuntimeRestartBudgetTest, ARestartedProviderKeepsItsTurn) {
+    const auto dir = scratch_dir("anolis-1117-turn");
+    const auto trigger = dir / "exit-now";
+    anolis::runtime::Runtime runtime(
+        load(dir, config_yaml("{}", "\"--exit-when\", " + quoted(trigger), 2000, 5000, "")));
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    const auto first = std::dynamic_pointer_cast<anolis::provider::ProviderHandle>(
+        runtime.get_provider_registry().get_provider("bread0"));
+    ASSERT_NE(first, nullptr);
+
+    std::shared_ptr<anolis::provider::Provider> current;
+    std::string log;
+    const bool restarted = run_until(
+        runtime, trigger, std::chrono::seconds(30),
+        [&] {
+            current = runtime.get_provider_registry().get_provider("bread0");
+            return current != nullptr && current != first && current->is_available();
+        },
+        log);
+    ASSERT_TRUE(restarted) << "the provider was not restarted within 30 s\n" << log;
+    const auto replacement = std::dynamic_pointer_cast<anolis::provider::ProviderHandle>(current);
+    ASSERT_NE(replacement, nullptr);
+    EXPECT_EQ(replacement->turn(), first->turn());
     std::filesystem::remove_all(dir);
 }
 

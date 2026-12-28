@@ -24,6 +24,7 @@
 #include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"  // Changed to interface
 #include "provider/provider_supervisor.hpp"
+#include "provider/provider_turn.hpp"
 #include "registry/device_registry.hpp"
 #include "runs/run_journal.hpp"
 #include "state/state_cache.hpp"
@@ -200,6 +201,8 @@ private:
     RuntimeConfig config_;
 
     provider::ProviderRegistry provider_registry_;
+    // One turn per provider id, kept across a replacement (#1117).
+    provider::ProviderTurns provider_turns_;
     std::unique_ptr<registry::DeviceRegistry> registry_;
     std::shared_ptr<events::EventEmitter> event_emitter_;  // Shared with StateCache + HTTP
     std::unique_ptr<state::StateCache> state_cache_;

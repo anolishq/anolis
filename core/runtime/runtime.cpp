@@ -268,7 +268,8 @@ bool Runtime::init_providers(std::string &error) {
 
         auto provider = std::make_shared<provider::ProviderHandle>(
             provider_config.id, provider_config.command, provider_config.args, provider_config.timeout_ms,
-            provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms);
+            provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms,
+            provider_turns_.for_id(provider_config.id));
 
         const auto started = provider->start(std::nullopt);
         if (!started) {
@@ -1563,7 +1564,8 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // in place so supervision can continue retrying against the same provider ID.
     auto provider = std::make_shared<provider::ProviderHandle>(
         provider_id, provider_config.command, provider_config.args, provider_config.timeout_ms,
-        provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms);
+        provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms,
+        provider_turns_.for_id(provider_id));
 
     // Nothing else holds this handle until it is published, so a replacement
     // the attempt refuses is stopped and reaped by its destructor when this

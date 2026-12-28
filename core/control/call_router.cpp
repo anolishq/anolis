@@ -356,7 +356,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     }
 
     // Asked by the session once nothing else can make the call wait (#1004).
+    // A session that fails the call without asking (one no longer healthy,
+    // #1117) has not dispatched it, and the failure is its own.
+    bool asked = false;
     const auto may_dispatch = [&] {
+        asked = true;
         if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
             return false;
         }
@@ -373,7 +377,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
     // one releasing the session and us looking (#950).
     const auto called = provider->call(device_id, *func_spec, args, may_dispatch);
     if (!called) {
-        if (!result.dispatched) {
+        if (asked && !result.dispatched) {
             return result;  // refused, and may_dispatch said why
         }
         const provider::ExchangeError& failure = called.error();
