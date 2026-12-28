@@ -47,20 +47,6 @@ protobuf_generate(
     PROTOC_OUT_DIR ${CMAKE_CURRENT_BINARY_DIR}
 )
 
-# Compatibility shim: keep existing includes of "protocol.pb.h" working after proto split.
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/protocol.pb.h"
-"#pragma once\n"
-"#include \"anolis/deviceprovider/v1/call.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/envelope.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/handshake.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/health.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/inventory.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/readiness.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/status.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/telemetry.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/types.pb.h\"\n"
-"#include \"anolis/deviceprovider/v1/value.pb.h\"\n")
-
 # Also disable clang-tidy on the generated protobuf target itself to prevent reruns via compile_commands
 set_property(TARGET anolis_proto PROPERTY CXX_CLANG_TIDY "")
 

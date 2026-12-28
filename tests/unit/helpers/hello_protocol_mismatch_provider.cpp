@@ -9,7 +9,8 @@
 #include <io.h>
 #endif
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/envelope.pb.h"
+#include "anolis/deviceprovider/v1/status.pb.h"
 
 namespace {
 

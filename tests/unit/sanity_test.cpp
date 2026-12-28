@@ -6,7 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <thread>
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/value.pb.h"
 
 /**
  * @brief Infrastructure tests verify build system, dependencies, and basic features work.

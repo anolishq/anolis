@@ -30,7 +30,9 @@
 
 #include <google/protobuf/util/json_util.h>
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/envelope.pb.h"
+#include "anolis/deviceprovider/v1/inventory.pb.h"
+#include "anolis/deviceprovider/v1/status.pb.h"
 
 namespace {
 

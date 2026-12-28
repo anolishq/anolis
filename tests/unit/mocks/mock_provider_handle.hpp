@@ -9,7 +9,13 @@
 #include <string>
 #include <vector>
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/call.pb.h"
+#include "anolis/deviceprovider/v1/health.pb.h"
+#include "anolis/deviceprovider/v1/inventory.pb.h"
+#include "anolis/deviceprovider/v1/status.pb.h"
+#include "anolis/deviceprovider/v1/telemetry.pb.h"
+#include "anolis/deviceprovider/v1/types.pb.h"
+#include "anolis/deviceprovider/v1/value.pb.h"
 #include "provider/device_codec.hpp"
 #include "provider/health_codec.hpp"
 #include "provider/provider_session.hpp"
