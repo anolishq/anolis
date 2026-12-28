@@ -440,15 +440,39 @@ bool parse_stop_chain(const YAML::Node &node, StopChainConfig &chain, std::strin
 
 }  // namespace
 
+std::int64_t providers_startup_ms(const RuntimeConfig &config) {
+    std::int64_t total = 0;
+    for (const auto &provider : config.providers) {
+        total += std::int64_t{provider.hello_timeout_ms} + provider.ready_timeout_ms;
+    }
+    return total;
+}
+
+std::chrono::milliseconds startup_budget(const RuntimeConfig &config) {
+    constexpr std::int64_t kBesidesProvidersMs = 30000;
+    return std::chrono::milliseconds(config.runtime.startup_timeout_ms
+                                         ? std::int64_t{*config.runtime.startup_timeout_ms}
+                                         : providers_startup_ms(config) + kBesidesProvidersMs);
+}
+
 bool validate_config(const RuntimeConfig &config, std::string &error) {
     // Validate runtime parameters
     if (config.runtime.shutdown_timeout_ms < 500 || config.runtime.shutdown_timeout_ms > 30000) {
         error = "runtime.shutdown_timeout_ms must be between 500 and 30000 (0.5s - 30s)";
         return false;
     }
-    if (config.runtime.startup_timeout_ms < 5000 || config.runtime.startup_timeout_ms > 300000) {
-        error = "runtime.startup_timeout_ms must be between 5000 and 300000 (5s - 5min)";
-        return false;
+    if (const auto timeout_ms = config.runtime.startup_timeout_ms) {
+        if (*timeout_ms < 5000 || *timeout_ms > 300000) {
+            error = "runtime.startup_timeout_ms must be between 5000 and 300000 (5s - 5min)";
+            return false;
+        }
+        if (const auto providers_ms = providers_startup_ms(config); *timeout_ms < providers_ms) {
+            LOG_WARN("[Config] runtime.startup_timeout_ms ("
+                     << *timeout_ms << " ms) is less than the providers' hello_timeout_ms + ready_timeout_ms ("
+                     << providers_ms
+                     << " ms in all). It bounds the whole startup, so startup can fail while every provider is within "
+                        "its own timeouts. Leave startup_timeout_ms unset to allow for them.");
+        }
     }
 
     // Validate HTTP settings

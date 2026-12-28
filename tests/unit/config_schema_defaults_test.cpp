@@ -55,7 +55,6 @@ void collect_defaults(const json &node, const std::string &where, std::map<std::
 const std::map<std::string, std::function<json(const RuntimeConfig &)>> &applied() {
     static const std::map<std::string, std::function<json(const RuntimeConfig &)>> table = {
         {"#/$defs/runtime/properties/shutdown_timeout_ms", [](const auto &c) { return c.runtime.shutdown_timeout_ms; }},
-        {"#/$defs/runtime/properties/startup_timeout_ms", [](const auto &c) { return c.runtime.startup_timeout_ms; }},
         {"#/$defs/runtime/properties/data_dir_must_exist", [](const auto &c) { return c.runtime.data_dir_must_exist; }},
         {"#/$defs/http/properties/enabled", [](const auto &c) { return c.http.enabled; }},
         {"#/$defs/http/properties/bind", [](const auto &c) { return c.http.bind; }},

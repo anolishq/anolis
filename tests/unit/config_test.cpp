@@ -1684,7 +1684,7 @@ logging:
     EXPECT_NE(error.find("timeout_ms must be >= 1000ms"), std::string::npos);
 }
 
-// ===== Restart budget (#556) =====
+// ===== Restart budget (#556), startup budget (#754) =====
 
 namespace {
 
@@ -1764,6 +1764,59 @@ TEST_F(ConfigTest, RestartTimeoutCoveringHelloPlusReadyDoesNotWarn) {
     ASSERT_TRUE(load_capturing_log(path, config, error, log)) << error;
     EXPECT_EQ(anolis::provider::restart_timeout_ms(config.providers[0]), 5000);
     EXPECT_EQ(log.find("restart_policy.timeout_ms"), std::string::npos) << log;
+}
+
+namespace {
+
+std::string startup_budget_config(const std::string& startup_timeout) {
+    return "runtime:\n  name: budget\n" + startup_timeout + R"(
+http:
+  enabled: false
+
+providers:
+  - id: defaults
+    command: /path/to/provider
+  - id: quick
+    command: /path/to/provider
+    hello_timeout_ms: 2000
+    ready_timeout_ms: 10000
+
+logging:
+  level: info
+)";
+}
+
+}  // namespace
+
+TEST_F(ConfigTest, StartupTimeoutUnsetCoversEveryProvidersTimeouts) {
+    const auto path = create_config_file("startup_timeout_unset.yaml", startup_budget_config(""));
+    RuntimeConfig config;
+    std::string error;
+    std::string log;
+
+    ASSERT_TRUE(load_capturing_log(path, config, error, log)) << error;
+    EXPECT_FALSE(config.runtime.startup_timeout_ms.has_value());
+    EXPECT_EQ(anolis::runtime::startup_budget(config).count(), 65000 + 12000 + 30000);
+    EXPECT_EQ(log.find("startup_timeout_ms"), std::string::npos) << log;
+}
+
+TEST_F(ConfigTest, StartupTimeoutBelowTheProvidersTimeoutsWarnsAndLoads) {
+    for (const int timeout_ms : {76999, 77000}) {
+        SCOPED_TRACE(timeout_ms);
+        const auto path =
+            create_config_file("startup_timeout_set.yaml",
+                               startup_budget_config("  startup_timeout_ms: " + std::to_string(timeout_ms) + "\n"));
+        RuntimeConfig config;
+        std::string error;
+        std::string log;
+
+        ASSERT_TRUE(load_capturing_log(path, config, error, log)) << error;
+        EXPECT_EQ(anolis::runtime::startup_budget(config).count(), timeout_ms);
+        EXPECT_EQ(log.find("runtime.startup_timeout_ms (76999 ms) is less than the providers' hello_timeout_ms + "
+                           "ready_timeout_ms (77000 ms in all)") != std::string::npos,
+                  timeout_ms == 76999)
+            << log;
+    }
 }
 
 TEST_F(ConfigTest, RestartTimeoutDefaultSaturates) {

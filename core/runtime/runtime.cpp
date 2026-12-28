@@ -74,7 +74,7 @@ bool Runtime::initialize(std::string &error) {
     // HTTP server's construction used to be what left SIGPIPE ignored (#549).
     provider::ignore_broken_pipe();
     const auto startup_begin = std::chrono::steady_clock::now();
-    const int startup_timeout_ms = config_.runtime.startup_timeout_ms;
+    const auto startup_timeout_ms = startup_budget(config_).count();
 
     // Startup timeout is enforced across the whole bring-up sequence rather
     // than per subsystem so partially-live runtimes fail fast instead of
@@ -120,7 +120,7 @@ bool Runtime::initialize(std::string &error) {
         }
     }
 
-    if (!init_providers(error)) {
+    if (!init_providers(startup_begin + startup_budget(config_), error)) {
         return false;
     }
     if (!continue_startup("init_providers")) {
@@ -273,8 +273,9 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     return true;
 }
 
-bool Runtime::init_providers(std::string &error) {
-    // Start all providers and discover
+bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std::string &error) {
+    // Start all providers and discover. They share what is left of the startup
+    // budget, so a start that cannot make it ends at the deadline (#754).
     for (const auto &provider_config : config_.providers) {
         if (SignalHandler::is_shutdown_requested()) {
             error = "Stopped by a signal before starting provider '" + provider_config.id + "'";
@@ -289,9 +290,14 @@ bool Runtime::init_providers(std::string &error) {
             provider_turns_.for_id(provider_config.id));
 
         provider->abandon_start_when(&SignalHandler::is_shutdown_requested);
-        const auto started = provider->start(std::nullopt);
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        const auto started = provider->start(left);
         if (!started) {
             error = "Failed to start provider '" + provider_config.id + "': " + started.error().message;
+            if (std::chrono::steady_clock::now() >= deadline) {
+                error =
+                    std::format("Runtime startup timeout exceeded ({}ms). {}", startup_budget(config_).count(), error);
+            }
             return false;
         }
 

@@ -819,6 +819,12 @@ class SupervisionTester:
                         "startup_timeout_enforced",
                         "Startup timeout failure was not reported in runtime logs",
                     )
+                # The wait is cut at the budget, not once the provider is up (#754).
+                if self.capture and "Hello succeeded" in self.capture.get_all_output():
+                    self._fail_with_output(
+                        "startup_timeout_enforced",
+                        "Runtime waited for the provider past its startup timeout",
+                    )
             finally:
                 self.stop_runtime()
 
