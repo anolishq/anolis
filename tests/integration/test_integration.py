@@ -303,6 +303,9 @@ def test_provider_config_suite(runtime_exe: Path, provider_exe: Path, unique_por
         http_auth_suite.test_loopback_requires_token_by_default,
         http_auth_suite.test_explicit_exemption_still_exempts_and_warns,
         http_auth_suite.test_cross_origin_browser_client_with_auth,
+        http_auth_suite.test_tokens_stay_private_when_influxdb_rejects_writes,
+        http_auth_suite.test_tokens_stay_private_when_influxdb_fails,
+        http_auth_suite.test_tokens_stay_private_when_influxdb_hangs_up,
     ],
 )
 def test_http_auth_suite(runtime_exe: Path, provider_exe: Path, unique_port: int, check) -> None:

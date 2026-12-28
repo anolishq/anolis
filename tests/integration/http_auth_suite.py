@@ -6,14 +6,19 @@ http.auth_exempt_loopback is set to true explicitly.
 
 from __future__ import annotations
 
+import signal
+import sys
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 import requests
 
 from tests.support.runtime_fixture import RuntimeFixture
 
 FAKE_TOKEN = "fake-test-token-not-a-secret"
+FAKE_INFLUX_TOKEN = "fake-influx-token-not-a-secret"
 STATUS = "/v0/runtime/status"
 
 
@@ -61,13 +66,19 @@ def _bearer(token: str) -> dict[str, str]:
 
 
 def _start(
-    runtime_path: Path, provider_path: Path, port: int, *, exempt: bool | None, origins: list[str] | None = None
+    runtime_path: Path,
+    provider_path: Path,
+    port: int,
+    *,
+    exempt: bool | None = None,
+    origins: list[str] | None = None,
+    config: dict | None = None,
 ) -> RuntimeFixture:
     fixture = RuntimeFixture(
         runtime_path,
         provider_path,
         http_port=port,
-        config_dict=_config(provider_path, port, exempt=exempt, origins=origins),
+        config_dict=config or _config(provider_path, port, exempt=exempt, origins=origins),
     )
     assert fixture.start(), "Runtime failed to start"
     deadline = time.time() + 30.0
@@ -184,3 +195,90 @@ def test_cross_origin_browser_client_with_auth(runtime_path: Path, provider_path
         assert bare.status_code == 401, f"OPTIONS without Access-Control-Request-Method: {bare.status_code}"
     finally:
         fixture.cleanup()
+
+
+class _FailingInflux:
+    """An InfluxDB that answers every write with `status`, or hangs up when it is None."""
+
+    def __init__(self, status: int | None):
+        self.tokens: list[str | None] = []
+        influx = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                influx.tokens.append(self.headers.get("Authorization"))
+                if status is None:
+                    self.close_connection = True
+                    return
+                body = b'{"code":"error","message":"refused by the test"}'
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _tokens_stay_private(
+    runtime_path: Path, provider_path: Path, port: int, status: int | None, failure_logged: str
+) -> None:
+    influx = _FailingInflux(status)
+    config = _config(provider_path, port, exempt=None)
+    config["logging"] = {"level": "debug"}
+    config["telemetry"] = {
+        "enabled": True,
+        "influxdb": {"url": influx.url, "token": FAKE_INFLUX_TOKEN, "flush_interval_ms": 200},
+    }
+    fixture = _start(runtime_path, provider_path, port, config=config)
+    try:
+        for headers in ({}, _bearer("wrong-token")):
+            assert requests.get(f"{fixture.base_url}{STATUS}", headers=headers, timeout=5.0).status_code == 401
+
+        capture = fixture.get_output_capture()
+        assert capture is not None, "no output capture"
+        assert capture.wait_for_marker(failure_logged, timeout=15), "no write failure logged:\n" + _output(fixture)
+        assert influx.tokens[0] == f"Token {FAKE_INFLUX_TOKEN}", "the write did not carry the token"
+
+        for path in (STATUS, "/v0/telemetry/status"):
+            reply = requests.get(f"{fixture.base_url}{path}", headers=_bearer(FAKE_TOKEN), timeout=5.0)
+            assert reply.status_code == 200, f"{path}: {reply.status_code} {reply.text}"
+            for token in (FAKE_TOKEN, FAKE_INFLUX_TOKEN):
+                assert token not in reply.text, f"token leaked into {path}"
+
+        info = fixture.process_info
+        assert info is not None, "no process info"
+        if sys.platform == "win32":
+            info.process.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            info.process.send_signal(signal.SIGTERM)
+        assert capture.wait_for_marker("Shutdown complete", timeout=15), "no shutdown logged:\n" + _output(fixture)
+
+        output = _output(fixture)
+        for token in (FAKE_TOKEN, FAKE_INFLUX_TOKEN):
+            assert token not in output, "token leaked into the runtime log"
+    finally:
+        fixture.cleanup()
+        influx.close()
+
+
+def test_tokens_stay_private_when_influxdb_rejects_writes(runtime_path: Path, provider_path: Path, port: int) -> None:
+    """#96: neither token reaches the log, at any level, or a reply, from startup to shutdown."""
+    _tokens_stay_private(runtime_path, provider_path, port, 401, "Write rejected (HTTP 401)")
+
+
+def test_tokens_stay_private_when_influxdb_fails(runtime_path: Path, provider_path: Path, port: int) -> None:
+    _tokens_stay_private(runtime_path, provider_path, port, 500, "[InfluxSink] HTTP error 500")
+
+
+def test_tokens_stay_private_when_influxdb_hangs_up(runtime_path: Path, provider_path: Path, port: int) -> None:
+    _tokens_stay_private(runtime_path, provider_path, port, None, "[InfluxSink] Connection error")
