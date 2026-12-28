@@ -1011,11 +1011,13 @@ AutomationStatusView BTRuntime::status() const {
     view.last_evaluation_at_epoch_ms = last_tick_ms_;
     view.last_error = last_error_;
 
-    // Neutral mapping of the BT status (the failure-vs-fault refinement that
-    // splits an exception from an ordinary FAILURE lands in Phase 1 #114).
+    // Neutral mapping of the BT status. error_count_ counts tick exceptions
+    // only, repeated call failures among them (#678); a tree's own FAILURE is
+    // no fault.
     const bool loaded_and_running = tree_loaded_ && running_;
     if (loaded_and_running && error_count_ > 0 && last_tick_status_ == BT::NodeStatus::FAILURE) {
         view.status = AutomationStatus::Failed;
+        view.engine_fault = true;
     } else if (loaded_and_running && in_auto && run_ended_) {
         // Under on_terminal: stop the run has ended on its root's result (#596).
         view.status =

@@ -13,8 +13,21 @@ commit messages only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `GET /v0/automation/status` gives `execution_reason:
+  engine_fault` when a tick throws, or when the same device call has failed
+  `automation.max_consecutive_call_failures` times in a row (#575). Both gave
+  `terminal_failure`, which now means only that the tree itself ended in
+  `FAILURE` under `automation.on_terminal: stop`. A client that takes
+  `terminal_failure` for a fault must look for `engine_fault`.
+  `execution_status` is still `failed` for all of them.
+
 ### Fixed
 
+- `GET /v0/events` holds to its limit of 32 clients when they connect at the same
+  moment (#581). With telemetry off, one more could get in. Each stream also has
+  its own `sse-N` name in the log; a name could repeat.
 - A behaviour tree is built from the same read of its file that gives its
   digest and `GET /v0/automation/tree` (#571). The file was read again to build
   the tree, so an edit between the two reads ran a tree that neither described,

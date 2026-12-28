@@ -271,7 +271,7 @@ the recovery is refused at its commit ("a FAULT was requested during this
 recovery") and the machine stays in FAULT. Hooks the recovery already ran are not
 undone. A recovery requested after the last such request is not refused for this
 reason. An operator who finds a machine in FAULT should check the runtime
-log and `GET /v0/automation/status` (`execution_reason: terminal_failure` indicates the
+log and `GET /v0/automation/status` (`execution_reason: engine_fault` indicates the
 engine faulted rather than an operator changing mode).
 
 ## Outputs at startup

@@ -3108,6 +3108,44 @@ TEST_F(HttpAutomationTreeTest, NoLoadedDefinitionIsNotFound) {
     EXPECT_EQ(body["status"]["code"], "NOT_FOUND");
     EXPECT_EQ(body["status"]["message"], "No behavior tree loaded");
 }
+
+// #575: both end as `failed`; the reason says whether the engine faulted or the
+// tree failed under on_terminal: stop.
+TEST_F(HttpAutomationTreeTest, AFailedStatusSaysWhetherTheEngineFaultedOrTheTreeFailed) {
+    const auto reason_of = [&](const std::string& root) -> std::string {
+        write_file(tree_path, R"(<root BTCPP_format="4"><BehaviorTree ID="Main">)" + root + "</BehaviorTree></root>");
+        const auto outcome = bt_runtime->load(automation::AutomationDefinitionRef{tree_path.string()});
+        EXPECT_TRUE(outcome.ok) << outcome.error;
+        std::string error;
+        EXPECT_TRUE(mode_manager->set_mode(automation::RuntimeMode::MANUAL, error)) << error;
+        EXPECT_TRUE(mode_manager->set_mode(automation::RuntimeMode::AUTO, error)) << error;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            auto res = client->Get("/v0/automation/status");
+            if (res && res->status == 200) {
+                const auto body = nlohmann::json::parse(res->body);
+                if (body["execution_status"] == "failed") {
+                    return body.value("execution_reason", "(none)");
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return "(never failed)";
+    };
+    write_file(tree_path, kLoadedTreeXml);
+    ASSERT_TRUE(bt_runtime->load(automation::AutomationDefinitionRef{tree_path.string()}).ok);
+    bt_runtime->set_stop_on_terminal(true);
+    std::string error;
+    ASSERT_TRUE(bt_runtime->start(error)) << error;
+
+    EXPECT_EQ("terminal_failure", reason_of("<AlwaysFailure/>"));
+    // Throws at its first tick (#279).
+    EXPECT_EQ("engine_fault", reason_of(R"(<SetBlackboard output_key="anolis.bt_service_context" value="no"/>)"));
+    EXPECT_EQ(automation::RuntimeMode::FAULT, mode_manager->current_mode());
+    EXPECT_EQ("terminal_failure", reason_of("<AlwaysFailure/>")) << "a new run after the fault";
+
+    bt_runtime->stop();
+}
 #endif  // ANOLIS_ENABLE_AUTOMATION
 
 #else  // ANOLIS_SKIP_HTTP_TESTS

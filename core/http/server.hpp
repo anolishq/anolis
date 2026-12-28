@@ -9,6 +9,7 @@
 #include <httplib.h>
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -21,6 +22,7 @@
 #include "control/stop_chain.hpp"
 #include "events/event_types.hpp"
 #include "health/health_snapshot.hpp"
+#include "http/client_slots.hpp"
 #include "http/http_config.hpp"
 #include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"  // Updated include
@@ -208,8 +210,9 @@ private:
 #endif
 
     // SSE client tracking
-    std::atomic<int> sse_client_count_{0};
     static constexpr int MAX_SSE_CLIENTS = 32;
+    ClientSlots sse_slots_{MAX_SSE_CLIENTS};
+    std::atomic<uint64_t> next_sse_client_{1};  // names the client in the log
 
     // Server state
     std::unique_ptr<httplib::Server> server_;
