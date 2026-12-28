@@ -183,7 +183,7 @@ TEST_F(HealthSnapshotCollectorTest, SerializedBusNoLongerFlapsStale) {
     // heading to STALE) under the fixed 2s/5s ladder; it must now read OK.
     RegisterDevices(2);
     auto poll_time = PollAndGetPollTime();
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(2500));
     EXPECT_EQ(HealthOf(snap, "dev0"), "OK");
 }
@@ -194,7 +194,7 @@ TEST_F(HealthSnapshotCollectorTest, LivenessTiersTrackDerivedBounds) {
     auto poll_time = PollAndGetPollTime();
 
     auto at = [&](int age_ms) {
-        auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+        auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                      poll_time + std::chrono::milliseconds(age_ms));
         return HealthOf(snap, "dev0");
     };
@@ -207,8 +207,8 @@ TEST_F(HealthSnapshotCollectorTest, LivenessTiersTrackDerivedBounds) {
 TEST_F(HealthSnapshotCollectorTest, ExplicitOverrideDrivesTiers) {
     RegisterDevices(1);
     auto poll_time = PollAndGetPollTime();
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr,
-                                                 {500, 1000, 2000}, poll_time + std::chrono::milliseconds(1500));
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 1000, 2000},
+                                                 poll_time + std::chrono::milliseconds(1500));
     EXPECT_EQ(HealthOf(snap, "dev0"), "WARNING");  // 1000 <= 1500 < 2000
 }
 
@@ -216,7 +216,7 @@ TEST_F(HealthSnapshotCollectorTest, ProviderUnavailableReportsUnavailable) {
     RegisterDevices(1);
     auto poll_time = PollAndGetPollTime();
     ON_CALL(*mock_provider, is_available()).WillByDefault(Return(false));
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     EXPECT_EQ(HealthOf(snap, "dev0"), "UNAVAILABLE");
 }
@@ -233,7 +233,7 @@ TEST_F(HealthSnapshotCollectorTest, ProviderLostDuringGetHealthReportsUnavailabl
         available = false;
         return false;
     }));
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     ASSERT_EQ(snap.size(), 1u);
     EXPECT_EQ(snap[0].state, "UNAVAILABLE");
@@ -253,7 +253,7 @@ TEST_F(HealthSnapshotCollectorTest, ReportFromProviderLostDuringGetHealthIsDropp
         available = false;
         return true;
     }));
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     ASSERT_EQ(snap.size(), 1u);
     EXPECT_EQ(snap[0].state, "UNAVAILABLE");
@@ -269,7 +269,7 @@ TEST_F(HealthSnapshotCollectorTest, TheReportDecidesDegradedAndTheFailedCount) {
     RegisterDevices(1);
     auto poll_time = PollAndGetPollTime();
     const auto collect = [&] {
-        return health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+        return health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                 poll_time + std::chrono::milliseconds(100));
     };
 
@@ -332,7 +332,7 @@ TEST_F(HealthSnapshotCollectorTest, StalenessIsMeasuredAfterGetHealthReturns) {
         std::this_thread::sleep_for(kWait);
         return false;
     }));
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0});
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0});
     ASSERT_EQ(snap.size(), 1u);
     ASSERT_EQ(snap[0].devices.size(), 1u);
     EXPECT_GE(snap[0].devices[0].staleness_ms, static_cast<uint64_t>(kWait.count()));
@@ -346,7 +346,7 @@ TEST_F(HealthSnapshotCollectorTest, BusySessionLeavesTheReportOutAndKeepsTheRows
     auto poll_time = PollAndGetPollTime();
     mock_provider->session_busy = true;
     EXPECT_CALL(*mock_provider, get_health(_)).Times(0);
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     ASSERT_EQ(mock_provider->last_try_wait, health::kGetHealthSessionWait);
     ASSERT_EQ(snap.size(), 1u);
@@ -361,7 +361,7 @@ TEST_F(HealthSnapshotCollectorTest, WatchdogPreflightWaitsForTheSession) {
     RegisterDevices(1);
     mock_provider->session_busy = true;
     EXPECT_CALL(*mock_provider, get_health(_)).Times(1).WillOnce(Return(false));
-    EXPECT_TRUE(health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry).disarmed.empty());
+    EXPECT_TRUE(health::actuating_devices_with_watchdog_disarmed(*provider_registry).disarmed.empty());
     EXPECT_FALSE(mock_provider->last_try_wait.has_value());
 }
 
@@ -405,7 +405,7 @@ TEST_F(HealthSnapshotCollectorTest, FreshFaultSignalDrivesFault) {
     // Poll is fresh, but the cached sample is QUALITY_FAULT: the false-green case.
     RegisterDevices(1);
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_FAULT);
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     const auto *d = find_dev(snap, "dev0");
     ASSERT_NE(d, nullptr);
@@ -421,7 +421,7 @@ TEST_F(HealthSnapshotCollectorTest, ExcludedFaultSignalLeavesDeviceOk) {
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_FAULT);
     health::StalenessPolicy policy{500, 0, 0};
     policy.excluded_signals["sim0/dev0"] = {"temp"};
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, policy,
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, policy,
                                                  poll_time + std::chrono::milliseconds(100));
 
     const auto *excluded = find_dev(snap, "dev0");
@@ -465,7 +465,7 @@ TEST_F(HealthSnapshotCollectorTest, DegradedQualityDrivesStale) {
     RegisterDevices(1);
     for (auto q : {adpp::SignalValue_Quality_QUALITY_STALE, adpp::SignalValue_Quality_QUALITY_UNKNOWN}) {
         auto poll_time = PollWithQuality(q);
-        auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+        auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                      poll_time + std::chrono::milliseconds(100));
         const auto *d = find_dev(snap, "dev0");
         ASSERT_NE(d, nullptr);
@@ -479,7 +479,7 @@ TEST_F(HealthSnapshotCollectorTest, UnspecifiedQualityIsNeutral) {
     // A fresh sample with unset quality (legacy provider) stays OK.
     RegisterDevices(1);
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_UNSPECIFIED);
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     const auto *d = find_dev(snap, "dev0");
     ASSERT_NE(d, nullptr);
@@ -494,7 +494,7 @@ TEST_F(HealthSnapshotCollectorTest, NormalAgeDoesNotAgeFlagBeforeLiveness) {
     // (ezo-like 900ms) — this is the anti-storm guarantee. QUALITY stays OK.
     RegisterDevices(2, /*stale_after_ms=*/900);  // N=2 => liveness warn=3000
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_OK);
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(1600));
     const auto *d = find_dev(snap, "dev0");
     ASSERT_NE(d, nullptr);
@@ -507,7 +507,7 @@ TEST_F(HealthSnapshotCollectorTest, FreshPollServingOldSampleIsStale) {
     // signal age >> any threshold => STALE even though liveness is OK.
     RegisterDevices(1, /*stale_after_ms=*/60000);
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_OK, /*sample_epoch_ms=*/1600000000000);
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(50));
     const auto *d = find_dev(snap, "dev0");
     ASSERT_NE(d, nullptr);
@@ -520,7 +520,7 @@ TEST_F(HealthSnapshotCollectorTest, FaultBeatsLivenessStale) {
     // FAULT: FAULT wins.
     RegisterDevices(1);
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_FAULT);
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(9000));
     EXPECT_EQ(HealthOf(snap, "dev0"), "FAULT");
 }
@@ -529,7 +529,7 @@ TEST_F(HealthSnapshotCollectorTest, UnavailableBeatsFaultButCountsPopulated) {
     RegisterDevices(1);
     auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_FAULT);
     ON_CALL(*mock_provider, is_available()).WillByDefault(Return(false));
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                  poll_time + std::chrono::milliseconds(100));
     const auto *d = find_dev(snap, "dev0");
     ASSERT_NE(d, nullptr);
@@ -567,7 +567,7 @@ TEST_F(HealthSnapshotCollectorTest, DescriptorIdentitySurvivesIntoTheSnapshot) {
     registry->discover_provider("sim0", *mock_provider);
     PollAndGetPollTime();  // also builds the state cache the collector needs
 
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0});
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0});
 
     const health::DeviceHealthSnapshot *found = nullptr;
     for (const auto &ps : snap) {
@@ -609,7 +609,7 @@ TEST_F(HealthSnapshotCollectorTest, OverTheTagCapTheFirstTagsByKeyAreKept) {
     registry->discover_provider("sim0", *mock_provider);
     PollAndGetPollTime();
 
-    auto snap = health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0});
+    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0});
 
     std::vector<std::string> kept;
     for (const auto &ps : snap) {
@@ -692,7 +692,7 @@ protected:
 
 TEST_F(WatchdogPreflightTest, ReportsActuatingDeviceWithWatchdogDisarmed) {
     ReportWatchdogArmed("false");
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     ASSERT_EQ(result.disarmed.size(), 1u);  // the READ-only device is not an actuator
     EXPECT_EQ(result.disarmed[0], "sim0/drive");
     EXPECT_TRUE(result.too_old.empty());
@@ -700,21 +700,21 @@ TEST_F(WatchdogPreflightTest, ReportsActuatingDeviceWithWatchdogDisarmed) {
 
 TEST_F(WatchdogPreflightTest, AbsentKeyIsSilent) {
     ReportWatchdogArmed(std::nullopt);
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_TRUE(result.disarmed.empty());
     EXPECT_TRUE(result.too_old.empty());
 }
 
 TEST_F(WatchdogPreflightTest, ArmedWatchdogIsSilent) {
     ReportWatchdogArmed("true");
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_TRUE(result.disarmed.empty());
     EXPECT_TRUE(result.too_old.empty());
 }
 
 TEST_F(WatchdogPreflightTest, NoReportedHealthIsSilent) {
     ON_CALL(*mock_provider, get_health(_)).WillByDefault(Return(false));
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_TRUE(result.disarmed.empty());
     EXPECT_TRUE(result.too_old.empty());
 }
@@ -725,14 +725,14 @@ TEST_F(WatchdogPreflightTest, NoReportedHealthIsSilent) {
 // armed, and a stale "false" is not news about the watchdog now.
 TEST_F(WatchdogPreflightTest, ReadingAtTheAgeBoundIsChecked) {
     ReportWatchdogArmed("false", std::to_string(health::kWatchdogReadingMaxAgeMs));
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_EQ(result.disarmed, std::vector<std::string>{"sim0/drive"});
     EXPECT_TRUE(result.too_old.empty());
 }
 
 TEST_F(WatchdogPreflightTest, DisarmedReadingOverTheAgeBoundIsUnchecked) {
     ReportWatchdogArmed("false", std::to_string(health::kWatchdogReadingMaxAgeMs + 1));
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_TRUE(result.disarmed.empty());
     ASSERT_EQ(result.too_old.size(), 1u);  // the READ-only device is not named
     EXPECT_EQ(result.too_old[0],
@@ -741,14 +741,14 @@ TEST_F(WatchdogPreflightTest, DisarmedReadingOverTheAgeBoundIsUnchecked) {
 
 TEST_F(WatchdogPreflightTest, ArmedReadingOverTheAgeBoundIsUnchecked) {
     ReportWatchdogArmed("true", "600000");
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_TRUE(result.disarmed.empty());
     EXPECT_EQ(result.too_old, std::vector<std::string>{"sim0/drive (watchdog_status_age_ms=600000)"});
 }
 
 TEST_F(WatchdogPreflightTest, UnparseableAgeIsUnchecked) {
     ReportWatchdogArmed("false", "soon");
-    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry, *registry);
+    const auto result = health::actuating_devices_with_watchdog_disarmed(*provider_registry);
     EXPECT_TRUE(result.disarmed.empty());
     EXPECT_EQ(result.too_old, std::vector<std::string>{"sim0/drive (watchdog_status_age_ms=soon)"});
 }
@@ -778,7 +778,7 @@ protected:
 
 TEST_F(WatchdogMarginTest, WarnsForATimeoutUnderTwiceThePollingInterval) {
     ReportWatchdogTimeouts({{"drive", "2000"}, {"sensor", "5000"}});
-    const auto lines = health::watchdog_timeouts_under_poll_margin(*provider_registry, *registry, 2500);
+    const auto lines = health::watchdog_timeouts_under_poll_margin(*provider_registry, 2500);
     ASSERT_EQ(lines.size(), 1u);
     EXPECT_EQ(lines[0],
               "preflight: sim0/drive reports watchdog_timeout_ms=2000, under twice polling.interval_ms=2500, so a "
@@ -788,7 +788,7 @@ TEST_F(WatchdogMarginTest, WarnsForATimeoutUnderTwiceThePollingInterval) {
 
 TEST_F(WatchdogMarginTest, TwiceTheIntervalIsEnough) {
     ReportWatchdogTimeouts({{"drive", "5000"}, {"sensor", "4999"}});
-    const auto lines = health::watchdog_timeouts_under_poll_margin(*provider_registry, *registry, 2500);
+    const auto lines = health::watchdog_timeouts_under_poll_margin(*provider_registry, 2500);
     ASSERT_EQ(lines.size(), 1u);
     EXPECT_NE(lines[0].find("sim0/sensor reports watchdog_timeout_ms=4999"), std::string::npos) << lines[0];
 }
@@ -797,27 +797,25 @@ TEST_F(WatchdogMarginTest, NoClaimIsSilent) {
     // Zero is a watchdog that never arms, and a value that does not parse is
     // not a timeout; neither, nor an unknown device, nor an absent key warns.
     ReportWatchdogTimeouts({{"drive", "0"}, {"sensor", "soon"}, {"ghost", "100"}});
-    EXPECT_TRUE(health::watchdog_timeouts_under_poll_margin(*provider_registry, *registry, 2500).empty());
+    EXPECT_TRUE(health::watchdog_timeouts_under_poll_margin(*provider_registry, 2500).empty());
     ReportWatchdogArmed("true");
-    EXPECT_TRUE(health::watchdog_timeouts_under_poll_margin(*provider_registry, *registry, 2500).empty());
+    EXPECT_TRUE(health::watchdog_timeouts_under_poll_margin(*provider_registry, 2500).empty());
     ON_CALL(*mock_provider, get_health(_)).WillByDefault(Return(false));
-    EXPECT_TRUE(health::watchdog_timeouts_under_poll_margin(*provider_registry, *registry, 2500).empty());
+    EXPECT_TRUE(health::watchdog_timeouts_under_poll_margin(*provider_registry, 2500).empty());
 }
 
 // shortest_watchdog_timeouts (#831): the shortest timeout per provider, read
 // as the margin check reads it, for the poll gap limit.
 TEST_F(WatchdogMarginTest, ShortestTimeoutPerProvider) {
     ReportWatchdogTimeouts({{"drive", "10000"}, {"sensor", "5000"}});
-    EXPECT_EQ(health::shortest_watchdog_timeouts(*provider_registry, *registry),
-              (std::map<std::string, int64_t>{{"sim0", 5000}}));
+    EXPECT_EQ(health::shortest_watchdog_timeouts(*provider_registry), (std::map<std::string, int64_t>{{"sim0", 5000}}));
 }
 
 TEST_F(WatchdogMarginTest, ShortestTimeoutIgnoresNoClaim) {
     ReportWatchdogTimeouts({{"drive", "0"}, {"sensor", "soon"}, {"ghost", "100"}});
-    EXPECT_TRUE(health::shortest_watchdog_timeouts(*provider_registry, *registry).empty());
+    EXPECT_TRUE(health::shortest_watchdog_timeouts(*provider_registry).empty());
     ReportWatchdogTimeouts({{"drive", "0"}, {"sensor", "7000"}, {"ghost", "100"}});
-    EXPECT_EQ(health::shortest_watchdog_timeouts(*provider_registry, *registry),
-              (std::map<std::string, int64_t>{{"sim0", 7000}}));
+    EXPECT_EQ(health::shortest_watchdog_timeouts(*provider_registry), (std::map<std::string, int64_t>{{"sim0", 7000}}));
     ON_CALL(*mock_provider, get_health(_)).WillByDefault(Return(false));
-    EXPECT_TRUE(health::shortest_watchdog_timeouts(*provider_registry, *registry).empty());
+    EXPECT_TRUE(health::shortest_watchdog_timeouts(*provider_registry).empty());
 }

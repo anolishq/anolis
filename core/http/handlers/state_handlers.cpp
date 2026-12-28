@@ -49,13 +49,13 @@ void HttpServer::handle_get_device_state(const httplib::Request &req, httplib::R
     }
 
     const auto inventory = registry_.inventory();
-    const registry::RegisteredDevice *found = inventory->find_device(provider_id, device_id);
-    if (found == nullptr) {
+    const registry::RegisteredDevice *entry = inventory->find_device(provider_id, device_id);
+    if (entry == nullptr) {
         send_json(res, StatusCode::NOT_FOUND,
                   make_error_response(StatusCode::NOT_FOUND, "Device not found: " + provider_id + "/" + device_id));
         return;
     }
-    const auto &device = *found;
+    const auto &device = *entry;
 
     auto state = state_cache_.get_device_state(device.get_handle());
     if (!state) {

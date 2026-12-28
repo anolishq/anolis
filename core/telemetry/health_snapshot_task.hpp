@@ -29,10 +29,6 @@ namespace registry {
 class ProviderRegistry;
 }  // namespace registry
 
-namespace registry {
-class DeviceRegistry;
-}
-
 namespace state {
 class StateCache;
 }
@@ -44,8 +40,7 @@ class InfluxSink;
 class HealthSnapshotTask {
 public:
     HealthSnapshotTask(int interval_ms, std::string runtime_name, registry::ProviderRegistry &provider_registry,
-                       registry::DeviceRegistry &device_registry, state::StateCache &state_cache,
-                       provider::ProviderSupervisor *supervisor, InfluxSink &sink,
+                       state::StateCache &state_cache, provider::ProviderSupervisor *supervisor, InfluxSink &sink,
                        health::StalenessPolicy staleness_policy);
 
     ~HealthSnapshotTask();
@@ -70,7 +65,6 @@ private:
     int interval_ms_;
     std::string runtime_name_;
     registry::ProviderRegistry &provider_registry_;
-    registry::DeviceRegistry &device_registry_;
     state::StateCache &state_cache_;
     provider::ProviderSupervisor *supervisor_;
     InfluxSink &sink_;

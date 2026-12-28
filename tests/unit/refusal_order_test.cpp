@@ -120,8 +120,9 @@ protected:
             ++sent;
             return true;
         }));
-        providers.add_provider("sim0", mock);
-        ASSERT_TRUE(registry.discover_provider("sim0", *mock));
+        std::vector<registry::RegisteredDevice> devices;
+        ASSERT_TRUE(registry.inspect_provider_devices("sim0", *mock, devices));
+        registry.publish_provider("sim0", mock, std::move(devices));
         router.set_mode_manager(&mode, "BLOCK");
         router.set_actuation_latch(&stop);
         router.set_device_loss_latch(&loss);

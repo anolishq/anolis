@@ -280,6 +280,7 @@ bool Runtime::init_providers(std::string &error) {
         supervisor_->register_provider(provider_config.id, provider_config.restart_policy);
 
         // Discover devices, then publish them with the session (#1131).
+        LOG_INFO("[Registry] Discovering provider: " << provider_config.id);
         std::vector<registry::RegisteredDevice> devices;
         if (!registry_->inspect_provider_devices(provider_config.id, *provider, devices)) {
             error = "Discovery failed for provider '" + provider_config.id + "': " + registry_->last_error();
@@ -334,7 +335,7 @@ bool Runtime::init_providers(std::string &error) {
     // The firmware command watchdog is what stops a device when the runtime or
     // its provider is lost (#297). Keyed on the SDK-reserved watchdog_armed
     // metric; a device that does not report it makes no claim and stays quiet.
-    const auto watchdogs = health::actuating_devices_with_watchdog_disarmed(provider_registry_, *registry_);
+    const auto watchdogs = health::actuating_devices_with_watchdog_disarmed(provider_registry_);
     for (const auto &handle : watchdogs.disarmed) {
         LOG_WARN("[Runtime] preflight: " << handle
                                          << " has ACTUATE functions and reports watchdog_armed=false; its firmware "
@@ -348,7 +349,7 @@ bool Runtime::init_providers(std::string &error) {
     }
     // Polling feeds those watchdogs once the runtime runs (#599).
     for (const auto &line :
-         health::watchdog_timeouts_under_poll_margin(provider_registry_, *registry_, config_.polling.interval_ms)) {
+         health::watchdog_timeouts_under_poll_margin(provider_registry_, config_.polling.interval_ms)) {
         LOG_WARN("[Runtime] " << line);
     }
     refresh_poll_gap_limits();
@@ -361,7 +362,7 @@ void Runtime::refresh_poll_gap_limits() {
     // Three quarters of the timeout leaves #599's margin quiet: a 5000 ms
     // board polled every 2500 ms warns from 3750 ms.
     std::map<std::string, std::chrono::milliseconds> gap_limits;
-    for (const auto &[provider_id, timeout_ms] : health::shortest_watchdog_timeouts(provider_registry_, *registry_)) {
+    for (const auto &[provider_id, timeout_ms] : health::shortest_watchdog_timeouts(provider_registry_)) {
         gap_limits.emplace(provider_id, std::chrono::milliseconds(timeout_ms * 3 / 4));
     }
     state_cache_->set_poll_gap_limits(std::move(gap_limits));
@@ -1048,8 +1049,8 @@ bool Runtime::init_telemetry(std::string & /*error*/) {
                                                       config_.health.staleness.stale_after_ms};
                 health_policy.excluded_signals = config_.health.excluded_signals;
                 health_snapshot_task_ = std::make_unique<telemetry::HealthSnapshotTask>(
-                    config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *registry_,
-                    *state_cache_, supervisor_.get(), *telemetry_sink_, std::move(health_policy));
+                    config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *state_cache_,
+                    supervisor_.get(), *telemetry_sink_, std::move(health_policy));
                 health_snapshot_task_->start();
             }
         }

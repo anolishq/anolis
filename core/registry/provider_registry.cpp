@@ -28,9 +28,9 @@ std::shared_ptr<provider::Provider> ProviderRegistry::get_provider(const std::st
     return entry == nullptr ? nullptr : entry->session;
 }
 
-std::unordered_map<std::string, std::shared_ptr<provider::Provider>> ProviderRegistry::get_all_providers() const {
+std::map<std::string, std::shared_ptr<provider::Provider>> ProviderRegistry::get_all_providers() const {
     const auto published = inventory();
-    std::unordered_map<std::string, std::shared_ptr<provider::Provider>> sessions;
+    std::map<std::string, std::shared_ptr<provider::Provider>> sessions;
     for (const auto &[id, entry] : published->providers()) {
         if (entry.session != nullptr) {
             sessions.emplace(id, entry.session);

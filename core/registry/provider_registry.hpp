@@ -5,9 +5,9 @@
  * @brief The published providers' sessions, as the runtime's callers ask for them.
  */
 
+#include <map>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "provider/provider_session.hpp"
@@ -56,8 +56,8 @@ public:
     /** @brief The provider's session, or null if none is published. */
     std::shared_ptr<provider::Provider> get_provider(const std::string &provider_id) const;
 
-    /** @brief Every published session, by provider id, from one inventory. */
-    std::unordered_map<std::string, std::shared_ptr<provider::Provider>> get_all_providers() const;
+    /** @brief Every published session, in order of provider id, from one inventory. */
+    std::map<std::string, std::shared_ptr<provider::Provider>> get_all_providers() const;
 
     /** @brief The ids of the providers with a published session. */
     std::vector<std::string> get_provider_ids() const;

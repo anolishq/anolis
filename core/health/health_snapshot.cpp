@@ -104,8 +104,8 @@ std::vector<std::string> unmatched_excluded_signals(
 }
 
 std::vector<ProviderHealthSnapshot> collect_providers_health(
-    registry::ProviderRegistry &provider_registry, registry::DeviceRegistry &device_registry,
-    state::StateCache &state_cache, provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
+    registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,
+    provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
     std::optional<std::chrono::system_clock::time_point> fixed_now) {
     using namespace std::chrono;
     using SupervisionSnapshot = provider::ProviderSupervisor::ProviderSupervisionSnapshot;
@@ -118,7 +118,13 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
 
     std::vector<ProviderHealthSnapshot> result;
 
-    for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
+    // Each provider's session and its devices from one inventory (#1131).
+    const auto inventory = provider_registry.inventory();
+    for (const auto &[provider_id, published] : inventory->providers()) {
+        if (published.session == nullptr) {
+            continue;
+        }
+        const auto &provider = published.session;
         ProviderHealthSnapshot ps;
         ps.provider_id = provider_id;
 
@@ -147,8 +153,7 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
         const auto now = fixed_now.value_or(system_clock::now());
         ps.state = is_available ? "AVAILABLE" : "UNAVAILABLE";
 
-        // This provider's devices, from one inventory (#1131), without copies.
-        const auto inventory = device_registry.inventory();
+        // This provider's devices, without copies.
         std::vector<const registry::RegisteredDevice *> devices;
         for (const auto &device : inventory->devices()) {
             if (device.provider_id == provider_id) {
@@ -327,12 +332,13 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
     return result;
 }
 
-WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::ProviderRegistry &provider_registry,
-                                                                const registry::DeviceRegistry &device_registry) {
+WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::ProviderRegistry &provider_registry) {
     WatchdogArmedPreflight out;
-    const auto inventory = device_registry.inventory();
-    for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
-        if (!provider->is_available()) {
+    // Sessions and devices from one inventory (#1131).
+    const auto inventory = provider_registry.inventory();
+    for (const auto &[provider_id, published] : inventory->providers()) {
+        const auto &provider = published.session;
+        if (provider == nullptr || !provider->is_available()) {
             continue;
         }
         const auto reported = provider->health(std::nullopt);
@@ -372,13 +378,14 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::Provid
 }
 
 std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderRegistry &provider_registry,
-                                                             const registry::DeviceRegistry &device_registry,
                                                              int polling_interval_ms) {
     std::vector<std::string> out;
     const int64_t margin = 2 * static_cast<int64_t>(polling_interval_ms);
-    const auto inventory = device_registry.inventory();
-    for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
-        if (!provider->is_available()) {
+    // Sessions and devices from one inventory (#1131).
+    const auto inventory = provider_registry.inventory();
+    for (const auto &[provider_id, published] : inventory->providers()) {
+        const auto &provider = published.session;
+        if (provider == nullptr || !provider->is_available()) {
             continue;
         }
         const auto reported = provider->health(std::nullopt);
@@ -405,12 +412,13 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderR
     return out;
 }
 
-std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry,
-                                                          const registry::DeviceRegistry &device_registry) {
+std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry) {
     std::map<std::string, int64_t> out;
-    const auto inventory = device_registry.inventory();
-    for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
-        if (!provider->is_available()) {
+    // Sessions and devices from one inventory (#1131).
+    const auto inventory = provider_registry.inventory();
+    for (const auto &[provider_id, published] : inventory->providers()) {
+        const auto &provider = published.session;
+        if (provider == nullptr || !provider->is_available()) {
             continue;
         }
         const auto reported = provider->health(std::nullopt);

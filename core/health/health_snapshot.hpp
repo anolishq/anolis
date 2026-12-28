@@ -27,12 +27,9 @@ namespace provider {
 class ProviderSupervisor;
 }  // namespace provider
 namespace registry {
+class DeviceRegistry;
 class ProviderRegistry;
 }  // namespace registry
-
-namespace registry {
-class DeviceRegistry;
-}
 
 namespace state {
 class StateCache;
@@ -229,8 +226,8 @@ inline constexpr std::chrono::milliseconds kGetHealthSessionWait{250};
  * @param fixed_now fixed time for deterministic tests; unset reads the clock.
  */
 std::vector<ProviderHealthSnapshot> collect_providers_health(
-    registry::ProviderRegistry &provider_registry, registry::DeviceRegistry &device_registry,
-    state::StateCache &state_cache, provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
+    registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,
+    provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
     std::optional<std::chrono::system_clock::time_point> fixed_now = std::nullopt);
 
 /**
@@ -259,8 +256,7 @@ struct WatchdogArmedPreflight {
     std::vector<std::string> too_old;   ///< "provider/device (watchdog_status_age_ms=<value>)"
 };
 
-WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::ProviderRegistry &provider_registry,
-                                                                const registry::DeviceRegistry &device_registry);
+WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::ProviderRegistry &provider_registry);
 
 /**
  * @brief Startup warnings for devices whose reported `watchdog_timeout_ms` is
@@ -276,7 +272,6 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::Provid
  * @return one line per device, naming it, both values and what to change.
  */
 std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderRegistry &provider_registry,
-                                                             const registry::DeviceRegistry &device_registry,
                                                              int polling_interval_ms);
 
 /**
@@ -289,8 +284,7 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderR
  * reads them; a provider with no device reporting one is absent. One live
  * GetHealth round-trip per available provider.
  */
-std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry,
-                                                          const registry::DeviceRegistry &device_registry);
+std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry);
 
 }  // namespace health
 }  // namespace anolis

@@ -2064,8 +2064,9 @@ TEST(CallRouterSessionTest, TwoCallsRacingOneMinimumIntervalSendOne) {
     ASSERT_TRUE(started.ok()) << started.error().message;
     registry::DeviceRegistry devices;
     registry::ProviderRegistry providers{devices};
-    ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();
-    providers.add_provider("p0", handle);
+    std::vector<registry::RegisteredDevice> discovered;
+    ASSERT_TRUE(devices.inspect_provider_devices("p0", *handle, discovered)) << devices.last_error();
+    devices.publish_provider("p0", handle, std::move(discovered));
     state::StateCache cache(devices, 500);
     ASSERT_TRUE(cache.initialize());
     control::CallRouter calls(devices, cache);
@@ -2114,8 +2115,9 @@ TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     ASSERT_TRUE(started.ok()) << started.error().message;
     registry::DeviceRegistry devices;
     registry::ProviderRegistry providers{devices};
-    ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();
-    providers.add_provider("p0", handle);
+    std::vector<registry::RegisteredDevice> discovered;
+    ASSERT_TRUE(devices.inspect_provider_devices("p0", *handle, discovered)) << devices.last_error();
+    devices.publish_provider("p0", handle, std::move(discovered));
     state::StateCache cache(devices, 500);
     ASSERT_TRUE(cache.initialize());
     control::CallRouter calls(devices, cache);

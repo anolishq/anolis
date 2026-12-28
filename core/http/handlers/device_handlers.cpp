@@ -35,13 +35,13 @@ void HttpServer::handle_get_device_capabilities(const httplib::Request &req, htt
     }
 
     const auto inventory = registry_.inventory();
-    const registry::RegisteredDevice *found = inventory->find_device(provider_id, device_id);
-    if (found == nullptr) {
+    const registry::RegisteredDevice *entry = inventory->find_device(provider_id, device_id);
+    if (entry == nullptr) {
         send_json(res, StatusCode::NOT_FOUND,
                   make_error_response(StatusCode::NOT_FOUND, "Device not found: " + provider_id + "/" + device_id));
         return;
     }
-    const auto &device = *found;
+    const auto &device = *entry;
 
     nlohmann::json response = {{"status", make_status(StatusCode::OK)},
                                {"provider_id", provider_id},
