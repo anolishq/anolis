@@ -234,11 +234,10 @@
         },
         "startup_timeout_ms": {
           "title": "Startup timeout",
-          "description": "Budget (ms) for the whole startup sequence, 5000 to 300000. Startup fails once it is exceeded, checked after each stage.",
+          "description": "Budget (ms) for the whole startup sequence, 5000 to 300000. Startup fails once it is exceeded: the providers' Hello and WaitReady share it, each waiting for the smaller of its own timeout and what is left, and it is checked after each stage. Absent => the sum of every provider's hello_timeout_ms + ready_timeout_ms, plus 30000. A value below that sum is accepted with a warning.",
           "type": "integer",
           "minimum": 5000,
-          "maximum": 300000,
-          "default": 30000
+          "maximum": 300000
         },
         "data_dir": {
           "title": "Data directory",

@@ -5,6 +5,8 @@
  * @brief Runtime configuration types and YAML load/validation entry points.
  */
 
+#include <chrono>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -77,9 +79,10 @@ struct HealthConfig {
  * always begins in IDLE and mode transitions happen through the control plane.
  */
 struct RuntimeModeConfig {
-    std::string name;                  // Instance identifier (optional, for multi-runtime deployments)
-    int shutdown_timeout_ms = 2000;    // Provider graceful shutdown timeout (500-30000ms)
-    int startup_timeout_ms = 30000;    // Overall startup timeout for fail-fast (5000-300000ms)
+    std::string name;                // Instance identifier (optional, for multi-runtime deployments)
+    int shutdown_timeout_ms = 2000;  // Provider graceful shutdown timeout (500-30000ms)
+    // Budget for the whole startup (5000-300000ms); unset, see startup_budget()
+    std::optional<int> startup_timeout_ms;
     std::string data_dir;              // Runtime data directory (latch, run journal); load_config resolves a
                                        // default (anolis-data) or relative one against config_dir (#562)
     bool data_dir_must_exist = false;  // data_dir counts only with its .anolis-store marker (#1077)
@@ -175,6 +178,21 @@ struct RuntimeConfig {
     // to the machine, not to one variant's runtime.name (#482).
     std::string config_dir;
 };
+
+/**
+ * @brief The longest `Hello` and `WaitReady` may take at boot, over all
+ * providers: they start one after another (#754).
+ */
+std::int64_t providers_startup_ms(const RuntimeConfig &config);
+
+/**
+ * @brief The budget for the whole startup (#754).
+ *
+ * `runtime.startup_timeout_ms` when set. Otherwise `providers_startup_ms()` and
+ * 30 s for everything else, so a provider that is ready within its own timeouts
+ * is not refused for being slow.
+ */
+std::chrono::milliseconds startup_budget(const RuntimeConfig &config);
 
 /**
  * @brief Load, normalize, and validate runtime configuration from YAML.

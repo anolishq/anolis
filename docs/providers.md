@@ -103,8 +103,9 @@ Behavior:
    sum is accepted, with a warning at load: a restart then fails whenever
    `Hello` and `WaitReady` together take longer than `timeout_ms`, even though
    each finishes within its own timeout and boot would accept it.
-   Boot has no `restart_policy` budget: each RPC waits for its own timeout, and
-   `runtime.startup_timeout_ms` is checked once all providers have started.
+   Boot has no `restart_policy` budget. There, `Hello` and `WaitReady` share
+   `runtime.startup_timeout_ms` in the same way, across all providers; unset, it
+   leaves room for each provider's own timeouts (#754).
 4. Device inventory is rediscovered after restart.
 5. Circuit opens after `max_attempts` consecutive failures.
 6. While the circuit is open, the runtime makes one restart attempt (a

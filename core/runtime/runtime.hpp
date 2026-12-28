@@ -6,6 +6,7 @@
  */
 
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
@@ -109,7 +110,7 @@ public:
 
 private:
     // Staged initialization helpers
-    bool init_providers(std::string &error);
+    bool init_providers(std::chrono::steady_clock::time_point deadline, std::string &error);
     /**
      * @brief Dry-run every config-declared hook / safe-state call against the
      *        live registry, once providers have reported their capabilities.

@@ -4,7 +4,7 @@
 runtime:
   name: "anolis-main"           # Optional: identify this runtime instance
   shutdown_timeout_ms: 2000     # Provider graceful shutdown timeout (500-30000ms)
-  startup_timeout_ms: 30000     # Overall startup timeout (5000-300000ms)
+  # startup_timeout_ms: 90000   # Whole startup (5000-300000ms); unset allows for the providers' own timeouts
 
 http:
   enabled: true

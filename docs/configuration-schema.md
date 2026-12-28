@@ -33,7 +33,12 @@ Fields:
 
 1. `name` (string, optional)
 2. `shutdown_timeout_ms` (int, bounded)
-3. `startup_timeout_ms` (int, bounded)
+3. `startup_timeout_ms` (int, optional, bounded): the budget for the whole
+   startup. The providers start one after another and share it: each `Hello`
+   and `WaitReady` waits for the smaller of its own timeout and what is left.
+   Unset, it is the sum of every provider's `hello_timeout_ms +
+   ready_timeout_ms`, plus 30 s for the other steps. An explicit value below
+   that sum is accepted with a warning.
 4. `data_dir` (string, optional)
 5. `data_dir_must_exist` (bool, optional, default `false`)
 

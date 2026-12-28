@@ -29,6 +29,13 @@ commit messages only.
 
 ### Fixed
 
+- A provider that is ready within its own `hello_timeout_ms` and
+  `ready_timeout_ms` is no longer refused at startup for being slow (#754).
+  `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider
+  is allowed by default, so a slower one came up and was then shut down. Unset,
+  it now covers every provider's timeouts plus 30 s. Set, it ends the wait for a
+  provider when it runs out, where it was only checked once all of them had
+  started; a value the providers' timeouts exceed gets a warning.
 - `GET /v0/events` holds to its limit of 32 clients when they connect at the same
   moment (#581). With telemetry off, one more could get in. Each stream also has
   its own `sse-N` name in the log; a name could repeat.
