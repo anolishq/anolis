@@ -24,8 +24,8 @@
 #include "health/health_snapshot.hpp"
 #include "http/client_slots.hpp"
 #include "http/http_config.hpp"
-#include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"  // Updated include
+#include "registry/provider_registry.hpp"
 
 // Forward declarations
 namespace anolis {
@@ -71,10 +71,10 @@ struct HttpServerDependencies {
     registry::DeviceRegistry &registry;
     state::StateCache &state_cache;
     control::CallRouter &call_router;
-    provider::ProviderRegistry &provider_registry;
+    registry::ProviderRegistry &provider_registry;
 
     HttpServerDependencies(registry::DeviceRegistry &registry_ref, state::StateCache &state_cache_ref,
-                           control::CallRouter &call_router_ref, provider::ProviderRegistry &provider_registry_ref)
+                           control::CallRouter &call_router_ref, registry::ProviderRegistry &provider_registry_ref)
         : registry(registry_ref),
           state_cache(state_cache_ref),
           call_router(call_router_ref),
@@ -192,7 +192,7 @@ private:
     registry::DeviceRegistry &registry_;
     state::StateCache &state_cache_;
     control::CallRouter &call_router_;
-    provider::ProviderRegistry &provider_registry_;
+    registry::ProviderRegistry &provider_registry_;
     provider::ProviderSupervisor *supervisor_;         // optional: nullptr when supervision disabled
     automation::ParameterManager *parameter_manager_;  // optional
     std::shared_ptr<events::EventEmitter> event_emitter_;

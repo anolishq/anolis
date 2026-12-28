@@ -71,10 +71,10 @@ bool StateCache::initialize() {
     std::vector<PollConfig> new_poll_configs;
     std::unordered_map<std::string, DeviceState> new_device_states;
 
-    // Build polling configuration from registry
-    auto all_devices = registry_.get_all_devices();  // Returns vector<RegisteredDevice> by value
+    // Build polling configuration from the published inventory
+    const auto inventory = registry_.inventory();
 
-    for (const auto &device : all_devices) {
+    for (const auto &device : inventory->devices()) {
         PollConfig config;
         config.provider_id = device.provider_id;
         config.device_id = device.device_id;
@@ -111,6 +111,11 @@ bool StateCache::initialize() {
 }
 
 void StateCache::rebuild_poll_configs(const std::string &provider_id) {
+    rebuild_poll_configs(provider_id, registry_.inventory()->devices());
+}
+
+void StateCache::rebuild_poll_configs(const std::string &provider_id,
+                                      const std::vector<registry::RegisteredDevice> &devices) {
     LOG_INFO("[StateCache] Rebuilding poll configs for provider: " << provider_id);
 
     // Remove old poll configs for this provider
@@ -143,11 +148,10 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id) {
         provider_outage_log_state_.erase(provider_id);
     }
 
-    // Rebuild poll configs from registry for this provider
-    auto all_devices = registry_.get_all_devices();
+    // Rebuild poll configs for this provider's devices
     size_t new_device_count = 0;
 
-    for (const auto &device : all_devices) {
+    for (const auto &device : devices) {
         // Only process devices from the specified provider
         if (device.provider_id != provider_id) {
             continue;
@@ -255,7 +259,7 @@ void StateCache::mark_provider_lost(const std::string &provider_id) {
     }
 }
 
-void StateCache::start_polling(provider::ProviderRegistry &provider_registry) {
+void StateCache::start_polling(registry::ProviderRegistry &provider_registry) {
     if (polling_active_) {
         LOG_WARN("[StateCache] Polling already active");
         return;
@@ -338,7 +342,7 @@ void StateCache::set_poll_gap_limits(std::map<std::string, std::chrono::millisec
     poll_gap_limits_ = std::move(limits);
 }
 
-void StateCache::poll_once(provider::ProviderRegistry &provider_registry) {
+void StateCache::poll_once(registry::ProviderRegistry &provider_registry) {
     if (!initialized_.load(std::memory_order_acquire)) {
         if (!preinit_poll_warning_emitted_.exchange(true, std::memory_order_relaxed)) {
             LOG_WARN("[StateCache] poll_once() called before initialize(); skipping");
@@ -368,7 +372,7 @@ void StateCache::poll_once(provider::ProviderRegistry &provider_registry) {
 }
 
 void StateCache::poll_provider(const std::string &provider_id, const std::vector<const PollConfig *> &configs,
-                               provider::ProviderRegistry &provider_registry) {
+                               registry::ProviderRegistry &provider_registry) {
     auto mark_provider_devices_unavailable = [&]() {
         // Providers exiting under a stop are the shutdown, not a loss (#350).
         const bool shutting_down = shutting_down_();
@@ -495,7 +499,7 @@ void StateCache::note_read_gap(const std::string &provider_id, const std::string
     }
 }
 
-void StateCache::poll_device_now(const std::string &device_handle, provider::ProviderRegistry &provider_registry) {
+void StateCache::poll_device_now(const std::string &device_handle, registry::ProviderRegistry &provider_registry) {
     if (!initialized_.load(std::memory_order_acquire)) {
         if (!preinit_poll_warning_emitted_.exchange(true, std::memory_order_relaxed)) {
             LOG_WARN("[StateCache] poll_device_now() called before initialize(); skipping");

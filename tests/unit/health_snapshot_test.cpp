@@ -13,8 +13,8 @@
 #include <vector>
 
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -77,7 +77,7 @@ class HealthSnapshotCollectorTest : public Test {
 protected:
     void SetUp() override {
         registry = std::make_unique<registry::DeviceRegistry>();
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         mock_provider = std::make_shared<NiceMock<MockProviderHandle>>();
         ON_CALL(*mock_provider, is_available()).WillByDefault(Return(true));
         // No provider-reported ADPP health in these liveness tests.
@@ -173,7 +173,7 @@ protected:
     }
 
     std::unique_ptr<registry::DeviceRegistry> registry;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::shared_ptr<NiceMock<MockProviderHandle>> mock_provider;
     std::unique_ptr<state::StateCache> state_cache;
 };
@@ -637,7 +637,7 @@ class WatchdogPreflightTest : public Test {
 protected:
     void SetUp() override {
         registry = std::make_unique<registry::DeviceRegistry>();
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         mock_provider = std::make_shared<NiceMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
         ON_CALL(*mock_provider, is_available()).WillByDefault(Return(true));
@@ -686,7 +686,7 @@ protected:
     }
 
     std::unique_ptr<registry::DeviceRegistry> registry;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::shared_ptr<NiceMock<MockProviderHandle>> mock_provider;
 };
 

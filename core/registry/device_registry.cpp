@@ -181,80 +181,129 @@ bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
     return true;
 }
 
+namespace {
+
+// Re-index after the device list changed.
+void reindex(const std::vector<RegisteredDevice> &devices, std::unordered_map<std::string, size_t> &by_handle) {
+    by_handle.clear();
+    by_handle.reserve(devices.size());
+    for (size_t i = 0; i < devices.size(); ++i) {
+        by_handle[devices[i].get_handle()] = i;
+    }
+}
+
+}  // namespace
+
+template <typename Change>
+void DeviceRegistry::publish(Change &&change) {
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    auto next = std::make_shared<Inventory>(*current_);
+    change(*next);
+    current_ = std::move(next);
+}
+
 void DeviceRegistry::commit_provider_devices(const std::string &provider_id,
                                              std::vector<RegisteredDevice> discovered_devices, bool replace_existing) {
-    std::unique_lock<std::shared_mutex> lock(mutex_);
-
-    // Replacement commits atomically swap one provider's published inventory so
-    // readers never see a half-cleared, half-rebuilt registry view.
-    if (replace_existing) {
-        auto new_end = std::remove_if(devices_.begin(), devices_.end(), [&provider_id](const RegisteredDevice &device) {
-            return device.provider_id == provider_id;
-        });
-        devices_.erase(new_end, devices_.end());
-    }
-
-    // A device whose handle is already published replaces that entry, so a
-    // handle is never held twice (#558).
-    for (auto &device : discovered_devices) {
-        const std::string handle = device.get_handle();
-        auto existing = std::find_if(devices_.begin(), devices_.end(),
-                                     [&handle](const RegisteredDevice &d) { return d.get_handle() == handle; });
-        if (existing != devices_.end()) {
-            *existing = std::move(device);
-        } else {
-            devices_.push_back(std::move(device));
+    publish([&](Inventory &next) {
+        auto &devices = next.devices_;
+        // A replacement swaps one provider's published devices whole, so a
+        // reader never sees them half cleared, half rebuilt.
+        if (replace_existing) {
+            devices.erase(std::remove_if(devices.begin(), devices.end(),
+                                         [&provider_id](const RegisteredDevice &device) {
+                                             return device.provider_id == provider_id;
+                                         }),
+                          devices.end());
         }
-    }
 
-    handle_to_index_.clear();
-    handle_to_index_.reserve(devices_.size());
-    for (size_t i = 0; i < devices_.size(); ++i) {
-        handle_to_index_[devices_[i].get_handle()] = i;
-    }
+        // A device whose handle is already published replaces that entry, so a
+        // handle is never held twice (#558).
+        for (auto &device : discovered_devices) {
+            const std::string handle = device.get_handle();
+            auto existing = std::find_if(devices.begin(), devices.end(),
+                                         [&handle](const RegisteredDevice &d) { return d.get_handle() == handle; });
+            if (existing != devices.end()) {
+                *existing = std::move(device);
+            } else {
+                devices.push_back(std::move(device));
+            }
+        }
+        reindex(devices, next.by_handle_);
+        ++next.providers_[provider_id].generation;
+    });
+}
+
+void DeviceRegistry::publish_provider(const std::string &provider_id, std::shared_ptr<provider::Provider> session,
+                                      std::vector<RegisteredDevice> discovered_devices) {
+    publish([&](Inventory &next) {
+        auto &devices = next.devices_;
+        devices.erase(std::remove_if(
+                          devices.begin(), devices.end(),
+                          [&provider_id](const RegisteredDevice &device) { return device.provider_id == provider_id; }),
+                      devices.end());
+        for (auto &device : discovered_devices) {
+            devices.push_back(std::move(device));
+        }
+        reindex(devices, next.by_handle_);
+        auto &published = next.providers_[provider_id];
+        published.session = std::move(session);
+        ++published.generation;
+    });
+}
+
+void DeviceRegistry::publish_session(const std::string &provider_id, std::shared_ptr<provider::Provider> session) {
+    publish([&](Inventory &next) {
+        auto &published = next.providers_[provider_id];
+        published.session = std::move(session);
+        ++published.generation;
+    });
+}
+
+void DeviceRegistry::clear_sessions() {
+    publish([](Inventory &next) {
+        for (auto &[id, published] : next.providers_) {
+            (void)id;
+            if (published.session != nullptr) {
+                published.session = nullptr;
+                ++published.generation;
+            }
+        }
+    });
+}
+
+std::shared_ptr<const Inventory> DeviceRegistry::inventory() const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    return current_;
 }
 
 std::optional<RegisteredDevice> DeviceRegistry::get_device_copy(const std::string &provider_id,
                                                                 const std::string &device_id) const {
-    std::string handle = provider_id + "/" + device_id;
-    return get_device_by_handle_copy(handle);
+    return get_device_by_handle_copy(provider_id + "/" + device_id);
 }
 
 std::optional<RegisteredDevice> DeviceRegistry::get_device_by_handle_copy(const std::string &handle) const {
-    // Shared read access - multiple threads can read concurrently
-    std::shared_lock<std::shared_mutex> lock(mutex_);
-
-    auto it = handle_to_index_.find(handle);
-    if (it == handle_to_index_.end()) {
+    const auto published = inventory();
+    const RegisteredDevice *device = published->find_device(handle);
+    if (device == nullptr) {
         return std::nullopt;
     }
-    // Return copy under lock (safe even if registry is cleared by another thread)
-    return devices_[it->second];
+    return *device;
 }
 
-std::vector<RegisteredDevice> DeviceRegistry::get_all_devices() const {
-    // Shared read access - return vector copy
-    std::shared_lock<std::shared_mutex> lock(mutex_);
-    return devices_;  // Copy the vector (RegisteredDevice has implicit copy)
-}
+std::vector<RegisteredDevice> DeviceRegistry::get_all_devices() const { return inventory()->devices(); }
 
 std::vector<RegisteredDevice> DeviceRegistry::get_devices_for_provider(const std::string &provider_id) const {
-    // Shared read access
-    std::shared_lock<std::shared_mutex> lock(mutex_);
-
+    const auto published = inventory();
     std::vector<RegisteredDevice> result;
-    for (const auto &device : devices_) {
+    for (const auto &device : published->devices()) {
         if (device.provider_id == provider_id) {
-            result.push_back(device);  // Copy device
+            result.push_back(device);
         }
     }
     return result;
 }
 
-size_t DeviceRegistry::device_count() const {
-    std::shared_lock<std::shared_mutex> lock(mutex_);
-    return devices_.size();
-}
+size_t DeviceRegistry::device_count() const { return inventory()->devices().size(); }
 
 std::string DeviceRegistry::last_error() const {
     std::shared_lock<std::shared_mutex> lock(mutex_);

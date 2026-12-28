@@ -186,9 +186,6 @@ bool Runtime::initialize(std::string &error) {
 }
 
 bool Runtime::init_core_services(std::string & /*error*/) {
-    // Create registry
-    registry_ = std::make_unique<registry::DeviceRegistry>();
-
     // Create event emitter
     // Subscriber budget:
     //   32  SSE clients   (HttpServer::MAX_SSE_CLIENTS)
@@ -282,13 +279,13 @@ bool Runtime::init_providers(std::string &error) {
         // Register provider with supervisor
         supervisor_->register_provider(provider_config.id, provider_config.restart_policy);
 
-        // Discover devices
-        if (!registry_->discover_provider(provider_config.id, *provider)) {
+        // Discover devices, then publish them with the session (#1131).
+        std::vector<registry::RegisteredDevice> devices;
+        if (!registry_->inspect_provider_devices(provider_config.id, *provider, devices)) {
             error = "Discovery failed for provider '" + provider_config.id + "': " + registry_->last_error();
             return false;
         }
-
-        provider_registry_.add_provider(provider_config.id, provider);
+        registry_->publish_provider(provider_config.id, provider, std::move(devices));
     }
 
     const auto all_devices = registry_->get_all_devices();
@@ -1611,18 +1608,15 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
         return false;
     }
 
-    registry_->commit_provider_devices(provider_id, std::move(replacement_devices), true);
-
-    // Rebuild the cache poll plan before swapping the live provider handle so
-    // subsequent reads and post-call refreshes observe the replacement device
-    // inventory immediately after publication. The provider was lost, so its
-    // devices are unavailable first, even when no poll has seen the loss yet: a
-    // device the new inventory drops is then latched (#801).
+    // The cache first, from the replacement devices, then the session and its
+    // devices in one publish (#1131), so no poll reaches the new session before
+    // the devices are marked lost. The provider was lost, so its devices are
+    // unavailable first, even when no poll has seen the loss yet: a device the
+    // new inventory drops is then latched (#801). Meanwhile the old session,
+    // which no longer answers, stays published with the old devices.
     state_cache_->mark_provider_lost(provider_id);
-    state_cache_->rebuild_poll_configs(provider_id);
-
-    // Swap registry entry only after replacement provider startup + discovery succeeds.
-    provider_registry_.add_provider(provider_id, provider);
+    state_cache_->rebuild_poll_configs(provider_id, replacement_devices);
+    registry_->publish_provider(provider_id, provider, std::move(replacement_devices));
 
     LOG_INFO("[Runtime] Provider " << provider_id << " restarted and devices rediscovered");
 
@@ -1677,7 +1671,7 @@ bool check_behavior_tree(const RuntimeConfig &config, bool &checked, int &unchec
     registry::DeviceRegistry registry;
     state::StateCache state_cache(registry, config.polling.interval_ms);
     control::CallRouter call_router(registry, state_cache);
-    provider::ProviderRegistry provider_registry;
+    registry::ProviderRegistry provider_registry{registry};
     automation::ModeManager mode_manager(automation::RuntimeMode::MANUAL);
     automation::ParameterManager parameter_manager;
     // The tree is loaded against the config's parameters, as at start.

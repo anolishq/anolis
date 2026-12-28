@@ -36,8 +36,8 @@
 #include "control/reissue_worker.hpp"
 #include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
 
@@ -75,7 +75,7 @@ class ReissueOffProviderLockTest : public Test {
 protected:
     void SetUp() override {
         registry = std::make_unique<registry::DeviceRegistry>();
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         mock_provider = std::make_shared<NiceMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
         ON_CALL(*mock_provider, is_available()).WillByDefault(Return(true));
@@ -199,7 +199,7 @@ protected:
 
     runtime::SafetyConfig safety;
     std::unique_ptr<registry::DeviceRegistry> registry;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::shared_ptr<MockProviderHandle> mock_provider;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;

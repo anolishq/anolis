@@ -48,9 +48,9 @@
 #include "http/json.hpp"
 #include "http/server.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "provider/provider_supervisor.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runs/run_journal.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
@@ -121,7 +121,7 @@ protected:
         // Default: no provider-reported health; individual tests override.
         EXPECT_CALL(*mock_provider, get_health(_)).WillRepeatedly(Return(false));
 
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         provider_registry->add_provider("test_provider", mock_provider);
 
         // Configure HTTP server for testing
@@ -293,7 +293,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
     std::shared_ptr<MockProviderHandle> mock_provider;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
 };
@@ -310,7 +310,7 @@ TEST(HttpServerRoutesLogTest, ListsTheRunRegistryRoutes) {
     registry::DeviceRegistry registry;
     state::StateCache state_cache(registry, 100);
     control::CallRouter call_router(registry, state_cache);
-    provider::ProviderRegistry provider_registry;
+    registry::ProviderRegistry provider_registry{registry};
     runtime::HttpConfig http_config;
     http_config.enabled = true;
     http_config.bind = "127.0.0.1";
@@ -1262,7 +1262,7 @@ protected:
         // Default: no provider-reported health; individual tests override.
         EXPECT_CALL(*mock_provider, get_health(_)).WillRepeatedly(Return(false));
 
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         provider_registry->add_provider("test_provider", mock_provider);
 
         // Real supervisor so the health endpoint returns actual policy data
@@ -1302,7 +1302,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
     std::shared_ptr<MockProviderHandle> mock_provider;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<provider::ProviderSupervisor> supervisor;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
@@ -1851,7 +1851,7 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         latch = std::make_unique<control::DeviceLossLatch>();
 
         runtime::HttpConfig http_config;
@@ -1888,7 +1888,7 @@ protected:
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<control::DeviceLossLatch> latch;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
@@ -2048,7 +2048,7 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         safe_state =
             std::make_unique<control::SafeStateController>(*registry, *call_router, *provider_registry, safety);
         safe_state->set_clear_guard([this]() -> std::optional<std::string> { return refusal; });
@@ -2078,7 +2078,7 @@ protected:
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<control::SafeStateController> safe_state;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
@@ -2115,7 +2115,7 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         safe_state =
             std::make_unique<control::SafeStateController>(*registry, *call_router, *provider_registry, safety);
         safe_state->hold("emergency stop in_force: test");
@@ -2146,7 +2146,7 @@ protected:
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<control::SafeStateController> safe_state;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
@@ -2269,7 +2269,7 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
 
         http_config.enabled = true;
         http_config.port = 0;
@@ -2329,7 +2329,7 @@ protected:
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
 };
@@ -2626,7 +2626,7 @@ protected:
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "test_provider";
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         provider_registry->add_provider("test_provider", mock_provider);
 
         runtime::HttpConfig http_config;
@@ -2786,7 +2786,7 @@ protected:
     std::unique_ptr<control::CallRouter> call_router;
     std::shared_ptr<events::EventEmitter> emitter;
     std::shared_ptr<MockProviderHandle> mock_provider;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<HttpServer> server;
     std::thread reader;
     std::mutex frames_mutex;
@@ -3018,7 +3018,7 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
-        provider_registry = std::make_unique<provider::ProviderRegistry>();
+        provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
         mode_manager = std::make_unique<automation::ModeManager>(automation::RuntimeMode::MANUAL);
         bt_runtime = std::make_unique<automation::BTRuntime>(*state_cache, *call_router, *provider_registry,
                                                              *mode_manager, nullptr);
@@ -3076,7 +3076,7 @@ protected:
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
-    std::unique_ptr<provider::ProviderRegistry> provider_registry;
+    std::unique_ptr<registry::ProviderRegistry> provider_registry;
     std::unique_ptr<automation::ModeManager> mode_manager;
     std::unique_ptr<automation::BTRuntime> bt_runtime;
     std::unique_ptr<HttpServer> server;

@@ -11,10 +11,10 @@ namespace http {
 // GET /v0/devices
 //=============================================================================
 void HttpServer::handle_get_devices(const httplib::Request &, httplib::Response &res) {
-    auto devices = registry_.get_all_devices();  // Returns vector<RegisteredDevice> by value
+    const auto inventory = registry_.inventory();
 
     nlohmann::json devices_json = nlohmann::json::array();
-    for (const auto &device : devices) {
+    for (const auto &device : inventory->devices()) {
         devices_json.push_back(encode_device_info(device));
     }
 
@@ -34,13 +34,14 @@ void HttpServer::handle_get_device_capabilities(const httplib::Request &req, htt
         return;
     }
 
-    auto device_opt = registry_.get_device_copy(provider_id, device_id);
-    if (!device_opt.has_value()) {
+    const auto inventory = registry_.inventory();
+    const registry::RegisteredDevice *found = inventory->find_device(provider_id, device_id);
+    if (found == nullptr) {
         send_json(res, StatusCode::NOT_FOUND,
                   make_error_response(StatusCode::NOT_FOUND, "Device not found: " + provider_id + "/" + device_id));
         return;
     }
-    const auto &device = device_opt.value();
+    const auto &device = *found;
 
     nlohmann::json response = {{"status", make_status(StatusCode::OK)},
                                {"provider_id", provider_id},

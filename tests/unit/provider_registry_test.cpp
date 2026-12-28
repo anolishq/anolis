@@ -1,4 +1,4 @@
-#include "provider/provider_registry.hpp"
+#include "registry/provider_registry.hpp"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -18,7 +18,9 @@ using namespace anolis::tests;
 
 class ProviderRegistryTest : public Test {
 protected:
-    void SetUp() override { registry = std::make_unique<provider::ProviderRegistry>(); }
+    void SetUp() override { registry = std::make_unique<registry::ProviderRegistry>(devices); }
+
+    registry::DeviceRegistry devices;
 
     std::shared_ptr<MockProviderHandle> create_mock_provider(const std::string &id) {
         auto mock = std::make_shared<StrictMock<MockProviderHandle>>();
@@ -26,7 +28,7 @@ protected:
         return mock;
     }
 
-    std::unique_ptr<provider::ProviderRegistry> registry;
+    std::unique_ptr<registry::ProviderRegistry> registry;
 };
 
 // ============================================================================

@@ -23,9 +23,11 @@
 namespace anolis {
 
 namespace provider {
-class ProviderRegistry;
 class ProviderSupervisor;
 }  // namespace provider
+namespace registry {
+class ProviderRegistry;
+}  // namespace registry
 
 namespace registry {
 class DeviceRegistry;
@@ -41,7 +43,7 @@ class InfluxSink;
 
 class HealthSnapshotTask {
 public:
-    HealthSnapshotTask(int interval_ms, std::string runtime_name, provider::ProviderRegistry &provider_registry,
+    HealthSnapshotTask(int interval_ms, std::string runtime_name, registry::ProviderRegistry &provider_registry,
                        registry::DeviceRegistry &device_registry, state::StateCache &state_cache,
                        provider::ProviderSupervisor *supervisor, InfluxSink &sink,
                        health::StalenessPolicy staleness_policy);
@@ -67,7 +69,7 @@ private:
 
     int interval_ms_;
     std::string runtime_name_;
-    provider::ProviderRegistry &provider_registry_;
+    registry::ProviderRegistry &provider_registry_;
     registry::DeviceRegistry &device_registry_;
     state::StateCache &state_cache_;
     provider::ProviderSupervisor *supervisor_;

@@ -9,7 +9,7 @@
 #include "control/call_router.hpp"
 #include "control/mode_manager.hpp"
 #include "logging/logger.hpp"
-#include "provider/provider_registry.hpp"
+#include "registry/provider_registry.hpp"
 
 namespace anolis {
 namespace control {
@@ -102,9 +102,9 @@ bool setpoint_matches(const runtime::ModeTransitionCallConfig &setpoint, const s
 // untagged command to "make it safe" (conservative about ACTING). Untagged
 // actuators are still latched; declare a hook/setpoint to drive them.
 std::vector<std::pair<std::string, registry::FunctionSpec>> actuating_functions_for(
-    const registry::DeviceRegistry &registry) {
+    const registry::Inventory &inventory) {
     std::vector<std::pair<std::string, registry::FunctionSpec>> out;
-    for (const auto &device : registry.get_all_devices()) {
+    for (const auto &device : inventory.devices()) {
         for (const auto &[name, spec] : device.capabilities.functions_by_id) {
             (void)name;
             if (spec.category == registry::FunctionCategory::Actuate) {
@@ -120,12 +120,19 @@ std::vector<std::pair<std::string, registry::FunctionSpec>> actuating_functions_
 std::vector<std::string> uncovered_actuating_functions(const registry::DeviceRegistry &registry,
                                                        const CallRouter &call_router,
                                                        const std::vector<runtime::ModeTransitionCallConfig> &calls) {
+    return uncovered_actuating_functions(*registry.inventory(), call_router, calls);
+}
+
+std::vector<std::string> uncovered_actuating_functions(const registry::Inventory &inventory,
+                                                       const CallRouter &call_router,
+                                                       const std::vector<runtime::ModeTransitionCallConfig> &calls) {
     std::vector<std::string> out;
-    for (const auto &[handle, spec] : actuating_functions_for(registry)) {
+    for (const auto &[handle, spec] : actuating_functions_for(inventory)) {
         bool covered = false;
         for (const auto &call : calls) {
             std::string err;
-            if (setpoint_matches(call, handle, spec) && call_router.validate_call(to_call_request(call), err)) {
+            if (setpoint_matches(call, handle, spec) &&
+                call_router.validate_call(inventory, to_call_request(call), err)) {
                 covered = true;
                 break;
             }
@@ -154,7 +161,7 @@ const char *safe_state_kind_to_string(SafeStateKind kind) {
 }
 
 SafeStateController::SafeStateController(const registry::DeviceRegistry &registry, CallRouter &call_router,
-                                         provider::ProviderRegistry &provider_registry,
+                                         registry::ProviderRegistry &provider_registry,
                                          const runtime::SafetyConfig &safety)
     : registry_(registry), call_router_(call_router), provider_registry_(provider_registry), safety_(safety) {}
 
@@ -188,8 +195,8 @@ struct WorkedPlan {
 };
 
 // Whether rung 3's zero call for `spec` would dispatch; why not, when not.
-bool zero_dispatches(const CallRouter &call_router, const std::string &handle, const registry::FunctionSpec &spec,
-                     std::string &why) {
+bool zero_dispatches(const registry::Inventory &inventory, const CallRouter &call_router, const std::string &handle,
+                     const registry::FunctionSpec &spec, std::string &why) {
     CallRequest request;
     request.device_handle = handle;
     request.function_id = spec.function_id;
@@ -199,17 +206,17 @@ bool zero_dispatches(const CallRouter &call_router, const std::string &handle, c
     if (!why.empty()) {
         return false;
     }
-    return call_router.validate_call(request, why);
+    return call_router.validate_call(inventory, request, why);
 }
 
 // The plan, as plan_safe_state() documents it. Every caller that needs the
 // plan, the stop itself included, goes through here, so the status surface,
 // the gate, the preflight and the stop cannot answer differently.
-WorkedPlan work_out_plan(const registry::DeviceRegistry &registry, const CallRouter &call_router,
+WorkedPlan work_out_plan(const registry::Inventory &inventory, const CallRouter &call_router,
                          const runtime::SafetyConfig &safety) {
     WorkedPlan plan;
     const auto &declared = safety.safe_state;
-    const auto actuating = actuating_functions_for(registry);
+    const auto actuating = actuating_functions_for(inventory);
     plan.summary.actuating_functions = actuating.size();
 
     if (!declared.hooks.empty()) {
@@ -217,7 +224,7 @@ WorkedPlan work_out_plan(const registry::DeviceRegistry &registry, const CallRou
         for (const auto &call : declared.hooks) {
             plan.steps.push_back({PlanStep::Kind::Call, &call, {}, {}, {}});
         }
-        plan.summary.uncovered = uncovered_actuating_functions(registry, call_router, declared.hooks);
+        plan.summary.uncovered = uncovered_actuating_functions(inventory, call_router, declared.hooks);
         return plan;
     }
     if (declared.setpoints.empty() && !declared.zero_is_safe) {
@@ -232,7 +239,7 @@ WorkedPlan work_out_plan(const registry::DeviceRegistry &registry, const CallRou
     std::vector<char> targets_actuator(setpoints.size(), 0);
     std::vector<std::string> refusal(setpoints.size());
     for (size_t i = 0; i < setpoints.size(); ++i) {
-        dispatches[i] = call_router.validate_call(to_call_request(setpoints[i]), refusal[i]) ? 1 : 0;
+        dispatches[i] = call_router.validate_call(inventory, to_call_request(setpoints[i]), refusal[i]) ? 1 : 0;
     }
 
     // Per output: its setpoint, else its zero, else reported not driven.
@@ -271,7 +278,7 @@ WorkedPlan work_out_plan(const registry::DeviceRegistry &registry, const CallRou
         }
         if (declared.zero_is_safe) {
             std::string zero_why;
-            if (zero_dispatches(call_router, handle, spec, zero_why)) {
+            if (zero_dispatches(inventory, call_router, handle, spec, zero_why)) {
                 per_output.push_back({PlanStep::Kind::Zero, nullptr, handle, spec, {}});
                 zeroed = true;
                 continue;
@@ -315,7 +322,12 @@ WorkedPlan work_out_plan(const registry::DeviceRegistry &registry, const CallRou
 
 SafeStatePlan plan_safe_state(const registry::DeviceRegistry &registry, const CallRouter &call_router,
                               const runtime::SafetyConfig &safety) {
-    return work_out_plan(registry, call_router, safety).summary;
+    return plan_safe_state(*registry.inventory(), call_router, safety);
+}
+
+SafeStatePlan plan_safe_state(const registry::Inventory &inventory, const CallRouter &call_router,
+                              const runtime::SafetyConfig &safety) {
+    return work_out_plan(inventory, call_router, safety).summary;
 }
 
 const char *failure_cause_to_string(FailureCause cause) {
@@ -393,7 +405,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
     };
 
     EstopResult result;
-    const WorkedPlan plan = work_out_plan(registry_, call_router_, safety_);
+    const WorkedPlan plan = work_out_plan(*registry_.inventory(), call_router_, safety_);
     result.kind = plan.summary.kind;
     result.drives_no_output = plan.summary.drives_no_output();
     for (const auto &step : plan.steps) {

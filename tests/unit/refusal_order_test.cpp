@@ -21,8 +21,8 @@
 #include "control/i_device_loss_latch.hpp"
 #include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -170,7 +170,7 @@ protected:
     registry::DeviceRegistry registry;
     state::StateCache state_cache{registry, 100};
     control::CallRouter router{registry, state_cache};
-    provider::ProviderRegistry providers;
+    registry::ProviderRegistry providers{registry};
     automation::ModeManager mode{RuntimeMode::IDLE};
     StopLatch stop;
     LossLatch loss;

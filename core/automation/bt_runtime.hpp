@@ -32,8 +32,10 @@ class CallRouter;
 }
 namespace provider {
 class Provider;
-class ProviderRegistry;
 }  // namespace provider
+namespace registry {
+class ProviderRegistry;
+}  // namespace registry
 namespace events {
 class EventEmitter;
 }  // namespace events
@@ -96,7 +98,7 @@ public:
      * @param parameter_manager Parameter manager (nullptr if not used)
      */
     BTRuntime(state::StateCache& state_cache, control::CallRouter& call_router,
-              provider::ProviderRegistry& provider_registry, ModeManager& mode_manager,
+              registry::ProviderRegistry& provider_registry, ModeManager& mode_manager,
               ParameterManager* parameter_manager = nullptr);
 
     ~BTRuntime();
@@ -273,7 +275,7 @@ private:
     // Kernel service references (non-owning)
     state::StateCache& state_cache_;
     control::CallRouter& call_router_;
-    provider::ProviderRegistry& provider_registry_;
+    registry::ProviderRegistry& provider_registry_;
     ModeManager& mode_manager_;
     ParameterManager* parameter_manager_;  // nullable
 

@@ -13,7 +13,7 @@ namespace anolis {
 namespace telemetry {
 
 HealthSnapshotTask::HealthSnapshotTask(int interval_ms, std::string runtime_name,
-                                       provider::ProviderRegistry &provider_registry,
+                                       registry::ProviderRegistry &provider_registry,
                                        registry::DeviceRegistry &device_registry, state::StateCache &state_cache,
                                        provider::ProviderSupervisor *supervisor, InfluxSink &sink,
                                        health::StalenessPolicy staleness_policy)

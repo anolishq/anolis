@@ -6,12 +6,12 @@
 #include <optional>
 #include <unordered_map>
 
-#include "../provider/provider_registry.hpp"
 #include "../provider/provider_supervisor.hpp"
 #include "../registry/device_registry.hpp"
 #include "../state/state_cache.hpp"
 #include "health_metrics.hpp"
 #include "provider/provider_session.hpp"
+#include "registry/provider_registry.hpp"
 
 namespace anolis {
 namespace health {
@@ -78,8 +78,8 @@ int64_t effective_signal_stale_after_ms(uint32_t declared_ms, int64_t liveness_s
 std::vector<std::string> unmatched_excluded_signals(
     const std::map<std::string, std::set<std::string>> &excluded_signals, const registry::DeviceRegistry &registry) {
     std::map<std::string, const registry::RegisteredDevice *> by_handle;
-    const auto devices = registry.get_all_devices();
-    for (const auto &device : devices) {
+    const auto inventory = registry.inventory();
+    for (const auto &device : inventory->devices()) {
         by_handle[device.get_handle()] = &device;
     }
 
@@ -104,7 +104,7 @@ std::vector<std::string> unmatched_excluded_signals(
 }
 
 std::vector<ProviderHealthSnapshot> collect_providers_health(
-    provider::ProviderRegistry &provider_registry, registry::DeviceRegistry &device_registry,
+    registry::ProviderRegistry &provider_registry, registry::DeviceRegistry &device_registry,
     state::StateCache &state_cache, provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
     std::optional<std::chrono::system_clock::time_point> fixed_now) {
     using namespace std::chrono;
@@ -147,7 +147,14 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
         const auto now = fixed_now.value_or(system_clock::now());
         ps.state = is_available ? "AVAILABLE" : "UNAVAILABLE";
 
-        auto devices = device_registry.get_devices_for_provider(provider_id);
+        // This provider's devices, from one inventory (#1131), without copies.
+        const auto inventory = device_registry.inventory();
+        std::vector<const registry::RegisteredDevice *> devices;
+        for (const auto &device : inventory->devices()) {
+            if (device.provider_id == provider_id) {
+                devices.push_back(&device);
+            }
+        }
         ps.device_count = devices.size();
 
         // Cadence-derived liveness thresholds (#220): scale with the serialized
@@ -164,7 +171,8 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
             }
         }
 
-        for (const auto &device : devices) {
+        for (const registry::RegisteredDevice *entry : devices) {
+            const registry::RegisteredDevice &device = *entry;
             DeviceHealthSnapshot ds;
             ds.device_id = device.device_id;
 
@@ -319,9 +327,10 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
     return result;
 }
 
-WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(provider::ProviderRegistry &provider_registry,
+WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(registry::ProviderRegistry &provider_registry,
                                                                 const registry::DeviceRegistry &device_registry) {
     WatchdogArmedPreflight out;
+    const auto inventory = device_registry.inventory();
     for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
         if (!provider->is_available()) {
             continue;
@@ -335,8 +344,8 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(provider::Provid
             if (armed == dh.metrics.end()) {
                 continue;  // absent means unknown, not disarmed
             }
-            const auto device = device_registry.get_device_copy(provider_id, dh.device_id);
-            if (!device.has_value()) {
+            const registry::RegisteredDevice *device = inventory->find_device(provider_id, dh.device_id);
+            if (device == nullptr) {
                 continue;
             }
             const auto &functions = device->capabilities.functions_by_id;
@@ -362,11 +371,12 @@ WatchdogArmedPreflight actuating_devices_with_watchdog_disarmed(provider::Provid
     return out;
 }
 
-std::vector<std::string> watchdog_timeouts_under_poll_margin(provider::ProviderRegistry &provider_registry,
+std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderRegistry &provider_registry,
                                                              const registry::DeviceRegistry &device_registry,
                                                              int polling_interval_ms) {
     std::vector<std::string> out;
     const int64_t margin = 2 * static_cast<int64_t>(polling_interval_ms);
+    const auto inventory = device_registry.inventory();
     for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
         if (!provider->is_available()) {
             continue;
@@ -382,7 +392,7 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(provider::ProviderR
                 timeout_ms == 0 || timeout_ms >= margin) {
                 continue;
             }
-            if (!device_registry.get_device_copy(provider_id, dh.device_id).has_value()) {
+            if (inventory->find_device(provider_id, dh.device_id) == nullptr) {
                 continue;
             }
             out.push_back(std::format(
@@ -395,9 +405,10 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(provider::ProviderR
     return out;
 }
 
-std::map<std::string, int64_t> shortest_watchdog_timeouts(provider::ProviderRegistry &provider_registry,
+std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry,
                                                           const registry::DeviceRegistry &device_registry) {
     std::map<std::string, int64_t> out;
+    const auto inventory = device_registry.inventory();
     for (const auto &[provider_id, provider] : provider_registry.get_all_providers()) {
         if (!provider->is_available()) {
             continue;
@@ -413,7 +424,7 @@ std::map<std::string, int64_t> shortest_watchdog_timeouts(provider::ProviderRegi
                 timeout_ms <= 0) {
                 continue;
             }
-            if (!device_registry.get_device_copy(provider_id, dh.device_id).has_value()) {
+            if (inventory->find_device(provider_id, dh.device_id) == nullptr) {
                 continue;
             }
             auto [it, inserted] = out.try_emplace(provider_id, timeout_ms);

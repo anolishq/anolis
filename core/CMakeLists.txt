@@ -123,7 +123,7 @@ add_library(anolis_provider STATIC
     provider/provider_process.cpp
     provider/provider_handle.cpp
     provider/provider_supervisor.cpp
-    provider/provider_registry.cpp
+    registry/provider_registry.cpp
     provider/value_codec.cpp
     provider/device_codec.cpp
     provider/health_codec.cpp

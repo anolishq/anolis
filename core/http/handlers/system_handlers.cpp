@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <map>
 
@@ -35,14 +36,21 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
     nlohmann::json providers_json = nlohmann::json::array();
     size_t total_device_count = 0;
 
-    for (const auto &[provider_id, provider] : provider_registry_.get_all_providers()) {
-        auto devices = registry_.get_devices_for_provider(provider_id);
+    // Sessions and devices from one inventory (#1131).
+    const auto inventory = registry_.inventory();
+    for (const auto &[provider_id, published] : inventory->providers()) {
+        if (published.session == nullptr) {
+            continue;
+        }
+        const size_t device_count =
+            static_cast<size_t>(std::count_if(inventory->devices().begin(), inventory->devices().end(),
+                                              [&](const auto &device) { return device.provider_id == provider_id; }));
 
-        std::string state = provider->is_available() ? "AVAILABLE" : "UNAVAILABLE";
+        std::string state = published.session->is_available() ? "AVAILABLE" : "UNAVAILABLE";
 
-        providers_json.push_back({{"provider_id", provider_id}, {"state", state}, {"device_count", devices.size()}});
+        providers_json.push_back({{"provider_id", provider_id}, {"state", state}, {"device_count", device_count}});
 
-        total_device_count += devices.size();
+        total_device_count += device_count;
     }
 
     // Get current mode from mode manager

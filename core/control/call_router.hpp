@@ -13,9 +13,10 @@
 #include <optional>
 #include <string>
 
-#include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/inventory.hpp"
+#include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
@@ -146,7 +147,7 @@ public:
      * On success, the router issues a best-effort immediate cache refresh for
      * the affected device.
      */
-    CallResult execute_call(const CallRequest &request, provider::ProviderRegistry &provider_registry);
+    CallResult execute_call(const CallRequest &request, registry::ProviderRegistry &provider_registry);
 
     /**
      * @brief Validate device existence, selector resolution, and argument shape.
@@ -170,6 +171,13 @@ public:
      * rather than finding out when it fires.
      */
     bool validate_call(const CallRequest &request, std::string &error, ArgumentFault &argument_fault) const;
+
+    /**
+     * @brief As validate_call, against the given inventory rather than the one
+     *        published now, so a plan worked out for one inventory reads no
+     *        other (#1131).
+     */
+    bool validate_call(const registry::Inventory &inventory, const CallRequest &request, std::string &error) const;
 
     /**
      * @brief Whether execute_call would refuse this request for the e-stop
@@ -226,8 +234,8 @@ private:
 
     // Validation helpers
     // validate_call; a non-null fault asks for a fault in a value to be found first.
-    bool validate_call_impl(const CallRequest &request, std::string &error, ArgumentFault *argument_fault) const;
-    bool validate_device_exists(const std::string &device_handle, std::string &error) const;
+    bool validate_call_impl(const registry::Inventory &inventory, const CallRequest &request, std::string &error,
+                            ArgumentFault *argument_fault) const;
     bool validate_function_exists(const registry::RegisteredDevice &device, const std::string &function_name,
                                   const registry::FunctionSpec *&out_spec, std::string &error) const;
     bool resolve_function_spec(const registry::RegisteredDevice &device, const CallRequest &request,

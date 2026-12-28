@@ -17,9 +17,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
 
@@ -190,6 +190,15 @@ public:
     void rebuild_poll_configs(const std::string &provider_id);
 
     /**
+     * @brief Rebuild one provider's poll configuration from devices not yet
+     *        published.
+     *
+     * A restart rebuilds from the replacement devices before it publishes them
+     * with their session (#1131), so no poll reaches the new session first.
+     */
+    void rebuild_poll_configs(const std::string &provider_id, const std::vector<registry::RegisteredDevice> &devices);
+
+    /**
      * @brief Mark every device of a provider unavailable, as the poll loop does
      *        when it finds the provider gone.
      *
@@ -216,7 +225,7 @@ public:
      * Requires `initialize()` to have completed successfully. If polling is
      * already active, the call is ignored.
      */
-    void start_polling(provider::ProviderRegistry &provider_registry);
+    void start_polling(registry::ProviderRegistry &provider_registry);
 
     /** @brief Stop the background polling threads and wait for them to exit. */
     void stop_polling();
@@ -238,7 +247,7 @@ public:
      *
      * Requires `initialize()` to have completed successfully.
      */
-    void poll_once(provider::ProviderRegistry &provider_registry);
+    void poll_once(registry::ProviderRegistry &provider_registry);
 
     /**
      * @brief Get a snapshot copy of a device's cached state.
@@ -263,7 +272,7 @@ public:
      * observe any resulting state change without waiting for the next full poll
      * cycle.
      */
-    void poll_device_now(const std::string &device_handle, provider::ProviderRegistry &provider_registry);
+    void poll_device_now(const std::string &device_handle, registry::ProviderRegistry &provider_registry);
 
     /** @brief Get the number of devices currently represented in the cache. */
     size_t device_count() const;
@@ -338,7 +347,7 @@ private:
     // Helper: One poll of one provider's devices, with its availability and
     // outage logging. `configs` holds only that provider's poll targets.
     void poll_provider(const std::string &provider_id, const std::vector<const PollConfig *> &configs,
-                       provider::ProviderRegistry &provider_registry);
+                       registry::ProviderRegistry &provider_registry);
 
     // Helper: Record a poll read of a device and warn if it came too long
     // after the last successful one (#831).

@@ -21,11 +21,11 @@
 #include "control/stop_chain.hpp"
 #include "events/event_emitter.hpp"
 #include "http/server.hpp"
-#include "provider/provider_registry.hpp"
 #include "provider/provider_session.hpp"  // Changed to interface
 #include "provider/provider_supervisor.hpp"
 #include "provider/provider_turn.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runs/run_journal.hpp"
 #include "state/state_cache.hpp"
 #include "telemetry/health_snapshot_task.hpp"
@@ -105,7 +105,7 @@ public:
 #endif
     events::EventEmitter &get_event_emitter() { return *event_emitter_; }
 
-    provider::ProviderRegistry &get_provider_registry() { return provider_registry_; }
+    registry::ProviderRegistry &get_provider_registry() { return provider_registry_; }
 
 private:
     // Staged initialization helpers
@@ -200,10 +200,12 @@ private:
 
     RuntimeConfig config_;
 
-    provider::ProviderRegistry provider_registry_;
+    // Publishes the inventory; provider_registry_ reads its sessions from it
+    // (#1131), so it is made first.
+    std::unique_ptr<registry::DeviceRegistry> registry_ = std::make_unique<registry::DeviceRegistry>();
+    registry::ProviderRegistry provider_registry_{*registry_};
     // One turn per provider id, kept across a replacement (#1117).
     provider::ProviderTurns provider_turns_;
-    std::unique_ptr<registry::DeviceRegistry> registry_;
     std::shared_ptr<events::EventEmitter> event_emitter_;  // Shared with StateCache + HTTP
     std::unique_ptr<state::StateCache> state_cache_;
     std::unique_ptr<control::CallRouter> call_router_;

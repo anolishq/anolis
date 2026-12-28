@@ -20,8 +20,8 @@
 #include "control/call_router.hpp"
 #include "control/mode_manager.hpp"
 #include "events/event_emitter.hpp"
-#include "provider/provider_registry.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
 #include "runs/run_journal.hpp"
 #include "state/state_cache.hpp"
 
@@ -48,7 +48,7 @@ TEST(BTRuntimeTest, TickFailsWithoutLoadedTree) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     anolis::automation::ModeManager mode_manager(anolis::automation::RuntimeMode::MANUAL);
 
     anolis::automation::BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
@@ -59,7 +59,7 @@ TEST(BTRuntimeTest, DirectTickUsesTypedServiceContext) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     anolis::automation::ModeManager mode_manager(anolis::automation::RuntimeMode::MANUAL);
     anolis::automation::ParameterManager parameter_manager;
 
@@ -92,7 +92,7 @@ TEST(BTRuntimeTest, AnAnolisNodeInASubTreeGetsItsServices) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     anolis::automation::ModeManager mode_manager(anolis::automation::RuntimeMode::MANUAL);
     anolis::automation::ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", anolis::automation::ParameterType::DOUBLE, 25.0));
@@ -131,7 +131,7 @@ TEST(BTRuntimeTest, NeutralStatusAndDefinitionView) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -163,7 +163,7 @@ TEST(BTRuntimeTest, FailedLoadPreservesPreviousDefinition) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -199,7 +199,7 @@ TEST(BTRuntimeTest, ServiceContextKeyCollisionFailsLoadAndPreservesPrevious) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -239,7 +239,7 @@ TEST(BTRuntimeTest, ConcurrentStatusReadsDuringReloadAreRaceFree) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -302,7 +302,7 @@ TEST(BTRuntimeTest, TickExceptionDrivesFaultAndStopsTicking) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
 
@@ -387,7 +387,7 @@ TEST(BTRuntimeTest, LoadAfterFailureClearsFailedStatus) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -427,7 +427,7 @@ TEST(BTRuntimeTest, EnteringAutoAfterFailureClearsFailedStatus) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, true));
@@ -468,7 +468,7 @@ TEST(BTRuntimeTest, AutoReenteredWhileTheFaultIsHandledStartsANewRun) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, true));
@@ -513,7 +513,7 @@ TEST(BTRuntimeTest, AutoLeftAndReenteredWithinOneTickStartsANewRun) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, false));
@@ -547,7 +547,7 @@ TEST(BTRuntimeTest, ExecutionStatusIsIdleOutsideAuto) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -610,7 +610,7 @@ TEST(BTRuntimeTest, AutoReentryAfterTickExceptionTicksFromRoot) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, true));
@@ -650,7 +650,7 @@ TEST(BTRuntimeTest, EnteringAutoClearsStallCountAndLastError) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("explode", ParameterType::BOOL, false));
@@ -754,7 +754,7 @@ TEST(BTRuntimeTest, TickFaultJournalsCauseBeforeModeChange) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
@@ -824,7 +824,7 @@ TEST(BTRuntimeTest, NonTickModeChangeJournalsSynchronously) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
@@ -916,7 +916,7 @@ TEST(BTRuntimeTest, StopOnTerminalReportsCompletedAndTicksNoMore) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
 
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
@@ -953,7 +953,7 @@ TEST(BTRuntimeTest, StopOnTerminalReportsFailedNotBlocked) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
 
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
@@ -981,7 +981,7 @@ TEST(BTRuntimeTest, RepeatOnTerminalKeepsTicking) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
 
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
@@ -1023,7 +1023,7 @@ TEST(BTRuntimeTest, RepeatedCallFailuresDriveFaultNamingTheCall) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
 
@@ -1074,7 +1074,7 @@ TEST(BTRuntimeTest, RepeatedArgsFailuresDriveFault) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
 
@@ -1103,7 +1103,7 @@ TEST(BTRuntimeTest, EnteringAutoRestartsTheCallFailureCount) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
 
@@ -1136,7 +1136,7 @@ TEST(BTRuntimeTest, EachFailedCallEmitsAnEventAndIsCountedInStatus) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     auto emitter = std::make_shared<anolis::events::EventEmitter>();
@@ -1186,7 +1186,7 @@ TEST(BTRuntimeTest, ASuccessResetsTheCallFailureCount) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
 
@@ -1218,7 +1218,7 @@ TEST(BTRuntimeTest, CallFailureLimitOfOneFaultsOnTheFirstFailure) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
     runtime.set_max_consecutive_call_failures(1);
@@ -1235,7 +1235,7 @@ anolis::automation::LoadOutcome load_tree_xml(const std::string& stem, const std
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
     const auto path = write_tree_file(stem, xml);
@@ -1331,7 +1331,7 @@ anolis::automation::BTRuntime::ConfigCheck check_one_node(const std::string& nod
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     EXPECT_TRUE(parameter_manager.define("setpoint", ParameterType::DOUBLE, 25.0));
@@ -1580,7 +1580,7 @@ std::string load_and_tick(const std::string& stem, const std::string& xml) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
     const auto path = write_tree_file(stem, xml);
@@ -1787,7 +1787,7 @@ TEST(BTRuntimeTest, ANewAutoRunStartsTheTreeFromTheRoot) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     auto emitter = std::make_shared<anolis::events::EventEmitter>();
@@ -1850,7 +1850,7 @@ TEST(BTRuntimeTest, AGatedCallIsSentOnTheFirstTickOfEachAutoRun) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     auto emitter = std::make_shared<anolis::events::EventEmitter>();
@@ -1887,7 +1887,7 @@ TEST(BTRuntimeTest, ANewAutoRunDoesNotReadAnIncludedFileAgain) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     auto emitter = std::make_shared<anolis::events::EventEmitter>();
@@ -1946,7 +1946,7 @@ TEST(BTRuntimeTest, AfterARefusedLoadANewAutoRunHaltsTheLastTree) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     auto emitter = std::make_shared<anolis::events::EventEmitter>();
@@ -2019,7 +2019,7 @@ TEST(BTRuntimeTest, AGatedCallThatKeepsFailingFaultsTheRun) {
         anolis::registry::DeviceRegistry registry;
         anolis::state::StateCache state_cache(registry, 100);
         anolis::control::CallRouter call_router(registry, state_cache);
-        anolis::provider::ProviderRegistry provider_registry;
+        anolis::registry::ProviderRegistry provider_registry{registry};
         ModeManager mode_manager(RuntimeMode::MANUAL);
         ParameterManager parameter_manager;
         auto emitter = std::make_shared<anolis::events::EventEmitter>();
@@ -2054,7 +2054,7 @@ TEST(BTRuntimeTest, AGatedCallWithoutSentIsSentOnce) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     ParameterManager parameter_manager;
     auto emitter = std::make_shared<anolis::events::EventEmitter>();
