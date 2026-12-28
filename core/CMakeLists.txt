@@ -141,6 +141,7 @@ add_library(anolis_provider STATIC
     provider/value_codec.cpp
     provider/device_codec.cpp
     provider/health_codec.cpp
+    provider/provider_turn.cpp
 )
 
 target_include_directories(anolis_provider PUBLIC

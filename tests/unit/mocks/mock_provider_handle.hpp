@@ -112,6 +112,9 @@ public:
     provider::Result<provider::Done> call(const std::string &device_id, const values::FunctionSpec &function,
                                           const std::map<std::string, values::Value> &args,
                                           const provider::DispatchCheck &may_dispatch) override {
+        if (fails_before_dispatch) {
+            return *fails_before_dispatch;
+        }
         if (while_waiting_for_session) {
             while_waiting_for_session();
         }
@@ -131,6 +134,10 @@ public:
         }
         return provider::Done{};
     }
+
+    // Set to fail calls before the dispatch check is asked, as a session no
+    // longer healthy does (#1117).
+    std::optional<provider::ExchangeError> fails_before_dispatch;
 
     // Run while a call waits its turn behind another exchange, before its last
     // check, so a test can change what allowed it (#1004).

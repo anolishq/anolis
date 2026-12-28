@@ -2100,6 +2100,32 @@ TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     fs::remove_all(dir);
 }
 
+// #1117: a session that fails a call without asking the dispatch check (one no
+// longer healthy) is reported as a failed send, not taken for a refusal, and
+// the call was not dispatched, so it does not count for the interval.
+TEST_F(CallRouterTest, ACallFailedBeforeTheDispatchCheckIsAFailedSendThatDoesNotCount) {
+    RegisterMockDeviceWithPolicies();
+    mock_provider->fails_before_dispatch =
+        provider::ExchangeError{anolis::values::Status::Unavailable, "Provider session not healthy"};
+    EXPECT_CALL(*mock_provider, call("dev1", _, "pulse", _, _)).WillOnce(Return(true));
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    CerrCapture log;
+    const auto failed = router->execute_call(req, *provider_registry);
+    EXPECT_FALSE(failed.success);
+    EXPECT_FALSE(failed.dispatched);
+    EXPECT_EQ(failed.status_code, anolis::values::Status::Unavailable);
+    EXPECT_EQ(failed.error_message, "Provider call failed: Provider session not healthy");
+    EXPECT_EQ(log.count("pulse() from"), 1u) << "no call record: " << log.text();
+    EXPECT_EQ(log.count(": CODE_UNAVAILABLE"), 1u) << log.text();
+
+    mock_provider->fails_before_dispatch.reset();
+    const auto sent = router->execute_call(req, *provider_registry);
+    EXPECT_TRUE(sent.success) << "refused for an interval the failed call did not start: " << sent.error_message;
+}
+
 TEST_F(CallRouterTest, MinIntervalExemptsSafeStateCalls) {
     RegisterMockDeviceWithPolicies();
     EXPECT_CALL(*mock_provider, call("dev1", _, "pulse", _, _)).Times(2).WillRepeatedly(Return(true));
