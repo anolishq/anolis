@@ -248,7 +248,14 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     // AUTO. Owned here rather than by StateCache because `anolis_control` links
     // `anolis_state` and not the reverse; StateCache reaches it through the
     // reachability sink wired below.
-    device_loss_latch_ = std::make_unique<control::DeviceLossLatch>();
+    // Without automation nothing can enter AUTO, so a return releases it (#565).
+#if ANOLIS_ENABLE_AUTOMATION
+    const bool has_auto = config_.automation.enabled;
+#else
+    const bool has_auto = false;
+#endif
+    device_loss_latch_ = std::make_unique<control::DeviceLossLatch>(
+        has_auto ? control::DeviceLossLatch::Release::OnAuto : control::DeviceLossLatch::Release::OnReturn);
     call_router_->set_device_loss_latch(device_loss_latch_.get());
     wire_device_loss_latch();
     wire_stop_chain();
@@ -1464,7 +1471,9 @@ void Runtime::reissue_safe_state_for(const std::string &device_handle) {
                               << control::safe_state_kind_to_string(result.kind)
                               << " safe-state call(s), safe_state_achieved="
                               << (result.safe_state_achieved ? "true" : "false")
-                              << ". It stays latched until MANUAL -> AUTO.");
+                              << (device_loss_latch_->release() == control::DeviceLossLatch::Release::OnAuto
+                                      ? ". It stays latched until MANUAL -> AUTO."
+                                      : ""));
     } else {
         LOG_WARN("[Runtime] " << device_handle << " returned while latched, but the planned safe state ("
                               << control::safe_state_kind_to_string(result.kind)

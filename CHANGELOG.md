@@ -33,6 +33,10 @@ commit messages only.
   the tree, so an edit between the two reads ran a tree that neither described,
   and a run recorded the wrong digest. An `<include>` still resolves against the
   directory of the file that names it.
+- With `automation.enabled: false`, a device that was lost leaves
+  `device_loss_latched` when it next reads successfully (#565). It stayed listed
+  until the runtime restarted, and the log asked for a `MANUAL -> AUTO` that
+  such a machine does not have. Its safe state is still re-asserted on return.
 
 ## [0.20.0] - 2026-12-28
 

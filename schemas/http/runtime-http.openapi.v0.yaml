@@ -894,7 +894,9 @@ components:
             unreachable at the transport level. Cleared only by a MANUAL -> AUTO
             transition, and only for a device with a successful read since its loss:
             releasing an emergency stop may permit a restart but
-            must not cause one (ISO 13850 4.1.4). Empty when nothing is latched.
+            must not cause one (ISO 13850 4.1.4). Without automation there is no
+            AUTO to enter, and a successful read clears it. Empty when nothing is
+            latched.
           items:
             type: string
         stop_chain:

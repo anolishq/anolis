@@ -282,14 +282,18 @@ Notes:
    with `FAILED_PRECONDITION`. Manual `POST /v0/call`, mode-transition hooks and
    safe-state calls are unaffected — an operator commanding a device they can
    see is the deliberate action that "permit restarting" means.
-2. Latches clear on a `MANUAL -> AUTO` transition, for devices with a
+2. With automation, latches clear on a `MANUAL -> AUTO` transition, for devices with a
    successful read since their loss, and on nothing else while the runtime runs.
    A device that never reads successfully again, including one removed from the inventory,
    stays latched until the runtime restarts. They are held in memory, so a restarted runtime starts
    with none, in `IDLE`, and automation still needs a deliberate
    `MANUAL -> AUTO`. Releasing
    an emergency stop must not restart the machine (ISO 13850 §4.1.4).
-3. The array is always present and always an array, empty when nothing is
+3. Without automation (`automation.enabled: false`) there is no `AUTO` to enter
+   and no behaviour tree to hold, so a latch clears when the device next reads
+   successfully. Its safe state is re-asserted then, as with automation. The
+   array lists the devices that have not come back.
+4. The array is always present and always an array, empty when nothing is
    latched.
 
 ### Automation and parameters

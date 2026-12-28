@@ -115,7 +115,8 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
     // Devices blocked from autonomous actuation after going unreachable (#285).
     // A latch here means a real actuator is refusing the behaviour tree's
     // commands until an operator re-enters AUTO; that has to be visible on a
-    // surface an operator watches, not only in the journal.
+    // surface an operator watches, not only in the journal. Without automation
+    // it is a device that has not come back yet (#565).
     if (device_loss_latch_ != nullptr) {
         response["device_loss_latched"] = device_loss_latch_->latched();
     }

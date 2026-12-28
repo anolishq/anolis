@@ -45,7 +45,7 @@ RETURN_LINE = f"[Runtime] {HANDLE} returned while latched"
 
 
 class DeviceLossTester:
-    """A machine whose software safe state opens relay 1 on relayio0."""
+    """A machine without automation whose software safe state opens relay 1 on relayio0."""
 
     def __init__(self, runtime_path: Path, provider_path: Path, port: int, timeout: float = 30.0):
         self.port = port
@@ -197,7 +197,10 @@ def check_manual_call_to_a_returning_latched_device_returns(tester: DeviceLossTe
     # All of it happened before the next poll could have read the device.
     since_latch = time.monotonic() - latched_at
     assert since_latch < POLL_INTERVAL_S - 2.0, f"took {since_latch:.1f} s; a poll may have read the device"
-    assert HANDLE in tester.latched(), "a return does not re-arm; only MANUAL -> AUTO does"
+    # No MANUAL -> AUTO exists here to re-arm the device, so its return does,
+    # and the log does not ask for one (#565).
+    assert tester.latched() == [], "nothing can release the device on this machine"
+    assert "MANUAL -> AUTO" not in tester.runtime_log(), tester.runtime_log()[-3000:]
     print(f"  re-asserted once, {since_latch:.2f} s after the latch")
 
 
