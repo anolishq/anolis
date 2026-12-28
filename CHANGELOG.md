@@ -48,7 +48,9 @@ commit messages only.
   function's `min_interval_ms` is asked once the call has its turn, with the
   other checks made then: a call whose turn comes after the interval has passed
   is sent, one refused is told once its turn comes, and one during whose wait
-  the mode left AUTO is refused for that.
+  the mode left AUTO is refused for that. A call inside its interval that finds
+  the provider's session no longer healthy is told `UNAVAILABLE` ("Provider
+  session not healthy") where it was told to retry in so many milliseconds.
 
 - One provider's exchanges take turns in the order they arrive (#1117), in
   place of the provider handle's own lock. A health read that waits at most

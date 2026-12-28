@@ -1146,8 +1146,9 @@ TEST_F(CallRouterValidationTest, OptionalArgumentCanBeOmitted) {
 // =======================
 
 TEST_F(CallRouterTest, ConcurrentCallsSameProvider) {
-    // Regression test for provider_locks_ map race condition
-    // Multiple threads calling the same provider concurrently should not crash
+    // Multiple threads calling the same provider concurrently should not crash.
+    // Written for the router's lock table (removed in #1117); it now exercises
+    // the provider's turn.
 
     RegisterMockDevice();
 
@@ -1180,8 +1181,7 @@ TEST_F(CallRouterTest, ConcurrentCallsSameProvider) {
 }
 
 TEST_F(CallRouterTest, ConcurrentCallsMultipleProviders) {
-    // Test concurrent calls to different providers
-    // This specifically tests the provider_locks_ map insertion race
+    // Concurrent calls to different providers, which take different turns.
 
     // Register devices on multiple providers
     RegisterMockDevice();  // sim0/dev1
@@ -2049,8 +2049,6 @@ TEST_F(CallRouterTest, ACallRefusedAtTheSessionDoesNotCountForTheMinInterval) {
     EXPECT_TRUE(result.success) << result.error_message;
 }
 
-// #1004 as it happened, with the real session: a call waits behind a poll while
-// the stop chain takes the latch, and must not reach the provider afterwards.
 // #1117, #566: two calls racing one min_interval_ms window, from two threads
 // against the real session: the interval is checked and recorded together once
 // a call has the provider's turn, so the provider receives one of them.
@@ -2101,6 +2099,8 @@ TEST(CallRouterSessionTest, TwoCallsRacingOneMinimumIntervalSendOne) {
     fs::remove_all(dir, ec);
 }
 
+// #1004 as it happened, with the real session: a call waits behind a poll while
+// the stop chain takes the latch, and must not reach the provider afterwards.
 TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -2175,6 +2175,24 @@ TEST_F(CallRouterTest, ACallFailedBeforeTheDispatchCheckIsAFailedSendThatDoesNot
     mock_provider->fails_before_dispatch.reset();
     const auto sent = router->execute_call(req, *provider_registry);
     EXPECT_TRUE(sent.success) << "refused for an interval the failed call did not start: " << sent.error_message;
+}
+
+// #1117: the interval is measured when the call has its turn, not when it
+// arrived. A call that arrives too soon but whose turn comes after the interval
+// has passed is sent.
+TEST_F(CallRouterTest, ACallWhoseTurnComesAfterTheIntervalIsSent) {
+    RegisterMockDeviceWithPolicies();
+    EXPECT_CALL(*mock_provider, call("dev1", _, "pulse", _, _)).Times(2).WillRepeatedly(Return(true));
+
+    control::CallRequest req;
+    req.device_handle = "sim0/dev1";
+    req.function_name = "pulse";
+    ASSERT_TRUE(router->execute_call(req, *provider_registry).success);
+
+    // Arrives at once, inside the 200 ms interval, and waits 300 ms for its turn.
+    mock_provider->while_waiting_for_session = [] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); };
+    const auto late = router->execute_call(req, *provider_registry);
+    EXPECT_TRUE(late.success) << "refused for an interval that had passed by its turn: " << late.error_message;
 }
 
 TEST_F(CallRouterTest, MinIntervalExemptsSafeStateCalls) {

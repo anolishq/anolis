@@ -216,9 +216,9 @@ TEST(ModeDispatchTest, TreeCallRefusedOnceTransitionToManualHasStarted) {
     expect_tree_refused_during_transition(RuntimeMode::MANUAL);
 }
 
-// In the router: FAULT commits while the tree's call waits for the provider
-// lock.
-TEST(ModeDispatchTest, TreeCallWaitingForProviderLockIsRefusedAfterFault) {
+// In the router: FAULT commits while the tree's call is about to wait for its
+// turn.
+TEST(ModeDispatchTest, TreeCallAboutToWaitForItsTurnIsRefusedAfterFault) {
     Rig rig(RuntimeMode::AUTO);
     ModeChangingLatch latch;
     latch.mode = &rig.mode;

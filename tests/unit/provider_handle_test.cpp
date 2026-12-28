@@ -483,12 +483,18 @@ TEST(ProviderHandleTest, HandlesGivenOneTurnWaitForEachOther) {
 // about one call per caller; the bound is twice that, for a reader descheduled
 // between its reads. Counted from the provider's own log of what it answered,
 // not from the turn. The widest gap between reads is printed, as a figure.
-TEST(ProviderHandleTest, AReaderIsNotStarvedByCallers) {
+// #1117: with first come, first served, a reader in a loop waits behind at most
+// one call per caller, and callers are not shut out by the reader either. The
+// handle's old mutex let either side starve the other.
+TEST(ProviderHandleTest, AReaderAndItsCallersAreServedInTurn) {
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path dir = fs::temp_directory_path() / ("anolis_starvation_test-" + std::to_string(nonce));
     fs::create_directories(dir);
     const fs::path log = dir / "requests";
+    // The chain file is there, so each read answers at once: the helper
+    // retries a missing one for 50 ms, which would swamp the turn's share.
+    std::ofstream(dir / "chain") << "0";
     anolis::provider::ProviderHandle handle("p0", kEmptyInventoryProviderPath,
                                             {"--stop-chain", dir.string(), "--log-requests", log.string()}, 5000, 1000,
                                             1000, 1000);
@@ -497,14 +503,25 @@ TEST(ProviderHandleTest, AReaderIsNotStarvedByCallers) {
     constexpr int kCallers = 3;
     constexpr int kReads = 60;
     std::atomic<bool> reading{true};
+    std::atomic<int> callers_going{0};
     std::vector<std::thread> callers;
     for (int i = 0; i < kCallers; ++i) {
         callers.emplace_back([&] {
+            bool first = true;
             while (reading.load()) {
                 (void)handle.call("motor0", function(1, "set_pwm"), {{"pwm", anolis::values::Value{int64_t{1}}}},
                                   [] { return true; });
+                if (first) {
+                    first = false;
+                    ++callers_going;
+                }
             }
         });
+    }
+    // The reads start once every caller is in its loop; otherwise the reader
+    // can finish before the threads have started.
+    while (callers_going.load() < kCallers) {
+        std::this_thread::yield();
     }
     std::chrono::steady_clock::duration widest{};
     auto last = std::chrono::steady_clock::now();
@@ -527,10 +544,12 @@ TEST(ProviderHandleTest, AReaderIsNotStarvedByCallers) {
     int calls_since_read = 0;
     int most_calls_between_reads = 0;
     int calls = 0;
+    int gaps_with_a_call = 0;
     for (std::string line; std::getline(in, line);) {
         if (line.rfind("read gpio0", 0) == 0) {
             if (reads > 0) {
                 most_calls_between_reads = std::max(most_calls_between_reads, calls_since_read);
+                gaps_with_a_call += calls_since_read > 0 ? 1 : 0;
             }
             ++reads;
             calls_since_read = 0;
@@ -542,10 +561,15 @@ TEST(ProviderHandleTest, AReaderIsNotStarvedByCallers) {
     std::cout << "[ figure   ] " << kReads << " reads against " << kCallers << " callers (" << calls
               << " calls): widest gap between reads "
               << std::chrono::duration_cast<std::chrono::microseconds>(widest).count()
-              << " us, most calls between two reads " << most_calls_between_reads << std::endl;
+              << " us, most calls between two reads " << most_calls_between_reads << ", gaps with a call "
+              << gaps_with_a_call << " of " << (reads - 1) << std::endl;
     EXPECT_EQ(reads, kReads);
     EXPECT_GT(calls, 0) << "control: the callers must have run";
-    EXPECT_LE(most_calls_between_reads, 2 * kCallers);
+    EXPECT_LE(most_calls_between_reads, 2 * kCallers) << "the callers starved the reader";
+    // Each caller is queued again as soon as its call ends, so with turns
+    // served in order nearly every gap holds a call; half leaves room for a
+    // slow runner.
+    EXPECT_GE(gaps_with_a_call, (kReads - 1) / 2) << "the reader shut the callers out";
     std::error_code ec;
     fs::remove_all(dir, ec);
 }

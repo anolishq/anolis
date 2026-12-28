@@ -58,12 +58,12 @@ struct StopLatch : control::IActuationLatch {
     bool admits_hooks = false;
     // Run when the router asks for the second time: its question just before
     // the call waits for its provider's turn.
-    std::function<void()> while_waiting_for_the_lock;
+    std::function<void()> just_before_the_wait;
     mutable int asked = 0;
 
     bool is_engaged() const override {
-        if (++asked == 2 && while_waiting_for_the_lock) {
-            while_waiting_for_the_lock();
+        if (++asked == 2 && just_before_the_wait) {
+            just_before_the_wait();
         }
         return engaged.load();
     }
@@ -375,7 +375,7 @@ TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedOnceTheCallHasTheTurn) {
     set_mode(RuntimeMode::AUTO);
     mock->while_waiting_for_session = nullptr;
     stop.asked = 0;
-    stop.while_waiting_for_the_lock = [this] { set_mode(RuntimeMode::MANUAL); };
+    stop.just_before_the_wait = [this] { set_mode(RuntimeMode::MANUAL); };
     EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);
 }
 
