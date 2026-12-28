@@ -11,7 +11,9 @@
 
 #include "protocol.pb.h"
 #include "provider/device_codec.hpp"
-#include "provider/i_provider_handle.hpp"
+#include "provider/health_codec.hpp"
+#include "provider/provider_session.hpp"
+#include "provider/value_codec.hpp"
 
 namespace anolis::tests {
 
@@ -25,7 +27,7 @@ using CallResponse = anolis::deviceprovider::v1::CallResponse;
 using GetHealthResponse = anolis::deviceprovider::v1::GetHealthResponse;
 using ValueMap = std::map<std::string, ProtoValue>;
 
-class MockProviderHandle : public provider::IProviderHandle {
+class MockProviderHandle : public provider::Provider {
 public:
     MOCK_METHOD(bool, is_available, (), (const, override));
     MOCK_METHOD(bool, stop, (), (override));
@@ -59,74 +61,87 @@ public:
         }
         return provider::to_described_device(response);
     }
+    // Reads and calls are mocked in the provider's own terms as well, and
+    // converted by the codec ProviderHandle uses (#1101).
     MOCK_METHOD(bool, read_signals,
                 (const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
-                 anolis::deviceprovider::v1::Status_Code &),
-                (override));
-    MOCK_METHOD(bool, call, (const std::string &, uint32_t, const std::string &, const ValueMap &, CallResponse &),
-                (override));
-    MOCK_METHOD(bool, get_health, (GetHealthResponse &), (override));
+                 anolis::deviceprovider::v1::Status_Code &));
+    MOCK_METHOD(bool, call, (const std::string &, uint32_t, const std::string &, const ValueMap &, CallResponse &));
+    // Health is mocked in the provider's own terms too, and converted by the
+    // codec ProviderHandle uses (#1101).
+    MOCK_METHOD(bool, get_health, (GetHealthResponse &));
 
-    // Not a mock method, so strict mocks need no expectation for it: records
-    // the wait, gives up while `session_busy` is set, and otherwise calls the
-    // mocked get_health, so a test that stubs get_health covers both (#411).
-    bool try_get_health(GetHealthResponse &response, std::chrono::milliseconds max_wait) override {
-        last_try_wait = max_wait;
-        return !session_busy && get_health(response);
+    // Not a mock method, so strict mocks need no expectation for it: with a
+    // wait, records it and gives up while `session_busy` is set; otherwise
+    // calls the mocked get_health, so a test that stubs get_health covers both
+    // (#411).
+    provider::Result<provider::ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override {
+        if (max_wait) {
+            last_try_wait = *max_wait;
+            if (session_busy) {
+                return provider::ExchangeError{values::Status::DeadlineExceeded, {}};
+            }
+        }
+        GetHealthResponse response;
+        if (!get_health(response)) {
+            return provider::ExchangeError{values::Status::Unspecified, {}};
+        }
+        return provider::to_provider_report(response);
     }
     bool session_busy = false;
     std::optional<std::chrono::milliseconds> last_try_wait;
 
-    // Not mock methods either: each calls the mocked overload and, when it
-    // fails, reports `own_failure` if a test set one, or else the shared
-    // last_status_code()/last_error(), as the interface's default does. A test
-    // that sets the shared fields to another exchange's failure and
-    // `own_failure` to this one's sees which the caller reports (#950).
+    // Not mock methods either: each calls the mocked one and, when it fails,
+    // reports `own_failure` if a test set one, or else the shared
+    // last_status_code()/last_error() a provider used to keep. A test that
+    // sets the shared fields to another exchange's failure and `own_failure`
+    // to this one's sees which the caller reports (#950).
     std::optional<provider::ExchangeError> own_failure;
-    bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
-                      ReadSignalsResponse &response, provider::ExchangeError &error) override {
+    provider::Result<std::vector<provider::Sample>> read(const std::string &device_id,
+                                                         const std::vector<std::string> &signal_ids) override {
+        ReadSignalsResponse response;
         anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
-        const bool ok = read_signals(device_id, signal_ids, response, code);
-        error.code = provider::to_status(code);
-        if (!ok) {
+        if (!read_signals(device_id, signal_ids, response, code)) {
             if (own_failure) {
-                error = *own_failure;
-            } else {
-                error.message = last_error();
+                return *own_failure;
             }
+            return provider::ExchangeError{provider::to_status(code), last_error()};
         }
-        return ok;
+        return provider::to_samples(response);
     }
-    bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
-              const ValueMap &args, CallResponse &response, provider::ExchangeError &error,
-              const provider::DispatchCheck &may_dispatch) override {
+    provider::Result<provider::Done> call(const std::string &device_id, const values::FunctionSpec &function,
+                                          const std::map<std::string, values::Value> &args,
+                                          const provider::DispatchCheck &may_dispatch) override {
         if (while_waiting_for_session) {
             while_waiting_for_session();
         }
         if (!may_dispatch()) {
-            return false;
+            return provider::ExchangeError{values::Status::FailedPrecondition, {}};
         }
-        const bool ok = call(device_id, function_id, function_name, args, response);
-        if (!ok) {
+        ValueMap wire;
+        for (const auto &[name, value] : args) {
+            wire.emplace(name, provider::to_proto_value(value));
+        }
+        CallResponse response;
+        if (!call(device_id, function.function_id, function.function_name, wire, response)) {
             if (own_failure) {
-                error = *own_failure;
-            } else {
-                error.code = provider::to_status(last_status_code());
-                error.message = last_error();
+                return *own_failure;
             }
+            return provider::ExchangeError{provider::to_status(last_status_code()), last_error()};
         }
-        return ok;
+        return provider::Done{};
     }
 
     // Run while a call waits its turn behind another exchange, before its last
     // check, so a test can change what allowed it (#1004).
     std::function<void()> while_waiting_for_session;
 
-    MOCK_METHOD(std::string, last_error, (), (const, override));
-    MOCK_METHOD(anolis::deviceprovider::v1::Status_Code, last_status_code, (), (const, override));
-    MOCK_METHOD(const std::string &, provider_id, (), (const, override));
+    // The shared fields a provider used to keep; read only by the wrappers
+    // above, and by discovery's.
+    MOCK_METHOD(std::string, last_error, (), (const));
+    MOCK_METHOD(anolis::deviceprovider::v1::Status_Code, last_status_code, (), (const));
 
-    // Helper to store/return ID reference
+    // The provider's id, which tests give the registry
     std::string _id = "sim0";
     std::string _err = "";
 };

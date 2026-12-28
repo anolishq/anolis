@@ -77,7 +77,6 @@ protected:
         provider_registry = std::make_unique<provider::ProviderRegistry>();
         mock_provider = std::make_shared<NiceMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        ON_CALL(*mock_provider, provider_id()).WillByDefault(ReturnRef(mock_provider->_id));
         ON_CALL(*mock_provider, is_available()).WillByDefault(Return(true));
         ON_CALL(*mock_provider, last_error()).WillByDefault(Return("read failed"));
         provider_registry->add_provider("sim0", mock_provider);

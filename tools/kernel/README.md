@@ -32,26 +32,14 @@ holds the same order and refuses a new wrong-way include in CI. Files directly i
 It reads includes, not what the code does with them, so it shows coupling between
 files and not whether a dependency is needed.
 
-## no-protobuf
+## no-protobuf (retired)
 
-Whether the controller needs protobuf, or only uses its types as plain data.
-`protocol.pb.h` here is a hand-written header of plain structs with the accessors
-that the generated one has. `run.sh` builds the controller's source files
-against it, unedited (19 at `5649cba`; 20 after step 4 adds
-`provider/value_codec.cpp`; 21 after step 5 adds `provider/device_codec.cpp`),
-with up to 18 of their unit test files, and runs them.
-
-```bash
-tools/kernel/no-protobuf/run.sh build/ci-linux-release [<checkout>]
-```
-
-At `5649cba` that is 17 test files and 403 tests, and all pass. A test file that
-uses the real provider session needs protobuf, so it is left out, and the script
-says which. Since #1005 that is the router's own, `call_router_test.cpp`, so a
-later commit runs fewer tests and tells less.
-
-It shows that these files compile without protobuf and pass these tests. It says
-nothing about what the tests do not reach, another platform, or speed.
+Whether the controller needed protobuf, or only used its types as plain data.
+`run.sh` built the controller's source files against a hand-written stand-in for
+the generated header. At `5649cba` that was 19 source files and 17 of their test
+files, and all 403 tests passed. Kernel step 5 (#1101) retired it: since then no
+file in `core/` outside `provider/` names protobuf, which `structure.py` shows
+directly. It is in the history at `868f0b9`.
 
 ## explore
 

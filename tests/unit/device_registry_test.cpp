@@ -25,7 +25,6 @@ std::shared_ptr<NiceMock<MockProviderHandle>> provider_listing(const std::string
                                                                std::vector<std::string> ids, bool describable = true) {
     auto provider = std::make_shared<NiceMock<MockProviderHandle>>();
     provider->_id = provider_id;
-    ON_CALL(*provider, provider_id()).WillByDefault(ReturnRef(provider->_id));
     ON_CALL(*provider, is_available()).WillByDefault(Return(true));
     ON_CALL(*provider, list_devices(_)).WillByDefault(Invoke([ids](std::vector<Device> &devices) {
         for (const auto &id : ids) {

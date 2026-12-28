@@ -581,8 +581,9 @@ bad value. Refusing an unknown key or setting at load is new here.
 ### P6. The layer runs in the runtime, behind the provider interface
 
 This was O10, and rests on one spike of one placement. The engine
-is wrapped as an implementation of `IProviderHandle` in the runtime's own
-process. It is given the graph's inputs from the state cache, and a
+is wrapped as an implementation of `Provider`, the provider interface (a
+session and a lifecycle) that replaced `IProviderHandle` in kernel step 5, in
+the runtime's own process. It is given the graph's inputs from the state cache, and a
 thread of its own calls the engine once a period. The graph's published outputs
 are signals of one more provider, in the devices the config puts them
 in ("How a graph's outputs are published"); in the spike they are all

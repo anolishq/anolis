@@ -79,7 +79,6 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         provider_registry = std::make_unique<provider::ProviderRegistry>();
         mock_provider = std::make_shared<NiceMock<MockProviderHandle>>();
-        ON_CALL(*mock_provider, provider_id()).WillByDefault(ReturnRef(mock_provider->_id));
         ON_CALL(*mock_provider, is_available()).WillByDefault(Return(true));
         // No provider-reported ADPP health in these liveness tests.
         ON_CALL(*mock_provider, get_health(_)).WillByDefault(Return(false));
@@ -259,6 +258,68 @@ TEST_F(HealthSnapshotCollectorTest, ReportFromProviderLostDuringGetHealthIsDropp
     ASSERT_EQ(snap.size(), 1u);
     EXPECT_EQ(snap[0].state, "UNAVAILABLE");
     EXPECT_FALSE(snap[0].reported.has_value());
+    EXPECT_FALSE(snap[0].degraded);
+}
+
+// #185: a provider is degraded when it reports itself DEGRADED or FAULT, or
+// when its report has an unreachable or faulted device; every such entry
+// counts, a duplicate included, and a stale one does not (#1101).
+TEST_F(HealthSnapshotCollectorTest, TheReportDecidesDegradedAndTheFailedCount) {
+    namespace adpp = anolis::deviceprovider::v1;
+    RegisterDevices(1);
+    auto poll_time = PollAndGetPollTime();
+    const auto collect = [&] {
+        return health::collect_providers_health(*provider_registry, *registry, *state_cache, nullptr, {500, 0, 0},
+                                                poll_time + std::chrono::milliseconds(100));
+    };
+
+    ON_CALL(*mock_provider, get_health(_)).WillByDefault(Invoke([](GetHealthResponse &response) {
+        response.mutable_provider()->set_state(adpp::ProviderHealth::STATE_DEGRADED);
+        return true;
+    }));
+    auto snap = collect();
+    ASSERT_EQ(snap.size(), 1u);
+    ASSERT_TRUE(snap[0].reported.has_value());
+    EXPECT_EQ(snap[0].reported->state, "STATE_DEGRADED");
+    EXPECT_EQ(snap[0].failed_device_count, 0);
+    EXPECT_TRUE(snap[0].degraded);
+
+    ON_CALL(*mock_provider, get_health(_)).WillByDefault(Invoke([](GetHealthResponse &response) {
+        response.mutable_provider()->set_state(adpp::ProviderHealth::STATE_FAULT);
+        return true;
+    }));
+    snap = collect();
+    ASSERT_EQ(snap.size(), 1u);
+    ASSERT_TRUE(snap[0].reported.has_value());
+    EXPECT_EQ(snap[0].reported->state, "STATE_FAULT");
+    EXPECT_EQ(snap[0].failed_device_count, 0);
+    EXPECT_TRUE(snap[0].degraded);
+
+    ON_CALL(*mock_provider, get_health(_)).WillByDefault(Invoke([](GetHealthResponse &response) {
+        response.mutable_provider()->set_state(adpp::ProviderHealth::STATE_OK);
+        for (const auto &[id, state] : std::vector<std::pair<std::string, adpp::DeviceHealth::State>>{
+                 {"lost0", adpp::DeviceHealth::STATE_UNREACHABLE},
+                 {"broken0", adpp::DeviceHealth::STATE_FAULT},
+                 {"broken0", adpp::DeviceHealth::STATE_FAULT},
+                 {"late0", adpp::DeviceHealth::STATE_STALE}}) {
+            auto *device = response.add_devices();
+            device->set_device_id(id);
+            device->set_state(state);
+        }
+        return true;
+    }));
+    snap = collect();
+    ASSERT_EQ(snap.size(), 1u);
+    EXPECT_EQ(snap[0].failed_device_count, 3);
+    EXPECT_TRUE(snap[0].degraded);
+
+    ON_CALL(*mock_provider, get_health(_)).WillByDefault(Invoke([](GetHealthResponse &response) {
+        response.mutable_provider()->set_state(adpp::ProviderHealth::STATE_OK);
+        response.add_devices()->set_device_id("dev0");
+        return true;
+    }));
+    snap = collect();
+    ASSERT_EQ(snap.size(), 1u);
     EXPECT_FALSE(snap[0].degraded);
 }
 
@@ -579,7 +640,6 @@ protected:
         provider_registry = std::make_unique<provider::ProviderRegistry>();
         mock_provider = std::make_shared<NiceMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        ON_CALL(*mock_provider, provider_id()).WillByDefault(ReturnRef(mock_provider->_id));
         ON_CALL(*mock_provider, is_available()).WillByDefault(Return(true));
         provider_registry->add_provider("sim0", mock_provider);
 

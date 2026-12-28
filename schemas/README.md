@@ -25,6 +25,10 @@ Compatibility notes for current wave:
 5. Contract tooling enforces schema draft lock and meta-validation:
    - schema must declare Draft-07
    - schema must pass JSON Schema meta-validation before instance checks
+6. Every property has a `title` and a `description`, and a `default` wherever the
+   runtime applies a fixed value for an absent key. The contract validator checks the
+   annotations; `tests/unit/config_schema_defaults_test.cpp` checks each `default`
+   against what `load_config` applies.
 
 ## Machine Profile Schema
 

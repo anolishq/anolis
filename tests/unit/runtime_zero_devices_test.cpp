@@ -166,7 +166,7 @@ TEST(RuntimeZeroDevicesTest, ARestartThatListsNoDevicesIsASuccessfulRestart) {
 
     // The supervisor restarts it (50 ms backoff); a restart that comes back
     // with no devices used to fail, leaving the dead handle in place.
-    std::shared_ptr<anolis::provider::IProviderHandle> current;
+    std::shared_ptr<anolis::provider::Provider> current;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < deadline) {
         current = runtime.get_provider_registry().get_provider("bread0");
@@ -231,7 +231,7 @@ TEST(RuntimeZeroDevicesTest, ARestartThatDropsAPolledDeviceLatchesItWithoutAPoll
     std::ofstream(drop) << "drop";     // the restarted helper will not list sensor0
     std::ofstream(trigger) << "exit";  // the helper removes it and exits
 
-    std::shared_ptr<anolis::provider::IProviderHandle> current;
+    std::shared_ptr<anolis::provider::Provider> current;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (std::chrono::steady_clock::now() < deadline) {
         current = runtime.get_provider_registry().get_provider("bread0");

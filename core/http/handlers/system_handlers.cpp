@@ -10,7 +10,6 @@
 #include "../../control/safe_state.hpp"
 #include "../../health/health_snapshot.hpp"
 #include "../../logging/logger.hpp"
-#include "../../provider/i_provider_handle.hpp"    // Need provider definition for handle_get_runtime_status
 #include "../../provider/provider_supervisor.hpp"  // For ProviderSupervisionSnapshot
 #include "../../registry/device_registry.hpp"
 #include "../../runs/run_journal.hpp"
@@ -18,6 +17,7 @@
 #include "../json.hpp"
 #include "../server.hpp"
 #include "control/mode_manager.hpp"
+#include "provider/provider_session.hpp"  // Need provider definition for handle_get_runtime_status
 #include "utils.hpp"
 
 namespace anolis {

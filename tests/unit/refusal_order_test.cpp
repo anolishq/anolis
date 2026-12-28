@@ -80,7 +80,6 @@ class RefusalOrderTest : public ::testing::Test {
 protected:
     void SetUp() override {
         mock->_id = "sim0";
-        ON_CALL(*mock, provider_id()).WillByDefault(ReturnRef(mock->_id));
         ON_CALL(*mock, is_available()).WillByDefault(Invoke([this] {
             if (while_looking_it_up) {
                 while_looking_it_up();

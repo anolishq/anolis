@@ -32,14 +32,28 @@ std::chrono::milliseconds elapsed_since(std::chrono::steady_clock::time_point st
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
 }
 
+// A start, with its own error as the failure message.
+::testing::AssertionResult started(anolis::provider::ProviderHandle &handle,
+                                   std::optional<std::chrono::milliseconds> budget = std::nullopt) {
+    const auto result = handle.start(budget);
+    if (result.ok()) {
+        return ::testing::AssertionSuccess();
+    }
+    return ::testing::AssertionFailure() << result.error().message;
+}
+
+// A function to call, by the id and name a provider knows it by.
+anolis::values::FunctionSpec function(uint32_t id, const std::string &name) {
+    anolis::values::FunctionSpec spec;
+    spec.function_id = id;
+    spec.function_name = name;
+    return spec;
+}
+
 // Starts a ReadSignals that the provider never answers, and returns once it
 // has had time to take the session.
 std::future<bool> start_stuck_read(anolis::provider::ProviderHandle &handle) {
-    auto stuck = std::async(std::launch::async, [&handle] {
-        adpp::ReadSignalsResponse response;
-        adpp::Status_Code status{};
-        return handle.read_signals("dev0", {}, response, status);
-    });
+    auto stuck = std::async(std::launch::async, [&handle] { return handle.read("dev0", {}).ok(); });
     std::this_thread::sleep_for(200ms);
     return stuck;
 }
@@ -52,9 +66,10 @@ TEST(ProviderHandleTest, StartFailsOnHelloProtocolVersionMismatch) {
 
     anolis::provider::ProviderHandle handle("proto-mismatch", helper_path.string(), {}, 1000, 1000, 1000, 1000);
 
-    EXPECT_FALSE(handle.start(std::nullopt).ok());
-    EXPECT_NE(handle.last_error().find("Protocol version mismatch"), std::string::npos)
-        << "Unexpected error: " << handle.last_error();
+    const auto result = handle.start(std::nullopt);
+    ASSERT_FALSE(result.ok());
+    EXPECT_NE(result.error().message.find("Protocol version mismatch"), std::string::npos)
+        << "Unexpected error: " << result.error().message;
     EXPECT_FALSE(handle.is_available());
 }
 
@@ -89,7 +104,7 @@ TEST(ProviderHandleTest, ListDevicesKeepsTheProvidersOrder) {
     anolis::provider::ProviderHandle handle("p0", kEmptyInventoryProviderPath,
                                             {"--mixed", "--allowed-values", "--stop-chain", dir.string()}, 5000, 1000,
                                             1000, 1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    ASSERT_TRUE(started(handle));
     const auto listed = handle.list_devices();
     ASSERT_TRUE(listed.ok()) << listed.error().message;
     EXPECT_EQ(listed.value(), (std::vector<std::string>{"rlht1", "dcmt3", "gpio0", "motor0"}));
@@ -101,23 +116,24 @@ TEST(ProviderHandleTest, ListDevicesKeepsTheProvidersOrder) {
 TEST(ProviderHandleTest, TryGetHealthAnswersOnAnIdleSession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
                                             1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
-    adpp::GetHealthResponse response;
-    EXPECT_TRUE(handle.try_get_health(response, 250ms)) << handle.last_error();
+    ASSERT_TRUE(started(handle));
+    const auto read = handle.health(250ms);
+    EXPECT_TRUE(read.ok()) << read.error().message;
     handle.stop();
 }
 
-// #411: behind a call that holds the session, try_get_health gives up after
-// its wait instead of the call's timeout.
+// #411: behind a call that holds the session, a health read with a wait gives
+// up after it instead of the call's timeout.
 TEST(ProviderHandleTest, TryGetHealthGivesUpOnABusySession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
                                             1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    ASSERT_TRUE(started(handle));
     auto stuck = start_stuck_read(handle);
 
     const auto start = std::chrono::steady_clock::now();
-    adpp::GetHealthResponse response;
-    EXPECT_FALSE(handle.try_get_health(response, 250ms));
+    const auto read = handle.health(250ms);
+    ASSERT_FALSE(read.ok());
+    EXPECT_EQ(read.error().code, anolis::values::Status::DeadlineExceeded);
     const auto waited = elapsed_since(start);
     EXPECT_GE(waited, 250ms);
     EXPECT_LT(waited, 1000ms) << "waited out the stuck read";
@@ -126,17 +142,16 @@ TEST(ProviderHandleTest, TryGetHealthGivesUpOnABusySession) {
     handle.stop();
 }
 
-// The plain get_health still queues behind the stuck read, which is what the
-// startup watchdog preflight relies on.
+// A health read without a wait still queues behind the stuck read, which is
+// what the startup watchdog preflight relies on.
 TEST(ProviderHandleTest, GetHealthWaitsForABusySession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
                                             1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    ASSERT_TRUE(started(handle));
     auto stuck = start_stuck_read(handle);
 
     const auto start = std::chrono::steady_clock::now();
-    adpp::GetHealthResponse response;
-    handle.get_health(response);
+    (void)handle.health(std::nullopt);
     EXPECT_GE(elapsed_since(start), 1000ms) << "did not wait for the stuck read";
 
     EXPECT_FALSE(stuck.get());
@@ -159,7 +174,7 @@ anolis::provider::ProviderHandle slow_startup_handle() {
 
 TEST(ProviderHandleTest, StartGivesHelloAndWaitReadyEachTheirOwnTimeout) {
     auto handle = slow_startup_handle();
-    EXPECT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    EXPECT_TRUE(started(handle));
     EXPECT_TRUE(handle.is_available());
     EXPECT_TRUE(handle.stop());
 }
@@ -167,18 +182,20 @@ TEST(ProviderHandleTest, StartGivesHelloAndWaitReadyEachTheirOwnTimeout) {
 TEST(ProviderHandleTest, StartWithinRefusesWhenHelloAndWaitReadyTogetherOutlastTheBudget) {
     auto handle = slow_startup_handle();
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_FALSE(handle.start(1000ms).ok());
+    const auto result = handle.start(1000ms);
+    EXPECT_FALSE(result.ok());
     const auto waited = elapsed_since(start);
     EXPECT_GE(waited, 1000ms);
     EXPECT_LT(waited, 2000ms) << "WaitReady waited its own timeout, not what Hello left of the budget";
-    EXPECT_FALSE(handle.last_error().empty());
+    ASSERT_FALSE(result.ok());
+    EXPECT_FALSE(result.error().message.empty());
     EXPECT_FALSE(handle.is_available());
     EXPECT_TRUE(handle.stop()) << "the refused provider was not reaped";
 }
 
 TEST(ProviderHandleTest, StartWithinAcceptsWhenHelloAndWaitReadyFitTheBudget) {
     auto handle = slow_startup_handle();
-    EXPECT_TRUE(handle.start(5000ms).ok()) << handle.last_error();
+    EXPECT_TRUE(started(handle, 5000ms));
     EXPECT_TRUE(handle.is_available());
     EXPECT_TRUE(handle.stop());
 }
@@ -207,7 +224,7 @@ int wait_ready_hint(bool budgeted) {
     anolis::provider::ProviderHandle handle("hint", kEmptyInventoryProviderPath,
                                             {"--hello-delay-ms", "300", "--hint-to", hint_file.string()}, 1000, 3000,
                                             5000, 500);
-    EXPECT_TRUE(budgeted ? handle.start(4000ms).ok() : handle.start(std::nullopt).ok()) << handle.last_error();
+    EXPECT_TRUE(budgeted ? started(handle, 4000ms) : started(handle));
     handle.stop();
     int hint = -1;
     std::ifstream(hint_file) >> hint;
@@ -223,7 +240,7 @@ TEST(ProviderHandleTest, HelloSendsTheRuntimeVersionAsClientVersion) {
     std::filesystem::remove(hello_file);
     anolis::provider::ProviderHandle handle("hello", kEmptyInventoryProviderPath, {"--hello-to", hello_file.string()},
                                             1000, 3000, 5000, 500);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    ASSERT_TRUE(started(handle));
     handle.stop();
     std::string client_version;
     std::ifstream(hello_file) >> client_version;
@@ -239,28 +256,22 @@ TEST(ProviderHandleTest, WaitReadyHintIsWhatHelloLeftOfTheBudget) {
     EXPECT_LE(hint, 3700) << "Hello took 300 ms of the 4000 ms budget";
 }
 
-// #950: a failed exchange reports its own code and message, though the
-// provider's shared last error has since moved on to another exchange.
+// #950: a failed exchange reports its own code and message, whatever exchange
+// came after it.
 TEST(ProviderHandleTest, AFailedExchangeKeepsItsOwnErrorAfterAnotherExchange) {
     anolis::provider::ProviderHandle handle("fails", kEmptyInventoryProviderPath, {"--fail-calls"}, 1000, 1000, 1000,
                                             1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    ASSERT_TRUE(started(handle));
 
-    adpp::CallResponse call_response;
-    anolis::provider::ExchangeError call_error;
-    EXPECT_FALSE(handle.call("rlht0", 2, "set_mode", {}, call_response, call_error, [] { return true; }));
+    const auto called = handle.call("rlht0", function(2, "set_mode"), {}, [] { return true; });
+    const auto read = handle.read("dcmt1", {"pwm"});
 
-    adpp::ReadSignalsResponse read_response;
-    anolis::provider::ExchangeError read_error;
-    EXPECT_FALSE(handle.read_signals("dcmt1", {"pwm"}, read_response, read_error));
-
-    EXPECT_EQ(anolis::values::Status::FailedPrecondition, call_error.code);
-    EXPECT_NE(call_error.message.find("rlht0/set_mode refused"), std::string::npos) << call_error.message;
-    EXPECT_EQ(anolis::values::Status::Unavailable, read_error.code);
-    EXPECT_NE(read_error.message.find("dcmt1 did not answer"), std::string::npos) << read_error.message;
-    // The shared field is the later exchange's, which is what a caller that
-    // looked after the call would have reported.
-    EXPECT_NE(handle.last_error().find("dcmt1"), std::string::npos) << handle.last_error();
+    ASSERT_FALSE(called.ok());
+    ASSERT_FALSE(read.ok());
+    EXPECT_EQ(anolis::values::Status::FailedPrecondition, called.error().code);
+    EXPECT_NE(called.error().message.find("rlht0/set_mode refused"), std::string::npos) << called.error().message;
+    EXPECT_EQ(anolis::values::Status::Unavailable, read.error().code);
+    EXPECT_NE(read.error().message.find("dcmt1 did not answer"), std::string::npos) << read.error().message;
     handle.stop();
 }
 
@@ -271,7 +282,7 @@ TEST(ProviderHandleTest, AFailedExchangeKeepsItsOwnErrorAfterAnotherExchange) {
 TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
     anolis::provider::ProviderHandle handle("fails", kEmptyInventoryProviderPath, {"--fail-calls"}, 1000, 1000, 1000,
                                             1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
+    ASSERT_TRUE(started(handle));
     // The race shows in 6 of 10 runs at 5000 rounds and 9 of 10 at 20000 (#951).
     // A round trip to the helper costs about 10 ms on Windows against well under
     // one on Linux, so there 20000 took 8 minutes: the code is the same, and the
@@ -286,22 +297,18 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
 
     std::thread caller([&] {
         for (int i = 0; i < kRounds; ++i) {
-            adpp::CallResponse response;
-            anolis::provider::ExchangeError error;
-            handle.call("rlht0", 2, "set_mode", {}, response, error, [] { return true; });
-            if (error.code != anolis::values::Status::FailedPrecondition ||
-                error.message.find("rlht0/set_mode refused") == std::string::npos) {
+            const auto called = handle.call("rlht0", function(2, "set_mode"), {}, [] { return true; });
+            if (called.ok() || called.error().code != anolis::values::Status::FailedPrecondition ||
+                called.error().message.find("rlht0/set_mode refused") == std::string::npos) {
                 ++call_wrong;
             }
         }
     });
     std::thread reader([&] {
         for (int i = 0; i < kRounds; ++i) {
-            adpp::ReadSignalsResponse response;
-            anolis::provider::ExchangeError error;
-            handle.read_signals("dcmt1", {"pwm"}, response, error);
-            if (error.code != anolis::values::Status::Unavailable ||
-                error.message.find("dcmt1 did not answer") == std::string::npos) {
+            const auto read = handle.read("dcmt1", {"pwm"});
+            if (read.ok() || read.error().code != anolis::values::Status::Unavailable ||
+                read.error().message.find("dcmt1 did not answer") == std::string::npos) {
                 ++read_wrong;
             }
         }
@@ -315,7 +322,7 @@ TEST(ProviderHandleTest, ConcurrentFailuresEachReportTheirOwnError) {
 }
 
 // #1004: a call that waits behind a read is asked about only once the read is
-// over, and a refusal sends nothing and leaves the last exchange's error alone.
+// over, and a refusal sends nothing and leaves the session healthy.
 TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -324,15 +331,10 @@ TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
     std::ofstream(dir / "hold_read") << "1";
     anolis::provider::ProviderHandle handle("held", kEmptyInventoryProviderPath, {"--stop-chain", dir.string()}, 15000,
                                             1000, 1000, 1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
-    const std::string error_before = handle.last_error();
+    ASSERT_TRUE(started(handle));
 
     std::atomic<bool> read_over{false};
-    auto read = std::async(std::launch::async, [&] {
-        adpp::ReadSignalsResponse response;
-        adpp::Status_Code status;
-        return handle.read_signals("gpio0", {"chain_open"}, response, status);
-    });
+    auto read = std::async(std::launch::async, [&] { return handle.read("gpio0", {"chain_open"}).ok(); });
     for (int i = 0; i < 500 && !fs::exists(dir / "reading"); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -340,14 +342,15 @@ TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
 
     std::atomic<int> asked{0};
     bool asked_after_read = false;
-    anolis::provider::ExchangeError error;
     auto call = std::async(std::launch::async, [&] {
-        adpp::CallResponse response;
-        return handle.call("motor0", 1, "set_pwm", {}, response, error, [&] {
-            ++asked;
-            asked_after_read = read_over.load();
-            return false;
-        });
+        return handle
+            .call("motor0", function(1, "set_pwm"), {},
+                  [&] {
+                      ++asked;
+                      asked_after_read = read_over.load();
+                      return false;
+                  })
+            .ok();
     });
     // Long enough for the call to reach the session. If it has not, the check
     // below still holds, so a slow host cannot fail this.
@@ -361,22 +364,55 @@ TEST(ProviderHandleTest, ACallIsAskedAboutOnceItHasTheSession) {
     EXPECT_EQ(1, asked.load());
     EXPECT_TRUE(asked_after_read);
     EXPECT_FALSE(fs::exists(dir / "calls")) << "a refused call was sent";
-    EXPECT_EQ(adpp::Status_Code_CODE_OK, handle.last_status_code());
-    EXPECT_EQ(error_before, handle.last_error());
     EXPECT_TRUE(handle.is_available());
     handle.stop();
     fs::remove_all(dir);
+}
+
+// #1059: a reply that accepts a call and is still running it is a failure that
+// names the provider and the operation, and says the call was sent; the session
+// stays healthy, since the provider answered.
+TEST(ProviderHandleTest, AnAsynchronousReplyIsAFailureThatSaysTheCallWasSent) {
+    anolis::provider::ProviderHandle handle("async0", kEmptyInventoryProviderPath, {"--async-calls"}, 1000, 1000, 1000,
+                                            1000);
+    ASSERT_TRUE(started(handle));
+    const auto called = handle.call("dev0", function(1, "calibrate"), {}, [] { return true; });
+    ASSERT_FALSE(called.ok());
+    EXPECT_EQ(anolis::values::Status::Unimplemented, called.error().code);
+    EXPECT_NE(called.error().message.find("async0"), std::string::npos) << called.error().message;
+    EXPECT_NE(called.error().message.find("op-7"), std::string::npos) << called.error().message;
+    EXPECT_NE(called.error().message.find("was sent"), std::string::npos) << called.error().message;
+    EXPECT_TRUE(handle.is_available());
+    handle.stop();
+}
+
+// A call goes to the provider with the spec's function id (#1101).
+TEST(ProviderHandleTest, ACallSendsTheSpecsFunctionId) {
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("anolis_call_id_test-" + std::to_string(nonce));
+    fs::create_directories(dir);
+    anolis::provider::ProviderHandle handle("p0", kEmptyInventoryProviderPath, {"--stop-chain", dir.string()}, 5000,
+                                            1000, 1000, 1000);
+    ASSERT_TRUE(started(handle));
+    const auto called = handle.call("motor0", function(7, "set_pwm"), {}, [] { return true; });
+    EXPECT_TRUE(called.ok()) << called.error().message;
+    handle.stop();
+    std::string recorded;
+    std::getline(std::ifstream(dir / "calls"), recorded);
+    EXPECT_EQ(recorded, "motor0/7");
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 // A reply with no call in it fails the call as INTERNAL, not as the envelope's OK.
 TEST(ProviderHandleTest, AReplyWithNoCallFailsAsInternal) {
     anolis::provider::ProviderHandle handle("bare", kEmptyInventoryProviderPath, {"--bare-calls"}, 1000, 1000, 1000,
                                             1000);
-    ASSERT_TRUE(handle.start(std::nullopt).ok()) << handle.last_error();
-    adpp::CallResponse response;
-    anolis::provider::ExchangeError error;
-    EXPECT_FALSE(handle.call("dev0", 1, "f", {}, response, error, [] { return true; }));
-    EXPECT_EQ(anolis::values::Status::Internal, error.code);
-    EXPECT_EQ("Response missing call field", error.message);
+    ASSERT_TRUE(started(handle));
+    const auto called = handle.call("dev0", function(1, "f"), {}, [] { return true; });
+    ASSERT_FALSE(called.ok());
+    EXPECT_EQ(anolis::values::Status::Internal, called.error().code);
+    EXPECT_EQ("Response missing call field", called.error().message);
     handle.stop();
 }

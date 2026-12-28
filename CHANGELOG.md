@@ -32,8 +32,22 @@ commit messages only.
   an empty mount point or one holding only `runs/`, so an upgrade never latches
   a machine whose store is there. It keeps a value the config already sets,
   `false` included, and never writes the marker through a symbolic link.
+- The runtime-config schema gives every property a `title` and a
+  `description`, and a `default` wherever the runtime applies a fixed value
+  for an absent key (#293), so a client can explain a config without keeping
+  its own copy. A unit test fails when a schema default differs from what
+  `load_config` applies, and the contract validator fails on a property with
+  no title or description. The accepted configs are unchanged.
 
 ### Changed
+
+- A call reply with `CODE_OK` and `operation_id` set, which says the provider
+  accepted the call and is still running it, is a failed call (#1059). It read
+  as a finished one. The call fails with `UNIMPLEMENTED`, which HTTP answers as
+  `INTERNAL` with 500, and its message names the provider and the operation id
+  and says the call was sent and may still be running: the device acts on it,
+  and the runtime does not wait for it. No provider sets `operation_id`;
+  asynchronous calls are not supported.
 
 - A device that a provider describes with more than 32 tags shows the first 32
   by key in `/v0/providers/health`'s `descriptor_tags` (#1098). Which 32 it

@@ -53,7 +53,6 @@ struct Rig {
 
     explicit Rig(RuntimeMode initial, const std::string &manual_policy = "OVERRIDE") : mode(initial) {
         mock->_id = "sim0";
-        ON_CALL(*mock, provider_id()).WillByDefault(ReturnRef(mock->_id));
         ON_CALL(*mock, is_available()).WillByDefault(Return(true));
         ON_CALL(*mock, list_devices(_)).WillByDefault(Invoke([](std::vector<Device> &devices) {
             Device dev;

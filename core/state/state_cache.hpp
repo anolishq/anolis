@@ -17,9 +17,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "protocol.pb.h"
-#include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
+#include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
@@ -347,13 +346,12 @@ private:
 
     // Helper: Poll single device
     bool poll_device(const std::string &provider_id, const std::string &device_id,
-                     const std::vector<std::string> &signal_ids, provider::IProviderHandle &provider);
+                     const std::vector<std::string> &signal_ids, provider::ProviderSession &provider);
 
     // Helper: Update cached values from ReadSignalsResponse (emits events on change)
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void update_device_state(const std::string &device_handle, const std::string &provider_id,
-                             const std::string &device_id,
-                             const anolis::deviceprovider::v1::ReadSignalsResponse &response);
+                             const std::string &device_id, const std::vector<provider::Sample> &samples);
 
     // Helper: Emit state update event
     void emit_state_update(const std::string &provider_id, const std::string &device_id, const std::string &signal_id,

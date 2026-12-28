@@ -22,8 +22,8 @@
 #include "control/reissue_worker.hpp"
 #include "events/event_emitter.hpp"
 #include "mocks/mock_provider_handle.hpp"
-#include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
+#include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
 
 using namespace anolis;
@@ -36,7 +36,6 @@ protected:
         registry = std::make_unique<registry::DeviceRegistry>();
         provider_registry = std::make_unique<provider::ProviderRegistry>();
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
         provider_registry->add_provider("sim0", mock_provider);
     }
@@ -1407,7 +1406,6 @@ TEST(StateCachePollingTest, SlowProviderDoesNotDelayAnotherProvidersPolls) {
     auto add_provider = [&](const std::string &provider_id, const std::string &device_id) {
         auto provider = std::make_shared<NiceMock<MockProviderHandle>>();
         provider->_id = provider_id;
-        ON_CALL(*provider, provider_id()).WillByDefault(ReturnRef(provider->_id));
         ON_CALL(*provider, is_available()).WillByDefault(Return(true));
         ON_CALL(*provider, list_devices(_)).WillByDefault(Invoke([device_id](std::vector<Device> &devices) {
             Device device;
@@ -1482,7 +1480,6 @@ TEST(StateCachePollingTest, WarnsWhenAProviderGoesPastItsPollGapLimit) {
     auto add_provider = [&](const std::string &provider_id, std::chrono::milliseconds read_time) {
         auto provider = std::make_shared<NiceMock<MockProviderHandle>>();
         provider->_id = provider_id;
-        ON_CALL(*provider, provider_id()).WillByDefault(ReturnRef(provider->_id));
         ON_CALL(*provider, is_available()).WillByDefault(Return(true));
         ON_CALL(*provider, list_devices(_)).WillByDefault(Invoke([](std::vector<Device> &devices) {
             Device device;
