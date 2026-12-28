@@ -39,13 +39,12 @@ Mount the disk and restart the runtime.
 **A software stop can take many seconds on a busy provider.** Each call a stop
 sends waits its turn behind the exchanges already queued for that provider, the
 runtime's own polls included, in the order they arrived (#1117); a stop has no
-priority yet (#986). The time
-grows with the number of stop calls, with the provider's reply time and with the
-number of clients calling it. In a test with a simulated provider that takes
-200 ms to reply, three clients calling it and a stop of three calls, the last
-one reached the provider after a median of 4.7 s when the clients called a read
-function and 2.3 s when they called an actuating one, which a stop refuses.
-0.19.0 took 10.7 s and 2.4 s.
+priority yet (#986). The time grows with the number of stop calls, with the
+provider's reply time and with the number of clients calling it. In a test with
+a simulated provider that takes 200 ms to reply, three clients calling it and a
+stop of three calls, the last one reached the provider after a median of 4.7 s
+when the clients called a read function and 2.3 s when they called an actuating
+one, which a stop refuses. 0.19.0 took 10.7 s and 2.4 s.
 
 If a provider goes down during a stop, that call and the stop's later calls to
 it fail, as in 0.19.0. The reply to `POST /v0/estop` is still 200, with
@@ -90,8 +89,8 @@ not replace a wired one.
 
 **Installs:**
 
-- `OBSERVABILITY_RETENTION` takes whole units of a second or more, or `0` to keep
-  everything. Write `1.5h` as `1h30m` (#96). With any other value, or with
+- `OBSERVABILITY_RETENTION` takes whole units of a second or more, or `0` to
+  keep everything. Write `1.5h` as `1h30m` (#96). With any other value, or with
   `/root/.influxdbv2/configs` left from another InfluxDB, a first setup warns
   and skips InfluxDB and Grafana, and the rest of the install carries on.
 - A first `--with-telemetry-export` install with no version pinned gets 0.3.0,
