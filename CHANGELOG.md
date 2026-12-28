@@ -148,19 +148,21 @@ commit messages only.
   protector and fortified libc calls (#97). The published binaries already have
   all of these, from the defaults of Ubuntu's GCC, and nothing checked that they
   stay.
-- **Breaking:** the runtime no longer loads a config whose safety safe-state or
-  mode-transition call has a `device_handle` naming a provider not in
-  `providers[]` (#1061); `polling.min_rates` already required it. Such a call
-  passed `--check-config` and failed only when it ran, at startup or at a stop,
-  as a missing device. Declare the provider, or correct or remove the call.
+- **Breaking:** the runtime no longer loads a config whose safety safe-state
+  call or, with automation enabled, mode-transition call has a `device_handle`
+  naming a provider not in `providers[]` (#1061); `polling.min_rates` already
+  required it. Such a call passed `--check-config`. Startup logged that it could
+  not be dispatched, and it failed when it ran: at startup, at a stop or at a
+  mode change. Correct the handle, declare the provider, or remove the call.
 - **Breaking:** the runtime no longer loads a config with a
   `safety.stop_chain` status signal or device, or a `health.excluded_signals`
   entry, on a provider not in `providers[]` (#1079). Such a status signal read
   `unknown`, so the machine started with its stop latch held; such a device or
-  exclusion had no effect. This is a breaking change for a config that still
-  names a provider it no longer declares: declare the provider, or remove the
-  entry. The behaviour tree check now words this refusal the same way:
-  `names no provider in providers[]`.
+  exclusion had no effect. This is a breaking change for a config that misspells
+  a provider or still names one it no longer declares: correct the handle,
+  declare the provider, or remove the entry. Without a status signal the runtime
+  observes no stop, so remove that one only if none is wired. The behaviour tree
+  check now words this refusal the same way: `names no provider in providers[]`.
 
 ### Fixed
 
