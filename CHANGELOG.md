@@ -22,9 +22,13 @@ upgrading; the entries below have the detail.
 
 **Upgrading.** `install.sh` checks the config the machine will run. If 0.20.0
 refuses it, the install fails, says what to fix and puts the previous version
-back. It does not check the project's other variants. For those, and for an
-upgrade made any other way, run the new `anolis-runtime --check-config <file>`
-first.
+back. It does not check the project's other variants for the changes below. For
+those, and for an upgrade made any other way, run the new runtime's check first,
+with the installed API token in its environment:
+
+```bash
+sudo sh -c 'set -a; . /etc/anolis/runtime.env; <new anolis-runtime> --check-config <file>'
+```
 
 **A machine whose data disk is missing starts stopped.** An upgrade sets
 `runtime.data_dir_must_exist: true` in the kept config where it can tell that
@@ -32,14 +36,32 @@ the data store is there (#1077). If that disk is not mounted at a later start,
 the runtime starts with its stop latched, refuses to clear it and keeps no runs.
 Mount the disk and restart the runtime.
 
+**A software stop can take many seconds on a busy provider.** Each call a stop
+sends waits its turn behind the exchanges already queued for that provider, the
+runtime's own polls included, in the order they arrived (#1117); a stop has no
+priority yet (#986). The time
+grows with the number of stop calls, with the provider's reply time and with the
+number of clients calling it. In a test with a simulated provider that takes
+200 ms to reply, three clients calling it and a stop of three calls, the last
+one reached the provider after a median of 4.7 s when the clients called a read
+function and 2.3 s when they called an actuating one, which a stop refuses.
+0.19.0 took 10.7 s and 2.4 s.
+
+If a provider goes down during a stop, that call and the stop's later calls to
+it fail, as in 0.19.0. The reply to `POST /v0/estop` is still 200, with
+`safe_state_achieved: false`, and the latch holds. Do not rely on the calls
+being sent again: the runtime does that only for a device it saw become
+unreachable. Send the stop again once the provider is back. A software stop does
+not replace a wired one.
+
 **Configs the runtime no longer loads:**
 
 - A flat telemetry key such as `telemetry.influx_url`. Move it under
   `telemetry.influxdb`, without the `influx_` prefix.
 - `automation.behavior_tree_path`. Rename it to `automation.behavior_tree`.
 - For both of those: if the new key is already there, delete the old one
-  instead. 0.19.0 ignored the old key then, and of two keys with one name the
-  runtime takes the first.
+  instead. 0.19.0 ignored the old key then, unless the new one was null, and of
+  two keys with one name the runtime takes the first.
 - A handle on a provider that is not in `providers[]`, in a safe-state call, a
   mode-transition call with automation enabled (#1061), a `safety.stop_chain`
   status signal or device, or `health.excluded_signals` (#1079). Correct the
@@ -68,28 +90,12 @@ Mount the disk and restart the runtime.
 
 **Installs:**
 
-- `OBSERVABILITY_RETENTION` takes whole units of a second or more. Write `1.5h`
-  as `1h30m` (#96). With any other value, or with
+- `OBSERVABILITY_RETENTION` takes whole units of a second or more, or `0` to keep
+  everything. Write `1.5h` as `1h30m` (#96). With any other value, or with
   `/root/.influxdbv2/configs` left from another InfluxDB, a first setup warns
   and skips InfluxDB and Grafana, and the rest of the install carries on.
-- A new install gets anolis-telemetry-export 0.3.0, which writes a run's label
-  as `label`, not `experiment_label`.
-
-**A software stop can take many seconds on a busy provider.** Each call a stop
-sends waits its turn behind the exchanges already queued for that provider, in
-the order they arrived (#1117); a stop has no priority yet (#986). The time
-grows with the number of stop calls, with the provider's reply time and with the
-number of clients calling it. In a test with a simulated provider that takes
-200 ms to reply, three clients calling it and a stop of three calls, the last
-one reached the provider after a median of 4.7 s when the clients called a read
-function and 2.3 s when they called an actuating one, which a stop refuses.
-0.19.0 took 10.7 s and 2.4 s.
-
-If a provider goes down during a stop, that call and the stop's later calls to
-it fail, and they are not sent again when it comes back, as in 0.19.0. The reply
-to `POST /v0/estop` is still 200, with `safe_state_achieved: false`. The latch
-holds. Send the stop again once the provider is back. A software stop does not
-replace a wired one.
+- A first `--with-telemetry-export` install with no version pinned gets 0.3.0,
+  which writes a run's label as `label`, not `experiment_label`.
 
 ### Added
 
