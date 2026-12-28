@@ -1,7 +1,7 @@
 # RFC: a kernel for the runtime
 
 **Status:** accepted. Tracked under anolishq/anolis#1009, in the steps below;
-steps 0 and 1 are done. Measured at anolis `5649cba`, before either. Each item is
+steps 0 to 5 are done. Measured at anolis `5649cba`, before any. Each item is
 **Decided** (a choice I have made), **Proposed** (with its evidence; the steps
 test it) or **Open** (with what would settle it). The sizes and loops of `core/`,
 the files that name protobuf types, the tests that pass without protobuf and the
