@@ -16,6 +16,12 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <pthread.h>
+
+#include <csignal>
+#endif
+
 #include "anolis_build_config.hpp"
 
 namespace {
@@ -214,6 +220,49 @@ TEST(ProviderHandleTest, StartWithinCutsHelloToTheBudget) {
     EXPECT_FALSE(handle.is_available());
     EXPECT_TRUE(handle.stop()) << "the refused provider was not reaped";
 }
+
+// #559: a stop during startup does not wait out Hello or WaitReady, which can
+// be minutes, and the provider is reaped as on any failed start.
+TEST(ProviderHandleTest, AStopEndsTheWaitForHelloAndForWaitReady) {
+    for (const std::string delayed : {"--hello-delay-ms", "--ready-delay-ms"}) {
+        SCOPED_TRACE(delayed);
+        anolis::provider::ProviderHandle handle("slow", kEmptyInventoryProviderPath, {delayed, "20000"}, 1000, 30000,
+                                                30000, 500);
+        const auto start = std::chrono::steady_clock::now();
+        handle.abandon_start_when([start] { return elapsed_since(start) >= 1000ms; });
+        const auto result = handle.start(std::nullopt);
+        EXPECT_LT(elapsed_since(start), 5000ms);
+        ASSERT_FALSE(result.ok());
+        EXPECT_EQ(result.error().message, "The runtime is stopping");
+        EXPECT_FALSE(handle.is_available());
+        EXPECT_TRUE(handle.stop()) << "the provider was not reaped";
+    }
+}
+
+#ifndef _WIN32
+// #559: SIGTERM and SIGINT now arrive while providers start, and a signal
+// always interrupts poll(). That is not a failure of the provider's pipe.
+TEST(ProviderHandleTest, ASignalDuringAWaitForTheProviderDoesNotFailIt) {
+    struct sigaction caught = {};
+    struct sigaction previous = {};
+    caught.sa_handler = [](int) {};
+    ASSERT_EQ(sigaction(SIGUSR1, &caught, &previous), 0);
+    {
+        auto handle = slow_startup_handle();
+        const pthread_t waiting = pthread_self();
+        std::thread signaller([waiting] {
+            for (int i = 0; i < 20; ++i) {
+                std::this_thread::sleep_for(20ms);
+                pthread_kill(waiting, SIGUSR1);
+            }
+        });
+        EXPECT_TRUE(started(handle));
+        signaller.join();
+        EXPECT_TRUE(handle.stop());
+    }
+    sigaction(SIGUSR1, &previous, nullptr);
+}
+#endif
 
 // The provider is told how long it has: WaitReady's max_wait_ms_hint is the
 // wait the runtime will give it, its own ready timeout at boot and what is left

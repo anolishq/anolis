@@ -342,6 +342,13 @@ def test_signal_handling_suite(runtime_exe: Path, provider_exe: Path, unique_por
 
 
 @pytest.mark.integration
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM], ids=["sigint", "sigterm"])
+def test_stop_during_startup(runtime_exe: Path, provider_exe: Path, unique_port: int, tmp_path: Path, sig) -> None:
+    signal_handling_suite.test_stop_during_startup(runtime_exe, provider_exe, sig, unique_port, tmp_path)
+
+
+@pytest.mark.integration
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize(
     "check",

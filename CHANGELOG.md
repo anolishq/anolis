@@ -33,6 +33,9 @@ commit messages only.
   the tree, so an edit between the two reads ran a tree that neither described,
   and a run recorded the wrong digest. An `<include>` still resolves against the
   directory of the file that names it.
+- `SIGINT` or `SIGTERM` during startup shuts the runtime down in order and exits
+  0 (#559). It ended the process at once, so a provider that does not exit when
+  its stdin closes was left running and kept its hardware.
 
 ## [0.20.0] - 2026-12-28
 

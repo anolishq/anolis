@@ -74,13 +74,14 @@ systemd unit, and with `--with-observability` also `INFLUXDB_TOKEN`.
 `SIGINT` (Ctrl+C) and `SIGTERM` stop the runtime: it stops the HTTP server and
 shuts down each provider, waiting up to `runtime.shutdown_timeout_ms`.
 
+During startup they do the same. The wait for a provider's `Hello` or
+`WaitReady` ends at once; any other step in progress, such as driving the
+outputs to their safe state, finishes first. The providers started so far are
+then shut down, and the runtime exits 0.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Normal shutdown, or `--check-config`, `--version` or `--help` succeeded |
+| 0 | Normal shutdown, a stop during startup included, or `--check-config`, `--version` or `--help` succeeded |
 | 1 | Unknown argument, missing or invalid config, or a startup failure |
-
-The signal handlers are installed once startup finishes, so `SIGINT` or
-`SIGTERM` while providers are still starting ends the process by the signal
-instead ([#559](https://github.com/anolishq/anolis/issues/559)).
