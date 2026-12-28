@@ -94,6 +94,9 @@ SDKs reach 1.0 separately, after they adopt controller-loss
   push that changed only ignored paths starts neither, so that commit has no run: run
   `gh workflow run extended.yml --ref <tag>` and `gh workflow run hardening.yml --ref <tag>`, then re-run the
   release's failed jobs once both pass.
+- **Release binary checks**: the CI lanes that build what a release ships, and the release jobs, run
+  `.ci/check-minimum-os.sh` and `.ci/check-hardening.sh` on the binary before packing it. The hardening comes from the
+  defaults of the build image's GCC, so a build elsewhere, on Debian for example, can lack some of it.
 - **Periodic lanes**: weekly: the restart-churn soak (Sundays), dependency-scan and metrics (Mondays); metrics also runs
   on every push to `main`.
 

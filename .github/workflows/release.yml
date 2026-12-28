@@ -102,6 +102,7 @@ jobs:
             exit 1
           fi
           .ci/check-minimum-os.sh "${BINARY}"
+          .ci/check-hardening.sh "${BINARY}"
           mkdir -p staging/bin
           cp "${BINARY}" staging/bin/
           tar -czf "${ARTIFACT}" -C staging .
@@ -205,6 +206,7 @@ jobs:
             exit 1
           fi
           .ci/check-minimum-os.sh "${BINARY}"
+          .ci/check-hardening.sh "${BINARY}"
           mkdir -p staging/bin
           cp "${BINARY}" staging/bin/
           tar -czf "${ARTIFACT}" -C staging .

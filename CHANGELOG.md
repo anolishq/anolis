@@ -133,6 +133,12 @@ commit messages only.
   job names each one that is missing, failed or still running. A commit
   whose push changed only ignored paths has no run: dispatch both on the tag,
   then re-run the release (`docs/dependencies.md`).
+- CI and the release now fail when a Linux runtime binary lacks the hardening its
+  compiler adds by default: a position-independent executable, read-only
+  relocations with immediate binding, a non-executable stack, the stack
+  protector and fortified libc calls (#97). The published binaries already have
+  all of these, from the defaults of Ubuntu's GCC, and nothing checked that they
+  stay.
 
 ### Fixed
 

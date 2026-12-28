@@ -57,20 +57,23 @@ OK="GLIBC_2.38 GLIBCXX_3.4.32 CXXABI_1.3.13 GCC_4.5.0"
 }
 
 # A release image that CI does not build on would fail only after the tag.
-@test "836: CI checks the binary each release job ships, on the image that builds it" {
+@test "836, 97: CI checks the binary each release job ships, on the image that builds it" {
     python3 - "${ROOT}/.github/workflows" <<'PY'
 import pathlib, sys, yaml
 
 d = pathlib.Path(sys.argv[1])
-CALL = '.ci/check-minimum-os.sh "${BINARY}"'
+CALLS = ['.ci/check-minimum-os.sh "${BINARY}"', '.ci/check-hardening.sh "${BINARY}"']
 
 
 def checks(job):
-    return any(
-        CALL in [line.strip() for line in s.get("run", "").splitlines()]
-        and "tar -czf" in s["run"].split(CALL, 1)[1]
-        and not s.get("continue-on-error")
-        for s in job["steps"]
+    return all(
+        any(
+            call in [line.strip() for line in s.get("run", "").splitlines()]
+            and "tar -czf" in s["run"].split(call, 1)[1]
+            and not s.get("continue-on-error")
+            for s in job["steps"]
+        )
+        for call in CALLS
     )
 
 
