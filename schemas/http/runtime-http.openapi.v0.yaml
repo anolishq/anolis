@@ -1407,7 +1407,7 @@ components:
         value:
           description: >-
             The reading's value; null when the provider sent the reading with
-            no value.
+            no value, whether or not it set the value's type.
           oneOf:
             - $ref: '#/components/schemas/TypedValue'
             - type: "null"

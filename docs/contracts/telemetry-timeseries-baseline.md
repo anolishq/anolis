@@ -68,7 +68,7 @@ Cardinality rule:
 1. At most one typed value field may be present.
 2. Zero typed value fields are allowed for exceptional runtime cases (for example non-finite doubles where runtime omits the value field and still emits quality).
 3. A `bytes` signal's value is not written: its rows carry `quality` and no value field. Read the value over HTTP, which encodes it as base64.
-4. A reading that arrives with no value is written the same way, `quality` and no value field. Releases before #1063 wrote `value_string="<unknown>"` for it.
+4. A reading that arrives with no value is written the same way, `quality` and no value field, whether or not it sets the value's type. Releases up to 0.19.0 could write a value for one that had none: `value_string="<unknown>"` (#1063) or the type's zero (#1087).
 
 ## Timestamp
 
