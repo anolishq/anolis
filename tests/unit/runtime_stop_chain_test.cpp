@@ -801,7 +801,11 @@ TEST(RuntimeStopChainTest, TheStopIsHeldWhileAnotherProviderRestarts) {
     // p2 exits; its replacement waits 6 s in WaitReady.
     set_file(rig, "p2-slow", "1");
     set_file(rig, "p2-exit", "1");
-    ASSERT_TRUE(eventually([&] { return !std::filesystem::exists(rig.root / "p2-exit"); }));
+    // Windows answers "access denied" while the file is being deleted: not gone yet.
+    ASSERT_TRUE(eventually([&] {
+        std::error_code ec;
+        return !std::filesystem::exists(rig.root / "p2-exit", ec) && !ec;
+    }));
     ASSERT_TRUE(eventually([&] { return !first_p2->is_available(); }));
     std::this_thread::sleep_for(std::chrono::milliseconds(500));  // the restart is in flight
 
