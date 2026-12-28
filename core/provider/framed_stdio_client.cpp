@@ -142,7 +142,15 @@ bool FramedStdioClient::wait_for_data(int timeout_ms) {
     struct pollfd pfd;
     pfd.fd = stdout_read_;
     pfd.events = POLLIN;
+    // A signal always ends poll(), SA_RESTART or not, and is no fault of the
+    // pipe: wait out what is left (#559).
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     int result = poll(&pfd, 1, timeout_ms);
+    while (result < 0 && errno == EINTR) {
+        const auto left =
+            std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        result = poll(&pfd, 1, left > 0 ? static_cast<int>(left) : 0);
+    }
     if (result < 0) {
         error_ = "poll failed: " + std::string(strerror(errno));
         return false;
