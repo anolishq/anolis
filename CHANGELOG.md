@@ -23,8 +23,8 @@ upgrading; the entries below have the detail.
 **Upgrading.** `install.sh` checks the config the machine will run. If 0.20.0
 refuses it, the install fails, says what to fix and puts the previous version
 back. It does not check the project's other variants for the changes below. For
-those, and for an upgrade made any other way, run the new runtime's check first,
-with the installed API token in its environment:
+those, and for an upgrade made any other way, run the new runtime's check on the
+machine first, with the installed API token in its environment:
 
 ```bash
 sudo sh -c 'set -a; . /etc/anolis/runtime.env; <new anolis-runtime> --check-config <file>'
@@ -59,8 +59,9 @@ not replace a wired one.
   `telemetry.influxdb`, without the `influx_` prefix.
 - `automation.behavior_tree_path`. Rename it to `automation.behavior_tree`.
 - For both of those: if the new key is already there, delete the old one
-  instead. 0.19.0 ignored the old key then, unless the new one was null, and of
-  two keys with one name the runtime takes the first.
+  instead. 0.19.0 ignored it, and of two keys with one name the runtime takes
+  the first. The exception is an empty `telemetry.influxdb.token`: 0.19.0 used
+  `influx_token` then, so put its value there.
 - A handle on a provider that is not in `providers[]`, in a safe-state call, a
   mode-transition call with automation enabled (#1061), a `safety.stop_chain`
   status signal or device, or `health.excluded_signals` (#1079). Correct the
