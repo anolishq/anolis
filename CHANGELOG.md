@@ -13,6 +13,16 @@ commit messages only.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `GET /v0/automation/status` gives `execution_reason:
+  engine_fault` when a tick throws, or when the same device call has failed
+  `automation.max_consecutive_call_failures` times in a row (#575). Both gave
+  `terminal_failure`, which now means only that the tree itself ended in
+  `FAILURE` under `automation.on_terminal: stop`. A client that takes
+  `terminal_failure` for a fault must look for `engine_fault`.
+  `execution_status` is still `failed` for all of them.
+
 ### Fixed
 
 - `GET /v0/events` holds to its limit of 32 clients when they connect at the same

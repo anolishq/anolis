@@ -44,7 +44,7 @@ enum class AutomationStatus {
     Idle,       ///< No definition loaded, or loaded but not advancing.
     Running,    ///< Advancing.
     Blocked,    ///< Loaded + running but not advancing (engine-defined reason).
-    Failed,     ///< The definition reached an unsuccessful terminal outcome.
+    Failed,     ///< The definition ended unsuccessfully, or the engine faulted (engine_fault).
     Completed,  ///< The engine declared a terminal *completed* state.
     Unknown     ///< Safety floor.
 };
@@ -84,6 +84,7 @@ struct CallFailureView {
  */
 struct AutomationStatusView {
     AutomationStatus status = AutomationStatus::Idle;
+    bool engine_fault = false;  ///< Failed because a tick threw, not on the definition's result (#575).
     AutomationVersion version;
     uint64_t last_evaluation_at_epoch_ms = 0;  ///< Last engine evaluation (NOT observable progress).
     std::string last_error;

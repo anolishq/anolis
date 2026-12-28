@@ -563,7 +563,7 @@ void HttpServer::handle_get_automation_status(const httplib::Request &, httplib:
         // fault that changed the mode itself, hiding the actual cause behind its
         // own effect.
     } else if (view.status == automation::AutomationStatus::Failed) {
-        execution_reason = "terminal_failure";
+        execution_reason = view.engine_fault ? "engine_fault" : "terminal_failure";
     } else if (mode_manager_->current_mode() != automation::RuntimeMode::AUTO) {
         execution_reason = "mode_gate";
     } else if (view.status == automation::AutomationStatus::Blocked) {
