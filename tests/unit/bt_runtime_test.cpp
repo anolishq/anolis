@@ -1949,7 +1949,7 @@ TEST(BTRuntimeTest, TheTreeRunsTheBytesThatAreDigested) {
     anolis::registry::DeviceRegistry registry;
     anolis::state::StateCache state_cache(registry, 100);
     anolis::control::CallRouter call_router(registry, state_cache);
-    anolis::provider::ProviderRegistry provider_registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
     ModeManager mode_manager(RuntimeMode::MANUAL);
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
 
