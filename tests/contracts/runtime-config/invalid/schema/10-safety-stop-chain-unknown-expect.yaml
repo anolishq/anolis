@@ -1,6 +1,8 @@
 providers:
   - id: bread0
     command: ./provider-test
+  - id: gpio0
+    command: ./provider-test
 
 http:
   enabled: false

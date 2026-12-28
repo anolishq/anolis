@@ -223,7 +223,8 @@ Only the device health string and its `stale_signal_count` /
 at least one signal. Device health is display-only: nothing in the runtime acts
 on it, so an exclusion changes what is reported, not what the runtime does.
 
-After provider discovery the runtime logs a warning for each `device_handle`
+Loading fails when a `device_handle` names a provider that is not in
+`providers[]`. After provider discovery the runtime logs a warning for each one
 that names no registered device, and for each signal id the device does not
 declare, since such an entry excludes nothing.
 

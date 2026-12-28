@@ -195,8 +195,8 @@ Fields:
    letting a serialized multi-device bus loosen proportionally instead of false-flapping.
 
 2. `excluded_signals` array (optional, default empty). Each entry:
-   - `device_handle` (string, required): `provider_id/device_id`. Listed at most
-     once.
+   - `device_handle` (string, required): `provider_id/device_id`, of a provider
+     in `providers[]`. Listed at most once.
    - `signals` (array of non-empty strings, required, at least one): signal ids
      left out of that device's health rollup. They are still polled, served and
      sent to telemetry.
@@ -335,6 +335,9 @@ safety:
       - handle: relay0/heater0
         expect: power_loss            # its controller loses power: goes silent
 ```
+
+Loading fails when the status signal or a device names a provider that is not in
+`providers[]`.
 
 1. The status reads `in_force`, `clear` or `unknown`. A signal that is stale
    (three poll intervals old, at least one second), reported with any quality

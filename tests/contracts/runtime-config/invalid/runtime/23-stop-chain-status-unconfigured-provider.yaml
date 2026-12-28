@@ -1,0 +1,10 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+safety:
+  stop_chain:
+    status:
+      signal: nope/estop0/open
+    devices:
+      - test0/heater0

@@ -961,8 +961,8 @@ BTRuntime::ConfigCheck BTRuntime::check_against_config(const std::vector<std::st
                 const std::string provider = port->second.substr(0, slash);
                 if (std::find(provider_ids.begin(), provider_ids.end(), provider) == provider_ids.end()) {
                     check.refusals.push_back(
-                        std::format("node '{}' ({}) has device_handle '{}', whose provider '{}' is not in providers[]",
-                                    node->fullPath(), kind, port->second, provider));
+                        std::format("node '{}' ({}) device_handle '{}' names no provider in providers[]",
+                                    node->fullPath(), kind, port->second));
                 }
             }
         }

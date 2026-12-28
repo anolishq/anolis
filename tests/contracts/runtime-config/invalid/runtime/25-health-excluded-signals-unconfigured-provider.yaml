@@ -1,0 +1,8 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+health:
+  excluded_signals:
+    - device_handle: nope/device0
+      signals: [input1_value]

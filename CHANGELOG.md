@@ -126,6 +126,21 @@ commit messages only.
   workspaces or the installed configs checked uses it (anolishq/.github#205).
   An install that keeps a `runtime.yaml` with the old key now stops, saying
   to fix that file.
+- **Breaking:** the runtime no longer loads a config whose safety safe-state
+  call or, with automation enabled, mode-transition call has a `device_handle`
+  naming a provider not in `providers[]` (#1061); `polling.min_rates` already
+  required it. Such a call passed `--check-config`. Startup logged that it could
+  not be dispatched, and it failed when it ran: at startup, at a stop or at a
+  mode change. Correct the handle, declare the provider, or remove the call.
+- **Breaking:** the runtime no longer loads a config with a
+  `safety.stop_chain` status signal or device, or a `health.excluded_signals`
+  entry, on a provider not in `providers[]` (#1079). Such a status signal read
+  `unknown`, so the machine started with its stop latch held; such a device or
+  exclusion had no effect. This is a breaking change for a config that misspells
+  a provider or still names one it no longer declares: correct the handle,
+  declare the provider, or remove the entry. Without a status signal the runtime
+  observes no stop, so remove that one only if none is wired. The behaviour tree
+  check now words this refusal the same way: `names no provider in providers[]`.
 - CI runs less on narrow pull requests. A change only to `justfile` runs no
   lane; nothing in CI runs it. A change only to `.ci/dependency-pins.yml`
   runs the compatibility lane and the TLA+ model, which read it, and not the
@@ -164,11 +179,6 @@ commit messages only.
   and startup now refuse such a URL. The error names the key and does not
   repeat the URL, which can hold a password. A user name without a password is
   refused too; no write to such a URL could reach its host.
-- `--check-config` refuses a safety safe-state or mode-transition call whose
-  `device_handle` names a provider not in `providers[]`, as it already did for
-  `polling.min_rates` (#1061). Such a call passed and failed only when it ran,
-  at startup or at a stop, as a missing device. A config that names an
-  undeclared provider in a call no longer loads.
 - A signal reading with no value is `"value": null` in `/v0/state` and in
   `state_update`, and is written to telemetry with its quality and no value
   field (#1063). REST sent `{"type": "unknown"}`, outside the OpenAPI
