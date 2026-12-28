@@ -409,16 +409,27 @@ TEST(ProviderHandleTest, ACallSendsTheSpecsFunctionId) {
 // #1117: a call on a stopped session fails at once, without asking the
 // dispatch check and without waiting for the turn.
 TEST(ProviderHandleTest, ACallOnAStoppedSessionFailsWithoutAskingTheDispatchCheck) {
-    anolis::provider::ProviderHandle handle("stopped", kEmptyInventoryProviderPath, {}, 1000, 1000, 1000, 1000);
+    // The turn is held elsewhere, as a replacement starting under it holds it:
+    // a call that waited for it would not come back until it is given back.
+    auto turn = std::make_shared<anolis::provider::ProviderTurn>();
+    anolis::provider::ProviderHandle handle("stopped", kEmptyInventoryProviderPath, {}, 1000, 1000, 1000, 1000, turn);
     ASSERT_TRUE(started(handle));
     ASSERT_TRUE(handle.stop());
-    int asked = 0;
-    const auto called = handle.call("dev0", function(1, "f"), {}, [&] {
-        ++asked;
-        return true;
+    auto replacement_starting = turn->take();
+
+    std::atomic<int> asked{0};
+    auto call = std::async(std::launch::async, [&] {
+        return handle.call("dev0", function(1, "f"), {}, [&] {
+            ++asked;
+            return true;
+        });
     });
+    const bool came_back = call.wait_for(5s) == std::future_status::ready;
+    replacement_starting = anolis::provider::ProviderTurn::Held();  // let a waiting call through
+    EXPECT_TRUE(came_back) << "the call on the stopped handle waited for the turn";
+    const auto called = call.get();
     ASSERT_FALSE(called.ok());
-    EXPECT_EQ(0, asked);
+    EXPECT_EQ(0, asked.load());
     EXPECT_EQ(anolis::values::Status::Unavailable, called.error().code);
     EXPECT_EQ("Provider session not healthy", called.error().message);
 }
