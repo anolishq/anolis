@@ -148,7 +148,7 @@ jobs:
     name: Docs
     needs: [changes]
     if: needs.changes.outputs.docs == 'true'
-    uses: anolishq/.github/.github/workflows/docs-check.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
+    uses: anolishq/.github/.github/workflows/docs-check.yml@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3
 
   format-check:
     name: C++ Formatting (clang-format)
@@ -397,7 +397,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
+        uses: anolishq/.github/.github/actions/setup-vcpkg@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3.7
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -493,7 +493,7 @@ jobs:
           sudo apt-get install -y ninja-build g++
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
+        uses: anolishq/.github/.github/actions/setup-vcpkg@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3.7
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -569,7 +569,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Setup vcpkg
-        uses: anolishq/.github/.github/actions/setup-vcpkg@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
+        uses: anolishq/.github/.github/actions/setup-vcpkg@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3.7
         with:
           r2-endpoint: ${{ vars.VCPKG_R2_ENDPOINT }}
           r2-bucket: ${{ vars.VCPKG_R2_BUCKET }}
@@ -619,7 +619,7 @@ jobs:
   version-sync:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
-    uses: anolishq/.github/.github/workflows/version-sync.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
+    uses: anolishq/.github/.github/workflows/version-sync.yml@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3
     with:
       python-version: '3.12'
       working-directory: '.'
@@ -632,7 +632,7 @@ jobs:
     if: needs.changes.outputs.cpp == 'true' && github.event_name != 'merge_group'
     permissions:
       contents: read
-    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3.6
+    uses: anolishq/.github/.github/workflows/clang-tidy-diff.yml@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3.7
     secrets: inherit
     with:
       # The strict preset also builds tests/benchmark, so its files have
@@ -708,7 +708,7 @@ jobs:
       - name: Evaluate job results
         run: |
           echo "Job results: ${{ toJSON(needs.*.result) }}"
-      - uses: anolishq/.github/.github/actions/require-needs-passed@b58b9bb03d10b2930fd752f9407aebdabb167bbc # v3
+      - uses: anolishq/.github/.github/actions/require-needs-passed@d6a4ef6b37d19bf0b2a3e23db505014ed21b74f1 # v3
         with:
           results: ${{ join(needs.*.result, ' ') }}
 
