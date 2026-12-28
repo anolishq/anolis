@@ -13,6 +13,12 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /v0/events` holds to its limit of 32 clients when they connect at the same
+  moment (#581). With telemetry off, one more could get in. Each stream also has
+  its own `sse-N` name in the log; a name could repeat.
+
 ## [0.20.0] - 2026-12-28
 
 0.20.0 is a minor release because it refuses configs and requests that 0.19.0

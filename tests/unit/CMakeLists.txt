@@ -19,6 +19,7 @@ set(ANOLIS_UNIT_TEST_SOURCES
     poll_hint_check_test.cpp
     http_handlers_test.cpp
     http_auth_test.cpp
+    client_slots_test.cpp
     parameter_types_test.cpp
     provider_process_test.cpp
     provider_handle_test.cpp
