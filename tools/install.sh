@@ -55,7 +55,7 @@ readonly GRAFANA_ENV_FILE="/etc/anolis/observability-grafana.env"
 readonly GRAFANA_DROPIN_DIR="/etc/systemd/system/grafana-server.service.d"
 readonly INFLUX_DROPIN_DIR="/etc/systemd/system/influxdb.service.d"
 readonly INFLUX_HOST="http://127.0.0.1:8086"
-# The influx CLI's config, which `influx setup` writes with the admin token in
+# The influx CLI's config, with the admin token in it, as `influx setup` writes
 # it. An uninstall keeps it with the instance (#514).
 readonly INFLUX_CLI_CONFIG="/root/.influxdbv2/configs"
 # Grafana's database, which keeps the admin password it was first booted
@@ -218,7 +218,8 @@ Common:
 Environment:
   GITHUB_TOKEN           GitHub token (optional, avoids release-download rate limits)
   OBSERVABILITY_RETENTION  InfluxDB bucket retention for --with-observability
-                           (default 720h = 30 d; see observability/README.md
+                           (default 720h = 30 d; whole w, d, h, m and s, as in
+                           1d12h, or 0 to keep everything; see observability/README.md
                            for the trade-offs before raising it)
 
 Examples:
@@ -2002,6 +2003,29 @@ _obs_apt_repos() {
     return 0
 }
 
+# OBSERVABILITY_RETENTION in seconds, as InfluxDB's setup takes it. Whole weeks,
+# days, hours, minutes and seconds, as in 720h or 1d12h; 0 keeps everything.
+_obs_retention_seconds() {
+    local rest="${OBSERVABILITY_RETENTION}" total=0
+    local -A seconds_in=([w]=604800 [d]=86400 [h]=3600 [m]=60 [s]=1)
+    if [[ "${rest}" != 0 ]]; then
+        [[ "${rest}" =~ ^([0-9]{1,9}[wdhms])+$ ]] || return 1
+        while [[ "${rest}" =~ ^([0-9]+)([wdhms])(.*)$ ]]; do
+            total=$((total + 10#${BASH_REMATCH[1]} * seconds_in[${BASH_REMATCH[2]}]))
+            rest="${BASH_REMATCH[3]}"
+        done
+    fi
+    echo "${total}"
+}
+
+# Root's influx CLI config, as `influx setup` writes it. The CLI reads the
+# admin token from it, and _obs_mint_from_cli_config recovers a host with it.
+_obs_write_cli_config() {
+    mkdir -p "${INFLUX_CLI_CONFIG%/*}" && install -m 600 /dev/null "${INFLUX_CLI_CONFIG}" \
+        && printf '[default]\n  url = "%s"\n  token = "%s"\n  org = "anolis"\n  active = true\n' \
+            "${INFLUX_HOST}" "$1" > "${INFLUX_CLI_CONFIG}"
+}
+
 # Bootstrap a FRESH InfluxDB instance: non-interactive setup (org/bucket at
 # the pinned retention, generated admin credentials), then two scoped tokens —
 # write-only for the runtime, read-only for Grafana/telemetry-export. An
@@ -2026,40 +2050,54 @@ _obs_setup_influx() {
     admin_pw=$(_generate_api_token)
     admin_token=$(_generate_api_token)
 
-    # Note: `influx setup` also writes a CLI config with the admin token to
-    # /root/.influxdbv2/configs (0600). That is the influx CLI's own state.
-    # influxd reports /health OK before its KV/onboarding store is ready to
-    # service `influx setup` on a cold data dir (first boot), so the setup call
-    # can transiently fail even though the health-gate above passed. Retry with a
-    # short backoff; capture output so a genuine failure is diagnosable rather
-    # than masked (the earlier `>/dev/null` hid the real error entirely).
+    # Both checked before InfluxDB changes, as `influx setup` did.
+    local retention
+    if ! retention=$(_obs_retention_seconds); then
+        log_warn "observability: OBSERVABILITY_RETENTION='${OBSERVABILITY_RETENTION}' is not a duration such as 720h, 30d or 0 (keep everything)"
+        return 1
+    fi
+    if [[ -e "${INFLUX_CLI_CONFIG}" ]]; then
+        log_warn "observability: ${INFLUX_CLI_CONFIG} is left from another InfluxDB instance; move it away and run this again"
+        return 1
+    fi
+
+    # The request `influx setup` makes, sent by curl from stdin: the CLI takes
+    # the admin password only as an argument, where `ps` shows it (#96). Every
+    # value is generated here or checked above, so none needs escaping.
+    # influxd reports /health OK before its KV/onboarding store is ready for
+    # setup on a cold data dir (first boot), so the call can transiently fail
+    # even though the health-gate above passed. Retry with a short backoff;
+    # capture output so a genuine failure is diagnosable rather than masked.
     local setup_out setup_ok=0
     for i in $(seq 1 10); do
-        setup_out=$(influx setup --force --host "${INFLUX_HOST}" \
-            --username admin --password "${admin_pw}" \
-            --org anolis --bucket anolis --retention "${OBSERVABILITY_RETENTION}" \
-            --token "${admin_token}" 2>&1) && { setup_ok=1; break; }
+        setup_out=$(curl -sS --fail-with-body -H 'Content-Type: application/json' --data-binary @- \
+            "${INFLUX_HOST}/api/v2/setup" 2>&1 \
+            <<< "{\"username\":\"admin\",\"password\":\"${admin_pw}\",\"token\":\"${admin_token}\",\"org\":\"anolis\",\"bucket\":\"anolis\",\"retentionPeriodSeconds\":${retention}}") \
+            && { setup_ok=1; break; }
         # If a prior attempt already onboarded the instance (same admin_token),
         # the endpoint flips allowed=false — treat that as success, not a retry.
         curl -fsS "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -q '"allowed": *false' && { setup_ok=1; break; }
         sleep 2
     done
     if [[ "${setup_ok}" != "1" ]]; then
-        # Scrub the generated admin secrets before logging, in case a future
-        # influx CLI echoes its --password/--token args back in an error.
+        # Scrub the generated admin secrets before logging, in case InfluxDB
+        # repeats the request in an error.
         local safe_err="${setup_out//${admin_pw}/***}"
         safe_err="${safe_err//${admin_token}/***}"
-        log_warn "observability: influx setup failed after retries: ${safe_err}"
+        log_warn "observability: influxdb setup failed after retries: ${safe_err}"
         return 1
     fi
+    _obs_write_cli_config "${admin_token}" \
+        || log_warn "observability: could not write ${INFLUX_CLI_CONFIG}; the admin token is in ${OBSERVABILITY_ENV_FILE}"
 
+    # INFLUX_TOKEN rather than --token, for the same reason as above.
     local bucket_id write_token read_token
-    bucket_id=$(influx bucket list --host "${INFLUX_HOST}" --token "${admin_token}" --name anolis --hide-headers | awk '{print $1}')
+    bucket_id=$(INFLUX_TOKEN="${admin_token}" influx bucket list --host "${INFLUX_HOST}" --name anolis --hide-headers | awk '{print $1}')
     [[ -n "${bucket_id}" ]] || { log_warn "observability: could not resolve bucket id"; return 1; }
-    write_token=$(influx auth create --host "${INFLUX_HOST}" --token "${admin_token}" --org anolis \
+    write_token=$(INFLUX_TOKEN="${admin_token}" influx auth create --host "${INFLUX_HOST}" --org anolis \
         --write-bucket "${bucket_id}" --description "anolis-runtime telemetry write" --json \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
-    read_token=$(influx auth create --host "${INFLUX_HOST}" --token "${admin_token}" --org anolis \
+    read_token=$(INFLUX_TOKEN="${admin_token}" influx auth create --host "${INFLUX_HOST}" --org anolis \
         --read-bucket "${bucket_id}" --description "anolis grafana/export read" --json \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
     [[ -n "${write_token}" && -n "${read_token}" ]] || { log_warn "observability: token creation failed"; return 1; }
@@ -2107,7 +2145,8 @@ _obs_wire_tokens() {
 
     # Fill the telemetry-export read token if the service is installed inert.
     if [[ -f "${TELEMETRY_ENV_FILE}" && -n "${read_token}" ]] && grep -qE '^ANOLIS_EXPORT_INFLUX_TOKEN=$' "${TELEMETRY_ENV_FILE}"; then
-        sed -i "s|^ANOLIS_EXPORT_INFLUX_TOKEN=$|ANOLIS_EXPORT_INFLUX_TOKEN=${read_token}|" "${TELEMETRY_ENV_FILE}"
+        # The script goes to sed on stdin: its arguments show in `ps` (#96).
+        sed -i -f - "${TELEMETRY_ENV_FILE}" <<< "s|^ANOLIS_EXPORT_INFLUX_TOKEN=$|ANOLIS_EXPORT_INFLUX_TOKEN=${read_token}|"
         log_ok "observability: telemetry-export read token filled in ${TELEMETRY_ENV_FILE}"
     fi
 }
@@ -2229,11 +2268,10 @@ _obs_provision_grafana() {
     # Fetched inline, NOT via _stage_fetch — that helper exit-1s on failure,
     # which would abort the whole install after the runtime is already
     # provisioned; this optional phase must only ever warn-skip.
-    local tmp asset auth=()
+    local tmp asset
     asset="anolis-${ver}-observability.tar.gz"
     tmp=$(mktemp -d) || return 1
-    [[ -n "${GITHUB_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
-    if ! curl -fsSL "${auth[@]}" -o "${tmp}/${asset}" \
+    if ! _github_curl -fsSL -o "${tmp}/${asset}" \
         "https://github.com/anolishq/anolis/releases/download/v${ver}/${asset}"; then
         log_warn "observability: could not download ${asset} (unreleased dev version, or GitHub unreachable)"
         rm -rf "${tmp}"
@@ -3932,12 +3970,20 @@ WantedBy=multi-user.target
 UNIT
 }
 
+# curl for GitHub, with GITHUB_TOKEN when there is one. The header goes to curl
+# on stdin (-H @-), as in _runtime_curl, so `ps` does not show it (#96).
+_github_curl() {
+    if [[ -z "${GITHUB_TOKEN:-}" ]]; then
+        curl "$@"
+        return
+    fi
+    curl -H @- "$@" <<< "Authorization: Bearer ${GITHUB_TOKEN}"
+}
+
 # Download one release asset into <dir>.
 _stage_fetch() {
     local repo="$1" tag="$2" asset="$3" dir="$4"
-    local auth=()
-    [[ -n "${GITHUB_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
-    if ! curl -fsSL "${auth[@]}" -o "${dir}/${asset}" \
+    if ! _github_curl -fsSL -o "${dir}/${asset}" \
         "https://github.com/${repo}/releases/download/${tag}/${asset}"; then
         log_err "stage: failed to download ${asset} from ${repo} ${tag}"
         log_info "Check the release exists: https://github.com/${repo}/releases/tag/${tag}"
@@ -3971,9 +4017,7 @@ _stage_verify_sha256() {
     local repo="$1" tag="$2" asset="$3" dir="$4" unlisted="${5:-die}"
     local unverified="${asset} not verified: ${repo##*/} ${tag} predates ${asset} in SHA256SUMS"
     local sums="${dir}/${asset}.SHA256SUMS" expected actual code rc=0
-    local auth=()
-    [[ -n "${GITHUB_TOKEN:-}" ]] && auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
-    code=$(curl -fsSL "${auth[@]}" -w '%{http_code}' -o "${sums}" \
+    code=$(_github_curl -fsSL -w '%{http_code}' -o "${sums}" \
         "https://github.com/${repo}/releases/download/${tag}/SHA256SUMS") || rc=$?
     if [[ "${rc}" -ne 0 ]]; then
         rm -f "${sums}"

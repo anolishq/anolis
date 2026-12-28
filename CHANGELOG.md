@@ -153,6 +153,13 @@ commit messages only.
   `ValueType` enum, and `state_update` and telemetry sent the string
   `"<unknown>"`, which a client could not tell from a real string reading. A
   client that read either form must now handle null.
+- `install.sh` no longer puts secrets in command arguments, where any local user
+  could read them with `ps` while the command ran (#96): InfluxDB's admin
+  password and admin token, its read token, and the operator's `GITHUB_TOKEN`.
+  InfluxDB is now set up through its HTTP API, since `influx setup` takes the
+  password only as an argument. `OBSERVABILITY_RETENTION` takes whole weeks,
+  days, hours, minutes and seconds (`720h`, `1d12h`) or `0`; anything else, such
+  as `1.5h`, stops the InfluxDB setup before it changes anything.
 
 ## [0.19.0] - 2026-12-26
 
