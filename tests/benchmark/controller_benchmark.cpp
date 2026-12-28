@@ -29,8 +29,9 @@
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "provider/device_codec.hpp"
-#include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
+#include "provider/provider_session.hpp"
+#include "provider/value_codec.hpp"
 #include "registry/device_registry.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
@@ -58,11 +59,10 @@ namespace adpp = anolis::deviceprovider::v1;
 
 namespace {
 
-struct Provider : provider::IProviderHandle {
+struct Provider : provider::Provider {
     explicit Provider(int n) : devices(n) {}
     int devices;
     double level = 0;
-    std::string id = "bench0";
     provider::Result<provider::Handshake> start(std::optional<std::chrono::milliseconds>) override {
         return provider::Handshake{};
     }
@@ -98,8 +98,10 @@ struct Provider : provider::IProviderHandle {
         }
         return provider::to_described_device(r);
     }
-    bool read_signals(const std::string &, const std::vector<std::string> &, adpp::ReadSignalsResponse &r,
-                      adpp::Status_Code &s) override {
+    // As ProviderHandle does: the provider's reply, converted by the codec.
+    provider::Result<std::vector<provider::Sample>> read(const std::string &,
+                                                         const std::vector<std::string> &) override {
+        adpp::ReadSignalsResponse r;
         level += 1;
         for (int k = 0; k < 16; ++k) {
             auto *v = r.add_values();
@@ -108,19 +110,25 @@ struct Provider : provider::IProviderHandle {
             v->mutable_value()->set_double_value(level + k);
             v->set_quality(adpp::SignalValue_Quality_QUALITY_OK);
         }
-        s = adpp::Status_Code_CODE_OK;
-        return true;
+        return provider::to_samples(r);
     }
-    bool call(const std::string &, uint32_t, const std::string &, const std::map<std::string, adpp::Value> &,
-              adpp::CallResponse &) override {
-        return true;
+    // As ProviderHandle does: the arguments converted to the provider's wire
+    // values, which the router did before #1101; nothing is sent.
+    provider::Result<provider::Done> call(const std::string &, const values::FunctionSpec &,
+                                          const std::map<std::string, values::Value> &args,
+                                          const provider::DispatchCheck &may_dispatch) override {
+        if (!may_dispatch()) {
+            return provider::ExchangeError{values::Status::FailedPrecondition, {}};
+        }
+        std::map<std::string, adpp::Value> wire;
+        for (const auto &[name, value] : args) {
+            wire.emplace(name, provider::to_proto_value(value));
+        }
+        return provider::Done{};
     }
     provider::Result<provider::ProviderReport> health(std::optional<std::chrono::milliseconds>) override {
         return provider::ExchangeError{values::Status::Unavailable, "no health in the benchmark"};
     }
-    std::string last_error() const override { return {}; }
-    adpp::Status_Code last_status_code() const override { return adpp::Status_Code_CODE_OK; }
-    const std::string &provider_id() const override { return id; }
 };
 
 // The allocations each operation makes, by number of devices. A change that
@@ -137,15 +145,19 @@ struct Provider : provider::IProviderHandle {
 // when the registry's specs became native (#1098): each copies the device,
 // whose 8 functions hold 2 argument specs each, and a native spec copies with
 // fewer allocations than a protobuf one, with no protobuf description to copy.
+// poll_once rose by 7 a device, and execute_call, which polls after the call,
+// by 7, when the session began returning native samples (#1101): the samples'
+// vector, and 6 of the 16 signal ids, signal_number_10 to _15, too long for
+// the short-string buffer.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 191}, Expected{"refused_call", 1, 89},   Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 92},     Expected{"execute_call", 64, 632}, Expected{"refused_call", 64, 89},
-    Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 5642},
+    Expected{"execute_call", 1, 198}, Expected{"refused_call", 1, 89},   Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 99},     Expected{"execute_call", 64, 639}, Expected{"refused_call", 64, 89},
+    Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 6090},
 };
 
 class Bench {

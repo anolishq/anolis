@@ -51,7 +51,6 @@ protected:
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
         provider_registry->add_provider("sim0", mock_provider);
     }

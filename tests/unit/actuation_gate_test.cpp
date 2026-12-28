@@ -29,7 +29,6 @@ protected:
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "sim0";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
     }
 
@@ -289,7 +288,6 @@ TEST_F(ActuationGateTest, InstalledGate_RefusesAutoWhenTheInventoryTurnsHookless
     hooks_running.get_future().wait();
     auto restarted = std::make_shared<StrictMock<MockProviderHandle>>();
     restarted->_id = "sim1";
-    EXPECT_CALL(*restarted, provider_id()).WillRepeatedly(ReturnRef(restarted->_id));
     EXPECT_CALL(*restarted, is_available()).WillRepeatedly(Return(true));
     EXPECT_CALL(*restarted, list_devices(_)).WillOnce(Invoke([](std::vector<Device>& devices) {
         Device dev;

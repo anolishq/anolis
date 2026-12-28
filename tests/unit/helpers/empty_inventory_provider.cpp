@@ -43,7 +43,9 @@
 // a restart can drop a device the runtime was polling (#801). With
 // `--fail-calls`, every Call fails FAILED_PRECONDITION "<device>/<function>
 // refused" and every ReadSignals UNAVAILABLE "<device> did not answer" (#950);
-// with `--bare-calls`, every Call gets an OK reply with no call field.
+// with `--bare-calls`, every Call gets an OK reply with no call field; with
+// `--async-calls`, every Call gets an OK reply with operation_id "op-7", as a
+// provider still running it would send (#1059).
 
 #include <array>
 #include <chrono>
@@ -206,6 +208,7 @@ int main(int argc, char **argv) {
     bool sensor = false;
     bool fail_calls = false;
     bool bare_calls = false;
+    bool async_calls = false;
     bool fail_health = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
@@ -251,6 +254,8 @@ int main(int argc, char **argv) {
             fail_calls = true;
         } else if (std::string(argv[i]) == "--bare-calls") {
             bare_calls = true;
+        } else if (std::string(argv[i]) == "--async-calls") {
+            async_calls = true;
         } else if (std::string(argv[i]) == "--fail-health") {
             fail_health = true;
         } else if (std::string(argv[i]) == "--sensor-unless" && i + 1 < argc) {
@@ -311,6 +316,10 @@ int main(int argc, char **argv) {
             response.mutable_status()->set_message("health is not available");
         } else if (bare_calls && request.has_call()) {
             // An OK envelope with no call in it.
+        } else if (async_calls && request.has_call()) {
+            // Accepted and still running.
+            response.mutable_call()->set_device_id(request.call().device_id());
+            response.mutable_call()->set_operation_id("op-7");
         } else if (fail_calls && (request.has_call() || request.has_read_signals())) {
             // Each failure names its own request, so a test can tell whose
             // error a caller reports (#950).

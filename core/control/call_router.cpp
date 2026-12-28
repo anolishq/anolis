@@ -368,21 +368,15 @@ CallResult CallRouter::execute_call(const CallRequest& request, provider::Provid
         return true;
     };
 
-    // Forward call to provider
-    anolis::deviceprovider::v1::CallResponse call_response;
-    // This call's own failure, not the provider's last one: a poll can run its
-    // exchange between this one releasing the session and us looking (#950).
-    provider::ExchangeError failure;
-    // The one conversion of the arguments to the provider's wire values.
-    std::map<std::string, anolis::deviceprovider::v1::Value> wire_args;
-    for (const auto& [name, value] : args) {
-        wire_args.emplace(name, provider::to_proto_value(value));
-    }
-    if (!provider->call(device_id, func_spec->function_id, resolved_function_name, wire_args, call_response, failure,
-                        may_dispatch)) {
+    // Forward call to provider. Its result carries this call's own failure,
+    // not the provider's last one: a poll can run its exchange between this
+    // one releasing the session and us looking (#950).
+    const auto called = provider->call(device_id, *func_spec, args, may_dispatch);
+    if (!called) {
         if (!result.dispatched) {
             return result;  // refused, and may_dispatch said why
         }
+        const provider::ExchangeError& failure = called.error();
         result.error_message = "Provider call failed: " + failure.message;
         result.status_code = failure.code;
         log_call_record(request, resolved_function_name, args, values::status_name(result.status_code));

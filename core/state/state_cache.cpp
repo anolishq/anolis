@@ -526,7 +526,7 @@ void StateCache::poll_device_now(const std::string &device_handle, provider::Pro
 }
 
 bool StateCache::poll_device(const std::string &provider_id, const std::string &device_id,
-                             const std::vector<std::string> &signal_ids, provider::IProviderHandle &provider) {
+                             const std::vector<std::string> &signal_ids, provider::ProviderSession &provider) {
     std::string device_handle = provider_id + "/" + device_id;
 
     // Call ReadSignals. `failure` is THIS read's code and message, not the
@@ -536,9 +536,9 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
     // and us looking. That is the difference between the latch engaging and
     // the impeller restarting on its own, and between logging this read's
     // error and another exchange's (#950).
-    anolis::deviceprovider::v1::ReadSignalsResponse response;
-    provider::ExchangeError failure;
-    if (!provider.read_signals(device_id, signal_ids, response, failure)) {
+    auto read = provider.read(device_id, signal_ids);
+    if (!read) {
+        const provider::ExchangeError &failure = read.error();
         // On a stop, the providers are signalled together with the runtime
         // (systemd's default KillMode=control-group) and exit under this loop.
         // A failed read then is the shutdown, not a device fault: it is not
@@ -611,15 +611,14 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
     }
 
     // Update cache (with change detection and event emission)
-    update_device_state(device_handle, provider_id, device_id, response);
+    update_device_state(device_handle, provider_id, device_id, read.value());
 
     return true;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 void StateCache::update_device_state(const std::string &device_handle, const std::string &provider_id,
-                                     const std::string &device_id,
-                                     const anolis::deviceprovider::v1::ReadSignalsResponse &response) {
+                                     const std::string &device_id, const std::vector<provider::Sample> &samples) {
     // Collect events to emit outside lock
     struct PendingEvent {
         std::string signal_id;
@@ -654,11 +653,10 @@ void StateCache::update_device_state(const std::string &device_handle, const std
         }
 
         // Update signal values with change detection
-        for (const auto &signal_value : response.values()) {
-            const std::string &signal_id = signal_value.signal_id();
-            // The one conversion of a reading (kernel RFC, D3).
-            values::Value new_value = provider::to_value(signal_value.value());
-            const values::Quality new_quality = provider::to_quality(signal_value.quality());
+        for (const auto &sample : samples) {
+            const std::string &signal_id = sample.signal_id;
+            const values::Value &new_value = sample.value;
+            const values::Quality new_quality = sample.quality;
 
             // Check for existing value
             auto sig_it = state.signals.find(signal_id);
@@ -673,14 +671,7 @@ void StateCache::update_device_state(const std::string &device_handle, const std
             cached.value = new_value;
             cached.quality = new_quality;
 
-            if (signal_value.has_timestamp()) {
-                const auto &proto_ts = signal_value.timestamp();
-                auto duration = std::chrono::duration_cast<std::chrono::system_clock::duration>(
-                    std::chrono::seconds(proto_ts.seconds()) + std::chrono::nanoseconds(proto_ts.nanos()));
-                cached.timestamp = std::chrono::system_clock::time_point(duration);
-            } else {
-                cached.timestamp = std::chrono::system_clock::now();
-            }
+            cached.timestamp = sample.timestamp.value_or(std::chrono::system_clock::now());
 
             state.signals[signal_id] = cached;
 

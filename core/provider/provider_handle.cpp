@@ -18,6 +18,7 @@
 #include "logging/logger.hpp"
 #include "provider/device_codec.hpp"
 #include "provider/health_codec.hpp"
+#include "provider/value_codec.hpp"
 
 namespace anolis {
 namespace provider {
@@ -240,17 +241,8 @@ Result<DescribedDevice> ProviderHandle::describe_device(const std::string &devic
     return to_described_device(resp.describe_device());
 }
 
-bool ProviderHandle::read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
-                                  anolis::deviceprovider::v1::ReadSignalsResponse &response,
-                                  anolis::deviceprovider::v1::Status_Code &status) {
-    ExchangeError error;
-    const bool ok = read_signals(device_id, signal_ids, response, error);
-    status = to_proto_status(error.code);
-    return ok;
-}
-
-bool ProviderHandle::read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
-                                  anolis::deviceprovider::v1::ReadSignalsResponse &response, ExchangeError &error) {
+Result<std::vector<Sample>> ProviderHandle::read(const std::string &device_id,
+                                                 const std::vector<std::string> &signal_ids) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
@@ -262,64 +254,57 @@ bool ProviderHandle::read_signals(const std::string &device_id, const std::vecto
 
     anolis::deviceprovider::v1::Response resp;
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
-    const bool sent = send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &error.message);
-    error.code = to_status(status);
-    if (!sent) {
-        return false;
+    std::string message;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message)) {
+        return ExchangeError{to_status(status), std::move(message)};
     }
 
     if (!resp.has_read_signals()) {
-        error.code = values::Status::Internal;
-        error.message = "Response missing read_signals field";
-        set_error(error.message);
-        return false;
+        set_error("Response missing read_signals field");
+        return ExchangeError{values::Status::Internal, "Response missing read_signals field"};
     }
 
-    response = resp.read_signals();
-    return true;
+    return to_samples(resp.read_signals());
 }
 
-bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
-                          const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-                          anolis::deviceprovider::v1::CallResponse &response) {
-    ExchangeError error;
-    return call(device_id, function_id, function_name, args, response, error, [] { return true; });
-}
-
-bool ProviderHandle::call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
-                          const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-                          anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error,
-                          const DispatchCheck &may_dispatch) {
+Result<Done> ProviderHandle::call(const std::string &device_id, const values::FunctionSpec &function,
+                                  const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
     auto *call_req = request.mutable_call();
     call_req->set_device_id(device_id);
-    call_req->set_function_id(function_id);
-    call_req->set_function_name(function_name);
+    call_req->set_function_id(function.function_id);
+    call_req->set_function_name(function.function_name);
+    // The one conversion of a call's arguments to the provider's wire values.
     for (const auto &[key, value] : args) {
-        (*call_req->mutable_args())[key] = value;
+        (*call_req->mutable_args())[key] = to_proto_value(value);
     }
 
     anolis::deviceprovider::v1::Response resp;
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
-    const bool sent =
-        send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &error.message, &may_dispatch);
-    error.code = to_status(status);
-    if (!sent) {
-        return false;
+    std::string message;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch)) {
+        return ExchangeError{to_status(status), std::move(message)};
     }
 
     if (!resp.has_call()) {
         // A reply with no call in it is not a provider-declared OK.
-        error.code = values::Status::Internal;
-        error.message = "Response missing call field";
-        set_error(error.message);
-        return false;
+        set_error("Response missing call field");
+        return ExchangeError{values::Status::Internal, "Response missing call field"};
     }
 
-    response = resp.call();
-    return true;
+    // An operation id with OK means the provider accepted the call and is
+    // still running it. Nothing here waits for it, so it is not reported as
+    // done (#1059). The session stays healthy: the provider answered.
+    if (!resp.call().operation_id().empty()) {
+        return ExchangeError{
+            values::Status::Unimplemented,
+            std::format("provider {} answered {} on {} with operation id {}: the call was sent and may "
+                        "still be running, and asynchronous calls are not supported",
+                        process_.provider_id(), function.function_name, device_id, resp.call().operation_id())};
+    }
+    return Done{};
 }
 
 Result<ProviderReport> ProviderHandle::health(std::optional<std::chrono::milliseconds> max_wait) {

@@ -311,6 +311,7 @@ the changelog. The ones I know of:
 | Change | Step |
 | --- | --- |
 | JSON and events show the held value when a provider's types disagree | 4 |
+| A call reply with `operation_id` set, accepted and still running, is a failure that says the call was sent; it read as done (#1059) | 5 |
 | Another call can come between a call and the read that follows it; polls already can | 6 |
 | A call that waited through a provider's replacement is refused as unavailable, with its own message | 7 |
 | `device_availability` can come up to one poll before a restart finishes | 7 |

@@ -22,8 +22,8 @@
 #include "events/event_types.hpp"
 #include "health/health_snapshot.hpp"
 #include "http/http_config.hpp"
-#include "provider/i_provider_handle.hpp"  // Updated include
 #include "provider/provider_registry.hpp"
+#include "provider/provider_session.hpp"  // Updated include
 
 // Forward declarations
 namespace anolis {

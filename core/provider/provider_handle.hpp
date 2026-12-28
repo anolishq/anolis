@@ -12,8 +12,8 @@
 #include <string>
 #include <vector>
 
-#include "i_provider_handle.hpp"
 #include "protocol.pb.h"
+#include "provider/provider_session.hpp"
 #include "provider_process.hpp"
 
 namespace anolis {
@@ -35,7 +35,7 @@ namespace provider {
  * `is_available()` is stronger than child liveness alone; it also requires the
  * session to remain healthy after framing, timeout, or protocol checks.
  */
-class ProviderHandle : public IProviderHandle {
+class ProviderHandle : public Provider {
 public:
     /** @brief Construct a provider handle with operation-specific timeouts. */
     ProviderHandle(const std::string &provider_id, const std::string &executable_path,
@@ -71,57 +71,40 @@ public:
     Result<std::vector<std::string>> list_devices() override;
     /** @brief Issue `DescribeDevice` for one provider-local device ID, converted. */
     Result<DescribedDevice> describe_device(const std::string &device_id) override;
-    /** @brief Issue `ReadSignals` for one device and requested signal subset. */
-    bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
-                      anolis::deviceprovider::v1::ReadSignalsResponse &response,
-                      anolis::deviceprovider::v1::Status_Code &status) override;
-    /** @brief read_signals() with this read's own failure message (#950). */
-    bool read_signals(const std::string &device_id, const std::vector<std::string> &signal_ids,
-                      anolis::deviceprovider::v1::ReadSignalsResponse &response, ExchangeError &error) override;
-    /** @brief Issue `Call` for one device/function selector and argument map. */
-    bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
-              const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-              anolis::deviceprovider::v1::CallResponse &response) override;
-    /** @brief call() that asks `may_dispatch` with the session held (#1004), and gives its own failure (#950). */
-    bool call(const std::string &device_id, uint32_t function_id, const std::string &function_name,
-              const std::map<std::string, anolis::deviceprovider::v1::Value> &args,
-              anolis::deviceprovider::v1::CallResponse &response, ExchangeError &error,
-              const DispatchCheck &may_dispatch) override;
+    /** @brief Issue `ReadSignals` for one device and requested signal subset, with this read's own error (#950). */
+    Result<std::vector<Sample>> read(const std::string &device_id, const std::vector<std::string> &signal_ids) override;
+    /**
+     * @brief Issue `Call`, asking `may_dispatch` with the session held (#1004), with its own error (#950).
+     *
+     * A reply with `operation_id` set says the provider accepted the call and
+     * is still running it. The runtime does not wait for asynchronous calls,
+     * so such a reply is a failure that says the call was sent (#1059).
+     */
+    Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
+                      const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) override;
 
     /** @brief GetHealth, converted; with `max_wait`, waits at most that for a busy session (#411). */
     Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override;
 
+private:
     /**
-     * @brief Return the last client-side or provider-reported error.
+     * @brief The last client-side or provider-reported error, for start()'s own failure.
      *
-     * By value under `mutex_`: `get_health`/`read_signals`/etc. may be called
-     * from the health-snapshot task, the poller, and HTTP threads at once, so
-     * `error_` is only ever touched while holding the lock. Because `mutex_`
-     * also serializes the in-flight request, this can block until a concurrent
-     * RPC on another thread finishes (bounded by that op's timeout) — an
-     * accepted fault-path latency, since blocking-but-correct beats the prior
-     * data race.
+     * Under `mutex_`: it is written in send_request under the lock. Only start()
+     * reads it, before the handle is shared; an exchange on a running session
+     * reports its own error instead (#950).
      */
-    std::string last_error() const override {
+    std::string last_error() const {
         std::lock_guard<std::timed_mutex> lock(mutex_);
         return error_;
     }
 
-    /**
-     * @brief Return the last ADPP status code observed from the provider.
-     *
-     * Under `mutex_` for the same reason as last_error(): it is written in
-     * send_request under the lock and read here from other threads.
-     */
-    anolis::deviceprovider::v1::Status_Code last_status_code() const override {
+    /** @brief The last ADPP status code observed, under `mutex_` as last_error() is. */
+    anolis::deviceprovider::v1::Status_Code last_status_code() const {
         std::lock_guard<std::timed_mutex> lock(mutex_);
         return last_status_code_;
     }
 
-    /** @brief Return the runtime-local provider identifier. */
-    const std::string &provider_id() const override { return process_.provider_id(); }
-
-private:
     ProviderProcess process_;
     std::atomic<bool> session_healthy_{false};
     std::string error_;

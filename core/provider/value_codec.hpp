@@ -9,7 +9,10 @@
  * agree and as the router and the stop chain have always read it.
  */
 
+#include <vector>
+
 #include "protocol.pb.h"
+#include "provider/provider_session.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
 
@@ -29,6 +32,8 @@ values::ValueType to_value_type(anolis::deviceprovider::v1::ValueType type);
 anolis::deviceprovider::v1::ValueType to_proto_value_type(values::ValueType type);
 /** @brief Converts by number, so a code the protocol does not name keeps it. */
 values::Status to_status(anolis::deviceprovider::v1::Status_Code code);
+/** @brief The readings in a ReadSignals reply, in its order; a timestamp only when the provider gave one. */
+std::vector<Sample> to_samples(const anolis::deviceprovider::v1::ReadSignalsResponse &response);
 anolis::deviceprovider::v1::Status_Code to_proto_status(values::Status status);
 
 }  // namespace provider

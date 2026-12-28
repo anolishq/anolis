@@ -1,0 +1,104 @@
+#pragma once
+
+/**
+ * @file provider_session.hpp
+ * @brief What the kernel does with a running provider, in the runtime's own types (#1101).
+ *
+ * The session of kernel RFC D2. Each result carries this exchange's own error,
+ * so no caller reads a provider-wide "last error" another exchange may have
+ * overwritten (#950).
+ */
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "provider/provider_lifecycle.hpp"
+#include "provider/provider_report.hpp"
+#include "values/device.hpp"
+#include "values/value.hpp"
+
+namespace anolis {
+namespace provider {
+
+/** @brief One reading of one signal, as the provider gave it. */
+struct Sample {
+    std::string signal_id;
+    values::Value value;
+    values::Quality quality = values::Quality::Unspecified;
+    /** The provider's timestamp, when it gave one. */
+    std::optional<std::chrono::system_clock::time_point> timestamp;
+};
+
+/** @brief A call that the provider answered with success. */
+struct Done {};
+
+/**
+ * @brief Asked once a call has the session, immediately before it is sent.
+ *
+ * Returning false withdraws the call: nothing is sent. It runs on the caller's
+ * thread with the session held, so it must not start another exchange.
+ */
+using DispatchCheck = std::function<bool()>;
+
+/**
+ * @brief A running provider, as the kernel uses it.
+ *
+ * Threading: callers may use a session from several threads; an
+ * implementation serializes its own exchanges.
+ */
+class ProviderSession {
+public:
+    virtual ~ProviderSession() = default;
+
+    /** @brief Whether the session is usable now. */
+    virtual bool is_available() const = 0;
+
+    /**
+     * @brief Read signals from one device.
+     *
+     * On failure the error's code is the provider's when it answered with one,
+     * or a transport code (Unavailable, DeadlineExceeded) when it did not.
+     */
+    virtual Result<std::vector<Sample>> read(const std::string &device_id,
+                                             const std::vector<std::string> &signal_ids) = 0;
+
+    /**
+     * @brief Call a device function, asking `may_dispatch` last (#1004).
+     *
+     * The call can wait for the session behind a poll or a health read, so what
+     * allowed it may no longer hold when its turn comes. When `may_dispatch`
+     * returns false, nothing is sent and the call fails; the caller knows why.
+     */
+    virtual Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
+                              const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) = 0;
+
+    /**
+     * @brief The provider's own report of its health and its devices'.
+     *
+     * It includes devices the provider expected but could not bring up
+     * (reported unreachable), which are therefore absent from the registry.
+     *
+     * With `max_wait`, gives up when the session stays busy that long: one
+     * exchange is in flight per session, so a read without it queues behind a
+     * stuck call for up to that call's timeout (#411). It then sends nothing
+     * and fails. Once sent, the exchange keeps the normal timeout: cutting it
+     * short would mark the session unhealthy.
+     */
+    virtual Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) = 0;
+};
+
+/**
+ * @brief A provider as the runtime holds it: its lifecycle and its session.
+ *
+ * The runtime's restart and shutdown stop providers through the registry; the
+ * router, state cache, health snapshot and HTTP use only the session. Holding
+ * the two apart is for the host steps (kernel RFC, steps 12 and 15).
+ */
+class Provider : public ProviderSession, public ProviderLifecycle {};
+
+}  // namespace provider
+}  // namespace anolis

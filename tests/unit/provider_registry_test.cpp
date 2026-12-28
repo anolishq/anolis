@@ -23,7 +23,6 @@ protected:
     std::shared_ptr<MockProviderHandle> create_mock_provider(const std::string &id) {
         auto mock = std::make_shared<StrictMock<MockProviderHandle>>();
         mock->_id = id;
-        EXPECT_CALL(*mock, provider_id()).WillRepeatedly(ReturnRef(mock->_id));
         return mock;
     }
 
@@ -51,7 +50,6 @@ TEST_F(ProviderRegistryTest, AddAndGetProvider) {
 
     auto retrieved = registry->get_provider("sim0");
     ASSERT_NE(retrieved, nullptr);
-    EXPECT_EQ(retrieved->provider_id(), "sim0");
     EXPECT_EQ(retrieved.get(), mock.get());  // Same instance
 }
 

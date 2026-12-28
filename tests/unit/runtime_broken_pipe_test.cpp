@@ -17,7 +17,6 @@
 #include <sstream>
 #include <string>
 
-#include "protocol.pb.h"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 
@@ -71,14 +70,14 @@ TEST(RuntimeBrokenPipeTest, AProviderThatClosesStdinMidRunFailsItsNextCallAndThe
     ASSERT_NE(provider, nullptr);
 
     std::ofstream(close_now) << "1";
-    anolis::deviceprovider::v1::ReadSignalsResponse response;
-    anolis::deviceprovider::v1::Status_Code status{};
     // Answered; the helper closed its stdin before answering.
-    ASSERT_TRUE(provider->read_signals("gpio0", {"chain_open"}, response, status)) << provider->last_error();
+    const auto answered = provider->read("gpio0", {"chain_open"});
+    ASSERT_TRUE(answered.ok()) << answered.error().message;
 
     // Under the default disposition, this write ends the test process.
-    EXPECT_FALSE(provider->read_signals("gpio0", {"chain_open"}, response, status));
-    EXPECT_THAT(provider->last_error(), ::testing::HasSubstr("Broken pipe (provider terminated)"));
+    const auto broken = provider->read("gpio0", {"chain_open"});
+    ASSERT_FALSE(broken.ok());
+    EXPECT_THAT(broken.error().message, ::testing::HasSubstr("Broken pipe (provider terminated)"));
     EXPECT_FALSE(provider->is_available());
 
     runtime.shutdown();

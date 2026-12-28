@@ -115,7 +115,6 @@ protected:
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "test_provider";
 
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
         // Default: no provider-reported health; individual tests override.
         EXPECT_CALL(*mock_provider, get_health(_)).WillRepeatedly(Return(false));
@@ -1257,7 +1256,6 @@ protected:
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "test_provider";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
         // Default: no provider-reported health; individual tests override.
         EXPECT_CALL(*mock_provider, get_health(_)).WillRepeatedly(Return(false));
@@ -2625,7 +2623,6 @@ protected:
 
         mock_provider = std::make_shared<StrictMock<MockProviderHandle>>();
         mock_provider->_id = "test_provider";
-        EXPECT_CALL(*mock_provider, provider_id()).WillRepeatedly(ReturnRef(mock_provider->_id));
         EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Return(true));
         provider_registry = std::make_unique<provider::ProviderRegistry>();
         provider_registry->add_provider("test_provider", mock_provider);

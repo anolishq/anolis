@@ -13,8 +13,8 @@
 #include <optional>
 #include <string>
 
-#include "provider/i_provider_handle.hpp"
 #include "provider/provider_registry.hpp"
+#include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
 #include "values/status.hpp"

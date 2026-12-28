@@ -6,12 +6,12 @@
 #include <optional>
 #include <unordered_map>
 
-#include "../provider/i_provider_handle.hpp"
 #include "../provider/provider_registry.hpp"
 #include "../provider/provider_supervisor.hpp"
 #include "../registry/device_registry.hpp"
 #include "../state/state_cache.hpp"
 #include "health_metrics.hpp"
+#include "provider/provider_session.hpp"
 
 namespace anolis {
 namespace health {

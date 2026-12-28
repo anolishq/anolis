@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "i_provider_handle.hpp"
+#include "provider/provider_session.hpp"
 
 namespace anolis {
 namespace provider {
@@ -51,7 +51,7 @@ public:
      * @param provider_id Unique provider identifier
      * @param provider Shared pointer to provider handle (must not be null)
      */
-    void add_provider(const std::string& provider_id, std::shared_ptr<IProviderHandle> provider);
+    void add_provider(const std::string& provider_id, std::shared_ptr<Provider> provider);
 
     /**
      * @brief Remove a provider entry from the registry.
@@ -75,7 +75,7 @@ public:
      * @param provider_id Unique provider identifier
      * @return Shared pointer to provider (nullptr if not found)
      */
-    std::shared_ptr<IProviderHandle> get_provider(const std::string& provider_id) const;
+    std::shared_ptr<Provider> get_provider(const std::string& provider_id) const;
 
     /**
      * @brief Get all providers as a point-in-time snapshot.
@@ -87,9 +87,9 @@ public:
      * O(n) copy. Prefer caching the result when a caller needs repeated
      * iteration over a stable provider set.
      *
-     * @return Copy of provider map (provider_id -> IProviderHandle)
+     * @return Copy of provider map (provider_id -> Provider)
      */
-    std::unordered_map<std::string, std::shared_ptr<IProviderHandle>> get_all_providers() const;
+    std::unordered_map<std::string, std::shared_ptr<Provider>> get_all_providers() const;
 
     /**
      * @brief Get provider IDs as a snapshot.
@@ -121,7 +121,7 @@ public:
 private:
     // Provider storage with thread-safe access
     mutable std::shared_mutex mutex_;
-    std::unordered_map<std::string, std::shared_ptr<IProviderHandle>> providers_;
+    std::unordered_map<std::string, std::shared_ptr<Provider>> providers_;
 };
 
 }  // namespace provider
