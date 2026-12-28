@@ -94,6 +94,10 @@ SDKs reach 1.0 separately, after they adopt controller-loss
   push that changed only ignored paths starts neither, so that commit has no run: run
   `gh workflow run extended.yml --ref <tag>` and `gh workflow run hardening.yml --ref <tag>`, then re-run the
   release's failed jobs once both pass.
+- **Upgrade walk**: `install-walk.yml`'s `walk next` jobs upgrade a host from the latest release to the runtime the
+  commit builds, and back, on x86_64 and arm64. A pull request runs them only when it changes `tools/install.sh`,
+  `tests/e2e/` or that workflow, so before a tag run `gh workflow run install-walk.yml --ref main` and tag once it
+  passes on that commit. After a release, move `released` and the configs beside it in `tests/e2e/install-walk.sh`.
 - **Release binary checks**: the CI lanes that build what a release ships, and the release jobs, run
   `.ci/check-minimum-os.sh` and `.ci/check-hardening.sh` on the binary before packing it. The hardening comes from the
   defaults of the build image's GCC, so a build elsewhere, on Debian for example, can lack some of it.

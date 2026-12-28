@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The user path, with a real install.sh on a real host (#516). Each scenario
 # runs this checkout's tools/install.sh against released runtime and simulator
-# binaries (tests/e2e/e2e-sim pins them), and asserts on install.sh's exit
+# binaries (tests/e2e/e2e-sim pins them; next brings its own runtime), and
+# asserts on install.sh's exit
 # code, its output, and the runtime's API. Run as root on a disposable host
 # with systemd: the install is real, and so are the uninstalls.
 #
@@ -11,6 +12,11 @@
 #                              InfluxDB credentials, then a current install
 #   install-walk.sh upgrade    the previous release's install.sh and pins,
 #                              then this one's
+#   install-walk.sh next       the latest release, then this checkout's
+#                              install.sh and the runtime in ${WALK_RUNTIME},
+#                              built from it: configs the new runtime refuses
+#                              stop the upgrade, a good one upgrades, and
+#                              --rollback returns to the release
 #   install-walk.sh workbench  anolis-provision install from the released
 #                              workbench, and what its summary shows
 #   install-walk.sh safestate  a safe state that fails at run time warns; one
@@ -111,6 +117,7 @@ run_labelled() { api "/v0/runs/$1" | jq -e --arg label "$2" '.run.label == $labe
 
 runtime_ok() { api /v0/runtime/status | jq -e '.status.code == "OK"'; }
 safe_state_achieved() { api /v0/runtime/status | jq -e '.startup_safe_state.safe_state_achieved == true'; }
+runtime_build_is() { api /v0/runtime/status | jq -e --arg b "$1" '.build.build_id == $b'; }
 runtime_version_is() { api /v0/runtime/status | jq -e --arg v "$1" '.version == $v'; }
 # data_dir_is <dir>: the running runtime logged it as its data dir at startup.
 data_dir_is() {
@@ -189,6 +196,45 @@ project_pinned_to() {
     sed -i -e '/^  data_dir: \.\.\/anolis-data$/d' -e '/#643/d' -e '/so a copy of this file anywhere keeps it$/d' "${dir}"/config/anolis-runtime.*.yaml
     ! grep -q data_dir "${dir}"/config/anolis-runtime.*.yaml || fail "could not strip data_dir from ${dir}"
     printf '%s' "${dir}"
+}
+
+# The fixture with other runtime and simulator pins, and nothing else changed.
+project_with_pins() {
+    local runtime="$1" sim="$2" dir="${LOGS}/project-pins-$1/e2e-sim"
+    rm -rf "${dir}"
+    mkdir -p "$(dirname "${dir}")"
+    cp -r "${PROJECT}" "${dir}"
+    sed -i -E -e "/^  runtime:/,/^  providers:/ s/^(    version: ).*/\\1${runtime}/" \
+        -e "/^    sim:/,\$ s/^(      version: ).*/\\1${sim}/" "${dir}/machine-profile.yaml"
+    [[ "$(grep -cE "^ +version: (${runtime}|${sim})\$" "${dir}/machine-profile.yaml")" -eq 2 ]] ||
+        fail "could not pin ${dir} to runtime ${runtime} and sim ${sim}"
+    printf '%s' "${dir}"
+}
+
+# A bundle of <project> with <runtime> in place of the released one it pins,
+# since install.sh only downloads releases. Prints the bundle's directory.
+bundle_with_runtime() {
+    local project="$1" runtime="$2" out="${LOGS}/bundle" bundle version
+    rm -rf "${out}"
+    mkdir -p "${out}/unpacked"
+    bash "${INSTALL_SH}" --stage "${out}" --project "${project}" >"${out}/stage.log" 2>&1 ||
+        { tail -20 "${out}/stage.log" >&2; fail "could not stage ${project}"; }
+    tar -xzf "${out}"/*.tar.gz -C "${out}/unpacked"
+    bundle="$(find "${out}/unpacked" -mindepth 1 -maxdepth 1 -type d)"
+    [[ -x "${bundle}/bin/anolis-runtime" ]] || fail "no runtime in the staged bundle ${bundle}"
+    install -m 755 "${runtime}" "${bundle}/bin/anolis-runtime"
+    version="$("${runtime}" --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+    jq --arg v "${version}" '.version = $v | .components.runtime.version = $v' "${bundle}/manifest.json" \
+        >"${out}/manifest.json"
+    cp "${out}/manifest.json" "${bundle}/manifest.json"
+    (cd "${bundle}" && find . -type f -not -name checksums.sha256 -print0 | LC_ALL=C sort -z |
+        xargs -0 sha256sum >checksums.sha256)
+    printf '%s' "${bundle}"
+}
+
+# Whether the installed runtime loads <config>, with the tokens its service has.
+installed_runtime_loads() {
+    (set -a && . /etc/anolis/runtime.env && /opt/anolis/bin/anolis-runtime --check-config "$1") >/dev/null 2>&1
 }
 
 scenario_fresh() {
@@ -277,6 +323,76 @@ scenario_upgrade() {
     check_telemetry
 
     selftest_telemetry
+}
+
+# From the latest release to the runtime this checkout builds, the upgrade its
+# users make next. `released`, and the configs below, move with each release:
+# the release takes each of them, and this runtime refuses it.
+scenario_next() {
+    local released=0.19.0 sim=0.5.0 runtime="${WALK_RUNTIME:-}" config=/opt/anolis/config/runtime.yaml
+    local old project bundle built run_id good="${LOGS}/runtime.good.yaml"
+    [[ -x "${runtime}" ]] || fail "next: set WALK_RUNTIME to the anolis-runtime built from this checkout"
+    built="$("${runtime}" --version | sed -n 's/^commit .*, build //p')"
+    [[ -n "${built}" && "${built}" != "v${released}" ]] || fail "next: ${runtime} is not told apart by its build: '${built}'"
+
+    old="$(release_install_sh "${released}")"
+    project="$(project_with_pins "${released}" "${sim}")"
+    run_install released "${old}" --project "${project}" --variant telemetry --with-observability --keep-hostname
+    check_runtime
+    eventually 30 "the runtime is the released v${released}" runtime_build_is "v${released}"
+    check_telemetry
+    run_id="$(api_post /v0/runs '{"label":"install-walk next"}' | jq -er '.run.run_id')" ||
+        fail "could not open a run on v${released}"
+    api_post /v0/estop >/dev/null || fail "could not latch the e-stop on v${released}"
+    pass "v${released}: run ${run_id} open and the e-stop latched"
+
+    bundle="$(bundle_with_runtime "${project}" "${runtime}")"
+    cp "${config}" "${good}"
+
+    # A kept config the new runtime refuses: the upgrade stops, says what to
+    # change, and the machine stays on the release with its file as it was.
+    local name edit says
+    while IFS='|' read -r name edit says; do
+        cp "${good}" "${LOGS}/runtime.${name}.yaml"
+        sed -i -e "${edit}" "${LOGS}/runtime.${name}.yaml"
+        ! cmp -s "${good}" "${LOGS}/runtime.${name}.yaml" || fail "${name}: the edit changed nothing"
+        installed_runtime_loads "${LOGS}/runtime.${name}.yaml" || fail "${name}: v${released} does not load this config"
+        cat "${LOGS}/runtime.${name}.yaml" >"${config}"
+        run_install_failing "refused-${name}" "${INSTALL_SH}" --local "${bundle}" --with-observability --keep-hostname
+        expect_log "refused-${name}" "anolis-runtime cannot load ${config}"
+        expect_log "refused-${name}" "${says}"
+        cmp -s "${LOGS}/runtime.${name}.yaml" "${config}" || fail "${name}: the refused upgrade changed ${config}"
+        systemctl restart anolis-runtime
+        eventually 60 "${name}: after the refused upgrade the runtime is still v${released}" runtime_build_is "v${released}"
+    done <<'CONFIGS'
+flat-telemetry-key|s/^telemetry:$/&\n  influx_org: anolis/|telemetry.influx_org is no longer accepted; use telemetry.influxdb.org
+behavior-tree-path|s/^automation:$/&\n  behavior_tree_path: tree.xml/|automation.behavior_tree_path is no longer accepted; use automation.behavior_tree
+undeclared-provider|$a health: {excluded_signals: [{device_handle: ghost0/dev0, signals: [x]}]}|device_handle 'ghost0/dev0' names no provider in providers[]
+CONFIGS
+
+    cat "${good}" >"${config}"
+    run_install next "${INSTALL_SH}" --local "${bundle}" --with-observability --keep-hostname
+    eventually 60 "the runtime is this checkout's (${built})" runtime_build_is "${built}"
+    data_dir_is /opt/anolis/anolis-data
+    eventually 30 "the e-stop is still latched after the upgrade" estop_latched
+    eventually 30 "run ${run_id} is still in the journal after the upgrade" run_listed "${run_id}"
+    run_labelled "${run_id}" "install-walk next" >/dev/null || fail "run ${run_id} lost its label"
+    pass "run ${run_id} keeps its label"
+    api_post /v0/estop/clear >/dev/null || fail "could not clear the e-stop after the upgrade"
+    check_runtime
+    check_observability
+    check_telemetry
+
+    run_install rollback "${INSTALL_SH}" --rollback
+    eventually 60 "after --rollback the runtime is v${released} again" runtime_build_is "v${released}"
+    check_runtime
+    eventually 30 "run ${run_id} is still in the journal after the rollback" run_listed "${run_id}"
+
+    step "self-test: the build check must fail for the runtime that is not installed"
+    if (eventually 10 "the runtime is ${built}" runtime_build_is "${built}") >/dev/null 2>&1; then
+        fail "runtime_build_is passed for a build that is not running: the check cannot fail"
+    fi
+    pass "the build check fails for ${built} once v${released} is back"
 }
 
 # A safe state that ran and failed is a warning, and one the runtime cannot
@@ -394,9 +510,10 @@ case "${1:-}" in
     fresh) scenario_fresh ;;
     recover) scenario_recover ;;
     upgrade) scenario_upgrade ;;
+    next) scenario_next ;;
     workbench) scenario_workbench ;;
     safestate) scenario_safestate ;;
     handcopy) scenario_handcopy ;;
-    *) fail "usage: $0 fresh|recover|upgrade|workbench|safestate|handcopy" ;;
+    *) fail "usage: $0 fresh|recover|upgrade|next|workbench|safestate|handcopy" ;;
 esac
 printf '\nWALK PASSED: %s\n' "$1"
