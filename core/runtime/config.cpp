@@ -252,11 +252,17 @@ bool is_handle(const std::string &value, size_t parts) {
     return count == parts;
 }
 
-// Whether a `provider/device` handle's provider is one of `providers[]`.
-bool names_configured_provider(const RuntimeConfig &config, const std::string &handle) {
+// Refuses a `provider/device` or `provider/device/signal` handle at `path` whose
+// provider is not one of `providers[]`.
+bool names_configured_provider(const RuntimeConfig &config, const std::string &path, const std::string &handle,
+                               std::string &error) {
     const std::string provider_id = handle.substr(0, handle.find('/'));
-    return std::any_of(config.providers.begin(), config.providers.end(),
-                       [&](const auto &provider) { return provider.id == provider_id; });
+    if (std::any_of(config.providers.begin(), config.providers.end(),
+                    [&](const auto &provider) { return provider.id == provider_id; })) {
+        return true;
+    }
+    error = std::format("{} '{}' names no provider in providers[]", path, handle);
+    return false;
 }
 
 // `polling.min_rates` (#981). A malformed entry is an error, not a warning: a
@@ -309,8 +315,7 @@ bool validate_min_rates(const RuntimeConfig &config, std::string &error) {
             error = std::format("{}.device_handle must be provider_id/device_id, got '{}'", path, rate.device_handle);
             return false;
         }
-        if (!names_configured_provider(config, rate.device_handle)) {
-            error = std::format("{}.device_handle '{}' names no provider in providers[]", path, rate.device_handle);
+        if (!names_configured_provider(config, path + ".device_handle", rate.device_handle, error)) {
             return false;
         }
         if (rate.signal_id.empty()) {
@@ -694,9 +699,7 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
                                             call.device_handle);
                         return false;
                     }
-                    if (!names_configured_provider(config, call.device_handle)) {
-                        error = std::format("{}.device_handle '{}' names no provider in providers[]", call_path,
-                                            call.device_handle);
+                    if (!names_configured_provider(config, call_path + ".device_handle", call.device_handle, error)) {
                         return false;
                     }
                     if (call.function_id == 0 && call.function_name.empty()) {
@@ -734,9 +737,7 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
                                     call.device_handle);
                 return false;
             }
-            if (!names_configured_provider(config, call.device_handle)) {
-                error = std::format("{}.device_handle '{}' names no provider in providers[]", call_path,
-                                    call.device_handle);
+            if (!names_configured_provider(config, call_path + ".device_handle", call.device_handle, error)) {
                 return false;
             }
             if (call.function_id == 0 && call.function_name.empty()) {
@@ -751,6 +752,24 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
     }
     if (!validate_safety_calls(config.safety.safe_state.setpoints, "setpoints")) {
         return false;
+    }
+
+    // A handle on a provider that is not configured can never match (#1079).
+    const auto &chain = config.safety.stop_chain;
+    if (chain.status.has_value() &&
+        !names_configured_provider(config, "safety.stop_chain.status.signal", chain.status->signal, error)) {
+        return false;
+    }
+    for (size_t i = 0; i < chain.devices.size(); ++i) {
+        if (!names_configured_provider(config, std::format("safety.stop_chain.devices[{}]", i), chain.devices[i],
+                                       error)) {
+            return false;
+        }
+    }
+    for (const auto &[handle, signals] : config.health.excluded_signals) {
+        if (!names_configured_provider(config, "health.excluded_signals device_handle", handle, error)) {
+            return false;
+        }
     }
 
     return true;

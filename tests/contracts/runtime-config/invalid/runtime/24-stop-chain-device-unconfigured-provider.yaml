@@ -1,0 +1,12 @@
+providers:
+  - id: test0
+    command: ./provider-test
+
+safety:
+  stop_chain:
+    status:
+      signal: test0/estop0/open
+    devices:
+      - test0/heater0
+      - handle: nope/heater0
+        expect: power_loss

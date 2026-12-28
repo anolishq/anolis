@@ -578,7 +578,7 @@
                 "title": "Device",
                 "type": "string",
                 "pattern": "^[^/]+/[^/]+$",
-                "description": "Device handle, provider_id/device_id."
+                "description": "Device handle, provider_id/device_id. The provider must be in providers[]."
               },
               "signals": {
                 "title": "Signals",
@@ -1132,7 +1132,7 @@
                   "title": "Status signal",
                   "type": "string",
                   "pattern": "^[^/]+/[^/]+/[^/]+$",
-                  "description": "provider/device/signal of a boolean signal that reports the stop chain, such as a contactor's mirror contact. Wire it so a broken wire reads as stopped."
+                  "description": "provider/device/signal of a boolean signal that reports the stop chain, such as a contactor's mirror contact. Wire it so a broken wire reads as stopped. The provider must be in providers[]."
                 },
                 "active": {
                   "title": "In-force value",
@@ -1161,7 +1161,7 @@
                     "properties": {
                       "handle": {
                         "title": "Device",
-                        "description": "Device handle, provider/device.",
+                        "description": "Device handle, provider/device. The provider must be in providers[].",
                         "type": "string",
                         "pattern": "^[^/]+/[^/]+$"
                       },

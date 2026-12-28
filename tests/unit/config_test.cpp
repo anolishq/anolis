@@ -2147,6 +2147,41 @@ health:
     EXPECT_FALSE(load_config(config_path, config, error));
 }
 
+// A handle on a provider that is not configured matches nothing at run time, so
+// each place that takes one refuses it, naming the path and the handle (#1061,
+// #1079).
+TEST_F(ConfigTest, HandlesMustNameAConfiguredProvider) {
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"polling.min_rates[0].device_handle 'nope/dev0'",
+         "polling:\n  min_rates:\n    - {device_handle: nope/dev0, signal_id: a, min_hz: 1}\n"},
+        {"safety.safe_state.hooks[0].device_handle 'nope/dev0'",
+         "safety:\n  safe_state:\n    hooks:\n      - {device_handle: nope/dev0, function_name: stop}\n"},
+        {"safety.safe_state.setpoints[0].device_handle 'nope/dev0'",
+         "safety:\n  safe_state:\n    setpoints:\n      - {device_handle: nope/dev0, function_name: stop}\n"},
+        {"automation.mode_transition_hooks.before_transition[0].calls[0].device_handle 'nope/dev0'",
+         "automation:\n  enabled: true\n  behavior_tree: t.xml\n  mode_transition_hooks:\n"
+         "    before_transition:\n      - from: AUTO\n        to: MANUAL\n        calls:\n"
+         "          - {device_handle: nope/dev0, function_name: stop}\n"},
+        {"safety.stop_chain.status.signal 'nope/estop0/open'",
+         "safety:\n  stop_chain:\n    status: {signal: nope/estop0/open}\n"},
+        {"safety.stop_chain.devices[1] 'nope/dev0'", "safety:\n  stop_chain:\n    devices: [test/dev0, nope/dev0]\n"},
+        {"safety.stop_chain.devices[1] 'nope/dev0'",
+         "safety:\n  stop_chain:\n    devices: [test/dev0, {handle: nope/dev0, expect: power_loss}]\n"},
+        {"health.excluded_signals device_handle 'nope/dev0'",
+         "health:\n  excluded_signals:\n    - {device_handle: test/dev0, signals: [a]}\n"
+         "    - {device_handle: nope/dev0, signals: [a]}\n"},
+    };
+    for (const auto& [refused, body] : cases) {
+        SCOPED_TRACE(body);
+        const auto path = create_config_file("undeclared_provider.yaml",
+                                             "providers:\n  - id: test\n    command: /path/to/provider\n" + body);
+        RuntimeConfig config;
+        std::string error;
+        EXPECT_FALSE(load_config(path, config, error));
+        EXPECT_EQ(error, refused + " names no provider in providers[]");
+    }
+}
+
 // --- safety.stop_chain (#483) -----------------------------------------------
 
 namespace {
@@ -2154,6 +2189,8 @@ std::string stop_chain_config(const std::string& stop_chain) {
     return std::string(R"(
 providers:
   - id: bread0
+    command: /path/to/provider
+  - id: gpio0
     command: /path/to/provider
 safety:
   stop_chain:

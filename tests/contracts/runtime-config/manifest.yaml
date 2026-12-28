@@ -252,3 +252,12 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/runtime/21-mode-transition-call-unconfigured-provider.yaml
     expect: invalid/runtime
     note: a mode-transition call's device_handle must name a provider in providers[] (#1061)
+  - file: tests/contracts/runtime-config/invalid/runtime/23-stop-chain-status-unconfigured-provider.yaml
+    expect: invalid/runtime
+    note: safety.stop_chain.status.signal must name a provider in providers[] (#1079)
+  - file: tests/contracts/runtime-config/invalid/runtime/24-stop-chain-device-unconfigured-provider.yaml
+    expect: invalid/runtime
+    note: a safety.stop_chain device must name a provider in providers[] (#1079)
+  - file: tests/contracts/runtime-config/invalid/runtime/25-health-excluded-signals-unconfigured-provider.yaml
+    expect: invalid/runtime
+    note: a health.excluded_signals device_handle must name a provider in providers[] (#1079)
