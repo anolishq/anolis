@@ -16,41 +16,80 @@ commit messages only.
 ## [0.20.0] - 2026-12-28
 
 0.20.0 is a minor release because it refuses configs and requests that 0.19.0
-accepted (`docs/dependencies.md`: before 1.0, that bumps MINOR). An upgrade over
-a config it refuses stops before it changes anything and says what to fix. Read
-these before upgrading; the entries under Changed and Fixed have the detail.
+accepted, and an upgrade can change how a machine starts
+(`docs/dependencies.md`: before 1.0, that bumps MINOR). Read these notes before
+upgrading; the entries below have the detail.
 
-The runtime no longer loads a config with:
+**Upgrading.** `install.sh` checks the config the machine will run. If 0.20.0
+refuses it, the install fails, says what to fix and puts the previous version
+back. It does not check the project's other variants. For those, and for an
+upgrade made any other way, run the new `anolis-runtime --check-config <file>`
+first.
 
-- a flat telemetry key such as `telemetry.influx_url`: move it under
-  `telemetry.influxdb`, without the `influx_` prefix
-- `automation.behavior_tree_path`: rename it to `automation.behavior_tree`
-- a safe-state or mode-transition call (#1061), a `safety.stop_chain` status
-  signal or device, or a `health.excluded_signals` entry (#1079) on a provider
-  not in `providers[]`: correct the handle or declare the provider
-- telemetry enabled and a `telemetry.influxdb.url` it cannot use (#1123). An
-  empty one, or one with a user name and no password, ran before with no
-  telemetry written; the others crashed the runtime
+**A machine whose data disk is missing starts stopped.** An upgrade sets
+`runtime.data_dir_must_exist: true` in the kept config where it can tell that
+the data store is there (#1077). If that disk is not mounted at a later start,
+the runtime starts with its stop latched, refuses to clear it and keeps no runs.
+Mount the disk and restart the runtime.
 
-Clients, profiles and installs:
+**Configs the runtime no longer loads:**
 
-- `POST /v0/runs` refuses `experiment_label`: send `label`.
-- The machine-profile schema refuses `operator.experiment`: rename it to `run`.
+- A flat telemetry key such as `telemetry.influx_url`. Move it under
+  `telemetry.influxdb`, without the `influx_` prefix.
+- `automation.behavior_tree_path`. Rename it to `automation.behavior_tree`.
+- For both of those: if the new key is already there, delete the old one
+  instead. 0.19.0 ignored the old key then, and of two keys with one name the
+  runtime takes the first.
+- A handle on a provider that is not in `providers[]`, in a safe-state call, a
+  mode-transition call with automation enabled (#1061), a `safety.stop_chain`
+  status signal or device, or `health.excluded_signals` (#1079). Correct the
+  handle or declare the provider.
+- With telemetry enabled, a `telemetry.influxdb.url` the runtime cannot use
+  (#1123). Give `http://host[:port]` or `https://host[:port]`, and a token
+  rather than a user name. 0.19.0 crashed on some of these, and ran with no
+  telemetry written on others, such as an empty one.
+
+**Clients, dashboards and profiles:**
+
+- `POST /v0/runs` refuses `experiment_label`. Send `label`.
+- The machine-profile schema refuses `operator.experiment`. Rename it to `run`.
 - A reading with no value is `null` in `/v0/state` and `state_update`, where it
-  was a zero or an "unknown" placeholder (#1063, #1098). A client must handle
-  null.
-- `OBSERVABILITY_RETENTION` takes no fraction: write `1.5h` as `1h30m` (#96). A
-  first InfluxDB setup stops if `/root/.influxdbv2/configs` is left from another
-  instance: move it away and run the install again.
+  was a zero or an "unknown" placeholder, and its telemetry row has only
+  `quality` (#1063, #1098). One that declares a type and holds nothing now
+  sends an event, and writes a row, at every poll.
+- A value has the type the provider sent, not the type it declared (#1098). They
+  differ only for a provider that breaks the protocol.
+- `/v0/providers/health` leaves out a busy provider's `reported` block more
+  often (#1117). A client must allow for it being absent.
+- A call that a third-party provider answers with an `operation_id` is now a
+  failed call, though the device may be acting on it (#1059).
+- A call refused for `min_interval_ms` is told so only once its turn comes
+  (#1117).
 
-A stop's calls wait their turn. Exchanges with one provider now run in the order
-they arrive (#1117), and a software stop has no priority over those already
-waiting (#986), so on a slow provider with many callers it can take many
-seconds. It took longer in 0.19.0: with a simulated provider that needs 200 ms
-to reply, and three callers waiting on it, the stop's last call arrived after a
-median of 4.7 s, against 10.7 s. A stop call that is waiting when its provider
-is restarted still fails, as before. A software stop does not replace a wired
-one.
+**Installs:**
+
+- `OBSERVABILITY_RETENTION` takes whole units of a second or more. Write `1.5h`
+  as `1h30m` (#96). With any other value, or with
+  `/root/.influxdbv2/configs` left from another InfluxDB, a first setup warns
+  and skips InfluxDB and Grafana, and the rest of the install carries on.
+- A new install gets anolis-telemetry-export 0.3.0, which writes a run's label
+  as `label`, not `experiment_label`.
+
+**A software stop can take many seconds on a busy provider.** Each call a stop
+sends waits its turn behind the exchanges already queued for that provider, in
+the order they arrived (#1117); a stop has no priority yet (#986). The time
+grows with the number of stop calls, with the provider's reply time and with the
+number of clients calling it. In a test with a simulated provider that takes
+200 ms to reply, three clients calling it and a stop of three calls, the last
+one reached the provider after a median of 4.7 s when the clients called a read
+function and 2.3 s when they called an actuating one, which a stop refuses.
+0.19.0 took 10.7 s and 2.4 s.
+
+If a provider goes down during a stop, that call and the stop's later calls to
+it fail, and they are not sent again when it comes back, as in 0.19.0. The reply
+to `POST /v0/estop` is still 200, with `safe_state_achieved: false`. The latch
+holds. Send the stop again once the provider is back. A software stop does not
+replace a wired one.
 
 ### Added
 
