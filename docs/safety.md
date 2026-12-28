@@ -118,7 +118,8 @@ can hurt someone or destroy a batch.
   answers again, the software safe state's
   calls for it are re-run (under `none` that does nothing), and
   `GET /v0/runtime/status` lists it under `device_loss_latched`. The latch does
-  not hold manual calls or mode-transition hooks, and the runtime tells a stop
+  not hold manual calls or mode-transition hooks. Without automation there is
+  no tree to hold, and a successful read releases the device (#565). The runtime tells a stop
   from a fault only for a stop it observes (see the stop chain below).
 - **"Confirmed safe" is not always achievable.** Any reporting that claims it
   unconditionally is asserting something the system cannot observe.

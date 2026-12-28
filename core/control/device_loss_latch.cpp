@@ -9,10 +9,12 @@ namespace control {
 
 namespace {
 
-void log_engaged(const std::string &device_handle) {
-    LOG_WARN("[DeviceLossLatch] " << device_handle
-                                  << " went unreachable; autonomous actuation to it is blocked until "
-                                     "a read succeeds and MANUAL -> AUTO re-arms it");
+void log_engaged(const std::string &device_handle, DeviceLossLatch::Release release) {
+    LOG_WARN("[DeviceLossLatch] " << device_handle << " went unreachable; "
+                                  << (release == DeviceLossLatch::Release::OnAuto
+                                          ? "autonomous actuation to it is blocked until "
+                                            "a read succeeds and MANUAL -> AUTO re-arms it"
+                                          : "its safe state is re-asserted when a read succeeds"));
 }
 
 }  // namespace
@@ -43,10 +45,14 @@ bool DeviceLossLatch::apply_reachability_edge(const std::string &device_handle, 
             // nothing; ask for that now.
             engaged = latched_.insert(device_handle).second;
             reissue = engaged && last.reachable;
+            if (reissue && release_ == Release::OnReturn) {
+                latched_.erase(device_handle);
+            }
         } else {
             last = {edge_seq, reachable, !reachable && transport_failure};
             if (reachable) {
-                return latched_.count(device_handle) != 0;
+                return release_ == Release::OnReturn ? latched_.erase(device_handle) != 0
+                                                     : latched_.count(device_handle) != 0;
             }
             engaged = transport_failure && latched_.insert(device_handle).second;
         }
@@ -54,9 +60,10 @@ bool DeviceLossLatch::apply_reachability_edge(const std::string &device_handle, 
     if (engaged) {
         if (const auto expected = expected_loss_ ? expected_loss_(device_handle) : std::nullopt) {
             LOG_INFO("[DeviceLossLatch] " << device_handle << " went unreachable under " << *expected
-                                          << " (expected, not a device fault); held until a deliberate reset");
+                                          << " (expected, not a device fault); held until "
+                                          << (release_ == Release::OnAuto ? "a deliberate reset" : "it returns"));
         } else {
-            log_engaged(device_handle);
+            log_engaged(device_handle, release_);
         }
     }
     return reissue;

@@ -36,6 +36,10 @@ commit messages only.
 - `SIGINT` or `SIGTERM` during startup shuts the runtime down in order and exits
   0 (#559). It ended the process at once, so a provider that does not exit when
   its stdin closes was left running and kept its hardware.
+- With `automation.enabled: false`, a device that was lost leaves
+  `device_loss_latched` when it next reads successfully (#565). It stayed listed
+  until the runtime restarted, and the log asked for a `MANUAL -> AUTO` that
+  such a machine does not have. Its safe state is still re-asserted on return.
 
 ## [0.20.0] - 2026-12-28
 

@@ -228,6 +228,32 @@ TEST(DeviceLossLatchEdgeTest, ReleaseReachableKeepsEdgeOrder) {
 
 // Only a transport-level failure latches; a decode failure means the device
 // answered. Moved here from Runtime's handler with the order check.
+// #565: without automation nothing can enter AUTO to release a device, so its
+// return does. The safe state is still asked for, once per loss, in either
+// arrival order, and a device that has not come back stays listed.
+TEST(DeviceLossLatchEdgeTest, WithoutAutomationAReturnReleasesAndStillAsksForReissue) {
+    for (const bool loss_first : {true, false}) {
+        SCOPED_TRACE(loss_first ? "in order" : "return overtakes loss");
+        DeviceLossLatch latch(DeviceLossLatch::Release::OnReturn);
+        int reissues = 0;
+        for (std::uint64_t loss = 1; loss < 5; loss += 2) {
+            const auto lose = [&] { return latch.apply_reachability_edge("sim0/relay", false, kUnavailable, loss); };
+            const auto back = [&] { return latch.apply_reachability_edge("sim0/relay", true, kOk, loss + 1); };
+            if (loss_first) {
+                reissues += lose() ? 1 : 0;
+                EXPECT_TRUE(latch.is_latched("sim0/relay"));
+                EXPECT_TRUE(latch.is_transport_lost("sim0/relay"));
+                reissues += back() ? 1 : 0;
+            } else {
+                reissues += back() ? 1 : 0;
+                reissues += lose() ? 1 : 0;
+            }
+            EXPECT_TRUE(latch.latched().empty());
+        }
+        EXPECT_EQ(reissues, 2);
+    }
+}
+
 TEST(DeviceLossLatchEdgeTest, OnlyTransportFailuresLatch) {
     DeviceLossLatch latch;
     EXPECT_FALSE(latch.apply_reachability_edge("sim0/dev1", false, kInternal, 1));

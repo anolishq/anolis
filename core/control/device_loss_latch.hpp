@@ -40,6 +40,17 @@ namespace control {
 
 class DeviceLossLatch : public IDeviceLossLatch {
 public:
+    /** @brief What releases a latched device. */
+    enum class Release {
+        OnAuto,    // an operator's MANUAL -> AUTO, through release_reachable()
+        OnReturn,  // its return: without automation there is no AUTO to enter,
+                   // and no behaviour tree to hold (#565)
+    };
+
+    explicit DeviceLossLatch(Release release = Release::OnAuto) : release_(release) {}
+
+    Release release() const { return release_; }
+
     /**
      * @brief Apply one reachability edge from StateCache's sink (#285, #403).
      *
@@ -62,7 +73,8 @@ public:
      *
      * @return true when the caller should re-assert the device's safe state,
      *         outside this lock: a current return of a latched device, or a
-     *         stale transport loss as above.
+     *         stale transport loss as above. With `Release::OnReturn` the
+     *         device is no longer latched then: it is back.
      */
     bool apply_reachability_edge(const std::string &device_handle, bool reachable, values::Status last_status,
                                  std::uint64_t edge_seq);
@@ -111,6 +123,7 @@ private:
         bool transport_loss = false;  // a loss the device could not answer
     };
 
+    const Release release_;
     std::function<std::optional<std::string>(const std::string &)> expected_loss_;  // set before polling
     mutable std::mutex mutex_;
     std::set<std::string> latched_;
