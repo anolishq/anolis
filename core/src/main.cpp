@@ -97,25 +97,29 @@ int main(int argc, char **argv) {
     // Initialize logger level
     anolis::logging::Logger::set_level(anolis::logging::string_to_level(config.logging.level));
 
+    // Before any provider is started, so a stop during startup shuts down what
+    // is up by then (#559).
+    anolis::runtime::SignalHandler::install();
+
     {
         // Create and initialize runtime
         anolis::runtime::Runtime runtime(config);
 
-        if (!runtime.initialize(error)) {
+        if (runtime.initialize(error)) {
+            LOG_INFO("Runtime Ready");
+            LOG_INFO("  Providers: " << config.providers.size());
+            LOG_INFO("  Devices: " << runtime.get_registry().device_count());
+            LOG_INFO("  Polling: " << config.polling.interval_ms << "ms");
+
+            // Run main loop (blocking)
+            runtime.run();
+        } else if (anolis::runtime::SignalHandler::is_shutdown_requested()) {
+            // Whatever ended it: a provider that got the same signal can fail first.
+            LOG_INFO("Signal received during startup, stopping: " << error);
+        } else {
             LOG_ERROR("Runtime initialization failed: " + error);
             return 1;
         }
-
-        // Install signal handler for graceful shutdown
-        anolis::runtime::SignalHandler::install();
-
-        LOG_INFO("Runtime Ready");
-        LOG_INFO("  Providers: " << config.providers.size());
-        LOG_INFO("  Devices: " << runtime.get_registry().device_count());
-        LOG_INFO("  Polling: " << config.polling.interval_ms << "ms");
-
-        // Run main loop (blocking)
-        runtime.run();
     }  // ~Runtime() runs the shutdown: the providers are stopped by here (#1060)
 
     LOG_INFO("Shutdown complete");

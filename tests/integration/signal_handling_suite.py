@@ -9,15 +9,22 @@ Tests:
 2. SIGTERM triggers clean shutdown (graceful termination)
 3. No hangs or crashes during signal handling
 4. Shutdown completes within reasonable timeout
+5. A signal while providers are still starting stops them too (#559)
 
 """
 
 from __future__ import annotations
 
+import os
+import re
 import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
+
+import pytest
+import yaml
 
 from tests.support.runtime_fixture import RuntimeFixture
 
@@ -100,3 +107,68 @@ def test_signal_handling(
         assert exit_code in [0, 255], f"Unexpected exit code after {signal_name}: {exit_code}"
     finally:
         fixture.cleanup()
+
+
+def test_stop_during_startup(
+    runtime_path: Path, provider_path: Path, test_signal: signal.Signals, port: int, tmp_path: Path
+) -> None:
+    """Stop the runtime while its second provider has yet to answer Hello.
+
+    That provider ignores the end of its stdin, so only the runtime's own
+    shutdown ends it. The first provider is up by then, and is stopped too.
+    """
+    if sys.platform == "win32":
+        pytest.skip("uses /bin/sleep and POSIX signals")
+
+    sim_config = Path(__file__).parent / "fixtures" / "provider-sim-default.yaml"
+    config = {
+        "runtime": {"data_dir": str(tmp_path / "data"), "startup_timeout_ms": 60000, "shutdown_timeout_ms": 1000},
+        "http": {"enabled": True, "bind": "127.0.0.1", "port": port},
+        "providers": [
+            {"id": "sim", "command": str(provider_path), "args": ["--config", str(sim_config)]},
+            {"id": "slow", "command": "/bin/sleep", "args": ["45"], "hello_timeout_ms": 30000},
+        ],
+    }
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    log_path = tmp_path / "runtime.log"
+
+    def spawned() -> dict[str, int]:
+        found = re.findall(r"\[(\w+)\] Process spawned successfully \(PID=(\d+)\)", log_path.read_text())
+        return {provider: int(pid) for provider, pid in found}
+
+    def alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    with log_path.open("w") as log:
+        runtime = subprocess.Popen(
+            [str(runtime_path), "--config", str(config_path)], stdout=log, stderr=subprocess.STDOUT
+        )
+    try:
+        deadline = time.monotonic() + 15
+        while "slow" not in spawned() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert spawned().keys() == {"sim", "slow"}, f"both providers did not start\n{log_path.read_text()}"
+        time.sleep(0.3)  # into the wait for Hello
+
+        runtime.send_signal(test_signal)
+        exit_code = runtime.wait(timeout=10)
+
+        output = log_path.read_text()
+        left = [provider for provider, pid in spawned().items() if alive(pid)]
+        assert not left, f"still running after the runtime stopped: {left}\n{output}"
+        assert exit_code == 0, f"exit code {exit_code}\n{output}"
+        assert "[sim] Clean shutdown" in output, output
+        assert "Shutdown complete" in output, output
+        assert "Runtime Ready" not in output, output
+    finally:
+        if runtime.poll() is None:
+            runtime.kill()
+            runtime.wait()
+        for pid in spawned().values():
+            if alive(pid):
+                os.kill(pid, signal.SIGKILL)

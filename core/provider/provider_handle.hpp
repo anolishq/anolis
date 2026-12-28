@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -71,6 +72,15 @@ public:
      */
     Result<Handshake> start(std::optional<std::chrono::milliseconds> budget) override;
 
+    /**
+     * @brief Have start() give up its wait for `Hello` or `WaitReady` once `stopping` is true (#559).
+     *
+     * Set before start(). It is asked about every 50 ms, and no other exchange
+     * asks it. The start fails as Unavailable, and the process is left for
+     * stop() to reap.
+     */
+    void abandon_start_when(std::function<bool()> stopping) { stopping_ = std::move(stopping); }
+
     /** @brief Report whether the process is alive and the ADPP session is healthy. */
     bool is_available() const override {
         return session_healthy_.load(std::memory_order_acquire) && process_.is_running();
@@ -128,6 +138,8 @@ private:
     mutable std::mutex error_mutex_;
     std::string error_;
     anolis::deviceprovider::v1::Status_Code last_status_code_ = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+
+    std::function<bool()> stopping_;  // abandon_start_when(); empty when nothing ends a start early
 
     int timeout_ms_;        // ADPP operation timeout
     int hello_timeout_ms_;  // Process liveness check timeout
@@ -202,9 +214,13 @@ private:
     /** @brief `WaitReady`, waiting at most `timeout_ms`, which is also its `max_wait_ms_hint`. */
     bool wait_ready_within(anolis::deviceprovider::v1::WaitReadyResponse &response, int timeout_ms);
 
-    /** @brief Wait for one correlated response frame within the given timeout. */
+    /**
+     * @brief Wait for one correlated response frame within the given timeout.
+     *
+     * With `starting`, also gives up once `stopping_` is true.
+     */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           anolis::deviceprovider::v1::Status_Code &status, std::string &message);
+                           bool starting, anolis::deviceprovider::v1::Status_Code &status, std::string &message);
 };
 
 }  // namespace provider

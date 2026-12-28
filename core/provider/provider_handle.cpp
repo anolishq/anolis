@@ -438,7 +438,8 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 
     // Wait for response with request_id validation. On failure it has already
     // set the message and the transport-class status.
-    if (!wait_for_response(response, request_id, timeout_to_use, status, message)) {
+    const bool starting = request.has_hello() || request.has_wait_ready();
+    if (!wait_for_response(response, request_id, timeout_to_use, starting, status, message)) {
         return false;
     }
 
@@ -455,7 +456,7 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 }
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
-                                       int timeout_ms, anolis::deviceprovider::v1::Status_Code &status,
+                                       int timeout_ms, bool starting, anolis::deviceprovider::v1::Status_Code &status,
                                        std::string &message) {
     using anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
@@ -473,6 +474,13 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
             message = "Timeout waiting for response (" + std::to_string(timeout_ms) + "ms)";
             status = Status_Code_CODE_DEADLINE_EXCEEDED;
             LOG_ERROR("[" << process_.provider_id() << "] " << message);
+            return false;
+        }
+
+        if (starting && stopping_ && stopping_()) {
+            session_healthy_.store(false, std::memory_order_release);
+            message = "The runtime is stopping";
+            status = Status_Code_CODE_UNAVAILABLE;
             return false;
         }
 

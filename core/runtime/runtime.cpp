@@ -79,7 +79,13 @@ bool Runtime::initialize(std::string &error) {
     // Startup timeout is enforced across the whole bring-up sequence rather
     // than per subsystem so partially-live runtimes fail fast instead of
     // limping forward after one slow stage.
-    auto check_startup_deadline = [&](const char *stage) -> bool {
+    // A stop signal ends it at the same points (#559).
+    auto continue_startup = [&](const char *stage) -> bool {
+        if (SignalHandler::is_shutdown_requested()) {
+            error = "Stopped by a signal after '" + std::string(stage) + "'";
+            return false;
+        }
+
         auto now = std::chrono::steady_clock::now();
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - startup_begin).count();
         if (elapsed_ms < startup_timeout_ms) {
@@ -94,7 +100,7 @@ bool Runtime::initialize(std::string &error) {
     if (!init_core_services(error)) {
         return false;
     }
-    if (!check_startup_deadline("init_core_services")) {
+    if (!continue_startup("init_core_services")) {
         return false;
     }
 
@@ -117,7 +123,7 @@ bool Runtime::initialize(std::string &error) {
     if (!init_providers(error)) {
         return false;
     }
-    if (!check_startup_deadline("init_providers")) {
+    if (!continue_startup("init_providers")) {
         return false;
     }
 
@@ -125,13 +131,13 @@ bool Runtime::initialize(std::string &error) {
         error = "State cache initialization failed: " + state_cache_->last_error();
         return false;
     }
-    if (!check_startup_deadline("state_cache.initialize")) {
+    if (!continue_startup("state_cache.initialize")) {
         return false;
     }
 
     // Prime state cache once so initial HTTP calls observe a full snapshot
     state_cache_->poll_once(provider_registry_);
-    if (!check_startup_deadline("state_cache.poll_once")) {
+    if (!continue_startup("state_cache.poll_once")) {
         return false;
     }
 
@@ -143,14 +149,14 @@ bool Runtime::initialize(std::string &error) {
     update_stop_chain();
 
     apply_startup_outputs();
-    if (!check_startup_deadline("safety.on_startup")) {
+    if (!continue_startup("safety.on_startup")) {
         return false;
     }
 
     if (!init_automation(error)) {
         return false;
     }
-    if (!check_startup_deadline("init_automation")) {
+    if (!continue_startup("init_automation")) {
         return false;
     }
 
@@ -161,7 +167,7 @@ bool Runtime::initialize(std::string &error) {
     if (!init_telemetry(error)) {
         return false;
     }
-    if (!check_startup_deadline("init_telemetry")) {
+    if (!continue_startup("init_telemetry")) {
         return false;
     }
 
@@ -170,14 +176,14 @@ bool Runtime::initialize(std::string &error) {
     if (!init_runs(error)) {
         return false;
     }
-    if (!check_startup_deadline("init_runs")) {
+    if (!continue_startup("init_runs")) {
         return false;
     }
 
     if (!init_http(error)) {
         return false;
     }
-    if (!check_startup_deadline("init_http")) {
+    if (!continue_startup("init_http")) {
         return false;
     }
 
@@ -263,6 +269,10 @@ bool Runtime::init_core_services(std::string & /*error*/) {
 bool Runtime::init_providers(std::string &error) {
     // Start all providers and discover
     for (const auto &provider_config : config_.providers) {
+        if (SignalHandler::is_shutdown_requested()) {
+            error = "Stopped by a signal before starting provider '" + provider_config.id + "'";
+            return false;
+        }
         LOG_INFO("[Runtime] Starting provider: " << provider_config.id);
         LOG_DEBUG("[Runtime]   Command: " << provider_config.command);
 
@@ -271,6 +281,7 @@ bool Runtime::init_providers(std::string &error) {
             provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms,
             provider_turns_.for_id(provider_config.id));
 
+        provider->abandon_start_when(&SignalHandler::is_shutdown_requested);
         const auto started = provider->start(std::nullopt);
         if (!started) {
             error = "Failed to start provider '" + provider_config.id + "': " + started.error().message;
