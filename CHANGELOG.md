@@ -166,6 +166,13 @@ commit messages only.
 
 ### Fixed
 
+- A `telemetry.influxdb.url` the runtime cannot use no longer crashes it
+  (#1123). A port that is not a number, a user name with a password, or a
+  scheme other than `http` and `https` passed `--check-config`, and the runtime
+  died at the first telemetry write. With telemetry enabled, `--check-config`
+  and startup now refuse such a URL. The error names the key and does not
+  repeat the URL, which can hold a password. A user name without a password is
+  refused too; no write to such a URL could reach its host.
 - A signal reading with no value is `"value": null` in `/v0/state` and in
   `state_update`, and is written to telemetry with its quality and no value
   field (#1063). REST sent `{"type": "unknown"}`, outside the OpenAPI

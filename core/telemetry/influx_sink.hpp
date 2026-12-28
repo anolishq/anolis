@@ -297,6 +297,13 @@ inline std::string format_parameter_change_line_protocol(const events::Parameter
 }
 
 /**
+ * @brief Why the sink cannot write to @p url, or empty when it can
+ *
+ * The text never repeats the URL, which can hold a password.
+ */
+std::string influx_url_problem(const std::string &url);
+
+/**
  * @brief InfluxDB telemetry sink
  *
  * Subscribes to EventEmitter and asynchronously writes events to InfluxDB.
@@ -337,6 +344,12 @@ public:
 
         if (config_.token.empty()) {
             LOG_ERROR("[InfluxSink] No API token configured");
+            return false;
+        }
+
+        // The flush thread would crash on it (#1123).
+        if (const auto problem = influx_url_problem(config_.url); !problem.empty()) {
+            LOG_ERROR("[InfluxSink] The InfluxDB URL " << problem);
             return false;
         }
 
