@@ -77,6 +77,7 @@ TEST(ProviderTurnTest, ABoundedWaitThatRunsOutLeavesTheQueue) {
     bounded.join();
     EXPECT_TRUE(bounded_done);
     EXPECT_FALSE(bounded_got_it);
+    EXPECT_EQ(turn.served(), 1u) << "a wait that ran out was counted as served";
     EXPECT_EQ(turn.waiting(), 1u) << "the bounded waiter left the queue";
 
     first = ProviderTurn::Held();

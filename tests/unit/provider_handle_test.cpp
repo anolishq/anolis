@@ -423,6 +423,26 @@ TEST(ProviderHandleTest, ACallOnAStoppedSessionFailsWithoutAskingTheDispatchChec
     EXPECT_EQ("Provider session not healthy", called.error().message);
 }
 
+// #1117: a call that waited behind a read that ended the session (the read
+// timed out) fails once served, still without asking the dispatch check.
+TEST(ProviderHandleTest, ACallBehindAnExchangeThatEndedTheSessionFailsWithoutAskingTheDispatchCheck) {
+    anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
+                                            1000);
+    ASSERT_TRUE(started(handle));
+    auto stuck = start_stuck_read(handle);
+    std::atomic<int> asked{0};
+    const auto called = handle.call("dev0", function(1, "f"), {}, [&] {
+        ++asked;
+        return true;
+    });
+    EXPECT_FALSE(stuck.get()) << "control: the read must time out";
+    ASSERT_FALSE(called.ok());
+    EXPECT_EQ(0, asked.load());
+    EXPECT_EQ(anolis::values::Status::Unavailable, called.error().code);
+    EXPECT_EQ("Provider session not healthy", called.error().message);
+    handle.stop();
+}
+
 // #1117: two handles given one turn, as a provider's old and new handles are,
 // make one exchange at a time between them.
 TEST(ProviderHandleTest, HandlesGivenOneTurnWaitForEachOther) {

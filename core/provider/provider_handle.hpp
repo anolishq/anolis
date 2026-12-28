@@ -92,6 +92,9 @@ public:
     Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
                       const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) override;
 
+    /** @brief The turn this handle's exchanges take (#1117). */
+    const std::shared_ptr<ProviderTurn> &turn() const { return turn_; }
+
     /** @brief GetHealth, converted; with `max_wait`, waits at most that for a busy session (#411). */
     Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override;
 
@@ -151,7 +154,9 @@ private:
      * A session no longer healthy fails with UNAVAILABLE before the turn is
      * waited for (#1117): a stopped handle stays in the registry until its
      * replacement is published, and an exchange on it must not wait behind
-     * the new handle's start. It is checked again once the turn is held.
+     * the new handle's start. It is checked again once the turn is held,
+     * before `may_dispatch` is asked, since the exchange served before this
+     * one may have ended the session.
      *
      * With `lock_wait`, gives up when the turn is not served after that long:
      * returns false with DEADLINE_EXCEEDED and sends nothing.

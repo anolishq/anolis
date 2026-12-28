@@ -364,6 +364,14 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         }
     }
 
+    // The exchange served before this one may have ended the session, as a
+    // read that times out does: fail as above, before the dispatch check is
+    // asked, so a call that cannot be sent is not taken for a dispatched one.
+    if (!session_healthy_.load(std::memory_order_acquire)) {
+        message = "Provider session not healthy";
+        return failed(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    }
+
     // The last wait before the send is over, so this is the check that counts.
     if (may_dispatch != nullptr && !(*may_dispatch)()) {
         status = anolis::deviceprovider::v1::Status_Code_CODE_FAILED_PRECONDITION;
