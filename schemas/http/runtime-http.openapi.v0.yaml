@@ -1815,7 +1815,7 @@ components:
             "terminal_failure"). Both last until AUTO is entered again or a
             definition is loaded. Under "repeat", the default, the tree is
             ticked again and reports "running" or "blocked". A tick exception
-            reports "failed" (execution_reason "terminal_failure"), moves the
+            reports "failed" (execution_reason "engine_fault"), moves the
             runtime to FAULT and emits an automation_fault event, and so does
             the same device call failing
             automation.max_consecutive_call_failures times in a row (see
@@ -1825,7 +1825,11 @@ components:
         execution_reason:
           type: string
           enum: [mode_gate, waiting, terminal_failure, engine_fault, no_definition, stopped]
-          description: Optional coarse reason qualifying execution_status (enumerated, not free text).
+          description: >-
+            Optional coarse reason qualifying execution_status (enumerated, not
+            free text). "failed" has one of two: "terminal_failure", the tree
+            itself ended in FAILURE under automation.on_terminal "stop", or
+            "engine_fault", a tick threw, repeated call failures among them.
         automation_version:
           oneOf:
             - $ref: '#/components/schemas/AutomationVersion'
