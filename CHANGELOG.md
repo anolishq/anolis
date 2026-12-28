@@ -13,6 +13,45 @@ commit messages only.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+0.20.0 is a minor release because it refuses configs and requests that 0.19.0
+accepted (`docs/dependencies.md`: before 1.0, that bumps MINOR). An upgrade over
+a config it refuses stops before it changes anything and says what to fix. Read
+these before upgrading; the entries under Changed and Fixed have the detail.
+
+The runtime no longer loads a config with:
+
+- a flat telemetry key such as `telemetry.influx_url`: move it under
+  `telemetry.influxdb`, without the `influx_` prefix
+- `automation.behavior_tree_path`: rename it to `automation.behavior_tree`
+- a safe-state or mode-transition call (#1061), a `safety.stop_chain` status
+  signal or device, or a `health.excluded_signals` entry (#1079) on a provider
+  not in `providers[]`: correct the handle or declare the provider
+- telemetry enabled and a `telemetry.influxdb.url` it cannot use (#1123). An
+  empty one, or one with a user name and no password, ran before with no
+  telemetry written; the others crashed the runtime
+
+Clients, profiles and installs:
+
+- `POST /v0/runs` refuses `experiment_label`: send `label`.
+- The machine-profile schema refuses `operator.experiment`: rename it to `run`.
+- A reading with no value is `null` in `/v0/state` and `state_update`, where it
+  was a zero or an "unknown" placeholder (#1063, #1098). A client must handle
+  null.
+- `OBSERVABILITY_RETENTION` takes no fraction: write `1.5h` as `1h30m` (#96). A
+  first InfluxDB setup stops if `/root/.influxdbv2/configs` is left from another
+  instance: move it away and run the install again.
+
+A stop's calls wait their turn. Exchanges with one provider now run in the order
+they arrive (#1117), and a software stop has no priority over those already
+waiting (#986), so on a slow provider with many callers it can take many
+seconds. It took longer in 0.19.0: with a simulated provider that needs 200 ms
+to reply, and three callers waiting on it, the stop's last call arrived after a
+median of 4.7 s, against 10.7 s. A stop call that is waiting when its provider
+is restarted still fails, as before. A software stop does not replace a wired
+one.
+
 ### Added
 
 - `runtime.data_dir_must_exist: true` makes a `data_dir` that is missing, or
