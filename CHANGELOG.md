@@ -13,6 +13,14 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- A behaviour tree is built from the same read of its file that gives its
+  digest and `GET /v0/automation/tree` (#571). The file was read again to build
+  the tree, so an edit between the two reads ran a tree that neither described,
+  and a run recorded the wrong digest. An `<include>` still resolves against the
+  directory of the file that names it.
+
 ## [0.20.0] - 2026-12-28
 
 0.20.0 is a minor release because it refuses configs and requests that 0.19.0

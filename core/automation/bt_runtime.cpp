@@ -107,18 +107,20 @@ constexpr std::array<std::string_view, 7> kRequiredPorts = {"device_handle", "fu
 // argN_num is two value sources. On an Anolis node, an empty port with no
 // default, or an empty default, is dropped so it reads as left out; one with
 // a non-empty default is refused, since "" there cannot mean the default.
-// Returns the refusal, or ""; `rewritten` is the tree without the dropped
-// ports, or empty when the file had none. A relative <include> path is made
-// absolute against `dir`, which is where BehaviorTree.CPP would resolve it
-// reading the file.
-std::string drop_empty_ports(const std::string &bytes, const std::filesystem::path &dir,
-                             const BT::BehaviorTreeFactory &factory, std::string &rewritten) {
+// Returns the refusal, or ""; `text` is what BehaviorTree.CPP is to parse. It
+// parses text rather than the file, so the tree comes from the bytes that are
+// digested (#571), and reading text it would resolve a relative <include>
+// against the working directory: each is made absolute against `dir`, where it
+// resolves reading the file. With neither to change, `text` is `bytes`.
+std::string text_to_parse(const std::string &bytes, const std::filesystem::path &dir,
+                          const BT::BehaviorTreeFactory &factory, std::string &text) {
+    text = bytes;
     tinyxml2::XMLDocument doc;
     if (doc.Parse(bytes.c_str(), bytes.size()) != tinyxml2::XML_SUCCESS || doc.RootElement() == nullptr) {
-        return "";  // BehaviorTree.CPP reports why when it parses the file
+        return "";  // BehaviorTree.CPP reports why when it parses it
     }
     const auto &manifests = factory.manifests();
-    bool dropped = false;
+    bool changed = false;
     std::string refusal;
     std::function<void(tinyxml2::XMLElement &)> visit = [&](tinyxml2::XMLElement &parent) {
         for (auto *element = parent.FirstChildElement(); element != nullptr && refusal.empty();
@@ -152,7 +154,7 @@ std::string drop_empty_ports(const std::string &bytes, const std::filesystem::pa
                         return;
                     }
                     element->DeleteAttribute(port.c_str());
-                    dropped = true;
+                    changed = true;
                 }
             }
             visit(*element);
@@ -162,7 +164,7 @@ std::string drop_empty_ports(const std::string &bytes, const std::filesystem::pa
          tree = tree->NextSiblingElement("BehaviorTree")) {
         visit(*tree);
     }
-    if (!refusal.empty() || !dropped) {
+    if (!refusal.empty()) {
         return refusal;
     }
     for (auto *include = doc.RootElement()->FirstChildElement("include"); include != nullptr;
@@ -171,11 +173,14 @@ std::string drop_empty_ports(const std::string &bytes, const std::filesystem::pa
         if (included != nullptr && include->Attribute("ros_pkg") == nullptr &&
             std::filesystem::path(included).is_relative()) {
             include->SetAttribute("path", (dir / included).string().c_str());
+            changed = true;
         }
     }
-    tinyxml2::XMLPrinter printer;
-    doc.Print(&printer);
-    rewritten = printer.CStr();
+    if (changed) {
+        tinyxml2::XMLPrinter printer;
+        doc.Print(&printer);
+        text = printer.CStr();
+    }
     return "";
 }
 
@@ -465,9 +470,8 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
     }
     std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
 
-    std::string without_empty_ports;
-    if (const std::string empty =
-            drop_empty_ports(bytes, std::filesystem::absolute(path).parent_path(), *factory_, without_empty_ports);
+    std::string text;
+    if (const std::string empty = text_to_parse(bytes, std::filesystem::absolute(path).parent_path(), *factory_, text);
         !empty.empty()) {
         outcome.error = "automation definition refused: " + empty;
         LOG_ERROR("[BTRuntime] " << outcome.error);
@@ -485,13 +489,9 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
 
     std::shared_ptr<BT::Tree> candidate;
     try {
-        // Parse from the file (so <include> subtrees resolve), or from the
-        // text with Groot2's empty ports dropped and <include> paths made
-        // absolute; digest_scope stays "top_level_file" because only the
-        // top-level bytes are hashed/snapshotted.
-        candidate =
-            std::make_shared<BT::Tree>(without_empty_ports.empty() ? factory_->createTreeFromFile(path)
-                                                                   : factory_->createTreeFromText(without_empty_ports));
+        // digest_scope is "top_level_file" because only the top-level bytes are
+        // hashed and kept: an <include> is read from its file here.
+        candidate = std::make_shared<BT::Tree>(factory_->createTreeFromText(text));
     } catch (const std::exception &e) {
         outcome.error = std::string("failed to parse automation definition: ") + e.what();
         LOG_ERROR("[BTRuntime] " << outcome.error);
