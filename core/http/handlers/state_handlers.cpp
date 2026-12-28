@@ -126,9 +126,9 @@ void HttpServer::handle_get_events(const httplib::Request &req, httplib::Respons
         return;
     }
 
-    // Check SSE client limit
-    int current_clients = sse_client_count_.load();
-    if (current_clients >= MAX_SSE_CLIENTS) {
+    // Held until the stream ends, or until this returns without one.
+    const std::shared_ptr<const void> slot = sse_slots_.try_take();
+    if (!slot) {
         LOG_WARN("[SSE] Client rejected: max clients (" << MAX_SSE_CLIENTS << ") reached");
         nlohmann::json error_response = make_error_response(StatusCode::UNAVAILABLE, "Too many SSE clients");
         res.status = 503;  // Service Unavailable
@@ -149,7 +149,7 @@ void HttpServer::handle_get_events(const httplib::Request &req, httplib::Respons
     }
 
     // Subscribe to events (convert to shared_ptr for lambda capture)
-    std::string client_name = "sse-" + std::to_string(current_clients + 1);
+    std::string client_name = "sse-" + std::to_string(next_sse_client_.fetch_add(1));
     std::shared_ptr<events::Subscription> subscription(event_emitter_->subscribe(filter, 100, client_name).release());
 
     if (!subscription) {
@@ -159,8 +159,6 @@ void HttpServer::handle_get_events(const httplib::Request &req, httplib::Respons
         res.set_content(dump_json(error_response), "application/json");
         return;
     }
-
-    sse_client_count_++;
 
     // Set SSE headers
     res.set_header("Content-Type", "text/event-stream");
@@ -172,21 +170,16 @@ void HttpServer::handle_get_events(const httplib::Request &req, httplib::Respons
     auto keepalive_counter = std::make_shared<int>(0);
 
     // Use chunked content provider for streaming
-    res.set_chunked_content_provider(
-        "text/event-stream",
-        [this, subscription, client_name, keepalive_counter](size_t, httplib::DataSink &sink) {
-            // Check if server is still running
-            if (!running_.load()) {
-                return false;  // Stop streaming
-            }
-            return sse_stream_step(
-                *subscription, sink, *keepalive_counter,
-                [this](const events::Event &event) { return format_sse_event(event); }, client_name);
-        },
-        [this](bool) {
-            // Cleanup callback when stream ends
-            sse_client_count_--;
-        });
+    res.set_chunked_content_provider("text/event-stream", [this, slot, subscription, client_name, keepalive_counter](
+                                                              size_t, httplib::DataSink &sink) {
+        // Check if server is still running
+        if (!running_.load()) {
+            return false;  // Stop streaming
+        }
+        return sse_stream_step(
+            *subscription, sink, *keepalive_counter,
+            [this](const events::Event &event) { return format_sse_event(event); }, client_name);
+    });
 }
 
 bool sse_stream_step(events::Subscription &subscription, httplib::DataSink &sink, int &idle_polls,
