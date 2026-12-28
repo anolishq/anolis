@@ -148,6 +148,12 @@ commit messages only.
   protector and fortified libc calls (#97). The published binaries already have
   all of these, from the defaults of Ubuntu's GCC, and nothing checked that they
   stay.
+- **Breaking:** `install.sh --with-observability` no longer takes a fraction,
+  such as `1.5h`, or a unit below a second in `OBSERVABILITY_RETENTION` (#96).
+  It takes whole weeks, days, hours, minutes and seconds, as in `720h` or
+  `1d12h`, or `0` to keep everything. Write `1.5h` as `1h30m`. Anything else
+  stops the InfluxDB setup before it changes anything. Only a first setup reads
+  the value; an InfluxDB already set up keeps its retention.
 
 ### Fixed
 
@@ -169,6 +175,11 @@ commit messages only.
   `ValueType` enum, and `state_update` and telemetry sent the string
   `"<unknown>"`, which a client could not tell from a real string reading. A
   client that read either form must now handle null.
+- `install.sh` no longer puts secrets in command arguments, where any local user
+  could read them with `ps` while the command ran (#96): InfluxDB's admin
+  password and admin token, its read token, and the operator's `GITHUB_TOKEN`.
+  InfluxDB is now set up through its HTTP API, since `influx setup` takes the
+  password only as an argument.
 
 ## [0.19.0] - 2026-12-26
 

@@ -136,6 +136,24 @@ check_observability() {
     pass "the runtime has an InfluxDB token"
 }
 
+# What install.sh sends to InfluxDB's setup endpoint took effect: the recorded
+# admin password logs in, and root's influx CLI config works and shows the
+# default retention (#96).
+check_influx_setup() {
+    local password
+    password="$(sed -n 's/^INFLUXDB_ADMIN_PASSWORD=//p' /etc/anolis/observability.env)"
+    [[ -n "${password}" ]] || fail "observability.env has no admin password"
+    curl -fsS -o /dev/null -X POST -K - http://127.0.0.1:8086/api/v2/signin <<<"user = \"admin:${password}\"" ||
+        fail "the recorded InfluxDB admin password does not log in"
+    pass "the recorded InfluxDB admin password logs in"
+    if curl -fsS -o /dev/null -X POST -K - http://127.0.0.1:8086/api/v2/signin <<<"user = \"admin:not-it\"" 2>/dev/null; then
+        fail "InfluxDB accepted a wrong admin password: the check cannot fail"
+    fi
+    influx bucket list --configs-path /root/.influxdbv2/configs --name anolis --hide-headers | grep -q '720h0m0s' ||
+        fail "root's influx CLI config does not show the anolis bucket with 720h retention"
+    pass "root's influx CLI config works, and the bucket keeps 720h"
+}
+
 check_telemetry() { eventually "${1:-90}" "the runtime is writing telemetry to InfluxDB" telemetry_writing; }
 
 # The check-the-check: with the runtime's InfluxDB token gone, telemetry
@@ -179,6 +197,7 @@ scenario_fresh() {
     expect_log fresh "observability: influxdb (:8086) and grafana (:3000) up"
     check_runtime
     check_observability
+    check_influx_setup
 
     run_install variant "${INSTALL_SH}" --project "${PROJECT}" --variant telemetry --with-observability \
         --replace-config --keep-hostname
