@@ -592,14 +592,17 @@ TEST_F(DeviceRegistryConcurrencyTest, ASessionAndItsDevicesAreReadFromOnePublish
     }
     registry->publish_provider("p0", sessions[0], {device_of_publish(0, "a"), device_of_publish(0, "b")});
 
+    constexpr int kReaders = 4;
     std::atomic<bool> publishing{true};
+    std::atomic<int> ready{0};
     std::atomic<int> mismatches{0};
     std::atomic<int> generation_went_back{0};
     std::atomic<int> reads{0};
     std::vector<std::thread> readers;
-    for (int r = 0; r < 4; ++r) {
+    for (int r = 0; r < kReaders; ++r) {
         readers.emplace_back([&] {
             std::uint64_t last_generation = 0;
+            ++ready;
             while (publishing.load()) {
                 const auto inventory = registry->inventory();
                 const auto *published = inventory->find_provider("p0");
@@ -625,7 +628,14 @@ TEST_F(DeviceRegistryConcurrencyTest, ASessionAndItsDevicesAreReadFromOnePublish
         });
     }
 
-    for (size_t k = 1; k < 2000; ++k) {
+    // The publishes start once every reader is in its loop, and go on until
+    // the readers have read many times while they ran, so the two overlap.
+    while (ready.load() < kReaders) {
+        std::this_thread::yield();
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    size_t k = 1;
+    for (; k < 2000 || (reads.load() < 20000 && std::chrono::steady_clock::now() < deadline); ++k) {
         const size_t publish = k % kSessions;
         registry->publish_provider("p0", sessions[publish],
                                    {device_of_publish(publish, "a"), device_of_publish(publish, "b")});
@@ -635,7 +645,7 @@ TEST_F(DeviceRegistryConcurrencyTest, ASessionAndItsDevicesAreReadFromOnePublish
         reader.join();
     }
 
-    EXPECT_GT(reads.load(), 0) << "control: the readers must have run";
+    EXPECT_GE(reads.load(), 20000) << "control: the readers must have read while " << k << " publishes ran";
     EXPECT_EQ(mismatches.load(), 0) << "a reader found a session with another publish's devices";
     EXPECT_EQ(generation_went_back.load(), 0);
 }
