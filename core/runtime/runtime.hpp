@@ -211,7 +211,8 @@ private:
     std::unique_ptr<control::DeviceLossLatch> device_loss_latch_;
     std::unique_ptr<control::StopChainMonitor> stop_chain_;  // reads state_cache_ and config_
     // Runs the latch's safe-state re-asserts off the thread that delivered the
-    // edge, which may hold a provider lock (#427). Declared after everything it
+    // edge (#427): no re-assert starts on a thread that may hold a provider's
+    // turn (kernel RFC, D6). Declared after everything it
     // calls into, so it is joined before they are destroyed.
     std::unique_ptr<control::ReissueWorker> reissue_worker_;
     std::unique_ptr<http::HttpServer> http_server_;

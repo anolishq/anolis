@@ -49,11 +49,11 @@ LeavingAuto ==
 
 FaultPending == pc[Fault] \in {"before", "commit"}
 
-\* Checked under the provider lock, immediately before dispatch.
+\* Checked with the provider's turn held, immediately before dispatch.
 TreeMayDispatch == mode = "AUTO" /\ ~LeavingAuto /\ ~latched
-\* #762: only the latch was re-checked after the provider lock.
+\* #762: only the latch was re-checked before dispatch.
 TreeDispatchLatchOnly == ~latched
-\* Without the e-stop re-check after the provider lock.
+\* Without the e-stop re-check before dispatch.
 TreeDispatchNoLatch == mode = "AUTO" /\ ~LeavingAuto
 \* Re-checks the mode but ignores a transition still in progress.
 TreeDispatchModeOnly == mode = "AUTO" /\ ~latched
@@ -200,14 +200,15 @@ TickStart ==
     /\ tree' = "node"
     /\ UNCHANGED <<mode, output, latched, laddered, hookless, pc, from, target, prev, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
-\* A node has entered the router and now waits for the provider lock.
+\* A node has entered the router and now waits for its provider's turn.
 NodeWaits ==
     /\ tree = "node"
     /\ tree' = "wait"
     /\ UNCHANGED <<mode, output, latched, laddered, hookless, pc, from, target, prev, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
-\* The provider lock serializes the check, the send and every hook call, so
-\* one step can stand for them: a hook's own call is ordered after this one.
+\* The provider's turn is held from the check to the send, and a hook's call
+\* takes a turn of its own (#1117), so one step can stand for a call's check and
+\* send: a hook's own call is ordered after this one.
 \* The tick then has another node to run, or it ends.
 Dispatch ==
     /\ tree = "wait"

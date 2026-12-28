@@ -99,7 +99,7 @@ private:
 }  // namespace
 
 // The point of the worker: post() never runs the re-assert on its caller's
-// thread, which may hold a provider lock.
+// thread, which must not start one (#427).
 TEST(ReissueWorkerTest, RunsOffThePostingThread) {
     Recorder rec;
     ReissueWorker worker([&rec](const std::string &h) { rec(h); });

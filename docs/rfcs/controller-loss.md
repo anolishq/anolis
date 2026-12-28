@@ -704,8 +704,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   devices registered at arming are in the list (position 16). The runtime
   always sets `budget_ms` (default: the provider's `timeout_ms`).
 - **Admission.** Every state-changing call the runtime makes passes one
-  admission decision, taken after the call router has its provider lock, as
-  the router already rechecks its gates. The decision reads one snapshot of
+  admission decision, taken once the call has its provider's turn, as the
+  router's dispatch check already rechecks its gates. The decision reads one snapshot of
   authority: the mode, the software-stop latch, the stop chain, the device-loss
   latch, the controller-loss latch, quarantine, and the shutdown gate. What
   each term refuses depends on the caller: position 16 says which safe-state
@@ -730,8 +730,8 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   too. The tick loop turns once per tick period whether or not it runs a
   tick. It calls providers itself, so a tick in a provider call counts as
   progress until that call's exchange has had its time, counted from when the
-  exchange starts; waiting for the call router or the session lock before
-  that counts for at most `T_h`.
+  exchange starts; waiting for the provider's turn before that counts for at
+  most `T_h`.
 - **Arming.** SetWill goes to every provider once the runtime's main loop is
   running, after all providers are discovered, in the regime its policy asks
   for. An enforce provider is published for ordinary actuation only once its

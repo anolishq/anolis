@@ -56,8 +56,8 @@ constexpr const char *kTooSoon = "may be called once every";
 struct StopLatch : control::IActuationLatch {
     std::atomic<bool> engaged{false};
     bool admits_hooks = false;
-    // Run when the router asks for the second time: the first question it has
-    // for a call that has just got its provider's lock.
+    // Run when the router asks for the second time: its question just before
+    // the call waits for its provider's turn.
     std::function<void()> while_waiting_for_the_lock;
     mutable int asked = 0;
 
@@ -354,23 +354,26 @@ TEST_F(RefusalOrderTest, ATreesCallHearsThatAutoEndedBeforeTheModeThatFollowed) 
                     .automation_stopped);
 }
 
-// The minimum interval is asked between the two waits: after what may have
-// changed while the call waited for its provider's lock, and before it waits for
-// the session.
-TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedBetweenTheWaits) {
+// The minimum interval is asked once the call has its provider's turn, after
+// the gates are asked again there (#1117): a call that arrives too soon waits
+// for its turn and is refused then, unless something the gates ask about
+// changed while it waited.
+TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedOnceTheCallHasTheTurn) {
     set_mode(RuntimeMode::MANUAL);
     set_mode(RuntimeMode::AUTO);
     const auto req = from_tree(with_level(request("sim0/dev1", "free")));
     ASSERT_TRUE(router.execute_call(req, providers).success);
 
     bool waited = false;
-    mock->while_waiting_for_session = [this, &waited] {
-        waited = true;
-        set_mode(RuntimeMode::MANUAL);
-    };
+    mock->while_waiting_for_session = [&waited] { waited = true; };
     EXPECT_FALSE(expect_refused(req, kPrecondition, kTooSoon).automation_stopped);
-    EXPECT_FALSE(waited);
+    EXPECT_TRUE(waited) << "refused for the interval before it waited for the turn";
 
+    mock->while_waiting_for_session = [this] { set_mode(RuntimeMode::MANUAL); };
+    EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);
+
+    set_mode(RuntimeMode::AUTO);
+    mock->while_waiting_for_session = nullptr;
     stop.asked = 0;
     stop.while_waiting_for_the_lock = [this] { set_mode(RuntimeMode::MANUAL); };
     EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);

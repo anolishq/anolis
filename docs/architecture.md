@@ -159,13 +159,13 @@ Key: BTs never bypass CallRouter or StateCache.
   - Thread-safe access to all runtime components
 
 - **Provider Communication**: Serialized per-provider
-  - Per-provider mutex locks ensure atomic call execution
-  - Prevents concurrent calls to same provider process
+  - One turn per provider (`ProviderTurn`), first come, first served, for each exchange
+  - No two exchanges reach one provider process at once
   - Multiple providers can be called in parallel
 
 - **Synchronization**:
   - StateCache: `std::mutex` guards device state map
-  - CallRouter: Per-provider `std::mutex` for call serialization
+  - Provider: one `ProviderTurn` per provider id serializes its exchanges (#1117)
   - EventEmitter: mutex-protected per-subscriber bounded queues
   - ModeManager: `std::mutex` guards mode transitions
 

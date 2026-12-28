@@ -87,8 +87,8 @@ provider do what a call list cannot:
 Each of these is the kind of gap that produced the issues above.
 
 1. **Latch and ordering.** The authority must engage the actuation latch
-   before it sends anything, and take the same per-provider lock the call
-   router uses. Otherwise a queued call can land after the safe state is
+   before it sends anything, and take its provider's turn, as each call the
+   router sends does. Otherwise a queued call can land after the safe state is
    confirmed. For each trigger, the config must say whether it latches, who
    may clear the latch, and who may resume.
 2. **Provider crash is not fixed by this.** A crashed provider cannot receive

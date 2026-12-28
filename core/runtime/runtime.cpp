@@ -1287,9 +1287,10 @@ void Runtime::wire_device_loss_latch() {
     // would be worse than the behaviour this latch replaces.
     //
     // The re-assert never runs on the thread that delivered the edge (#427).
-    // That can be CallRouter's post-call poll, which holds the provider's
-    // lock, and the re-assert goes back through CallRouter to the same
-    // provider. The worker holds no provider lock when it starts one.
+    // That can be CallRouter's post-call read, which held the router's lock
+    // for the provider until #1117, and the re-assert goes back through
+    // CallRouter to the same provider. No thread starts a re-assert while it
+    // holds a turn (kernel RFC, D6); the worker holds none when it starts one.
     reissue_worker_ = std::make_unique<control::ReissueWorker>(
         [this](const std::string &device_handle) { reissue_safe_state_for(device_handle); });
     state_cache_->set_device_reachability_sink(control::make_reachability_sink(*device_loss_latch_, *reissue_worker_));

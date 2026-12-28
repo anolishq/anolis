@@ -183,19 +183,12 @@ public:
     bool latch_refuses(const CallRequest &request) const;
 
 private:
-    using ProviderLock = std::shared_ptr<std::mutex>;
-
     const registry::DeviceRegistry &registry_;
     state::StateCache &state_cache_;
     automation::ModeManager *mode_manager_ = nullptr;  // optional
     std::string manual_gating_policy_ = "BLOCK";
     const IActuationLatch *actuation_latch_ = nullptr;     // optional e-stop latch view
     const IDeviceLossLatch *device_loss_latch_ = nullptr;  // optional per-device loss latch view
-
-    // Per-provider lock table for serialized access (v0: prevent concurrent calls to same provider).
-    // Callers hold a shared_ptr copy so lock lifetime is independent of lock-table mutation scope.
-    std::map<std::string, ProviderLock> provider_locks_;
-    std::mutex provider_locks_mutex_;
 
     // The last record logged for each behaviour-tree call, keyed by device
     // handle and function: the tree repeats a call every tick, so it is logged
@@ -204,8 +197,9 @@ private:
     std::mutex last_tree_record_mutex_;
 
     // When each function with a min_interval_ms was last dispatched, keyed by
-    // "device_handle/function_id" (#566). Read and written under the
-    // provider's lock, so two calls cannot both pass the interval check.
+    // "device_handle/function_id" (#566). Checked and written together in the
+    // dispatch check, which runs with the provider's turn held, so two calls
+    // cannot both pass the interval (#1117).
     std::map<std::string, std::chrono::steady_clock::time_point> last_dispatch_;
     std::mutex last_dispatch_mutex_;
 
@@ -217,13 +211,13 @@ private:
     bool latch_holds(const CallRequest &request, const registry::FunctionSpec &spec) const;
 
     // Every check whose answer can change while a call waits: the e-stop latch,
-    // the mode and the device-loss latch. execute_call asks after the provider
-    // lock and again once the call has the session (#1004). Fills `result` and
-    // returns true to refuse the call.
+    // the mode and the device-loss latch. execute_call asks before the call
+    // waits for the provider's turn and again once it has it (#1004, #1117).
+    // Fills `result` and returns true to refuse the call.
     bool refused_since_admitted(const CallRequest &request, const registry::FunctionSpec &spec,
                                 const std::string &resolved_function_name, CallResult &result) const;
 
-    // The mode checks, which execute_call also makes before the provider lock
+    // The mode checks, which execute_call also makes before the call waits
     // (#762). Each fills `result` and returns true to refuse the call.
     bool automation_stopped_refuses(const CallRequest &request, CallResult &result) const;
     bool mode_gates_refuse(const CallRequest &request, CallResult &result) const;
@@ -261,7 +255,6 @@ private:
     // Helper: Parse device_handle into provider_id and device_id
     bool parse_device_handle(const std::string &device_handle, std::string &provider_id, std::string &device_id,
                              std::string &error) const;
-    ProviderLock get_or_create_provider_lock(const std::string &provider_id);
 };
 
 }  // namespace control

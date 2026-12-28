@@ -10,6 +10,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <latch>
 #include <limits>
 #include <memory>
 #include <set>
@@ -1989,10 +1990,10 @@ TEST_F(CallRouterTest, ATreeCallIsRefusedWhenItsDeviceIsLostWhileItWaitsForTheSe
     EXPECT_THAT(result.error_message, HasSubstr("has not been re-armed"));
 }
 
-// A call whose permission went while it waited for the provider's lock is
-// refused there. It must not go on to wait for the session, because the stop's
-// own calls need the lock it would hold.
-TEST_F(CallRouterTest, ACallRefusedAfterTheProviderLockDoesNotWaitForTheSession) {
+// A call whose permission went after its first checks is refused by the check
+// just before it waits for the provider's turn (#1117), so it does not queue
+// behind the exchanges ahead of it.
+TEST_F(CallRouterTest, ACallRefusedBeforeItWaitsForTheTurnDoesNotWait) {
     RegisterMockDeviceWithPolicies();
     struct : control::IActuationLatch {
         mutable int asked = 0;
@@ -2050,6 +2051,56 @@ TEST_F(CallRouterTest, ACallRefusedAtTheSessionDoesNotCountForTheMinInterval) {
 
 // #1004 as it happened, with the real session: a call waits behind a poll while
 // the stop chain takes the latch, and must not reach the provider afterwards.
+// #1117, #566: two calls racing one min_interval_ms window, from two threads
+// against the real session: the interval is checked and recorded together once
+// a call has the provider's turn, so the provider receives one of them.
+TEST(CallRouterSessionTest, TwoCallsRacingOneMinimumIntervalSendOne) {
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("anolis_interval_race_test-" + std::to_string(nonce));
+    fs::create_directories(dir);
+    auto handle = std::make_shared<provider::ProviderHandle>(
+        "p0", PROVIDER_EMPTY_INVENTORY_HELPER_PATH,
+        std::vector<std::string>{"--stop-chain", dir.string(), "--min-interval-ms", "60000"}, 5000, 1000, 1000, 1000);
+    const auto started = handle->start(std::nullopt);
+    ASSERT_TRUE(started.ok()) << started.error().message;
+    provider::ProviderRegistry providers;
+    registry::DeviceRegistry devices;
+    ASSERT_TRUE(devices.discover_provider("p0", *handle)) << devices.last_error();
+    providers.add_provider("p0", handle);
+    state::StateCache cache(devices, 500);
+    ASSERT_TRUE(cache.initialize());
+    control::CallRouter calls(devices, cache);
+
+    control::CallRequest req;
+    req.device_handle = "p0/motor0";
+    req.function_name = "set_pwm";
+    req.args["pwm"] = int64_t{50};
+    std::latch go(2);
+    const auto race = [&] {
+        go.arrive_and_wait();
+        return calls.execute_call(req, providers);
+    };
+    auto first = std::async(std::launch::async, race);
+    auto second = std::async(std::launch::async, race);
+    const auto a = first.get();
+    const auto b = second.get();
+    handle->stop();
+
+    EXPECT_EQ(int(a.success) + int(b.success), 1) << a.error_message << " | " << b.error_message;
+    const auto& refused = a.success ? b : a;
+    EXPECT_THAT(refused.error_message, HasSubstr("may be called once every"));
+    EXPECT_FALSE(refused.dispatched);
+    std::ifstream sent(dir / "calls");
+    int lines = 0;
+    for (std::string line; std::getline(sent, line);) {
+        ++lines;
+    }
+    EXPECT_EQ(lines, 1) << "the provider received both calls";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST(CallRouterSessionTest, ACallBehindAPollIsNotSentAfterAStopChainHold) {
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
