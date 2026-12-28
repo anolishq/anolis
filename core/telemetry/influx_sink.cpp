@@ -12,9 +12,32 @@
 
 #include <chrono>
 #include <iterator>
+#include <string>
+#include <string_view>
 
 namespace anolis {
 namespace telemetry {
+
+std::string influx_url_problem(const std::string &url) {
+    // Anywhere in it: a password can hold the characters that end a host.
+    if (url.find('@') != std::string::npos) {
+        return "must not hold a user name or password; InfluxDB takes a token";
+    }
+    constexpr const char *usable = "must be http://host[:port] or https://host[:port]";
+    std::string_view authority = url;
+    if (const auto scheme_end = url.find("://"); scheme_end != std::string::npos) {
+        const auto scheme = authority.substr(0, scheme_end);
+        if (scheme != "http" && scheme != "https") {
+            return usable;
+        }
+        authority.remove_prefix(scheme_end + 3);
+    }
+    if (authority.empty() || std::string_view(":/?#").find(authority.front()) != std::string_view::npos) {
+        return usable;
+    }
+    // As flush_batch builds it: a client that is not valid has nothing behind it.
+    return httplib::Client(url).is_valid() ? "" : usable;
+}
 
 void InfluxSink::flush_batch() {
     // Move batch out under lock and prepend retry buffer (minimize lock time)

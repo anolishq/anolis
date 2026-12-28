@@ -692,6 +692,22 @@ TEST(InfluxSinkTest, HealthAccessorsBeforeStart) {
     EXPECT_EQ(sink.bucket(), "my_bucket");
 }
 
+// httplib::Client has no implementation, or throws, for these, and the first
+// write then took the process down (#1123).
+TEST(InfluxSinkTest, DoesNotStartOnAUrlItCannotUse) {
+    for (const char *url : {"http://127.0.0.1:notaport", "http://user:hunter2@127.0.0.1:1", "ftp://127.0.0.1:1"}) {
+        SCOPED_TRACE(url);
+        InfluxConfig config;
+        config.enabled = true;
+        config.url = url;
+        config.token = "secret";
+
+        InfluxSink sink(config);
+        EXPECT_FALSE(sink.start(std::make_shared<EventEmitter>()));
+        EXPECT_FALSE(sink.is_running());
+    }
+}
+
 TEST(InfluxConfigTest, RetryBufferCustomValue) {
     InfluxConfig config;
     config.max_retry_buffer_size = 5000;

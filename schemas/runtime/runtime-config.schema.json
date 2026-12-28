@@ -641,7 +641,7 @@
       "properties": {
         "url": {
           "title": "InfluxDB URL",
-          "description": "Base URL of the InfluxDB server.",
+          "description": "Base URL of the InfluxDB server, http://host[:port] or https://host[:port], without a user name or password. With telemetry enabled, the runtime refuses a URL it cannot use.",
           "type": "string",
           "default": "http://localhost:8086"
         },
