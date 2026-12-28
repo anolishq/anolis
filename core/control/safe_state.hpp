@@ -291,8 +291,8 @@ public:
      * the entries for `device_handle`. Does not engage the
      * latch, does not drive FAULT, does not take `mutex_`: this runs on the
      * poll thread when a lost device answers again (#285), and an e-stop
-     * arriving over HTTP must never wait behind it. Per-provider serialization
-     * in CallRouter is the only ordering the two need.
+     * arriving over HTTP must never wait behind it. The provider's turn, which
+     * each call takes, is the only ordering the two need (#1117).
      *
      * `result.actions` is empty when the planned rung has nothing for this
      * device, which the caller should log: the device may still be running
