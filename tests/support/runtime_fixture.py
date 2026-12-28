@@ -190,6 +190,10 @@ class RuntimeFixture:
         # its own: the software stop's latch is kept there across restarts
         # (#482), so a shared one would carry a stop from one test into the next.
         self.data_dir: Optional[Path] = None
+        # Where a runtime built with ANOLIS_CHECK_INVENTORY leaves a marker when
+        # a kept answer differs from a fresh one, and its hit counts (#1131).
+        # Apart from data_dir, which a config_dict may set.
+        self.check_dir: Optional[Path] = None
 
     def start(
         self,
@@ -215,6 +219,10 @@ class RuntimeFixture:
         if not self._create_config():
             return False
 
+        self.check_dir = Path(tempfile.mkdtemp(prefix="anolis-check-inventory-"))
+        env = dict(os.environ)
+        env["ANOLIS_CHECK_INVENTORY_DIR"] = str(self.check_dir)
+
         # Spawn runtime in new process group
         try:
             # On Windows: CREATE_NEW_PROCESS_GROUP gives us a process group we can kill
@@ -227,6 +235,7 @@ class RuntimeFixture:
                     text=True,
                     bufsize=1,
                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+                    env=env,
                 )
                 pgid = process.pid  # On Windows, PGID == PID for process group leaders
             else:
@@ -237,6 +246,7 @@ class RuntimeFixture:
                     text=True,
                     bufsize=1,
                     start_new_session=True,  # Creates new session, makes process session leader
+                    env=env,
                 )
                 pgid = os.getpgid(process.pid)  # Get process group ID
 
@@ -393,6 +403,11 @@ class RuntimeFixture:
         if self.capture:
             self.capture.stop()
 
+        # Before anything below can fail and outside the except above, which
+        # would swallow it: an abort on the polling thread can come after the
+        # test's last assertion (#1131).
+        problem = self._inventory_check_problem()
+
         if self.config_path and self.config_path.exists():
             try:
                 self.config_path.unlink()
@@ -403,6 +418,39 @@ class RuntimeFixture:
             self.data_dir = None
 
         self.process_info = None
+        if problem:
+            raise AssertionError(problem)
+
+    def _inventory_check_problem(self) -> Optional[str]:
+        """Why the runtime failed the inventory check, or None (#1131).
+
+        A runtime built with ANOLIS_CHECK_INVENTORY writes a difference file
+        and aborts when a kept answer differs from a fresh one. Its hit counts
+        go to $ANOLIS_CHECK_INVENTORY_HITS, when set.
+        """
+        if self.check_dir is None:
+            return None
+        problem = None
+        differences = sorted(self.check_dir.glob("difference-*"))
+        if differences:
+            problem = "inventory check failed:\n" + differences[0].read_text()
+        returncode = self.process_info.process.returncode if self.process_info else None
+        sent = {-signal.SIGTERM}
+        if hasattr(signal, "SIGKILL"):
+            sent.add(-signal.SIGKILL)
+        if problem is None and sys.platform != "win32" and returncode is not None and returncode < 0:
+            if returncode not in sent:
+                problem = f"runtime exited on signal {-returncode}, which the fixture did not send"
+        collect = os.environ.get("ANOLIS_CHECK_INVENTORY_HITS")
+        if collect:
+            with open(collect, "a", encoding="utf-8") as out:
+                for hits in sorted(self.check_dir.glob("hits-*")):
+                    out.write(hits.read_text())
+        shutil.rmtree(self.check_dir, ignore_errors=True)
+        self.check_dir = None
+        if problem and self.capture:
+            problem += "\n--- runtime output ---\n" + self.capture.get_recent_output(40)
+        return problem
 
     def get_pid(self) -> Optional[int]:
         """Get the runtime process PID, or None if not started."""

@@ -158,7 +158,8 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "VCPKG_TARGET_TRIPLET": "x64-linux-tsan",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
-        "ENABLE_TSAN": "ON"
+        "ENABLE_TSAN": "ON",
+        "ANOLIS_CHECK_INVENTORY": "ON"
       }
     },
     {
@@ -176,7 +177,8 @@
       "name": "ci-linux-compat",
       "inherits": "ci-linux-release",
       "cacheVariables": {
-        "ANOLIS_ENABLE_PYTHON_CTEST": "ON"
+        "ANOLIS_ENABLE_PYTHON_CTEST": "ON",
+        "ANOLIS_CHECK_INVENTORY": "ON"
       }
     }
   ],

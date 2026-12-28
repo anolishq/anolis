@@ -93,6 +93,9 @@ option(BUILD_TESTING "Build unit tests" ON)
 option(ANOLIS_ENABLE_AUTOMATION "Enable automation subsystem (BehaviorTree runtime and BT endpoints)" ON)
 option(ANOLIS_BUILD_BENCHMARKS "Build the controller benchmark and check its allocation counts" OFF)
 option(ANOLIS_ENABLE_PYTHON_CTEST "Register selected Python integration tests with CTest" OFF)
+option(ANOLIS_CHECK_INVENTORY
+       "Check each answer kept per inventory against one worked out again, and abort on a difference (#1131); tests only"
+       OFF)
 set(ANOLIS_PROVIDER_SIM_EXE "" CACHE FILEPATH "Path to anolis-provider-sim executable for compatibility integration tests")
 
 # Subdirectories

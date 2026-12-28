@@ -9,6 +9,7 @@
 #include "control/call_router.hpp"
 #include "control/mode_manager.hpp"
 #include "logging/logger.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "registry/provider_registry.hpp"
 
 namespace anolis {
@@ -160,11 +161,6 @@ const char *safe_state_kind_to_string(SafeStateKind kind) {
     }
 }
 
-SafeStateController::SafeStateController(const registry::DeviceRegistry &registry, CallRouter &call_router,
-                                         registry::ProviderRegistry &provider_registry,
-                                         const runtime::SafetyConfig &safety)
-    : registry_(registry), call_router_(call_router), provider_registry_(provider_registry), safety_(safety) {}
-
 void SafeStateController::set_mode_manager(automation::ModeManager *mode_manager) { mode_manager_ = mode_manager; }
 
 bool SafeStateController::is_engaged() const { return latched_.load(std::memory_order_acquire); }
@@ -173,7 +169,7 @@ bool SafeStateController::admits_fault_entry_hooks() const {
     return fault_entry_hook_thread_.load(std::memory_order_acquire) == std::this_thread::get_id();
 }
 
-namespace {
+namespace detail {
 
 // One entry of a worked-out plan, in the order the stop runs them.
 struct PlanStep {
@@ -193,6 +189,13 @@ struct WorkedPlan {
     SafeStatePlan summary;
     std::vector<PlanStep> steps;
 };
+
+}  // namespace detail
+
+namespace {
+
+using detail::PlanStep;
+using detail::WorkedPlan;
 
 // Whether rung 3's zero call for `spec` would dispatch; why not, when not.
 bool zero_dispatches(const registry::Inventory &inventory, const CallRouter &call_router, const std::string &handle,
@@ -320,6 +323,49 @@ WorkedPlan work_out_plan(const registry::Inventory &inventory, const CallRouter 
 
 }  // namespace
 
+namespace {
+
+// The plan as text, for the check build's comparison (#1131): every field a
+// stop or status reads.
+std::string describe_plan(const WorkedPlan &plan) {
+    std::string out = std::format("kind={} actuating={} uncovered=[", safe_state_kind_to_string(plan.summary.kind),
+                                  plan.summary.actuating_functions);
+    for (const auto &function : plan.summary.uncovered) {
+        out += function + ",";
+    }
+    out += "] steps=[";
+    for (const auto &step : plan.steps) {
+        out += std::format("{{{} {} {} {}/{} {}}}", static_cast<int>(step.kind), static_cast<const void *>(step.call),
+                           step.handle, step.spec.function_id, step.spec.function_name, step.why);
+    }
+    return out + "]";
+}
+
+}  // namespace
+
+struct SafeStateController::PlanKeeper {
+    explicit PlanKeeper(const SafeStateController &owner)
+        : kept(
+              "plan",
+              [&owner](const registry::Inventory &inventory) {
+                  return work_out_plan(inventory, owner.call_router_, owner.safety_);
+              },
+              describe_plan) {}
+
+    registry::KeptPerInventory<WorkedPlan> kept;
+};
+
+SafeStateController::SafeStateController(const registry::DeviceRegistry &registry, CallRouter &call_router,
+                                         registry::ProviderRegistry &provider_registry,
+                                         const runtime::SafetyConfig &safety)
+    : registry_(registry), call_router_(call_router), provider_registry_(provider_registry), safety_(safety) {
+    plan_keeper_ = std::make_unique<PlanKeeper>(*this);
+}
+
+SafeStateController::~SafeStateController() = default;
+
+void SafeStateController::prepare_plan() const { (void)plan_keeper_->kept.get(registry_.inventory()); }
+
 SafeStatePlan plan_safe_state(const registry::DeviceRegistry &registry, const CallRouter &call_router,
                               const runtime::SafetyConfig &safety) {
     return plan_safe_state(*registry.inventory(), call_router, safety);
@@ -405,7 +451,9 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
     };
 
     EstopResult result;
-    const WorkedPlan plan = work_out_plan(*registry_.inventory(), call_router_, safety_);
+    // The plan kept for the inventory published now (#1131).
+    const auto kept_plan = plan_keeper_->kept.get(registry_.inventory());
+    const WorkedPlan &plan = *kept_plan;
     result.kind = plan.summary.kind;
     result.drives_no_output = plan.summary.drives_no_output();
     for (const auto &step : plan.steps) {
@@ -692,9 +740,9 @@ EstopCapability SafeStateController::capability() const {
     EstopCapability cap;
     // Kind and uncovered list from one evaluation of the plan, so the pair
     // cannot disagree (#640).
-    auto plan = plan_safe_state(registry_, call_router_, safety_);
-    cap.software_safe_state = plan.kind;
-    cap.uncovered_functions = std::move(plan.uncovered);
+    const auto kept_plan = plan_keeper_->kept.get(registry_.inventory());
+    cap.software_safe_state = kept_plan->summary.kind;
+    cap.uncovered_functions = kept_plan->summary.uncovered;
     cap.uncovered_actuating_functions = cap.uncovered_functions.size();
     {
         // Read latch flag and timestamp together so the pair is consistent

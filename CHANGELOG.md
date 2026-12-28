@@ -18,6 +18,11 @@ commit messages only.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.
+- `ANOLIS_CHECK_INVENTORY`, a CMake option for test builds (#1131). The stop's
+  plan, the AUTO gate, the fault-hook coverage in status and the poll targets
+  are worked out once per published inventory; with the option on, every read
+  that finds one kept also works it out again and aborts on a difference. The
+  ThreadSanitizer and compatibility presets turn it on.
 
 ### Changed
 

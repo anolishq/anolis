@@ -33,6 +33,7 @@
 #include "provider/child_signals.hpp"
 #include "provider/provider_handle.hpp"  // Required for instantiation
 #include "provider/provider_supervisor.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "runtime/actuation_gate.hpp"
 #include "signal_handler.hpp"
 
@@ -1017,9 +1018,20 @@ bool Runtime::init_http(std::string &error) {
         dependencies.device_loss_latch = device_loss_latch_.get();
         dependencies.stop_chain = stop_chain_.get();
         if (config_.automation.enabled) {
-            dependencies.fault_uncovered_functions = [this] {
-                return fault_hook_uncovered_functions(*registry_, *call_router_, config_.automation);
-            };
+            // Worked out once per published inventory, not per request (#1131).
+            auto kept = std::make_shared<registry::KeptPerInventory<std::vector<std::string>>>(
+                "fault_hook_coverage",
+                [this](const registry::Inventory &inventory) {
+                    return fault_hook_uncovered_functions(inventory, *call_router_, config_.automation);
+                },
+                [](const std::vector<std::string> &functions) {
+                    std::string out;
+                    for (const auto &function : functions) {
+                        out += function + ",";
+                    }
+                    return out;
+                });
+            dependencies.fault_uncovered_functions = [this, kept] { return *kept->get(registry_->inventory()); };
         }
         // Device-liveness staleness thresholds (#220): derived from the poll
         // cadence + device count unless explicitly overridden.
@@ -1644,6 +1656,10 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     state_cache_->mark_provider_lost(provider_id);
     state_cache_->rebuild_poll_configs(provider_id, replacement_devices);
     registry_->publish_provider(provider_id, provider, std::move(replacement_devices));
+    // The stop's plan for the new inventory now, so a stop does not wait for it.
+    if (safe_state_controller_) {
+        safe_state_controller_->prepare_plan();
+    }
 
     LOG_INFO("[Runtime] Provider " << provider_id << " restarted and devices rediscovered");
 
