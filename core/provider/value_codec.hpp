@@ -11,7 +11,9 @@
 
 #include <vector>
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/status.pb.h"
+#include "anolis/deviceprovider/v1/telemetry.pb.h"
+#include "anolis/deviceprovider/v1/value.pb.h"
 #include "provider/provider_session.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"

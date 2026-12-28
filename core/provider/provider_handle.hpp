@@ -13,7 +13,10 @@
 #include <string>
 #include <vector>
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/envelope.pb.h"
+#include "anolis/deviceprovider/v1/handshake.pb.h"
+#include "anolis/deviceprovider/v1/readiness.pb.h"
+#include "anolis/deviceprovider/v1/status.pb.h"
 #include "provider/provider_session.hpp"
 #include "provider/provider_turn.hpp"
 #include "provider_process.hpp"

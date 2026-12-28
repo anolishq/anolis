@@ -5,7 +5,7 @@
  * @brief A provider's GetHealth reply, converted to the runtime's own types (#1101).
  */
 
-#include "protocol.pb.h"
+#include "anolis/deviceprovider/v1/health.pb.h"
 #include "provider/provider_report.hpp"
 
 namespace anolis {
