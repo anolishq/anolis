@@ -158,6 +158,10 @@ Fields:
 1. `enabled` (bool)
 2. `influxdb` object:
    - `url`, `org`, `bucket`, `token`
+     With telemetry enabled, `url` must be one the runtime can write to:
+     `http://host[:port]` or `https://host[:port]`, without a user name or
+     password. `host[:port]` alone means `http`. A `url` it cannot use fails to
+     load, and the error does not repeat it.
    - `batch_size`, `flush_interval_ms`
    - `max_retry_buffer_size`: lines kept from failed writes for the next
      flush, when the failure may pass (a connection error, 429 or 5xx). A

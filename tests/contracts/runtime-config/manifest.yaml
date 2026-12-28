@@ -252,3 +252,6 @@ fixtures:
   - file: tests/contracts/runtime-config/invalid/runtime/21-mode-transition-call-unconfigured-provider.yaml
     expect: invalid/runtime
     note: a mode-transition call's device_handle must name a provider in providers[] (#1061)
+  - file: tests/contracts/runtime-config/invalid/runtime/22-telemetry-influxdb-url-unusable.yaml
+    expect: invalid/runtime
+    note: telemetry.influxdb.url must be one the telemetry sink can write to (#1123)

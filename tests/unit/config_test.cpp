@@ -974,6 +974,39 @@ logging:
     EXPECT_NE(error.find("must be >= 0"), std::string::npos);
 }
 
+// The runtime started on these and crashed at the first telemetry write (#1123).
+// The error must not repeat the URL, which can hold a password (#96).
+TEST_F(ConfigTest, TelemetryUrlThatCannotBeUsedIsRefused) {
+    const auto yaml = [](const std::string& enabled, const std::string& url) {
+        return "providers:\n  - id: test\n    command: /path/to/provider\ntelemetry:\n  enabled: " + enabled +
+               "\n  influxdb:\n    url: \"" + url + "\"\n";
+    };
+    for (const std::string url :
+         {"http://influx.example:notaport", "http://influx.example:99999", "http://admin:hunter2@influx.example:8086",
+          "http://admin@influx.example:8086", "http://admin:12/hunter2@influx.example", "ftp://influx.example:8086",
+          "HTTP://influx.example:8086", "http://", "http://:8086", ""}) {
+        SCOPED_TRACE(url);
+        RuntimeConfig config;
+        std::string error;
+        EXPECT_FALSE(load_config(create_config_file("bad_url.yaml", yaml("true", url)), config, error));
+        EXPECT_NE(error.find("telemetry.influxdb.url"), std::string::npos) << error;
+        EXPECT_EQ(error.find("hunter2"), std::string::npos) << error;
+        EXPECT_EQ(error.find("influx.example"), std::string::npos) << error;
+
+        // Nothing uses the URL while telemetry is off.
+        error.clear();
+        EXPECT_TRUE(load_config(create_config_file("bad_url_off.yaml", yaml("false", url)), config, error)) << error;
+    }
+    for (const std::string url : {"http://localhost:8086", "https://influx.example", "http://[::1]:8086",
+                                  "http://influx.example:8086/", "influx.example:8086"}) {
+        SCOPED_TRACE(url);
+        RuntimeConfig config;
+        std::string error;
+        EXPECT_TRUE(load_config(create_config_file("good_url.yaml", yaml("true", url)), config, error)) << error;
+        EXPECT_EQ(config.telemetry.influx_url, url);
+    }
+}
+
 TEST_F(ConfigTest, TelemetryHealthIntervalDefaultAndOverride) {
     std::string config_content = R"(
 runtime:

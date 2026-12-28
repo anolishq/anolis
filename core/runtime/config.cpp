@@ -30,6 +30,7 @@
 
 #include "../automation/parameter_manager.hpp"
 #include "../logging/logger.hpp"
+#include "../telemetry/influx_sink.hpp"
 
 namespace anolis {
 namespace runtime {
@@ -502,6 +503,14 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
                 "token. That trusts every local process, and any local service that forwards requests "
                 "from the network (a reverse proxy, the workbench's Operate proxy). Set it to false "
                 "unless every such service authenticates its own clients.");
+        }
+    }
+
+    // Nothing uses the URL while telemetry is off.
+    if (config.telemetry.enabled) {
+        if (const auto problem = telemetry::influx_url_problem(config.telemetry.influx_url); !problem.empty()) {
+            error = "telemetry.influxdb.url " + problem;
+            return false;
         }
     }
 
