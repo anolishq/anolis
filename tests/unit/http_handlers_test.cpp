@@ -33,6 +33,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #ifndef _WIN32
@@ -53,6 +54,7 @@
 #include "runs/run_journal.hpp"
 #include "runtime/config.hpp"
 #include "state/state_cache.hpp"
+#include "telemetry/influx_sink.hpp"
 
 #if ANOLIS_ENABLE_AUTOMATION
 #include <openssl/evp.h>
@@ -2732,6 +2734,42 @@ protected:
         return frames;
     }
 
+    // Polls a reading of a double signal that carries `value`, which holds
+    // nothing, and expects no value on the stream, on REST and in telemetry.
+    void ExpectReadAsNoValue(const anolis::deviceprovider::v1::Value& value) {
+        RegisterOneSignalDevice("temp", value, anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+        ASSERT_TRUE(state_cache->initialize());
+        const auto sink_events = emitter->subscribe();
+        ASSERT_TRUE(sink_events);
+        Listen(1);
+
+        state_cache->poll_once(*provider_registry);
+
+        const auto got = Collected();
+        ASSERT_EQ(got.size(), 1U);
+        EXPECT_EQ(got[0].event, "state_update");
+        const auto frame = nlohmann::json::parse(got[0].data);
+        ASSERT_TRUE(frame.contains("value")) << got[0].data;
+        EXPECT_TRUE(frame["value"].is_null()) << got[0].data;
+
+        httplib::Client client("127.0.0.1", server->get_port());
+        auto res = client.Get("/v0/state/test_provider/sigdev");
+        ASSERT_TRUE(res);
+        ASSERT_EQ(200, res->status) << res->body;
+        const auto state = nlohmann::json::parse(res->body);
+        ASSERT_EQ(state["values"].size(), 1U) << res->body;
+        ASSERT_TRUE(state["values"][0].contains("value")) << res->body;
+        EXPECT_TRUE(state["values"][0]["value"].is_null()) << res->body;
+
+        const auto event = sink_events->pop(1000);
+        ASSERT_TRUE(event.has_value());
+        const auto* update = std::get_if<events::StateUpdateEvent>(&*event);
+        ASSERT_NE(update, nullptr);
+        const std::string line = telemetry::format_line_protocol(*update);
+        EXPECT_NE(line.find(" quality=\"OK\" "), std::string::npos) << line;
+        EXPECT_EQ(line.find("value"), std::string::npos) << line;
+    }
+
     void EmitModeChange() { emitter->emit(events::ModeChangeEvent{0, "MANUAL", "AUTO", 0}); }
 
     // The server still answers a fresh request.
@@ -2781,27 +2819,15 @@ TEST_F(HttpEventStreamTest, BytesValueIsSentAsBase64AndTheStreamContinues) {
 // on a fault, say). REST and the SSE stream both send it as null, so a client
 // cannot mistake it for a reading (#1063).
 TEST_F(HttpEventStreamTest, AReadingWithNoValueIsNullOnRestAndTheStream) {
-    RegisterOneSignalDevice("temp", anolis::deviceprovider::v1::Value{}, anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
-    ASSERT_TRUE(state_cache->initialize());
-    Listen(1);
+    ExpectReadAsNoValue(anolis::deviceprovider::v1::Value{});
+}
 
-    state_cache->poll_once(*provider_registry);
-
-    const auto got = Collected();
-    ASSERT_EQ(got.size(), 1U);
-    EXPECT_EQ(got[0].event, "state_update");
-    const auto frame = nlohmann::json::parse(got[0].data);
-    ASSERT_TRUE(frame.contains("value")) << got[0].data;
-    EXPECT_TRUE(frame["value"].is_null()) << got[0].data;
-
-    httplib::Client client("127.0.0.1", server->get_port());
-    auto res = client.Get("/v0/state/test_provider/sigdev");
-    ASSERT_TRUE(res);
-    ASSERT_EQ(200, res->status) << res->body;
-    const auto state = nlohmann::json::parse(res->body);
-    ASSERT_EQ(state["values"].size(), 1U) << res->body;
-    ASSERT_TRUE(state["values"][0].contains("value")) << res->body;
-    EXPECT_EQ(state["values"][0]["value"], frame["value"]) << res->body;
+// The same absent value with its type still set: it must not read as that
+// type's zero (#1087).
+TEST_F(HttpEventStreamTest, AReadingThatSetsOnlyItsTypeIsNullToo) {
+    anolis::deviceprovider::v1::Value type_only;
+    type_only.set_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+    ExpectReadAsNoValue(type_only);
 }
 
 // A provider cannot send this today: the protobuf parser rejects a string

@@ -421,6 +421,8 @@ ADPP value payload format:
 A signal reading that arrives with no value has `"value": null`, in `/v0/state`
 and in `state_update` alike. Releases before #1063 sent `{"type":"unknown"}` in
 `/v0/state` and `{"type":"string","string":"<unknown>"}` in `state_update`.
+A reading that sets its type but holds no value is one of these: it is null,
+not that type's zero, which releases up to 0.19.0 sent (#1087).
 
 ## Quality Semantics
 
