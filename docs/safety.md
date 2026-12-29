@@ -502,8 +502,9 @@ also when no hook matched or when another change to `FAULT` came first, since th
 stop then runs none. The latch also holds the calls which that change had still to
 make. The reply is the same in each case, so check the outputs.
 
-**A declared `safety.safe_state` has to cover every output.** Once it drives any, the
-latch holds the actuating `FAULT` hooks, also those for outputs it leaves alone. With
+**A declared `safety.safe_state` has to cover every output.** Once it drives any, or
+when it uses `safe_state.hooks` at all, the latch holds the actuating `FAULT` hooks,
+also those for outputs it leaves alone. With
 `safe_state.hooks` the stop can then report `safe_state_achieved: true` while such an
 output is still on. `uncovered_functions` in `GET /v0/runtime/status` names them, so
 look at it before you run the machine.

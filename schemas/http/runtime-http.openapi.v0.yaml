@@ -1191,7 +1191,8 @@ components:
             The FAULT mode-transition hook calls that this stop let run and that
             did not succeed, in the order they came up. A stop lets them run
             only on an automation machine and when its own plan drives no
-            actuating output, as with software_safe_state "none"; otherwise the
+            actuating output, as with software_safe_state "none" and never with
+            safe_state.hooks; otherwise the
             latch holds the actuating ones on purpose, also those for outputs
             the plan leaves alone (uncovered_functions in
             GET /v0/runtime/status), and none is listed. They are calls

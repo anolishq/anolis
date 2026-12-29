@@ -76,8 +76,8 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    the outputs are off.
 9. The `200` of `POST /v0/estop` always carries `failed_actions`: the `FAULT` hook
    calls this stop let run that did not succeed. It is `[]` when there are none, and
-   when the stop's own plan drives any output and the latch holds the hooks, also
-   those for outputs the plan leaves alone. Every
+   when the stop's own plan drives any output, or uses `safe_state.hooks` at all,
+   and the latch holds the hooks, also those for outputs the plan leaves alone. Every
    entry that did not succeed, there, in `actions` and in `failed_actions` of
    `startup_safe_state`, carries `may_have_run`, with the meaning it has in the error
    reply of `POST /v0/call`.
