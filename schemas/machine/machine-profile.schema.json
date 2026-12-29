@@ -29,7 +29,7 @@
       "minLength": 1
     },
     "runtime_profiles": {
-      "description": "Named runtime config variants mapped to their YAML paths. 'manual' is the required default; additional variant names are free-form (install.sh handles any anolis-runtime.*.yaml).",
+      "description": "Named runtime config variants mapped to their YAML paths. 'manual' is the required default; additional variant names are free-form. install.sh takes each file from config/, by its file name.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/definitions/relativePath"

@@ -4145,8 +4145,8 @@ PY
 
     # Render production configs (dev-relative → ${PREFIX} absolute; a loopback
     # bind opened to the network unless the profile keeps it).
-    if ! python3 - "${PROJECT_DIR}" "${dest}" "${profile}" "${PREFIX}" <<'PY'
-import re, shutil, sys
+    if ! python3 - "${PROJECT_DIR}" "${dest}" "${profile}" "${PREFIX}" "${dl}" <<'PY'
+import filecmp, os, re, shutil, sys
 import yaml
 from pathlib import Path
 project, out, profile, prefix = sys.argv[1], Path(sys.argv[2]), sys.argv[3], sys.argv[4]
@@ -4158,12 +4158,8 @@ pcmd = re.compile(r"\.\./anolis-provider-([a-z0-9-]+)/build/[^/\s\"']+/anolis-pr
 # The last group stops at YAML flow indicators, so an unquoted flow list
 # (`args: [--config, ../anolis-projects/...]`) keeps its `,` and `]`.
 ppath = re.compile(r"\.\./anolis-projects/projects/([a-z0-9-]+)/(config|behaviors)/([^\s\"',\[\]{}]+)")
-rts = sorted(cfg.glob("anolis-runtime.*.yaml"))
-pcs = sorted(cfg.glob("provider-*.yaml"))
 beh = pd / "behaviors"
 behs = sorted(f for f in beh.iterdir() if f.is_file()) if beh.is_dir() else []
-# What the bundle ships under projects/<profile>/, as project-relative paths.
-shipped = {f"config/{f.name}" for f in rts + pcs} | {f"behaviors/{f.name}" for f in behs}
 
 
 def read(f):
@@ -4455,8 +4451,6 @@ if behs:
     for f in behs:
         check_token_text(f.read_bytes().decode("latin-1"), f.name)
         shutil.copy2(f, bo / f.name)
-if not rts:
-    sys.exit(f"no runtime configs in {cfg}")
 # Load the machine-profile once: pinned providers (#226 cross-validation) and
 # the runtime_profiles map (inert-default baking below).
 mp_src = pd / "machine-profile.yaml"
@@ -4474,16 +4468,76 @@ if len(keyed(yaml.compose(mp_text), "network")) > 1:
 network = mp_data.get("network", "lan")
 if network not in ("lan", "loopback"):
     sys.exit(f"{mp_src.name}: network is '{network}'; it must be lan or loopback")
+# The entries as nodes, for the text of each key: PyYAML loads `on:` as True.
+# It also keeps the last of a duplicate key, where the install reads the first.
+maps = keyed(yaml.compose(mp_text), "runtime_profiles")
+if len(maps) > 1:
+    sys.exit(f"{mp_src.name}: sets runtime_profiles more than once; keep one")
+if not maps or not isinstance(maps[0], yaml.MappingNode) or not maps[0].value:
+    sys.exit(f"machine profile has no runtime_profiles map: {mp_src}")
+own = [k.value for k, _ in maps[0].value if isinstance(k, yaml.ScalarNode)]
+for variant in own:
+    if own.count(variant) > 1:
+        sys.exit(f"{mp_src.name}: sets runtime_profiles.{variant} more than once; keep one")
+profile_map = {k.value: v for k, v in merged(maps[0])}
+profile_map.update({k.value: v for k, v in maps[0].value if k.value in own and k.value != "<<"})
+profile_map = {k: v.value if v.tag == "tag:yaml.org,2002:str" else None for k, v in profile_map.items()}
+if not profile_map.get("manual"):
+    sys.exit(f"runtime_profiles has no inert 'manual' variant: {mp_src}")
+# The runtime configs: every anolis-runtime.*.yaml, and every file the profile
+# names, whatever it is called (#1047). The install looks a variant up as
+# config/<file name>, whatever directory the profile gives, so that is the file
+# taken here.
+rts = set(cfg.glob("anolis-runtime.*.yaml"))
+for variant, rel in profile_map.items():
+    if not rel:
+        sys.exit(f"{mp_src.name}: runtime_profiles.{variant} names no file")
+    src = cfg / Path(rel).name
+    if not src.is_file():
+        sys.exit(
+            f"{mp_src.name}: runtime_profiles.{variant} names '{rel}', but {src} is missing. The install "
+            f"looks there: put the file at config/{src.name}, or correct or remove the entry"
+        )
+    try:
+        differs = os.path.isfile(pd / rel) and not filecmp.cmp(pd / rel, src, shallow=False)
+    except OSError as e:
+        sys.exit(f"{mp_src.name}: cannot compare what runtime_profiles.{variant} names with config/{src.name}: {e}")
+    if differs:
+        sys.exit(
+            f"{mp_src.name}: runtime_profiles.{variant} names '{rel}', but the install would use "
+            f"config/{src.name}, which is different. Name config/{src.name}, or move the file there "
+            f"under a name of its own"
+        )
+    rts.add(src)
+rts = sorted(rts)
+pcs = sorted(set(cfg.glob("provider-*.yaml")) - set(rts))
+# What the bundle ships under projects/<profile>/, as project-relative paths.
+shipped = {f"config/{f.name}" for f in rts + pcs} | {f"behaviors/{f.name}" for f in behs}
+# For the shell, NUL-separated: a file name may hold anything else.
+lists = Path(sys.argv[5])
+(lists / "runtime-configs").write_bytes(b"".join(os.fsencode(f.name) + b"\0" for f in rts))
+(lists / "variants").write_bytes(
+    b"".join(os.fsencode(x) + b"\0" for k, rel in profile_map.items() for x in (k, Path(rel).name))
+)
 pinned = set((mp_data.get("components") or {}).get("providers") or {})
 prov_cmd = re.compile(re.escape(prefix) + r"/bin/anolis-provider-([a-z0-9-]+)$")
 referenced = set()
+rendered = {}
 for rc in rts:
     text = render(read(rc), rc.name)
     # #226: every provider command in the rendered config must resolve to a
     # pinned/bundled provider binary. A config naming an unpinned provider would
     # produce a bundle whose checksums pass but whose runtime crash-loops.
-    doc = yaml.safe_load(text) or {}
-    for prov in (doc.get("providers") or []):
+    try:
+        doc = yaml.safe_load(text) or {}
+    except Exception:  # a bad tag raises any of several, and the message can quote the file
+        sys.exit(f"{rc.name}: not a runtime config: it holds a tag or a value that cannot be loaded")
+    if not isinstance(doc, dict):
+        sys.exit(f"{rc.name}: not a runtime config: it holds no top-level keys")
+    provs = doc.get("providers") or []
+    if not isinstance(provs, list) or not all(isinstance(prov, dict) for prov in provs):
+        sys.exit(f"{rc.name}: not a runtime config: providers is not a list of mappings")
+    for prov in provs:
         name = prov.get("id") or prov.get("name") or "?"
         cmd = str(prov.get("command") or "")
         m = prov_cmd.match(cmd)
@@ -4495,32 +4549,22 @@ for rc in rts:
             )
         referenced.add(m.group(1))
     (pcfg / rc.name).write_text(text, encoding="utf-8")
+    rendered[rc.name] = text
 for extra in sorted(pinned - referenced):
     print(f"warning: pinned provider '{extra}' is referenced by no runtime config", file=sys.stderr)
 # Bake the inert default (the reserved `manual` runtime_profiles key) as the
 # bundle's config/runtime.yaml. The map is required (no filename guessing); the
 # install step re-resolves --variant against this same map and verifies inert.
-profile_map = (mp_data.get("runtime_profiles")) or {}
-if not profile_map:
-    sys.exit(f"machine profile has no runtime_profiles map: {mp_src}")
-default_rel = profile_map.get("manual")
-if not default_rel:
-    sys.exit(f"runtime_profiles has no inert 'manual' variant: {mp_src}")
-default_src = cfg / Path(default_rel).name
-if not default_src.exists():
-    sys.exit(f"'manual' variant resolves to a missing file: {default_src}")
+default_src = cfg / Path(profile_map["manual"]).name
+default_text = rendered[default_src.name]
 # Verify the baked default is inert at stage time too. The bundle's own
 # install.sh is fetched from the pinned release and may predate the install-time
 # gate, so this pyyaml check (a real parser, robust to true/yes/on/quoting) is
 # the belt-and-suspenders that also protects the offline --local path.
-# The 'manual' variant need not be one of the anolis-runtime.*.yaml files, so
-# check it before anything parses it.
-default_text = read(default_src)
-check_token(default_text, default_src.name)
 _auto = (yaml.safe_load(default_text) or {}).get("automation") or {}
 if _auto.get("enabled") or "mode_transition_hooks" in _auto:
     sys.exit(f"the 'manual' variant is not inert (automation enabled or hooks present): {default_src}")
-(out / "config" / "runtime.yaml").write_text(render(default_text, default_src.name), encoding="utf-8")
+(out / "config" / "runtime.yaml").write_text(default_text, encoding="utf-8")
 # Provider configs ship once, under projects/, where the rendered runtime
 # configs point. A config/providers/ copy was written and never read (#515).
 for pc in pcs:
@@ -4538,11 +4582,27 @@ PY
     fi
     # What the install preflight would refuse is refused here, before a bundle
     # carries it to a machine (#531).
-    local rendered refusal
-    for rendered in "${dest}/config/runtime.yaml" "${dest}/projects/${profile}/config/"anolis-runtime.*.yaml; do
+    local rendered refusal i found
+    local -a runtime_configs variants
+    mapfile -d '' -t runtime_configs < "${dl}/runtime-configs"
+    mapfile -d '' -t variants < "${dl}/variants"
+    for rendered in "${dest}/config/runtime.yaml" "${runtime_configs[@]/#/"${dest}/projects/${profile}/config/"}"; do
         if ! refusal=$(preflight_runtime_config "${rendered}" 2>&1); then
             printf '%s\n' "${refusal//"${dest}/"/}" >&2
             die "no bundle was made: the install would refuse ${rendered#"${dest}/"}"
+        fi
+    done
+    # The install reads the profile without a YAML parser. Let it look up each
+    # variant the parser found, and hold it to the same file.
+    for ((i = 0; i < ${#variants[@]}; i += 2)); do
+        found=$(RUNTIME_VARIANT="${variants[i]}" _resolve_variant_src "${dest}/projects/${profile}" >/dev/null 2>&1
+            printf '%s' "${RESOLVED_VARIANT_SRC##*/}") || found=""
+        if [[ "${found}" != "${variants[i + 1]}" ]]; then
+            log_err "machine-profile.yaml: the install cannot read runtime_profiles.${variants[i]}, which names config/${variants[i + 1]}"
+            log_info "Write it as a plain line under runtime_profiles:, two spaces in, with LF line ends:"
+            log_info "    ${variants[i]}: config/${variants[i + 1]}"
+            log_info "with no space or quote in the key or the path (rename a file that has one), and no anchor or alias."
+            die "no bundle was made: the install could not select variant '${variants[i]}'"
         fi
     done
 
