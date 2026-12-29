@@ -11,14 +11,21 @@ namespace http {
 // POST /v0/call
 //=============================================================================
 void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response &res) {
+    // What an error reply says of the call (#1170). True from the hand-over to
+    // the router, so that an exception never reads as a call that was not sent.
+    bool may_have_run = false;
+    const auto send_error = [&](StatusCode status, const std::string &message) {
+        auto body = make_error_response(status, message);
+        body["may_have_run"] = may_have_run;
+        send_json(res, status, body);
+    };
     try {
         // Parse request body
         nlohmann::json request_json;
         try {
             request_json = nlohmann::json::parse(req.body);
         } catch (const std::exception &e) {
-            send_json(res, StatusCode::INVALID_ARGUMENT,
-                      make_error_response(StatusCode::INVALID_ARGUMENT, std::string("Invalid JSON: ") + e.what()));
+            send_error(StatusCode::INVALID_ARGUMENT, std::string("Invalid JSON: ") + e.what());
             return;
         }
 
@@ -29,7 +36,7 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
         std::string error;
 
         if (!decode_call_request(request_json, provider_id, device_id, function_id, args, error)) {
-            send_json(res, StatusCode::INVALID_ARGUMENT, make_error_response(StatusCode::INVALID_ARGUMENT, error));
+            send_error(StatusCode::INVALID_ARGUMENT, error);
             return;
         }
 
@@ -40,7 +47,9 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
         call_request.args = args;
 
         // Execute call
+        may_have_run = true;
         auto result = call_router_.execute_call(call_request, provider_registry_);
+        may_have_run = result.may_have_been_written;
 
         if (!result.success) {
             // Map ADPP status code to internal StatusCode
@@ -73,7 +82,7 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
                                              << " (Code: " << static_cast<int>(result.status_code) << "), returning "
                                              << static_cast<int>(status));
             // std::flush is implied by logging
-            send_json(res, status, make_error_response(status, result.error_message));
+            send_error(status, result.error_message);
             return;
         }
 
@@ -92,8 +101,7 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
         send_json(res, StatusCode::OK, response);
     } catch (const std::exception &e) {
         LOG_ERROR("[HTTP] Exception in handle_post_call: " << e.what());
-        send_json(res, StatusCode::INTERNAL,
-                  make_error_response(StatusCode::INTERNAL, std::string("Exception: ") + e.what()));
+        send_error(StatusCode::INTERNAL, std::string("Exception: ") + e.what());
     }
 }
 

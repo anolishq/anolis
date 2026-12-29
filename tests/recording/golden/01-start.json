@@ -903,6 +903,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "Control operations blocked in IDLE mode"
@@ -919,6 +920,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "Control operations blocked in IDLE mode"

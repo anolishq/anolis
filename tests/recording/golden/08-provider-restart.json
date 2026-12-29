@@ -459,6 +459,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "NOT_FOUND",
      "message": "Device not found in registry"

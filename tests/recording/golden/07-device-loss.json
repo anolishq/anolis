@@ -181,6 +181,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "service is allowed only in MANUAL; the runtime is in FAULT"
