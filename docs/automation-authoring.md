@@ -67,9 +67,12 @@ automation:
   going to `MANUAL`: that stops the tree and not the device, so a relay the tree left
   on would stay on, with nothing watching the temperature.
 - **If the device refuses the calls, the change to `MANUAL` is refused too.** The
-  tree goes on running and can go on heating. Go to `FAULT`, which cannot be refused,
-  or use the software stop. Both make the same calls, so if the device does not
-  answer those either, cut its power.
+  tree goes on running and can go on heating. Go to `FAULT` or use the software stop.
+- **`FAULT` answers `200 OK` even when the device refused the calls or never answered.**
+  The tree stops, but a relay can still be on, with nothing to turn it off. So look at
+  the relays afterwards. If one is still on, or the device shows no reading, cut
+  its power. The software stop makes the same calls and does say when they failed, with
+  `safe_state_achieved: false`.
 - **`from: MANUAL`** makes every run start from a known state: open mode, both relays
   off. It also runs on the way from `MANUAL` to `IDLE` and `FAULT`.
 - **The `safety` block** is what the software stop uses. The hooks do not replace it,
@@ -77,16 +80,17 @@ automation:
 
 ### Stopping the runtime does not turn the heat off
 
-Ctrl+C, `systemctl stop` and a crash are not changes of mode: no hook runs, no safe
-state, no call to a device. An output the tree left on can stay on. What happens
-then is up to [each provider](rfcs/controller-loss.md#the-problem) and the device's
-own watchdog, until the next start runs the
+Ctrl+C, `systemctl stop`, a crash and a runtime that hangs are not changes of mode: no
+hook runs, no safe state, no call to a device. An output the tree left on can stay
+on. What happens then is up to [each provider](rfcs/controller-loss.md#the-problem)
+and the device's own watchdog, until the next start runs the
 [`safety` block](safety.md#outputs-at-startup). The simulator hides this, because
 its device ends with it.
 
 So each time you load the next tree:
 
-1. Go to `FAULT`, or `MANUAL`, and see that both relays are off.
+1. Go to `FAULT`, or `MANUAL`. Look at `relay1_state` and `relay2_state`: if one is
+   still on, or there is no reading, cut the device's power.
 2. Stop the runtime, save the new tree and run `--check-config`.
 3. Start the runtime and go to `MANUAL`, then `AUTO`.
 
@@ -173,8 +177,9 @@ without braces.
 
 ### When the provider is gone
 
-A provider that dies or hangs leaves its last reading behind, still marked `OK`, so
-`CheckQuality` does not notice. The write does: it fails, and three failures of
+A provider that dies leaves its last reading behind, still marked `OK`, so
+`CheckQuality` does not notice. One that hangs does too, until `timeout_ms` is up: then
+the reading is gone, and the log says `Signal not found`. The write notices both: it fails, and three failures of
 one function in a row (`max_consecutive_call_failures`) put the runtime in
 `FAULT`. The fault hook cannot reach that device either. Only the device's own
 watchdog, or cutting its power, turns the heat off then.
@@ -407,7 +412,7 @@ runtime restarts. Neither is the device, which is why the `from: MANUAL` hook pu
 it in a known state.
 
 A change to the tree file needs a restart of the runtime: a new `AUTO` run does not
-read it again. Go to `MANUAL` or `FAULT`
+read it again. Turn the heat off
 [before you stop it](#stopping-the-runtime-does-not-turn-the-heat-off).
 
 ## Next

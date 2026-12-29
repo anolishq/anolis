@@ -203,7 +203,8 @@ Going from `AUTO` to `MANUAL` instead stops only the tree. The device stays in
 
 `examples/automation/temperature-ramp.xml` explains the tree in its first
 comment. To change it, go to `FAULT`, stop the runtime, edit the file, run
-`--check-config` again and start the runtime. Go to `FAULT` first because stopping
+`--check-config` again and start the runtime. Go to `FAULT` first, and see that
+`relay1_state` and `relay2_state` are `false`, because stopping
 the runtime makes no call to the device. The simulated one ends with it, but a real
 heater can stay on.
 

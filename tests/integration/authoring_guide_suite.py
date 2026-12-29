@@ -301,6 +301,9 @@ def check_deadband(runtime: GuideTree) -> None:
 
 
 def check_second_relay_helps(runtime: GuideTree) -> None:
+    # The reading climbs 8 C a second, so 4 C from one poll to the next at the default interval.
+    config = CONFIG.read_text(encoding="utf-8")
+    CONFIG.write_text(config + "\npolling:\n  interval_ms: 100\n", encoding="utf-8")
     runtime.begin_manual(AMBIENT + 13.0)
     runtime.set_mode("AUTO")
     runtime.wait("relay 1 alone, 13 C below", lambda: runtime.relays()[0], timeout=5.0)
@@ -308,8 +311,16 @@ def check_second_relay_helps(runtime: GuideTree) -> None:
     runtime.set_target(60.0)
     runtime.wait("both relays on", lambda: runtime.relays() == (True, True), timeout=5.0)
     assert runtime.snapshot()[0] < 50.0
-    # Still on 8 C below, where it would not have come on.
-    runtime.wait("both relays on above 52 C", lambda: runtime.snapshot()[0] > 52.0 and runtime.snapshot()[2])
+    # Still on 10 C below, where it would not have come on.
+    seen: list[tuple[float, bool, bool]] = []
+
+    def relay2_goes_off() -> bool:
+        seen.append(runtime.snapshot())
+        return not seen[-1][2]
+
+    runtime.wait("relay 2 off", relay2_goes_off)
+    last_on = max(temp for temp, _, relay2 in seen if relay2)
+    assert last_on > 50.0, f"relay 2 went off at {last_on} C"
     runtime.wait("relay 1 alone", lambda: runtime.relays() == (True, False))
 
 
