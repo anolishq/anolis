@@ -126,7 +126,7 @@ protected:
             config_for(rig_, std::string("      - to: FAULT\n        calls:\n") + kMotorCall + kMotorCall + kMotorCall);
         ASSERT_FALSE(HasFailure()) << "the config did not load";
         auto &bread = config.providers.at(0);
-        bread.timeout_ms = 1000;
+        bread.timeout_ms = timeout_ms_;
         bread.executor_failures = executor_failures_;
         bread.args.insert(bread.args.end(), {"--pid-dir", (rig_.root / "pids").string()});
         auto other = bread;
@@ -208,6 +208,7 @@ protected:
     Rig rig_;
     std::unique_ptr<anolis::runtime::Runtime> runtime_;
     pid_t pid_ = 0;
+    int timeout_ms_ = 1000;
     int executor_failures_ = 3;
     bool silent_from_startup_ = false;
 };
@@ -245,13 +246,17 @@ TEST_F(SilentProviderTest, AStopWaitsOneTimeoutWithAReadInProgress) {
 }
 
 // Startup reads every device before it runs the safe state: a provider that
-// answered discovery and nothing since holds the others up for one timeout.
+// answered discovery and nothing since holds the others up for one timeout. The
+// time includes starting both providers.
 TEST_F(SilentProviderTest, TheStartupSafeStateWaitsOneTimeout) {
     silent_from_startup_ = true;
-    const long after = other_called_after([&] { start("anolis-986-startup", Path::Stop); });
-    ASSERT_FALSE(HasFatalFailure());
-    EXPECT_GE(after, 900) << "control: startup waited for bread0";
-    EXPECT_LT(after, 1900);
+    timeout_ms_ = 2000;
+    const auto began = Clock::now();
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-startup", Path::Stop));
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count();
+    EXPECT_TRUE(std::filesystem::exists(rig_.root / "other" / "calls")) << "other0 had no call";
+    EXPECT_GE(took, 1900) << "control: startup waited for bread0";
+    EXPECT_LT(took, 5500) << "three timeouts are 6000";
 }
 
 // controller_loss.executor_failures reaches the session.
