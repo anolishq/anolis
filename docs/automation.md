@@ -292,8 +292,23 @@ the transition: the runtime issues none of the remaining calls and stays in the
 current mode. On entry to `FAULT` it has no effect. FAULT cannot be vetoed, so
 every call in every matching hook is attempted, each failure is logged at error
 level, and the mode still changes to FAULT. `POST /v0/mode` then answers `200 OK` all
-the same, so check the outputs after going to `FAULT`: one whose call failed can
-still be on.
+the same.
+
+Its reply lists the hook calls of that change that did not succeed in
+`failed_actions`, before and after the transition alike (#1184). An output such a
+call turns off may still be on. Each entry has `device_handle`, `function` (its id
+when the config gives no name), `error`, `cause` and `may_have_run`, which is
+`false` when the call did not reach the provider, as for one the e-stop latch
+holds.
+
+**An empty list does not show that the outputs are off**, so check them after going
+to `FAULT`. The list holds only this request's own hook calls. It is empty when
+every call succeeded, when no hook matched, and when the runtime was in that mode
+already. If another change to `FAULT` came first, also while this one was under
+way, the hook calls that failed there are in the reply of that `POST /v0/mode` or
+`POST /v0/estop`, whose `failed_actions` lists the `FAULT` hooks it let run (#1193).
+They are only in the log if the runtime itself made the change, as for a fault in
+the tree.
 
 Supported types:
 

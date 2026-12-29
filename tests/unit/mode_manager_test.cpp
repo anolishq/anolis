@@ -18,6 +18,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -765,4 +766,87 @@ TEST_F(ModeManagerTest, AThrowingCommitListenerDoesNotStopTheTransition) {
     EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, error)) << error;
     EXPECT_EQ(mode_manager_->current_mode(), RuntimeMode::FAULT);
     EXPECT_EQ(notified, 1);
+}
+
+namespace {
+
+// Adds a call named for the mode it leads to, as a hook that failed does.
+void note_a_failed_hook(RuntimeMode next, const std::string &reason) {
+    if (auto *failed = ModeManager::failed_hook_calls(); failed != nullptr) {
+        failed->push_back({"dev", mode_to_string(next), reason, {}, false});
+    }
+}
+
+}  // namespace
+
+// #1184: the list belongs to the request that gave it. A transition nested in it
+// without one leaves nothing there, and it is gone when the request returns.
+TEST_F(ModeManagerTest, FailedHookCallsGoToTheRequestThatAskedForThem) {
+    mode_manager_->on_before_mode_change([](RuntimeMode, RuntimeMode next, std::string &) {
+        note_a_failed_hook(next, "before");
+        return true;
+    });
+    mode_manager_->on_mode_change([this](RuntimeMode, RuntimeMode next) {
+        if (next == RuntimeMode::AUTO) {
+            std::string fault_error;
+            EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, fault_error)) << fault_error;
+        }
+        note_a_failed_hook(next, "after");
+    });
+
+    std::string error;
+    std::vector<FailedHookCall> failed;
+    EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::AUTO, error, &failed)) << error;
+    ASSERT_EQ(failed.size(), 2U);
+    EXPECT_EQ(failed[0].function + " " + failed[0].error, "AUTO before");
+    EXPECT_EQ(failed[1].function + " " + failed[1].error, "AUTO after");
+    EXPECT_EQ(ModeManager::failed_hook_calls(), nullptr);
+}
+
+// Two requests for FAULT run their hooks at the same time, each on its thread,
+// and neither leaves them before both have noted their calls.
+TEST_F(ModeManagerTest, RequestsAtOnceDoNotMixTheirFailedHookCalls) {
+    std::atomic<int> arrived{0};
+    std::atomic<int> noted{0};
+    const auto wait_for_both = [](std::atomic<int> &count) {
+        ++count;
+        for (int i = 0; i < 5000 && count < 2; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    mode_manager_->on_before_mode_change([&](RuntimeMode, RuntimeMode next, std::string &) {
+        if (next != RuntimeMode::FAULT) {
+            return true;
+        }
+        wait_for_both(arrived);
+        std::ostringstream thread;
+        thread << std::this_thread::get_id();
+        for (int i = 0; i < 3; ++i) {
+            note_a_failed_hook(next, thread.str());
+        }
+        wait_for_both(noted);
+        return true;
+    });
+
+    for (int round = 0; round < 50; ++round) {
+        std::string error;
+        ASSERT_TRUE(mode_manager_->set_mode(RuntimeMode::MANUAL, error)) << error;
+        arrived = 0;
+        noted = 0;
+        const auto request = [this] {
+            std::ostringstream own;
+            own << std::this_thread::get_id();
+            std::string refusal;
+            std::vector<FailedHookCall> failed;
+            EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, refusal, &failed)) << refusal;
+            EXPECT_EQ(failed.size(), 3U);
+            for (const auto &call : failed) {
+                EXPECT_EQ(call.error, own.str());
+            }
+        };
+        std::thread other(request);
+        request();
+        other.join();
+        ASSERT_EQ(noted, 2) << "the requests did not overlap";
+    }
 }

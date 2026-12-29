@@ -70,6 +70,17 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    automation definition does not fit the machine. At most 64 findings are listed;
    `finding_count` counts all. It is worked out per request from the inventory
    in force, waits for no provider, and never refuses `AUTO`.
+8. The `200` of `POST /v0/mode` always carries `failed_actions`: this
+   request's own hook calls that did not succeed, those refused or held by the
+   e-stop latch included. It is `[]` when there are none, which does not show that
+   the outputs are off.
+9. The `200` of `POST /v0/estop` always carries `failed_actions`: the `FAULT` hook
+   calls this stop let run that did not succeed. It is `[]` when there are none, and
+   when the stop's own plan drives any output, or uses `safe_state.hooks` at all,
+   and the latch holds the hooks, also those for outputs the plan leaves alone. Every
+   entry that did not succeed, there, in `actions` and in `failed_actions` of
+   `startup_safe_state`, carries `may_have_run`, with the meaning it has in the error
+   reply of `POST /v0/call`.
 
 ## Validation Gates
 

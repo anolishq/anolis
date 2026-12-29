@@ -25,6 +25,7 @@
 #include "control/i_actuation_latch.hpp"
 #include "control/latch_store.hpp"
 #include "control/latch_writer.hpp"
+#include "control/mode_manager.hpp"
 #include "control/safety_config.hpp"
 #include "provider/provider_turn.hpp"
 #include "registry/device_registry.hpp"
@@ -41,6 +42,7 @@ class ProviderRegistry;
 namespace control {
 
 class CallRouter;
+struct CallResult;
 
 /**
  * @brief What a software stop would drive, by where its calls come from.
@@ -149,6 +151,9 @@ enum class FailureCause {
 
 const char *failure_cause_to_string(FailureCause cause);
 
+/** @brief The cause of a call that CallRouter answered without success. */
+FailureCause cause_of(const CallResult &res);
+
 /** @brief Per-call outcome recorded while running the ladder. */
 struct CallOutcome {
     std::string device_handle;
@@ -159,6 +164,9 @@ struct CallOutcome {
     // False for an entry no call was made for: an output the plan cannot
     // drive, or a zero it could not build. Such an entry is never a success.
     bool sent = true;
+    // Whether a call that failed may have reached its provider, as in
+    // CallResult::may_have_been_written (#1179); false when no call was made.
+    bool may_have_run = false;
 };
 
 /**
@@ -193,6 +201,10 @@ struct EstopResult {
     bool drives_no_output = false;
     bool fault_requested = false;  // automation machine: FAULT drive attempted
     bool fault_ok = false;
+    // The FAULT hook calls this stop let run, because its plan drives no
+    // actuating output, that did not succeed (#1193). They are no part of the
+    // verdict.
+    std::vector<automation::FailedHookCall> failed_hook_calls;
 };
 
 /** @brief Snapshot for GET /v0/runtime/status. */

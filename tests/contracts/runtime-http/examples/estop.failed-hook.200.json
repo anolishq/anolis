@@ -1,0 +1,22 @@
+{
+  "status": {
+    "code": "OK",
+    "message": "ok"
+  },
+  "latched": true,
+  "software_safe_state": "none",
+  "actions": [],
+  "safe_state_achieved": false,
+  "failed_actions": [
+    {
+      "device_handle": "sim0/relayio0",
+      "function": "set_relay_ch1",
+      "success": false,
+      "error": "Provider call failed: Timeout waiting for response (2000ms)",
+      "cause": "run",
+      "may_have_run": true
+    }
+  ],
+  "warning": "No software safe-state declared; the hardware e-stop is the only safe-state path",
+  "fault_engaged": true
+}

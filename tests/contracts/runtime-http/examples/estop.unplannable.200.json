@@ -16,8 +16,10 @@
       "function": "set_relay_ch1",
       "success": false,
       "error": "cannot zero required non-numeric argument 'enabled'",
-      "cause": "config"
+      "cause": "config",
+      "may_have_run": false
     }
   ],
-  "safe_state_achieved": false
+  "safe_state_achieved": false,
+  "failed_actions": []
 }
