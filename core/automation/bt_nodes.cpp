@@ -981,6 +981,11 @@ BT::NodeStatus BuildArgsJsonNode::tick() {
                 return refuse();
             }
             const double raw = num_value.value();
+            // True only for what an int64 holds, so false for NaN and infinity.
+            if (!(raw >= -0x1p63 && raw < 0x1p63)) {
+                LOG_ERROR("[BuildArgsJsonNode] Value " << raw << " is no int64 for arg " << arg_name.value());
+                return refuse();
+            }
             const auto rounded = std::llround(raw);
             if (std::fabs(raw - static_cast<double>(rounded)) > 1e-9) {
                 LOG_ERROR("[BuildArgsJsonNode] Non-integral numeric value for int64 arg " << arg_name.value());

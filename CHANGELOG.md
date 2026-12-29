@@ -75,6 +75,9 @@ commit messages only.
   `device_loss_latched` when it next reads successfully (#565). It stayed listed
   until the runtime restarted, and the log asked for a `MANUAL -> AUTO` that
   such a machine does not have. Its safe state is still re-asserted on return.
+- `BuildArgsJson` refuses a NaN for an argument of type `int64` (#817), as it does
+  infinity and a fraction. It wrote -9223372036854775808 and succeeded, so the
+  device was sent that number.
 
 ## [0.20.0] - 2026-12-28
 

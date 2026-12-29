@@ -304,8 +304,19 @@ which go together.
     fails. `argN_type` may be left out. If set, it is `double` or `int64` with
     `argN_num`, `bool` with `argN_bool`, or `string` with `argN_str`; anything else
     fails the node. Without it a number is sent as a double, so set `int64` for an
-    integer argument; its value must then be a whole number. With no named slot
-    `json` is `{}`, which sends no arguments:
+    integer argument; its value must then be a whole number that an int64 holds.
+    With no named slot `json` is `{}`, which sends no arguments.
+
+    `argN_num` is a double, which has these effects:
+
+    - The output of `GetParameterInt64` cannot feed it: the types differ, and the
+      tree is refused. Read the parameter with `GetParameter`.
+    - A whole number above 2^53 (about 9 × 10^15) is rounded to one a double holds.
+    - NaN or infinity as a double argument becomes `null`, and the `CallDevice` that
+      reads it fails as a counted call.
+
+    An input that cannot be read fails the node, also in a slot with no name. When
+    two slots have the same name, the later one wins.
 
     ```xml
     <BuildArgsJson arg1_name="motor_index" arg1_type="int64" arg1_num="1"

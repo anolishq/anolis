@@ -1717,11 +1717,16 @@ TEST(BTRuntimeGroot2SaveTest, ARelativeIncludeStillResolvesInARewrittenTree) {
 
 // Only Anolis nodes are read this way. BehaviorTree.CPP's own nodes keep an
 // empty attribute as written: SetBlackboard value="" sets an empty string,
-// and dropped it would throw at tick.
+// Script code="" loads, where dropped it would be a missing port, and Repeat
+// num_cycles="" is refused, where dropped it would load.
 TEST(BTRuntimeGroot2SaveTest, ABuiltInNodeKeepsItsEmptyAttribute) {
     EXPECT_EQ("SUCCESS",
               load_and_tick("anolis-bt-818-builtin", main_tree(R"(<Sequence><SetBlackboard value="" output_key="x"/>)"
                                                                R"(<ScriptCondition code="x == ''"/></Sequence>)")));
+    const auto script = load_tree_xml("anolis-bt-818-script", main_tree(R"(<Script code=""/>)"));
+    EXPECT_TRUE(script.ok) << script.error;
+    EXPECT_FALSE(
+        load_tree_xml("anolis-bt-818-repeat", main_tree(R"(<Repeat num_cycles=""><AlwaysSuccess/></Repeat>)")).ok);
 }
 
 // An empty port that names what a node acts on stays as written, so the

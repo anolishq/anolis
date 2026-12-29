@@ -120,7 +120,7 @@ std::string text_to_parse(const std::string &bytes, const std::filesystem::path 
             const std::string type = element->Name();
             const auto manifest = manifests.find(type);
             // BehaviorTree.CPP's own nodes keep an empty attribute as written
-            // (SetBlackboard value="" sets an empty string; dropped, it throws).
+            // (Script code="" loads; dropped, it would be refused).
             if (manifest != manifests.end() && !factory.builtinNodes().contains(type)) {
                 std::vector<std::string> empty;
                 for (const auto *attribute = element->FirstAttribute(); attribute != nullptr;

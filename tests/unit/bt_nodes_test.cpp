@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -1029,6 +1030,63 @@ TEST_F(BTNodesTest, BuildArgsJsonClearsJsonWhenItFails) {
     blackboard->unset("n");
     EXPECT_EQ(BT::NodeStatus::FAILURE, tree.tickOnce());
     EXPECT_EQ("", blackboard->get<std::string>("json")) << "not the last tick's arguments";
+}
+
+// NaN compares false with everything, so the whole-number check let it through
+// and the call was sent -9223372036854775808. 2^63 is one past the largest int64.
+TEST_F(BTNodesTest, BuildArgsJsonRefusesAnInt64ThatIsNoInt64) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    auto tree = one_node(factory, R"(<BuildArgsJson arg1_name="p" arg1_type="int64" arg1_num="{n}" json="{json}"/>)",
+                         blackboard);
+    constexpr double kInfinity = std::numeric_limits<double>::infinity();
+    for (const double value : {std::numeric_limits<double>::quiet_NaN(), kInfinity, -kInfinity, 0x1p63, -0x1p64}) {
+        blackboard->set("n", value);
+        EXPECT_EQ(BT::NodeStatus::FAILURE, tree.tickOnce()) << value;
+        EXPECT_EQ("", blackboard->get<std::string>("json")) << value;
+    }
+    blackboard->set("n", -0x1p63);
+    EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
+    EXPECT_EQ(R"({"p":-9223372036854775808})", blackboard->get<std::string>("json"));
+}
+
+// What docs/automation.md says of a double: JSON has no NaN or infinity, so
+// `json` holds null, which CallDevice refuses as a failed call.
+TEST_F(BTNodesTest, BuildArgsJsonWritesNullForADoubleThatIsNotFinite) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    factory.registerNodeType<anolis::automation::CallDeviceNode>("CallDevice");
+    auto args = one_node(factory, R"(<BuildArgsJson arg1_name="p" arg1_num="{n}" json="{json}"/>)", blackboard);
+    auto call = one_node(
+        factory, R"(<CallDevice device_handle="sim0/d" function_name="f" args="{json}" error="{error}"/>)", blackboard);
+    for (const double value : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        blackboard->set("n", value);
+        EXPECT_EQ(BT::NodeStatus::SUCCESS, args.tickOnce()) << value;
+        EXPECT_EQ(R"({"p":null})", blackboard->get<std::string>("json")) << value;
+        EXPECT_EQ(BT::NodeStatus::FAILURE, call.tickOnce()) << value;
+        EXPECT_EQ("Unsupported JSON type for arg 'p'", blackboard->get<std::string>("error")) << value;
+    }
+}
+
+// What docs/automation.md says of the slots.
+TEST_F(BTNodesTest, BuildArgsJsonSlotRules) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    auto blackboard = make_blackboard(true);
+    auto unnamed = one_node(
+        factory, R"(<BuildArgsJson arg1_num="{unwritten}" arg2_name="p" arg2_num="1" json="{json}"/>)", blackboard);
+    EXPECT_EQ(BT::NodeStatus::FAILURE, unnamed.tickOnce());
+    auto twice = one_node(
+        factory, R"(<BuildArgsJson arg1_name="p" arg1_num="1" arg2_name="p" arg2_str="x" json="{json}"/>)", blackboard);
+    EXPECT_EQ(BT::NodeStatus::SUCCESS, twice.tickOnce());
+    EXPECT_EQ(R"({"p":"x"})", blackboard->get<std::string>("json"));
+    auto large = one_node(
+        factory, R"(<BuildArgsJson arg1_name="p" arg1_type="int64" arg1_num="9007199254740993" json="{json}"/>)",
+        blackboard);
+    EXPECT_EQ(BT::NodeStatus::SUCCESS, large.tickOnce());
+    EXPECT_EQ(R"({"p":9007199254740992})", blackboard->get<std::string>("json"));
 }
 
 // An unwritten source is not passed over for another: arg1_num reads a key
