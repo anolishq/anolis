@@ -191,7 +191,7 @@ fixtures:
     note: automation.behavior_tree_path is refused with automation off too (anolishq/.github#205)
   - file: tests/contracts/runtime-config/invalid/schema/38-yaml-merge-key.yaml
     expect: invalid/schema
-    note: a YAML merge key (<<) is refused; the YAML reader refuses it here, as the runtime's does (#1096)
+    note: a YAML merge key (<<) is refused; this script's YAML reader refuses it, and a unit test covers the runtime (#1096)
   - file: tests/contracts/runtime-config/invalid/runtime/01-restart-backoff-length-mismatch.yaml
     expect: invalid/runtime
     note: restart backoff array length does not match policy length

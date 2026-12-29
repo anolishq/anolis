@@ -35,7 +35,8 @@ commit messages only.
 - **Breaking:** a runtime config with a YAML merge key (`<<`) is refused, naming
   its place (#1096). It loaded with a warning, and every key the merge should
   have brought in was left at its default, in `safety` and `polling` too. Write
-  the keys out where they are used. Anchors and aliases still work.
+  the keys out where they are used. The runtime still accepts anchors and
+  aliases; `install.sh` refuses an alias, as before.
 - A device with a signal whose quality its provider left unset reads
   `UNAVAILABLE` in `GET /v0/state` and `GET /v0/state/{provider_id}/{device_id}`,
   and its health `STALE` (#524). The device read `OK` in both while the signal

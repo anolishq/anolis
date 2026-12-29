@@ -26,7 +26,8 @@ Unknown keys at the top level and in every section are warned about and
 ignored. The schema allows unknown keys everywhere, as the runtime does.
 
 The YAML merge key `<<` is refused wherever it is, since the runtime does not
-merge. Anchors and aliases work.
+merge. The runtime accepts anchors and aliases; `install.sh` refuses a config
+with an alias ([decoupling.md](decoupling.md)).
 
 ## `runtime`
 
