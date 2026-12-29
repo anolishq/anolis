@@ -121,8 +121,8 @@ guard in `info.description`; operator guidance is [docs/security.md](security.md
 Config-driven BehaviorTree: `automation.behavior_tree` (XML path),
 `tick_rate_hz`, `manual_gating_policy`, `on_terminal`,
 `max_consecutive_call_failures`, `parameters[]`, `mode_transition_hooks`. Wire
-surface: `/v0/automation/tree|status` (status lists `call_failures`),
-`/v0/mode`, `/v0/parameters`, plus the `automation_fault` and
+surface: `/v0/automation/tree|status` (status lists `call_failures` and
+`preflight`), `/v0/mode`, `/v0/parameters`, plus the `automation_fault` and
 `automation_call_failed` SSE events (neutral since v0.1.26 — no BT
 vocabulary). Internally the engine seam exists
 (`IAutomationEngine`, `core/automation/automation_engine.hpp` — Phase 0 of the

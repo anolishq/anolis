@@ -213,6 +213,50 @@ std::optional<std::string> literal_args_problem(const std::string &raw) {
 
 }  // namespace
 
+bool means_no_call_args(const std::string &port_text) { return port_text.empty() || port_text == "{}"; }
+
+std::string parse_call_args(std::string text, std::map<std::string, values::Value> &args) {
+    // Strip "json:" prefix if present (BT.CPP convention for JSON literals)
+    if (text.starts_with("json:")) {
+        text.erase(0, 5);
+    }
+
+    // An empty value read from the blackboard, with or without the prefix,
+    // is not an argument object: a refused BuildArgsJson writes one (#941).
+    // An empty literal never gets here: means_no_call_args() takes it first,
+    // and a literal `json:` is refused when the tree is built.
+    if (text.empty()) {
+        return "args is empty";
+    }
+    if (text == "{}") {
+        return "";
+    }
+    try {
+        auto json_args = nlohmann::json::parse(text);
+
+        if (!json_args.is_object()) {
+            return "args must be a JSON object, got: " + text;
+        }
+        for (auto &[key, value] : json_args.items()) {
+            if (value.is_number_float()) {
+                args[key] = values::Value{value.get<double>()};
+            } else if (value.is_number_integer()) {
+                // JSON integers could be int or uint - use int64 as safe default
+                args[key] = values::Value{value.get<int64_t>()};
+            } else if (value.is_boolean()) {
+                args[key] = values::Value{value.get<bool>()};
+            } else if (value.is_string()) {
+                args[key] = values::Value{value.get<std::string>()};
+            } else {
+                return "Unsupported JSON type for arg '" + key + "'";
+            }
+        }
+    } catch (const nlohmann::json::parse_error &e) {
+        return std::string("JSON parse error: ") + e.what();
+    }
+    return "";
+}
+
 CallDeviceNode::CallDeviceNode(const std::string &name, const BT::NodeConfig &config)
     : BT::SyncActionNode(name, config) {
     // Literal args are checked when the tree is built, so a malformed one
@@ -288,7 +332,7 @@ BT::NodeStatus CallDeviceNode::tick() {
     // not an empty argument set.
     std::string args_str = "{}";
     const auto args_port = config().input_ports.find("args");
-    if (args_port != config().input_ports.end() && !args_port->second.empty() && args_port->second != "{}") {
+    if (args_port != config().input_ports.end() && !means_no_call_args(args_port->second)) {
         auto read = getInput<std::string>("args");
         if (!read) {
             return fail_args("args could not be read: " + read.error());
@@ -296,43 +340,8 @@ BT::NodeStatus CallDeviceNode::tick() {
         args_str = read.value();
     }
 
-    // Strip "json:" prefix if present (BT.CPP convention for JSON literals)
-    if (args_str.size() >= 5 && args_str.substr(0, 5) == "json:") {
-        args_str = args_str.substr(5);  // Remove "json:" prefix
-    }
-
-    // An empty value read from the blackboard, with or without the prefix,
-    // is not an argument object: a refused BuildArgsJson writes one (#941).
-    // An empty literal never gets here: it is skipped above and still means
-    // no arguments, and a literal `json:` is refused when the tree is built.
-    if (args_str.empty()) {
-        return fail_args("args is empty");
-    }
-
-    if (!args_str.empty() && args_str != "{}") {
-        try {
-            auto json_args = nlohmann::json::parse(args_str);
-
-            if (!json_args.is_object()) {
-                return fail_args("args must be a JSON object, got: " + args_str);
-            }
-            for (auto &[key, value] : json_args.items()) {
-                if (value.is_number_float()) {
-                    request.args[key] = values::Value{value.get<double>()};
-                } else if (value.is_number_integer()) {
-                    // JSON integers could be int or uint - use int64 as safe default
-                    request.args[key] = values::Value{value.get<int64_t>()};
-                } else if (value.is_boolean()) {
-                    request.args[key] = values::Value{value.get<bool>()};
-                } else if (value.is_string()) {
-                    request.args[key] = values::Value{value.get<std::string>()};
-                } else {
-                    return fail_args("Unsupported JSON type for arg '" + key + "'");
-                }
-            }
-        } catch (const nlohmann::json::parse_error &e) {
-            return fail_args(std::string("JSON parse error: ") + e.what());
-        }
+    if (const auto problem = parse_call_args(args_str, request.args); !problem.empty()) {
+        return fail_args(problem);
     }
 
     // Get provider registry from blackboard

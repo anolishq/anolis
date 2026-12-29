@@ -14,6 +14,7 @@
 
 #include "automation/automation_engine.hpp"
 #include "automation/bt_services.hpp"
+#include "automation/definition_check.hpp"
 
 // BehaviorTree.CPP forward declarations
 namespace BT {
@@ -139,6 +140,11 @@ public:
     /// not followed. --check-config and Runtime::initialize run it, the
     /// latter before any provider starts.
     ConfigCheck check_against_config(const std::vector<std::string>& provider_ids) const;
+
+    /// Every device call and signal read in the loaded tree, one per node, with
+    /// what its ports give as literals (#824). A port that reads the
+    /// blackboard, a SubTree port included, or is left out, is unset.
+    std::vector<DeclaredUse> declared_uses() const;
 
     /// Start using the engine's configured tick rate (set via the BT-specific
     /// start(int) or the construction default).

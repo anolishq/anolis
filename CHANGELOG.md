@@ -29,6 +29,15 @@ commit messages only.
   that finds one kept also works it out again and aborts on a difference. The
   ThreadSanitizer and compatibility presets turn it on.
 
+- At startup, and after it restarts a provider, the runtime checks the devices,
+  functions and signals the behavior tree names, and the literal `args` of its
+  calls, against what the providers reported (#824). It logs each one the
+  machine lacks and lists it in the new `preflight` of
+  `GET /v0/automation/status`, which also counts what was not checked. Nothing
+  is refused: such a tree still enters `AUTO`. A client that validates this
+  response against a copy of the OpenAPI schema needs the new schema, which
+  allows and requires the field.
+
 ### Changed
 
 - A provider is withdrawn for a restart before its old process stops, and

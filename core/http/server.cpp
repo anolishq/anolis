@@ -145,7 +145,8 @@ HttpServer::HttpServer(const runtime::HttpConfig &config, int polling_interval_m
       fault_uncovered_functions_(std::move(dependencies.fault_uncovered_functions))
 #if ANOLIS_ENABLE_AUTOMATION
       ,
-      bt_runtime_(dependencies.bt_runtime)
+      bt_runtime_(dependencies.bt_runtime),
+      definition_check_(std::move(dependencies.definition_check))
 #endif
 {
 }

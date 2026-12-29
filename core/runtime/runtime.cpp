@@ -15,6 +15,7 @@
 #include <future>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -396,8 +397,18 @@ void Runtime::refresh_poll_gap_limits() {
 // `unreadable`, when given, gets each provider whose health could not be read,
 // with why: whether its devices are missing is then unknown (#995).
 control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, std::string> *unreadable) const {
+    return devices_reported_missing(*registry_->inventory(), "", unreadable);
+}
+
+control::AbsentDevices Runtime::devices_reported_missing(const registry::Inventory &inventory,
+                                                         const std::string &only_provider,
+                                                         std::map<std::string, std::string> *unreadable) {
     control::AbsentDevices absent;
-    for (const auto &[provider_id, provider] : provider_registry_.get_all_providers()) {
+    for (const auto &[provider_id, published] : inventory.providers()) {
+        const auto &provider = published.session;
+        if (provider == nullptr || (!only_provider.empty() && provider_id != only_provider)) {
+            continue;
+        }
         if (!provider->is_available()) {
             if (unreadable != nullptr) {
                 (*unreadable)[provider_id] = "the provider is unavailable";
@@ -415,7 +426,7 @@ control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, s
         }
         for (const auto &device : health.value().devices) {
             if (device.state != provider::DeviceState::Unreachable ||
-                registry_->get_device_copy(provider_id, device.device_id).has_value()) {
+                inventory.find_device(provider_id, device.device_id) != nullptr) {
                 continue;
             }
             absent[provider_id + "/" + device.device_id] =
@@ -424,6 +435,84 @@ control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, s
     }
     return absent;
 }
+
+#if ANOLIS_ENABLE_AUTOMATION
+automation::DefinitionCheck Runtime::check_automation_definition() const {
+    // The reports first: one read under a later generation than the inventory
+    // below would only make a missing device read as unverified.
+    automation::MissingReports missing;
+    {
+        std::lock_guard<std::mutex> lock(missing_reports_mutex_);
+        missing = missing_reports_;
+    }
+    return automation::check_definition(*registry_->inventory(), *call_router_, declared_uses_, missing);
+}
+
+void Runtime::preflight_automation_definition(const std::string &provider_id) {
+    std::vector<automation::DeclaredUse> uses = declared_uses_;
+    if (!provider_id.empty()) {
+        std::erase_if(uses, [&](const auto &use) {
+            return !use.device_handle || !use.device_handle->starts_with(provider_id + "/");
+        });
+    }
+    if (uses.empty()) {
+        return;
+    }
+
+    // One inventory for the devices, the sessions asked and the generation the
+    // answer holds for.
+    const auto inventory = registry_->inventory();
+    std::set<std::string> lacking;  // providers that do not list a device named here
+    for (const auto &use : uses) {
+        if (use.device_handle && inventory->find_device(*use.device_handle) == nullptr) {
+            lacking.insert(use.device_handle->substr(0, use.device_handle->find('/')));
+        }
+    }
+    automation::MissingReports reports;
+    for (const auto &id : lacking) {
+        const auto *published = inventory->find_provider(id);
+        if (published == nullptr) {
+            continue;
+        }
+        auto &report = reports[id];
+        report.generation = published->generation;
+        std::map<std::string, std::string> unreadable;
+        report.absent = devices_reported_missing(*inventory, id, &unreadable);
+        report.unreadable = unreadable[id];
+    }
+    {
+        std::lock_guard<std::mutex> lock(missing_reports_mutex_);
+        for (const auto &[id, report] : reports) {
+            missing_reports_[id] = report;
+        }
+    }
+
+    const auto check = automation::check_definition(*inventory, *call_router_, uses, reports);
+    const auto joined = [](const std::vector<std::string> &parts) {
+        std::string out;
+        for (const auto &part : parts) {
+            out += (out.empty() ? "" : ", ") + part;
+        }
+        return out;
+    };
+    using Cause = automation::DefinitionFinding::Cause;
+    for (const auto &finding : check.findings) {
+        const std::string line = "[Runtime] preflight: automation.behavior_tree: " + finding.device_handle +
+                                 (finding.function ? "/" + *finding.function : "") +
+                                 (finding.signal_id ? "/" + *finding.signal_id : "") + ": " + finding.message + " (" +
+                                 joined(finding.where) + ")";
+        if (finding.cause == Cause::DeviceAbsent || finding.cause == Cause::DeviceUnverified) {
+            LOG_WARN(line);
+        } else {
+            LOG_ERROR(line);
+        }
+    }
+    LOG_INFO("[Runtime] preflight: automation.behavior_tree: checked "
+             << check.checked.calls << " call(s), the arguments of " << check.checked.call_arguments << ", and "
+             << check.checked.signals << " signal read(s) against the devices; not checked: "
+             << (check.unchecked.empty() ? "nothing" : joined(check.unchecked)));
+}
+#endif
 
 std::vector<std::string> Runtime::preflight_min_rates(const std::string &provider_id) const {
     std::vector<MinRateConfig> min_rates = config_.polling.min_rates;
@@ -974,6 +1063,7 @@ bool Runtime::init_automation(std::string &error) {
         }
 
         LOG_INFO("[Runtime] Behavior tree loaded: " << config_.automation.behavior_tree);
+        declared_uses_ = bt_runtime_->declared_uses();
     } else {
         LOG_INFO("[Runtime] Automation disabled in config");
     }
@@ -990,6 +1080,7 @@ bool Runtime::init_automation(std::string &error) {
         safe_state_controller_->hold("emergency stop " + state + ": " + snapshot.reason);
     }
 
+    preflight_automation_definition();
     return true;
 #else
     (void)error;
@@ -1016,6 +1107,7 @@ bool Runtime::init_http(std::string &error) {
         dependencies.mode_manager = mode_manager_.get();            // optional: automation mode
         dependencies.parameter_manager = parameter_manager_.get();  // optional: runtime parameters
         dependencies.bt_runtime = bt_runtime_.get();                // optional: automation runtime
+        dependencies.definition_check = [this] { return check_automation_definition(); };
 #endif
         // Expose the e-stop controller to the HTTP surface (POST /v0/estop and
         // the status snapshot) regardless of automation.
@@ -1709,6 +1801,8 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
         enforce_hookless_gate_in_auto(*registry_, *call_router_, config_.automation, config_.safety, *mode_manager_,
                                       "provider '" + provider_id + "' restart");
     }
+    // After the gate: it can wait for a health read, which a FAULT must not.
+    preflight_automation_definition(provider_id);
 #endif
 
     return true;

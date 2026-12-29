@@ -61,6 +61,42 @@ last run wrote are gone. So every entry to `AUTO` re-sends the tree's gated
 commands and restarts its schedules. A run ended by a tick exception already
 restarted from the root (#387); leaving `AUTO` any other way now does too.
 
+## Names checked against the machine
+
+At startup, once the providers have reported their devices, the runtime checks
+the devices, functions and signals the tree names (#824), and again after it
+restarts a provider. The tree still loads, and `AUTO` is not refused:
+a finding says that the machine lacks something, not that the run will fail.
+
+| Node | Checked |
+| --- | --- |
+| `CallDevice` | the device, the function, and literal `args`: names, types, ranges and allowed values |
+| `ReadSignal`, `CheckQuality` | the device and the signal |
+
+Each finding is logged and listed in `preflight` of
+`GET /v0/automation/status`, with its `cause`:
+
+| `cause` | Meaning | Log |
+| --- | --- | --- |
+| `unknown_device` | the provider lists no such device | ERROR |
+| `device_absent` | the provider reports the device unreachable, for instance on a bus that is powered off | WARN |
+| `device_unverified` | the provider lists no such device, and its health is not known: it could not be read, or not yet since a restart began | WARN |
+| `unknown_function`, `unknown_signal` | the device has no such function or signal | ERROR |
+| `invalid_arguments` | the function does not take these `args` | ERROR |
+
+- A value from the blackboard (`{key}`) is only known while the tree runs, so
+  it is not checked. That includes a literal on a `SubTree` element that a node
+  inside reads through a port. `not_checked` in the reply counts these, and one
+  INFO line in the log names them. If `args` comes from the blackboard, the
+  device and the function are still checked.
+- Every node of the loaded tree is checked, also one behind a condition or in a
+  branch that never runs. **A tree that probes for an optional board gets the
+  ERROR line at each start of a machine without it**, or a WARN when the
+  provider reports the board unreachable.
+- A tree in the file that nothing references is not checked, as it cannot run.
+- A signal can exist and still have no reading: the runtime polls only signals
+  their provider gives a poll hint. The check does not report that.
+
 ## Manual Gating Policy in AUTO
 
 `automation.manual_gating_policy` controls manual calls while mode is `AUTO`.
@@ -465,7 +501,9 @@ curl -s http://127.0.0.1:8080/v0/automation/tree | jq
      (`GetParameter` reads double or int64, `GetParameterBool` bool,
      `GetParameterInt64` int64), a provider missing from `providers[]`, or
      a `device_handle` that is not `provider_id/device_id`.
-     A name passed into a `SubTree` through a port is not checked. A script
+     A name passed into a `SubTree` through a port is not checked. A device,
+     function or signal the machine lacks does not stop the load (see
+     [Names checked against the machine](#names-checked-against-the-machine)). A script
      or condition that reads a name nothing in the tree sets is refused too
      (see [Scripts and conditions](#scripts-and-conditions)).
      `anolis-runtime --check-config` loads the tree and reports these before
