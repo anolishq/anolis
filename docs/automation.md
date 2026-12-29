@@ -303,9 +303,10 @@ holds.
 to `FAULT`. The list holds only this request's own hook calls. It is empty when
 every call succeeded, when no hook matched, and when the runtime was in that mode
 already. If another change to `FAULT` came first, also while this one was under
-way, the hook calls that failed there are in the reply of that `POST /v0/mode`. They
-are only in the log if a software stop made the change, or the runtime itself, as
-for a fault in the tree.
+way, the hook calls that failed there are in the reply of that `POST /v0/mode` or
+`POST /v0/estop`, whose `failed_actions` lists the `FAULT` hooks it let run (#1193).
+They are only in the log if the runtime itself made the change, as for a fault in
+the tree.
 
 Supported types:
 

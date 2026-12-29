@@ -214,8 +214,15 @@ Notes:
    their zero), or `none` when nothing is declared
    ([configuration-schema.md](configuration-schema.md#safety) has the exact
    rule). An entry in `actions` with `cause: "config"` may be an output for
-   which no call was sent. On an automation machine
-   it also drives `FAULT`. The response
+   which no call was sent. An entry that did not succeed has `may_have_run`, as
+   an [error reply of `POST /v0/call`](#control) does: `false` when the call did
+   not reach the provider or none was made (#1179). On an automation machine
+   it also drives `FAULT`. When the stop drives no output itself, that runs the
+   `FAULT` hooks, and `failed_actions` lists their calls that did not succeed, as
+   in the reply of `POST /v0/mode` (#1193). It is empty when the stop drives the
+   outputs, and also when another change to `FAULT` came first, so an empty list
+   does not show that they are off
+   ([safety.md](safety.md#emergency-response)). The response
    carries `safe_state_achieved`: `true` only when there is at least one
    action and every action succeeded, `false` when any call failed, when an
    output is reported not driven, when nothing was issued, or under `none`.
@@ -270,7 +277,7 @@ Notes:
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
    `failed_actions` (same shape as the `/v0/estop` actions; a failed one
-   carries `cause`, `config` or `run`, see
+   carries `may_have_run` and `cause`, `config` or `run`, see
    [safety.md](safety.md#outputs-at-startup)), and
    `skipped_actions`: calls not issued, each with `device_handle`,
    `function` and `reason`. A call is skipped when its provider reported the

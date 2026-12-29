@@ -24,6 +24,43 @@
 namespace anolis {
 namespace http {
 
+namespace {
+
+// The calls of a stop or of the startup safe state. One that did not succeed
+// has a cause, and may_have_run as in an error reply of POST /v0/call (#1179).
+nlohmann::json encode_actions(const std::vector<control::CallOutcome> &actions) {
+    nlohmann::json encoded = nlohmann::json::array();
+    for (const auto &action : actions) {
+        nlohmann::json entry = {
+            {"device_handle", action.device_handle}, {"function", action.function}, {"success", action.success}};
+        if (!action.error.empty()) {
+            entry["error"] = action.error;
+        }
+        if (!action.success) {
+            entry["cause"] = control::failure_cause_to_string(action.cause);
+            entry["may_have_run"] = action.may_have_run;
+        }
+        encoded.push_back(entry);
+    }
+    return encoded;
+}
+
+// The mode-transition hook calls that did not succeed (#1184), in the same shape.
+nlohmann::json encode_failed_hook_calls(const std::vector<automation::FailedHookCall> &calls) {
+    nlohmann::json encoded = nlohmann::json::array();
+    for (const auto &call : calls) {
+        encoded.push_back({{"device_handle", call.device_handle},
+                           {"function", call.function},
+                           {"success", false},
+                           {"error", call.error},
+                           {"cause", control::failure_cause_to_string(call.cause)},
+                           {"may_have_run", call.may_have_run}});
+    }
+    return encoded;
+}
+
+}  // namespace
+
 //=============================================================================
 // GET /v0/runtime/status
 //=============================================================================
@@ -94,18 +131,6 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
 
         // What safety.on_startup did when this runtime started (#362).
         const auto startup = safe_state_->startup_report();
-        nlohmann::json failed_actions = nlohmann::json::array();
-        for (const auto &action : startup.failed_actions) {
-            nlohmann::json entry = {
-                {"device_handle", action.device_handle}, {"function", action.function}, {"success", action.success}};
-            if (!action.error.empty()) {
-                entry["error"] = action.error;
-            }
-            if (!action.success) {
-                entry["cause"] = control::failure_cause_to_string(action.cause);
-            }
-            failed_actions.push_back(entry);
-        }
         nlohmann::json skipped_actions = nlohmann::json::array();
         for (const auto &skipped : startup.skipped_actions) {
             skipped_actions.push_back(
@@ -116,7 +141,7 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
             {"ran", startup.ran},
             {"software_safe_state", control::safe_state_kind_to_string(startup.kind)},
             {"safe_state_achieved", startup.safe_state_achieved},
-            {"failed_actions", failed_actions},
+            {"failed_actions", encode_actions(startup.failed_actions)},
             {"skipped_actions", skipped_actions}};
     }
 
@@ -252,20 +277,9 @@ void HttpServer::handle_post_mode(const httplib::Request &req, httplib::Response
     auto current = mode_manager_->current_mode();
     std::string current_str = automation::mode_to_string(current);
 
-    // The hook calls that did not succeed (#1184), as in the actions of
-    // POST /v0/estop, with may_have_run as in POST /v0/call.
-    nlohmann::json failed_actions = nlohmann::json::array();
-    for (const auto &call : failed_hook_calls) {
-        failed_actions.push_back({{"device_handle", call.device_handle},
-                                  {"function", call.function},
-                                  {"success", false},
-                                  {"error", call.error},
-                                  {"cause", control::failure_cause_to_string(call.cause)},
-                                  {"may_have_run", call.may_have_run}});
-    }
-
-    nlohmann::json response = {
-        {"status", make_status(StatusCode::OK)}, {"mode", current_str}, {"failed_actions", failed_actions}};
+    nlohmann::json response = {{"status", make_status(StatusCode::OK)},
+                               {"mode", current_str},
+                               {"failed_actions", encode_failed_hook_calls(failed_hook_calls)}};
 
     send_json(res, StatusCode::OK, response);
 }
@@ -296,24 +310,12 @@ void HttpServer::handle_post_estop(const httplib::Request &req, httplib::Respons
 
     const auto result = safe_state_->trigger(reason);
 
-    nlohmann::json actions = nlohmann::json::array();
-    for (const auto &action : result.actions) {
-        nlohmann::json entry = {
-            {"device_handle", action.device_handle}, {"function", action.function}, {"success", action.success}};
-        if (!action.error.empty()) {
-            entry["error"] = action.error;
-        }
-        if (!action.success) {
-            entry["cause"] = control::failure_cause_to_string(action.cause);
-        }
-        actions.push_back(entry);
-    }
-
     nlohmann::json response = {{"status", make_status(StatusCode::OK)},
                                {"latched", true},
                                {"software_safe_state", control::safe_state_kind_to_string(result.kind)},
-                               {"actions", actions},
-                               {"safe_state_achieved", result.safe_state_achieved}};
+                               {"actions", encode_actions(result.actions)},
+                               {"safe_state_achieved", result.safe_state_achieved},
+                               {"failed_actions", encode_failed_hook_calls(result.failed_hook_calls)}};
     if (result.kind == control::SafeStateKind::None) {
         response["warning"] = "No software safe-state declared; the hardware e-stop is the only safe-state path";
     }

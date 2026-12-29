@@ -52,6 +52,17 @@ commit messages only.
   failed, so only the log said that an output may still be on. A call the e-stop
   latch holds is listed too, with `may_have_run: false`. A client that validates
   responses against an older copy of the OpenAPI file refuses the new key.
+- The reply of `POST /v0/estop` has `failed_actions`, the calls of the `FAULT`
+  hooks that the stop let run and that did not succeed (#1193). On a machine
+  whose safe state drives no output, those hooks are all that turns the outputs
+  off, and the reply was the same whether they worked or not. It is `[]` when the
+  stop drives the outputs itself. A client that validates responses against an
+  older copy of the OpenAPI file refuses the new key.
+- A failed action of `POST /v0/estop`, and of `startup_safe_state` in
+  `GET /v0/runtime/status`, has `may_have_run`, with the meaning it has in an
+  error reply of `POST /v0/call` (#1179). It is `false` when no call was made. A
+  client that validates responses against an older copy of the OpenAPI file
+  refuses the new key.
 
 - At startup, and after it restarts a provider, the runtime checks the devices,
   functions and signals the behavior tree names, and the literal `args` of its
