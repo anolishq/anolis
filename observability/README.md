@@ -135,6 +135,8 @@ The runtime writes these measurements:
   `value_string`).
 - `anolis_device_health` and `anolis_provider_health`, the periodic health
   snapshots.
+- `anolis_automation_health`, tagged `runtime_name`: how late automation's ticks
+  start, with each health snapshot. No dashboard here reads it.
 - `mode_change` and `parameter_change`, tagged `runtime_name`, which the
   annotations read.
 

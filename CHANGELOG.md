@@ -18,6 +18,17 @@ commit messages only.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.
+- `GET /v0/automation/status` gives `tick_lateness`, how late the behaviour
+  tree's ticks started (#1106): the median, 99th percentile and largest over the
+  last 60 s' worth of ticks, the ticks, missed ticks and largest of the current
+  run, and how long the next tick is overdue now. A tick is missed if it had not
+  started when the next was due; the runtime still runs it, late. A stall that
+  ends its run shows only in `overdue_ms`, while it lasts. A client that
+  validates this response against a copy of the OpenAPI schema needs the new
+  schema, which allows and requires the field.
+- With telemetry on, each health snapshot also writes the same numbers to
+  InfluxDB as `anolis_automation_health`, with `execution_status`, which says
+  whether they are current or the last run's (#1106).
 
 ### Changed
 

@@ -179,7 +179,8 @@ Fields:
      status and the server's error, not retried.
 3. `health_interval_ms` (int, default 15000, `0` disables): cadence of
    provider/device health snapshot ingestion into InfluxDB
-   (`anolis_provider_health` / `anolis_device_health`). Each snapshot performs
+   (`anolis_provider_health` / `anolis_device_health`, and with automation
+   `anolis_automation_health`). Each snapshot performs
    a live provider GetHealth round-trip (a provider may answer with a live
    device query per device), so raise/lower deliberately.
 

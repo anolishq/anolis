@@ -308,7 +308,9 @@ Notes:
    file that is valid UTF-8 this is the exact text `automation_version.digest`
    hashes. JSON carries only UTF-8, so other files are served with U+FFFD in
    place of the invalid sequences and do not hash to the digest.
-6. `GET /v0/automation/status`
+6. `GET /v0/automation/status` - what automation is doing. `tick_lateness`
+   says how late its ticks started: see
+   [tick lateness](automation.md#tick-lateness).
 
 ### Runs
 

@@ -1806,6 +1806,7 @@ components:
         - engine_diagnostics
         - run_id
         - call_failures
+        - tick_lateness
       properties:
         status:
           $ref: '#/components/schemas/Status'
@@ -1879,6 +1880,68 @@ components:
             none did. Entering AUTO or loading a definition starts a new run
             and clears it. Each refused or failed call also emits an
             automation_call_failed event.
+        tick_lateness:
+          oneOf:
+            - $ref: '#/components/schemas/AutomationTickLateness'
+            - type: "null"
+          description: >-
+            How late automation's ticks started, or null until the current run
+            has ticked. Entering AUTO or loading a definition starts a new run.
+            Leaving AUTO keeps the last run's numbers: they are current while
+            execution_status is "running" or "blocked".
+    AutomationTickLateness:
+      type: object
+      additionalProperties: false
+      required:
+        - period_ms
+        - window_ticks
+        - p50_ms
+        - p99_ms
+        - max_ms
+        - ticks
+        - missed_ticks
+        - run_max_ms
+        - overdue_ms
+      description: >-
+        How far each tick started after its nominal time. Nominal times are one
+        period apart, and a late tick does not move the next one's. The runtime
+        drops no tick: those a stall held up run late, one after the other.
+        "Run" is one entry to AUTO, not a run of /v0/runs. If a run ends while
+        its last tick hangs, or by that tick's exception, no later tick starts,
+        so that stall is only ever in overdue_ms, while it lasts.
+      properties:
+        period_ms:
+          type: integer
+          minimum: 1
+          description: The time between two nominal times, 1000 / automation.tick_rate_hz in whole milliseconds.
+        window_ticks:
+          type: integer
+          minimum: 1
+          description: >-
+            Ticks behind p50_ms, p99_ms and max_ms: this run's latest, at most
+            60 s' worth at the nominal period.
+        p50_ms: { type: number, minimum: 0, description: Median lateness over the window. }
+        p99_ms: { type: number, minimum: 0, description: 99th percentile of lateness over the window (nearest rank). }
+        max_ms:
+          type: number
+          minimum: 0
+          description: >-
+            Largest lateness over the window. After a stall longer than 60 s the
+            ticks that catch up push it out at once; run_max_ms keeps it.
+        ticks: { type: integer, minimum: 1, description: Ticks started this run. }
+        missed_ticks:
+          type: integer
+          minimum: 0
+          description: >-
+            Of ticks, those that had not started when the next was due, so a
+            period or more late. The runtime still ran them, late.
+        run_max_ms: { type: number, minimum: 0, description: Largest lateness this run. }
+        overdue_ms:
+          type: number
+          minimum: 0
+          description: >-
+            How long the next tick has been due without starting, at the time of
+            the request; 0 when none is owed. It grows while a tick hangs.
     AutomationCallFailure:
       type: object
       additionalProperties: false

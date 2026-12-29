@@ -14,6 +14,7 @@
 
 #include "automation/automation_engine.hpp"
 #include "automation/bt_services.hpp"
+#include "automation/tick_lateness.hpp"
 
 // BehaviorTree.CPP forward declarations
 namespace BT {
@@ -266,9 +267,9 @@ private:
 
     /**
      * Clear the tick status, error count, stall count and last error that
-     * make status() report `failed` or `blocked`, so they belong to the run
-     * they happened in. Called on load() and on entering AUTO. Caller holds
-     * health_mutex_.
+     * make status() report `failed` or `blocked`, and the tick lateness, so
+     * they belong to the run they happened in. Called on load() and on
+     * entering AUTO. Caller holds health_mutex_.
      */
     void reset_run_status_locked();
 
@@ -314,6 +315,7 @@ private:
     std::string last_error_;
     uint64_t error_count_ = 0;
     std::vector<CallFailureView> call_failures_;  // this run's failed device calls (#678)
+    TickLateness tick_lateness_;                  // this run's ticks (#1106)
 
     // Event emitter (optional, for error notifications)
     std::shared_ptr<events::EventEmitter> event_emitter_;

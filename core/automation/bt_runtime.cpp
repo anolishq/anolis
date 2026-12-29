@@ -600,6 +600,10 @@ bool BTRuntime::start(int tick_rate_hz) {
     }
 
     tick_rate_hz_ = tick_rate_hz;
+    {
+        std::lock_guard<std::mutex> lock(health_mutex_);
+        tick_lateness_.configure(std::chrono::milliseconds(1000 / tick_rate_hz));
+    }
     running_ = true;
 
     tick_thread_ = std::make_unique<std::thread>(&BTRuntime::tick_loop, this);
@@ -678,10 +682,16 @@ void BTRuntime::tick_loop() {
     // two looks at it, or while a tick exception was being handled (#752).
     std::uint64_t run = 0;
 
+    const auto no_tick_owed = [this] {
+        std::lock_guard<std::mutex> lock(health_mutex_);
+        tick_lateness_.nothing_due();
+    };
+
     while (running_) {
         // Check if we're in AUTO mode
         if (mode_manager_.current_mode() != RuntimeMode::AUTO) {
             // Not in AUTO mode, skip tick
+            no_tick_owed();
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
@@ -691,6 +701,7 @@ void BTRuntime::tick_loop() {
         // run's calls (#762). Wait it out: if it is vetoed, this is still the
         // same run.
         if (mode_manager_.is_leaving_auto()) {
+            no_tick_owed();
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
@@ -732,6 +743,7 @@ void BTRuntime::tick_loop() {
             run_ended = run_ended_;
         }
         if (run_ended) {
+            no_tick_owed();
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
@@ -741,6 +753,13 @@ void BTRuntime::tick_loop() {
         BT::NodeStatus status = BT::NodeStatus::IDLE;
         try {
             tick_saw_automation_stopped_.store(false);
+            {
+                // next_tick is already the time after this one: this tick's own
+                // nominal time is a period before it.
+                const auto now = steady_clock::now();
+                std::lock_guard<std::mutex> lock(health_mutex_);
+                tick_lateness_.started(next_tick - tick_period, now);
+            }
             status = tick();
 
             // Update health tracking
@@ -790,6 +809,8 @@ void BTRuntime::tick_loop() {
                 last_error_ = e.what();
                 error_count_++;
                 last_tick_status_ = BT::NodeStatus::FAILURE;
+                // The FAULT below ends the run, and its hooks run on this thread.
+                tick_lateness_.nothing_due();
             }
 
             // A tick exception IS an engine fault. Emit the canonical neutral
@@ -847,6 +868,7 @@ void BTRuntime::tick_loop() {
         next_tick += tick_period;
     }
 
+    no_tick_owed();
     tick_thread_id_.store(std::thread::id{}, std::memory_order_release);
     LOG_INFO("[BTRuntime] Tick loop exiting");
 }
@@ -858,6 +880,7 @@ void BTRuntime::reset_run_status_locked() {
     ticks_since_progress_ = 0;
     last_error_.clear();
     call_failures_.clear();
+    tick_lateness_.reset();
 }
 
 void BTRuntime::populate_blackboard(BT::Tree &tree) {
@@ -1003,8 +1026,8 @@ AutomationStatusView BTRuntime::status() const {
     const bool in_auto = mode_manager_.current_mode() == RuntimeMode::AUTO;
 
     // One coherent snapshot. Lock order: def_mutex_ then health_mutex_.
-    std::lock_guard<std::mutex> def_lock(def_mutex_);
-    std::lock_guard<std::mutex> health_lock(health_mutex_);
+    std::unique_lock<std::mutex> def_lock(def_mutex_);
+    std::unique_lock<std::mutex> health_lock(health_mutex_);
 
     AutomationStatusView view;
     view.version = version_;
@@ -1038,6 +1061,14 @@ AutomationStatusView BTRuntime::status() const {
                                {"error_count", error_count_},
                                {"stall_suspected", ticks_since_progress_ > 10}};
     view.call_failures = call_failures_;
+    auto lateness = tick_lateness_.snapshot(std::chrono::steady_clock::now());
+    health_lock.unlock();
+    def_lock.unlock();
+
+    // Sorts the window, so not under the lock each tick takes to start.
+    if (lateness) {
+        view.tick_lateness = TickLateness::summarize(std::move(*lateness));
+    }
     return view;
 }
 

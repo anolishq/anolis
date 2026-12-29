@@ -42,12 +42,19 @@ CLOCK = re.compile(r"_(epoch_)?ms$")
 CONFIGURED = {"polling_interval_ms", "min_interval_ms", "stale_after_ms", "timeout_ms"}
 COUNTS = {"total_ticks"}
 BUILD = {"version", "runtime_version", "clientVersion", "build"}
+LATENESS = {"window_ticks", "p50_ms", "p99_ms", "max_ms", "ticks", "missed_ticks", "run_max_ms", "overdue_ms"}
 MARKER = "marker"  # the parameter that marks the end of a phase in the event stream
 
 
 def steady(node: Any, key: str = "") -> Any:
     if key == "build" and node is not None:
         return "<build>"
+    if key == "tick_lateness" and node is not None:
+        # The numbers are the machine's; the fields and the period are not.
+        return {
+            name: "<number>" if name in LATENESS and type(held) in (int, float) and held >= 0 else held
+            for name, held in sorted(node.items())
+        }
     if isinstance(node, dict):
         return {name: steady(held, name) for name, held in sorted(node.items())}
     if isinstance(node, list):

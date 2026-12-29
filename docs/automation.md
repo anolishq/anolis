@@ -61,6 +61,44 @@ last run wrote are gone. So every entry to `AUTO` re-sends the tree's gated
 commands and restarts its schedules. A run ended by a tick exception already
 restarted from the root (#387); leaving `AUTO` any other way now does too.
 
+## Tick lateness
+
+The tree is ticked at nominal times one period apart (1000 / `tick_rate_hz`, in
+whole milliseconds). A tick starts late when the one before it ran long, in a
+slow device call for instance. A late tick does not move the next one's nominal
+time, so after a stall the runtime runs the ticks it owes one after the other
+until it has caught up.
+
+`tick_lateness` in `GET /v0/automation/status` says how late they started, in
+milliseconds. It is `null` until the current run has ticked, a run being one
+entry to `AUTO` and not a run of `/v0/runs`.
+
+| Field | Meaning |
+| --- | --- |
+| `period_ms` | the time between two nominal times |
+| `p50_ms`, `p99_ms`, `max_ms` | the median, 99th percentile and largest lateness of the run's latest `window_ticks` ticks, at most 60 s' worth |
+| `ticks` | ticks started this run |
+| `missed_ticks` | of those, the ticks that had not started when the next was due. The runtime still ran them, late: none is dropped |
+| `run_max_ms` | the largest lateness this run |
+| `overdue_ms` | how long the next tick has been due without starting, now. It grows while a tick hangs, and is 0 when none is owed |
+
+For example, a 740 ms stall at 10 Hz holds up seven ticks. They start 640, 540,
+440, 340, 240, 140 and 40 ms late, and six of them count as missed.
+
+- Leaving `AUTO` keeps the last run's numbers until `AUTO` is entered again.
+  They are current while `execution_status` is `running` or `blocked`, from the
+  new run's first tick: until then, normally at most one period, they are still
+  the last run's.
+- **A stall that ends its run is not counted.** If the last tick of a run hangs
+  until `AUTO` is left, or throws after a long wait, no later tick starts late.
+  The stall shows in `overdue_ms` while it lasts and in no other field after.
+- If `AUTO` is entered again while the loop is still behind, the new run's first
+  ticks count as late.
+
+With telemetry on, the same numbers go to InfluxDB with each health snapshot, as
+`anolis_automation_health`
+([contract](contracts/telemetry-health-timeseries-baseline.md)).
+
 ## Manual Gating Policy in AUTO
 
 `automation.manual_gating_policy` controls manual calls while mode is `AUTO`.
@@ -246,6 +284,7 @@ Conditions; the rest are Actions.
    otherwise it is best effort, and the project states the error it
    tolerates and whether anything bounds the pulse
    ([control placement](rfcs/control-placement.md), R1).
+   [Tick lateness](#tick-lateness) says how late the ticks ran.
 
 10. `EmitOnChangeOrInterval`: writes `emit=true` on its first tick, when
     `key` changes (no sooner than `min_spacing_ms` after the last emit),

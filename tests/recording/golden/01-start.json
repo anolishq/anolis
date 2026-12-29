@@ -849,7 +849,8 @@
     "status": {
      "code": "OK",
      "message": "ok"
-    }
+    },
+    "tick_lateness": null
    },
    "request": "GET /v0/automation/status",
    "status": 200

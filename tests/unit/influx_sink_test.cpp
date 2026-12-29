@@ -17,6 +17,7 @@
 
 #include "telemetry/influx_sink.hpp"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <httplib.h>
 
@@ -24,15 +25,22 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "events/event_emitter.hpp"
 #include "events/event_types.hpp"
+#include "mocks/mock_provider_handle.hpp"
+#include "registry/device_registry.hpp"
+#include "registry/provider_registry.hpp"
+#include "state/state_cache.hpp"
+#include "telemetry/health_snapshot_task.hpp"
 
 using namespace anolis::telemetry;
 using namespace anolis::events;
@@ -876,6 +884,45 @@ std::vector<std::string> write_two_batches(MockInfluxWrite &mock, const std::str
 }
 
 }  // namespace
+
+// #1106: the automation row does not wait for the providers, whose health
+// round-trip here hangs until the row has arrived.
+TEST(HealthSnapshotTaskTest, TheAutomationRowIsWrittenBeforeAHungProviderAnswers) {
+    using ::testing::_;
+    MockInfluxWrite mock({});
+    auto emitter = std::make_shared<anolis::events::EventEmitter>();
+    anolis::telemetry::InfluxSink sink(mock_config(mock.url()));
+    ASSERT_TRUE(sink.start(emitter));
+
+    anolis::registry::DeviceRegistry devices;
+    anolis::state::StateCache state_cache(devices, 100);
+    anolis::registry::ProviderRegistry providers{devices};
+    std::promise<void> release;
+    const auto released = release.get_future().share();
+    auto provider = std::make_shared<::testing::NiceMock<anolis::tests::MockProviderHandle>>();
+    ON_CALL(*provider, is_available()).WillByDefault(::testing::Return(true));
+    ON_CALL(*provider, get_health(_)).WillByDefault(::testing::Invoke([released](auto &) {
+        released.wait();
+        return true;
+    }));
+    providers.add_provider("sim0", provider);
+
+    anolis::telemetry::HealthSnapshotTask task(20, "rig", providers, state_cache, nullptr, sink,
+                                               anolis::health::StalenessPolicy{100, 0, 0}, [] {
+                                                   anolis::telemetry::AutomationHealthRow row;
+                                                   row.execution_status = "blocked";
+                                                   return std::optional(row);
+                                               });
+    task.start();
+    const auto bodies = mock.bodies(1);
+    release.set_value();
+    task.stop();
+    sink.stop();
+    ASSERT_GE(bodies.size(), 1u) << "no row while the provider hung";
+    EXPECT_TRUE(bodies[0].starts_with("anolis_automation_health,runtime_name=rig execution_status=\"blocked\","))
+        << bodies[0];
+    EXPECT_EQ(bodies[0].find("anolis_provider_health"), std::string::npos) << bodies[0];
+}
 
 TEST(InfluxSinkWriteTest, ARejectedBatchIsCountedAsRejected) {
     MockInfluxWrite mock({400});

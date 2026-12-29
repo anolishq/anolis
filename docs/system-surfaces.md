@@ -121,7 +121,8 @@ guard in `info.description`; operator guidance is [docs/security.md](security.md
 Config-driven BehaviorTree: `automation.behavior_tree` (XML path),
 `tick_rate_hz`, `manual_gating_policy`, `on_terminal`,
 `max_consecutive_call_failures`, `parameters[]`, `mode_transition_hooks`. Wire
-surface: `/v0/automation/tree|status` (status lists `call_failures`),
+surface: `/v0/automation/tree|status` (status lists `call_failures` and gives
+`tick_lateness`),
 `/v0/mode`, `/v0/parameters`, plus the `automation_fault` and
 `automation_call_failed` SSE events (neutral since v0.1.26 — no BT
 vocabulary). Internally the engine seam exists
@@ -141,7 +142,9 @@ contract `schemas/telemetry/telemetry-timeseries.schema.v1.json`
 `telemetry.health_interval_ms` (default 15 s, `0` disables) per
 `schemas/telemetry/telemetry-health-timeseries.schema.v1.json` — the retained
 form of the `/v0/providers/health` view (io counters, watchdog state,
-degraded/failed-device flags), both derived from one shared collector. Run identity persists in an append-only JSONL journal
+degraded/failed-device flags), both derived from one shared collector. With
+automation, each snapshot also writes an `anolis_automation_health` row, the
+`tick_lateness` of `/v0/automation/status`. Run identity persists in an append-only JSONL journal
 (`<data_dir>/runs/index.jsonl`, synced to storage before each transition is reported, abandoned-run recovery,
 one open run at a time) — an internal file format, reached externally only via
 `/v0/runs*`. Historian *export* is `anolis-telemetry-export` (separate repo,

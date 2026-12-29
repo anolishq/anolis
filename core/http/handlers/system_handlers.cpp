@@ -610,6 +610,21 @@ void HttpServer::handle_get_automation_status(const httplib::Request &, httplib:
     }
     response["call_failures"] = call_failures;
 
+    // How late this run's ticks started (#1106), null until it has ticked.
+    response["tick_lateness"] = nullptr;
+    if (view.tick_lateness) {
+        const auto &late = *view.tick_lateness;
+        response["tick_lateness"] = {{"period_ms", late.period_ms},
+                                     {"window_ticks", late.window_ticks},
+                                     {"p50_ms", late.p50_ms},
+                                     {"p99_ms", late.p99_ms},
+                                     {"max_ms", late.max_ms},
+                                     {"ticks", late.ticks},
+                                     {"missed_ticks", late.missed_ticks},
+                                     {"run_max_ms", late.run_max_ms},
+                                     {"overdue_ms", late.overdue_ms}};
+    }
+
     if (!execution_reason.empty()) {
         response["execution_reason"] = execution_reason;
     }

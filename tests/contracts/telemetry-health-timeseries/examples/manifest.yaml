@@ -25,10 +25,13 @@ examples:
   - file: tests/contracts/telemetry-health-timeseries/examples/valid/08-device-identity-strings.json
     expect: valid
     note: allowlisted identity strings (startup_firmware, firmware_version) reach the timeseries alongside counters
+  - file: tests/contracts/telemetry-health-timeseries/examples/valid/09-automation-tick-lateness.json
+    expect: valid
+    note: automation row after a stall of 740 ms at 10 Hz (#1106)
 
   - file: tests/contracts/telemetry-health-timeseries/examples/invalid/01-wrong-measurement.json
     expect: invalid
-    note: measurement must be anolis_provider_health or anolis_device_health
+    note: measurement must be one of the three health measurements
   - file: tests/contracts/telemetry-health-timeseries/examples/invalid/02-extra-tag.json
     expect: invalid
     note: tag key-set is exactly the identity tags; run_id (or any extra tag) is forbidden (cardinality guard)
@@ -53,3 +56,12 @@ examples:
   - file: tests/contracts/telemetry-health-timeseries/examples/invalid/09-negative-watchdog-status-age.json
     expect: invalid
     note: watchdog_status_age_ms is an age in milliseconds, so it is non-negative
+  - file: tests/contracts/telemetry-health-timeseries/examples/invalid/10-automation-extra-tag.json
+    expect: invalid
+    note: automation rows carry runtime_name only
+  - file: tests/contracts/telemetry-health-timeseries/examples/invalid/11-automation-without-status.json
+    expect: invalid
+    note: without execution_status a reader cannot tell the last run's numbers from live ones
+  - file: tests/contracts/telemetry-health-timeseries/examples/invalid/12-negative-lateness.json
+    expect: invalid
+    note: a tick cannot be overdue by less than nothing
