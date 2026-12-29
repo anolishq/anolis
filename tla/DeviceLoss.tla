@@ -86,6 +86,17 @@ RearmReleases == ~(~applied.r /\ applied.t)
 \* #765: a re-arm releases every latched device.
 RearmReleasesAll == TRUE
 
+\* A stale transport loss fails closed: it latches, and asks for the re-assert
+\* the return it lost the race to did not ask for (device_loss_latch.cpp:42-50).
+StaleTransportLossLatches == TRUE
+\* A stale transport loss dropped like any other stale edge.
+StaleTransportLossDropped == FALSE
+
+\* Without automation a return releases the device (#565).
+ReturnReleases == Release = "return"
+\* A return that leaves the device latched.
+ReturnKeepsLatch == FALSE
+
 \* The router refuses the tree's call to a latched device (#285).
 TreeMayDispatch == ~latched
 \* Without that refusal.
@@ -153,8 +164,10 @@ Drop ==
        ELSE /\ NoEdge
             /\ departed' = KeepOnDrop(lossRep, lossT)
     /\ droppedDark' = ~avail
+    \* The loss #801 sends is a transport loss: its return is owed a re-assert.
+    /\ darkT' = (darkT \/ DropSendsLoss)
     /\ UNCHANGED <<reads, avail, lossRep, lossT, latched, applied, queued,
-                   running, darkT, owed, treeToLatched>>
+                   running, owed, treeToLatched>>
 
 \* A later restart that lists it again.
 ReAdd ==
@@ -171,18 +184,18 @@ ReAdd ==
 \* `ask` says whether it asks for a re-assert; the worker queues it once.
 Applies(e) ==
     IF IsStale(e)
-    THEN IF e.r \/ ~e.t
+    THEN IF e.r \/ ~e.t \/ ~StaleTransportLossLatches
          THEN UNCHANGED <<latched, applied, queued>>
          \* A stale transport loss fails closed, and asks for the re-assert
          \* the return it lost the race to did not ask for.
          ELSE LET ask == ~latched /\ applied.r IN
-              /\ latched' = IF ask /\ Release = "return" THEN FALSE ELSE TRUE
+              /\ latched' = IF ask /\ ReturnReleases THEN FALSE ELSE TRUE
               /\ queued' = (queued \/ ask)
               /\ UNCHANGED applied
     ELSE /\ applied' = e
          /\ IF e.r
             THEN /\ queued' = (queued \/ latched)
-                 /\ latched' = IF Release = "return" THEN FALSE ELSE latched
+                 /\ latched' = IF ReturnReleases THEN FALSE ELSE latched
             ELSE /\ latched' = (latched \/ LatchesOn(e))
                  /\ UNCHANGED queued
 
@@ -251,13 +264,23 @@ LatchedAfterTransportLoss ==
 LatchAgreesAtRest == AtRest => applied = lastDecided
 
 \* 2. A device that came back from a transport loss has its safe state
-\*    re-asserted at least once after it came back, unless it has since been
-\*    lost at the transport again: it is latched then, and its next return
-\*    asks for the re-assert.
-ReassertAfterReturn ==
-    (AtRest /\ ~queued /\ ~running /\ ~(~lastDecided.r /\ lastDecided.t)) => ~owed
+\*    re-asserted at least once after it came back, unless it has failed at the
+\*    transport again since: it is latched then, and its next return asks for
+\*    the re-assert.
+ReassertAfterReturn == (AtRest /\ ~queued /\ ~running /\ ~darkT) => ~owed
 
-\* 3. No tree call reaches a latched device.
+\* The same for a device whose newest edge is a return, which holds in any
+\* delivery order: the return, the newest edge, asks for the re-assert if the
+\* device is latched when it arrives, and a transport loss that arrives after
+\* it fails closed and asks for it then.
+ReassertAfterLastReturn == (AtRest /\ ~queued /\ ~running /\ lastDecided.r) => ~owed
+
+\* Without automation, a device whose newest edge is a return is released.
+ReturnedReleasedWithoutAutomation == (Release = "return" /\ AtRest /\ lastDecided.r) => ~latched
+
+\* 3. No tree call reaches a latched device. The tree's call is one step
+\*    here, so this pins only that the router's refusal is in place; the gap
+\*    between its check and its send is covered by tests, as in ModeDispatch.
 NoTreeCallToLatched == ~treeToLatched
 
 \* 5. A device a restart drops while it is not answering is latched (#801).

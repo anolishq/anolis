@@ -37,12 +37,16 @@ DEVICE_LOSS_INVARIANTS = (
     "LatchedAfterTransportLoss",
     "LatchAgreesAtRest",
     "ReassertAfterReturn",
+    "ReassertAfterLastReturn",
+    "ReturnedReleasedWithoutAutomation",
     "NoTreeCallToLatched",
     "DroppedDarkLatched",
 )
-# Out-of-order delivery breaks ReassertAfterReturn (#1164); those passing
-# configurations check the rest, and regressions/device-loss-issue-1164.cfg the gap.
-DEVICE_LOSS_OUT_OF_ORDER = tuple(name for name in DEVICE_LOSS_INVARIANTS if name != "ReassertAfterReturn")
+# Out-of-order delivery breaks ReassertAfterReturn (#1164), and with automation
+# on ReassertAfterLastReturn too, through a re-arm; those passing configurations
+# check the rest, and regressions/device-loss-issue-1164.cfg the gap.
+DEVICE_LOSS_ANY_RETURN = tuple(name for name in DEVICE_LOSS_INVARIANTS if name != "ReassertAfterReturn")
+DEVICE_LOSS_ANY_AUTO = tuple(name for name in DEVICE_LOSS_ANY_RETURN if name != "ReassertAfterLastReturn")
 
 
 def expected_lines(hook: str) -> list[str]:
@@ -66,14 +70,14 @@ def device_loss_lines(delivery: str, release: str, invariants: tuple[str, ...]) 
 PASSING = {
     "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 1113765),
     "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 1187868),
-    "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 1193),
+    "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 1046),
     "device-loss-inorder-return.cfg": (
         DEVICE_LOSS,
         device_loss_lines("inorder", "return", DEVICE_LOSS_INVARIANTS),
-        864,
+        749,
     ),
-    "device-loss-any-auto.cfg": (DEVICE_LOSS, device_loss_lines("any", "auto", DEVICE_LOSS_OUT_OF_ORDER), 2756),
-    "device-loss-any-return.cfg": (DEVICE_LOSS, device_loss_lines("any", "return", DEVICE_LOSS_OUT_OF_ORDER), 2036),
+    "device-loss-any-auto.cfg": (DEVICE_LOSS, device_loss_lines("any", "auto", DEVICE_LOSS_ANY_AUTO), 2487),
+    "device-loss-any-return.cfg": (DEVICE_LOSS, device_loss_lines("any", "return", DEVICE_LOSS_ANY_RETURN), 1789),
 }
 
 # Each must fail on exactly this invariant. A failure for any other reason, a
@@ -100,6 +104,8 @@ MUST_FAIL = {
     "regressions/device-loss-issue-765.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
     "regressions/device-loss-issue-801.cfg": (DEVICE_LOSS, "DroppedDarkLatched"),
     "regressions/device-loss-latch-never-engages.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
+    "regressions/device-loss-return-keeps-latch.cfg": (DEVICE_LOSS, "ReturnedReleasedWithoutAutomation"),
+    "regressions/device-loss-stale-transport-loss-dropped.cfg": (DEVICE_LOSS, "ReassertAfterLastReturn"),
     "witnesses/fault-from-auto.cfg": (MODE_DISPATCH, "NeverFaultFromAuto"),
     "witnesses/hookless.cfg": (MODE_DISPATCH, "NeverHookless"),
     "witnesses/output-driven.cfg": (MODE_DISPATCH, "NeverDriven"),

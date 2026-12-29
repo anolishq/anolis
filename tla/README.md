@@ -83,9 +83,17 @@ The code paths it stands for are `core/state/state_cache.cpp` (`poll_device`,
 Delivery order is a constant. With edges delivered in the order they were decided
 every property holds. Delivered in any order, `ReassertAfterReturn` fails: a device
 that comes back, then reports a loss it answered while an earlier transport loss
-is still in flight, gets no re-assert, and a re-arm then releases it (#1164). The
+is still in flight, gets no re-assert, and a re-arm then releases it (#1164). With
+automation on, a re-arm in such a race also breaks `ReassertAfterLastReturn`. The
 out-of-order configurations check the other properties, and
-`regressions/device-loss-issue-1164.cfg` pins the gap.
+`regressions/device-loss-issue-1164.cfg` pins the gap. The latch's stale-edge
+rules run only out of order, so `ReassertAfterLastReturn` without automation is
+what checks them.
+
+The tree's call is one step, so `NoTreeCallToLatched` pins only that the router's
+refusal is in place; the gap between its check and its send is covered by tests,
+as in `ModeDispatch.tla`. A re-arm changes nothing without automation, where there
+is no AUTO to enter.
 
 It does not cover: more than one device; the re-assert's own calls, which are
 assumed to run; the runtime shutting down, which suppresses loss edges (#350); the
