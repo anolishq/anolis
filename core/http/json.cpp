@@ -1,6 +1,7 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <optional>
 #include <sstream>
@@ -159,6 +160,13 @@ nlohmann::json encode_signal_spec(const registry::SignalSpec &spec) {
     }
     if (!spec.description.empty()) {
         json["description"] = spec.description;
+    }
+    // What the provider declared; 0 is unset (#498).
+    if (spec.stale_after_ms > 0) {
+        json["stale_after_ms"] = spec.stale_after_ms;
+    }
+    if (std::isfinite(spec.poll_hint_hz) && spec.poll_hint_hz > 0) {
+        json["poll_hint_hz"] = spec.poll_hint_hz;
     }
 
     return json;

@@ -1353,6 +1353,19 @@ components:
         description:
           type: string
           description: Provider-declared description. Omitted when the provider declares none.
+        stale_after_ms:
+          type: integer
+          minimum: 1
+          description: >-
+            The age (ms) past which the provider says a value of this signal is
+            stale. Omitted when the provider declares none.
+        poll_hint_hz:
+          type: number
+          exclusiveMinimum: 0
+          description: >-
+            How often the provider suggests reading this signal. The runtime
+            polls a signal that has one, at its own polling.interval_ms, not at
+            this rate. Omitted when the provider declares none.
     DeviceCapabilities:
       type: object
       additionalProperties: false

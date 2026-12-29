@@ -19,6 +19,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -539,6 +540,25 @@ TEST(SignalSpecEncoding, OmitsEmptyUnitAndDescription) {
     EXPECT_EQ("count", json["signal_id"]);
     EXPECT_EQ("int64", json["value_type"]);
     EXPECT_EQ("Count", json["label"]);
+}
+
+// #498: what the provider declared about a signal's age and rate.
+TEST(SignalSpecEncoding, EmitsTheFreshnessBoundAndPollHintOnlyWhenDeclared) {
+    registry::SignalSpec spec;
+    spec.signal_id = "temp";
+    EXPECT_FALSE(encode_signal_spec(spec).contains("stale_after_ms"));
+    EXPECT_FALSE(encode_signal_spec(spec).contains("poll_hint_hz"));
+
+    spec.stale_after_ms = 1500;
+    spec.poll_hint_hz = 0.5;
+    EXPECT_EQ(encode_signal_spec(spec)["stale_after_ms"], 1500u);
+    EXPECT_EQ(encode_signal_spec(spec)["poll_hint_hz"], 0.5);
+
+    // Not a rate, and JSON has no way to write the last two.
+    for (const double hint : {-1.0, std::numeric_limits<double>::infinity(), std::nan("")}) {
+        spec.poll_hint_hz = hint;
+        EXPECT_FALSE(encode_signal_spec(spec).contains("poll_hint_hz")) << hint;
+    }
 }
 
 namespace {

@@ -13,6 +13,12 @@ commit messages only.
 
 ## [Unreleased]
 
+### Added
+
+- `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
+  `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
+  a client can tell when a value is past the age its provider allows.
+
 ### Changed
 
 - **Breaking:** `GET /v0/automation/status` gives `execution_reason:
