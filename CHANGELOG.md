@@ -20,6 +20,12 @@ commit messages only.
   you can change. Each release carries them as
   `anolis-<version>-simulator-automation.tar.gz`, and the simulator quickstart
   uses them to end in `AUTO`.
+- `schemas/automation/node-model.xml` lists the behaviour tree nodes the runtime
+  registers, with their ports, in the XML that tree editors such as Groot2 read
+  (#817). `anolis-runtime --dump-node-model` prints it, each release carries it in
+  `anolis-<version>-node-model-schema.tar.gz`, and `docs/automation-nodes.md` is
+  made from it. Renaming or removing a node or a port is from now on a breaking
+  change.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.
@@ -28,6 +34,10 @@ commit messages only.
   are worked out once per published inventory; with the option on, every read
   that finds one kept also works it out again and aborts on a difference. The
   ThreadSanitizer and compatibility presets turn it on.
+- The `200` response of `POST /v0/call` has `results`, the values the provider
+  returned for the call, keyed by name and encoded as in `GET /v0/state`; `{}`
+  when it returned none (#722). They were dropped. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
 - `GET /v0/automation/status` gives `tick_lateness`, how late the behaviour
   tree's ticks started (#1106): the median, 99th percentile and largest over the
   last 60 s' worth of ticks, the ticks, missed ticks and largest of the current
@@ -68,10 +78,21 @@ commit messages only.
   `FAILURE` under `automation.on_terminal: stop`. A client that takes
   `terminal_failure` for a fault must look for `engine_fault`.
   `execution_status` is still `failed` for all of them.
+- **Breaking:** `PeriodicPulseWindow`, `RequestedPulseWindow` and
+  `EmitOnChangeOrInterval` no longer have a `now_ms` port (#817). It overrode the
+  clock for tests. A tree that sets it on a node it runs, `now_ms=""` included,
+  is refused at load and by `--check-config`: remove the attribute. Groot2 with its default
+  preferences wrote `now_ms=""` when it saved with a node model that had the port.
+- `CallDevice`'s `args` defaults to an empty string, not `{}` (#817), so Groot2
+  does not draw a new node as invalid. Either sends a call with no arguments.
 
 - `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
   order of provider id (#1131). The order was that of a hash map, and not
   specified.
+- The runtime builds against anolis-protocol v1.11.0, pinned in
+  `core/CMakeLists.txt`. It was v1.10.0. The new version adds controller-loss
+  messages, which the runtime does not send yet. Providers built with an older
+  version need no change.
 - **Breaking:** a runtime config with a YAML merge key (`<<`) is refused, naming
   its place (#1096). It loaded with a warning, and every key the merge should
   have brought in was left at its default, in `safety` and `polling` too. Write
@@ -108,6 +129,18 @@ commit messages only.
     refuse, conflict with `network: loopback`, or cannot be opened to the network
     as written; or it is not a YAML mapping in UTF-8. Correct the file, or remove
     the entry if the variant is not in use.
+- **Breaking:** `install.sh --uninstall` stops when the prefix holds recorded data
+  outside `<prefix>/anolis-data`, the one directory it keeps (#1155). It deleted
+  a run journal and a latched stop there and said only that it had removed the
+  prefix. It names each directory. Stop `anolis-runtime` first and leave it
+  stopped, move the directories out of the prefix or delete them, and run the
+  uninstall again. What counts is a run journal or a latched stop anywhere under
+  the prefix, and any file in the directory `runtime.data_dir` names. An empty
+  `.anolis-store` there does not count, and where that is a directory the install
+  itself fills, such as `<prefix>/config`, only files in its `runs/` or `estop/`
+  do. It also stops on a `runtime.yaml` the installer cannot read, such as one
+  with an alias, a quoted key or its `runtime` block on one line, and names the
+  part: write it more plainly, or move the file out of the prefix.
 
 ### Fixed
 
@@ -117,6 +150,36 @@ commit messages only.
   sign or a space, gets an `_` after it: `dev\` is `dev\_`. Any other backslash
   is stored once, as the API gives it, not twice. Rows already written keep the
   doubled name, so a query over both needs both names.
+- A device that stays unreachable, or fails every other read, no longer fills
+  the log (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600
+  lines an hour at one poll a second. Now a failure is logged at once if its
+  message is new or not seen for a minute, and repeats become one ERROR line a
+  minute. Either line gives the number of failed reads it stands for when there
+  is more than one. The first good read after a logged failure, or after 10 s or
+  more of failures, logs how long the device was gone and how many reads failed.
+  At most four different messages from a device count as new within a minute, so
+  messages that carry a changing value are limited too. The failed reads of an
+  outage under 10 s that had no line of its own are counted by the next failure
+  that is logged, and by no line if none follows. The return is logged at INFO, so with `logging.level` at `warn`
+  or `error` neither it nor its count shows.
+- A slow disk no longer holds up the runtime when it observes an emergency stop
+  (#910). It wrote the software stop's latch, and with a run open the change to
+  `FAULT`, to disk on its main loop. Until the disk had answered it raised no
+  "Stop not reaching" alarm for a device the stop had not reached, restarted no
+  provider that had crashed, entered `FAULT` late and did not act on `SIGTERM`.
+  Actuating calls were refused throughout. The latch still engages at once, and
+  both are now written in the background. After a crash before the latch is
+  written, the runtime starts latched only if the stop chain still holds, as
+  before. `POST /v0/estop` still waits for the disk before it drives the safe
+  state, and a stop observed during that wait is still held up by it.
+- `POST /v0/estop/clear` is refused with `409` when another stop was engaged
+  after the clear arrived (#910). A clear that was waiting its turn could release
+  a stop that came after it.
+- A mode change or an engine fault that was still queued when its run was closed
+  is written to that run (#910). It could be dropped.
+- A run's events list mode changes in the order they happened (#910). A change to
+  `AUTO` whose hooks were still running when the runtime entered `FAULT` was
+  recorded after the `FAULT`.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider
@@ -143,6 +206,11 @@ commit messages only.
   run (#1147). Since 0.20.0 it left `<prefix>/anolis-data` behind, reported as a
   kept run journal, for the `.anolis-store` marker the install had put there. A
   journal that holds any other file is still kept, with its marker.
+- `BuildArgsJson` refuses a NaN for an argument of type `int64` (#817), as it does
+  infinity and a fraction. It wrote a wrong number (-9223372036854775808 on
+  x86-64) and succeeded, so the call was made with it. The refusal fails the node
+  and is not a counted call failure: a `Sequence` stops there, and the runtime
+  stays in `AUTO`.
 
 ## [0.20.0] - 2026-12-28
 

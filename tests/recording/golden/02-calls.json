@@ -185,6 +185,7 @@
     "function_id": 1,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"
@@ -210,6 +211,7 @@
     "function_id": 1,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"
@@ -239,6 +241,7 @@
     "function_id": 2,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"
@@ -276,6 +279,7 @@
     "function_id": 2,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"
@@ -296,6 +300,16 @@
     "function_id": 3,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {
+     "id": {
+      "string": "H-0042",
+      "type": "string"
+     },
+     "revision": {
+      "type": "uint64",
+      "uint64": 7
+     }
+    },
     "status": {
      "code": "OK",
      "message": "ok"
@@ -316,6 +330,7 @@
     "function_id": 4,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"
@@ -394,6 +409,7 @@
     "function_id": 1,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"

@@ -15,11 +15,11 @@ Stability labels: **versioned-contract** (released, consumers pin it) ·
 | Surface | Contract (the file that IS it) | Owner | Stability |
 | --- | --- | --- | --- |
 | Provider protocol (ADPP) | `proto/anolis/deviceprovider/v1/*.proto` + `docs/semantics.md` + `docs/profiles/framed-stdio-v1.md` | `anolis-protocol` (pinned in `core/CMakeLists.txt`) | versioned-contract |
-| Provider SDK | `src/anolis/provider_sdk/` headers (`DeviceAdapter<HandleT>`, `ProviderRuntime`) | `anolis-provider-sdk` (v0.4.0) | versioned-contract (young) |
+| Provider SDK | `src/anolis/provider_sdk/` headers (`DeviceAdapter<HandleT>`, `ProviderRuntime`) | `anolis-provider-sdk` | versioned-contract (young) |
 | Device protocols | CRUMBS: `anolis-provider-bread/src/crumbs/`; EZO: `anolis-provider-ezo/docs/device-contracts-v1.md`; sim devices: `src/devices/` | provider repos (+ external `feastorg` contracts for CRUMBS wire meaning) | versioned-contract per provider |
 | Configuration | `schemas/runtime/runtime-config.schema.json`, `schemas/machine/machine-profile.schema.json` | `anolis` (released per version) | versioned-contract |
 | HTTP / OpenAPI | `schemas/http/runtime-http.openapi.v0.yaml` (`/v0`) | `anolis` | versioned-contract |
-| Automation | `automation:` config + BT XML; `/v0/automation/*`, `/v0/mode`, `/v0/parameters`; `IAutomationEngine` seam | `anolis` `core/automation/` | versioned-contract (wire), internal-API (engine seam) |
+| Automation | `automation:` config + BT XML; `/v0/automation/*`, `/v0/mode`, `/v0/parameters`; `schemas/automation/node-model.xml`; `IAutomationEngine` seam | `anolis` `core/automation/` | versioned-contract (wire, node model), internal-API (engine seam) |
 | Persistence / historian | `schemas/telemetry/telemetry-timeseries.schema.v1.json`; run journal JSONL | `anolis`; export service in `anolis-telemetry-export` | versioned-contract (telemetry), internal-API (journal file) |
 | CLI / process | `anolis-runtime` flags/signals/exit codes; the [executable profile](https://github.com/anolishq/anolis-protocol/blob/main/docs/profiles/anolis-executable-profile-v1.md) for providers | `anolis` / `anolis-protocol` | versioned-contract |
 | Deployment / provisioning | `tools/install.sh` (release asset) + machine-profile `components:` | `anolis` | versioned-contract |
@@ -48,18 +48,18 @@ harness × provider versions and publishes a durable verdict to the
 
 This repo **consumes** ADPP directly — it does not
 re-publish it. The pin is a release-tarball URL + SHA256 in
-`core/CMakeLists.txt` (v1.2.0 today; providers ride v1.6.0 via the SDK — the
-runtime's older pin is fine because the wire is `"v1"` either way).
+`core/CMakeLists.txt`. Providers get theirs through the SDK, so the two versions
+can differ. That is fine: the wire is `"v1"` either way.
 
 ## Provider SDK & extension story
 
 `anolis-provider-sdk` is the **single declarant** of the anolis-protocol pin
-for the provider fleet: it FetchContents the protocol (v1.6.0), re-exports
+for the provider fleet: it FetchContents the protocol, re-exports
 `anolis::adpp_proto`, and provides the spine (`ProviderRuntime` run-loop:
 Hello gate, dispatch, exit codes; framed-stdio transport; config/logging) plus
 the device seam (`DeviceAdapter<HandleT>` templated over each provider's
-session handle). The providers pin the SDK by tarball+SHA (sim v0.2.0, ezo
-v0.3.0, bread v0.4.0) and do not declare the protocol in CMake. A new provider author: implement the
+session handle). The providers pin the SDK by tarball+SHA and do not declare the
+protocol in CMake. A new provider author: implement the
 adapter seam, write `config/conformance.toml` (+ mock `conformance.yaml`), and
 follow sim's `src/devices/` structure (the de-facto template — its README says
 "copy this structure"). Providers are launched **by the runtime**, never run
@@ -154,7 +154,7 @@ and serves guarded CSV/NDJSON/JSON exports; it never touches the runtime API.
 ## CLI / process
 
 `anolis-runtime` (`core/src/main.cpp`): `--config`, `--check-config`
-(validate+exit), `--version` (stdout), `--help`; exit codes 0/1 only; graceful
+(validate+exit), `--dump-node-model` (stdout), `--version` (stdout), `--help`; exit codes 0/1 only; graceful
 shutdown on SIGINT/SIGTERM; env vars read: `ANOLIS_API_TOKEN`,
 `INFLUXDB_TOKEN`. All logs to stderr as plain text
 (`[timestamp] [LEVEL] message`). Providers follow the executable profile

@@ -118,8 +118,11 @@ as a fault.
   is closed as `abandoned`.
 - Rejected: SQLite. It would be a new dependency, and it is more than a
   low-rate append-only log needs.
-- Faults and mode changes from the tick thread reach the journal through a
-  bounded queue, so the tick thread never does file I/O. Overflow is counted.
+- Faults and mode changes reach the journal through a bounded queue, in the
+  order they happen. The tick thread, the main loop and a software stop (#910)
+  leave the write to a background thread; any other mode change is written
+  before its caller goes on. What is queued is written before anything recorded
+  after it. Overflow is counted, and a crash loses what is still queued.
 
 ### Telemetry correlation
 

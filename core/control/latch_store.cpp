@@ -96,7 +96,8 @@ std::optional<int64_t> recorded_time(const nlohmann::json &doc) {
 }
 
 // Write `text` to `path` with write-temp, fsync and rename, then sync the directory.
-bool write_durably(const std::filesystem::path &path, const std::string &text, std::string &error) {
+bool write_durably(const std::filesystem::path &path, const std::string &text, const LatchStore::SyncFn &sync,
+                   std::string &error) {
     const auto dir = path.parent_path();
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -116,7 +117,7 @@ bool write_durably(const std::filesystem::path &path, const std::string &text, s
             return false;
         }
     }
-    if (!sync_path(tmp, false)) {
+    if (!sync(tmp, false)) {
         error = std::format("cannot sync {}", tmp.string());
         std::filesystem::remove(tmp, ec);
         return false;
@@ -127,7 +128,7 @@ bool write_durably(const std::filesystem::path &path, const std::string &text, s
         std::filesystem::remove(tmp, ec);
         return false;
     }
-    if (!sync_path(dir, true)) {
+    if (!sync(dir, true)) {
         error = std::format("wrote {} but cannot sync {}", path.string(), dir.string());
         return false;
     }
@@ -152,8 +153,10 @@ std::string to_text(const nlohmann::json &doc) {
 
 }  // namespace
 
-LatchStore::LatchStore(const std::filesystem::path &data_dir, std::string config_dir)
-    : file_(path_for(data_dir, config_dir)), config_dir_(std::move(config_dir)) {}
+LatchStore::LatchStore(const std::filesystem::path &data_dir, std::string config_dir, SyncFn sync)
+    : file_(path_for(data_dir, config_dir)),
+      config_dir_(std::move(config_dir)),
+      sync_(sync ? std::move(sync) : SyncFn(sync_path)) {}
 
 std::filesystem::path LatchStore::path_for(const std::filesystem::path &data_dir, const std::string &config_dir) {
     // FNV-1a, 64-bit: stable across builds and platforms, unlike std::hash.
@@ -364,7 +367,7 @@ bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, st
     if (found) {
         doc["found"] = true;
     }
-    return write_durably(file_, to_text(doc), error);
+    return write_durably(file_, to_text(doc), sync_, error);
 }
 
 bool LatchStore::note_others_cleared(std::string &error) {
@@ -385,7 +388,7 @@ bool LatchStore::note_others_cleared(std::string &error) {
         }
     }
     const nlohmann::json doc = {{"schema_version", kSchemaVersion}, {"config_dir", config_dir_}, {"cleared", marks}};
-    if (!write_durably(cleared_file(), to_text(doc), error)) {
+    if (!write_durably(cleared_file(), to_text(doc), sync_, error)) {
         return false;
     }
     if (!unmarked.empty()) {
@@ -413,7 +416,7 @@ bool LatchStore::remove(std::string &error) {
         return fail(std::format("cannot remove {}: {}", file_.string(), ec.message()));
     }
     // With no file on disk there is nothing to make durable.
-    if (removed && !sync_path(file_.parent_path(), true)) {
+    if (removed && !sync_(file_.parent_path(), true)) {
         // The file is gone from the namespace; only its durability is in doubt.
         return fail(std::format("removed {} but cannot sync {}", file_.string(), file_.parent_path().string()));
     }

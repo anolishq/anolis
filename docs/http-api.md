@@ -162,6 +162,14 @@ Notes:
 
 1. Request currently requires `function_id`.
 2. Args use typed ADPP value encoding.
+3. A `200` carries `results`: the values the provider returned for the call, by
+   name, in the same encoding, for example
+   `{"offset": {"type": "double", "double": -1.25}}`. It is `{}` when the
+   provider returned none. As in `GET /v0/state`, a value the provider left
+   unset is `null`, and a NaN or infinite double is
+   `{"type": "double", "double": null}`. The names and types are passed on as
+   the provider sent them, not checked against what it declared. A failed call
+   has no `results`.
 
 ### Safe-state (software stop)
 
@@ -227,6 +235,16 @@ Notes:
    A copy of a project put at its old path, with the same `data_dir`, takes the
    stop for its own. Clearing the copy then clears the stop for the project that
    moved as well, if that project moves again or has not started since it moved.
+
+   `POST /v0/estop` writes the file before it runs the safe state, and
+   `POST /v0/estop/clear` answers once the file is removed; a write that fails
+   is logged. A stop observed through `safety.stop_chain` latches at once and
+   writes the file in the background, so that a slow disk does not hold up the
+   runtime (#910). `estop.latched` is then `true` before the file is on disk.
+   After a crash or a loss of power before the write has finished, the runtime
+   starts latched only if the stop chain still holds. A clear sent meanwhile
+   waits for that write, and the latch holds until then. A stop observed while
+   `POST /v0/estop` waits for its own write still waits with it.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
@@ -254,7 +272,11 @@ Notes:
    `stop_chain_mismatch` event (`device`, `expect`, `raised`, `reason`,
    `timestamp_ms`). While the state is `in_force` or `unknown`,
    `POST /v0/estop/clear` answers `409` FAILED_PRECONDITION with the reason in
-   `status.message`, and the latch stays engaged. It answers the same while
+   `status.message`, and the latch stays engaged. That is judged when the clear
+   arrives and again when it takes effect, so releasing the stop never performs
+   a clear sent before. It also answers `409` when another stop, observed or
+   from `POST /v0/estop`, was engaged after the clear arrived: check why, then
+   clear again (#910). It answers the same while
    `runtime.data_dir_must_exist` finds no data store, since a clear could not
    be recorded (#1077); `estop.restored_reason` then says why.
 

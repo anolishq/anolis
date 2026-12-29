@@ -48,6 +48,8 @@ Typed context fields consumed by BT nodes:
 - `call_router` (required): write path for `CallDevice`
 - `provider_registry` (required): execution dependency for `CallRouter::execute_call`
 - `parameter_manager` (optional): read path for `GetParameter`
+- `now_ms` (the monotonic clock unless set): the time `PeriodicPulseWindow`,
+  `RequestedPulseWindow` and `EmitOnChangeOrInterval` schedule by
 
 **Important:** We pass **references**, not full snapshots, for efficiency.
 StateCache's `get_signal_value()` is thread-safe. This design is acceptable because:
@@ -80,7 +82,9 @@ Base classes for Anolis-specific BT nodes:
 - `EmitOnChangeOrIntervalNode` - Gates command emission by change/keepalive
 - `BuildArgsJsonNode` - Builds JSON args payload from typed slots
 
-All nodes registered with BehaviorTree.CPP factory.
+All nodes are registered by `register_nodes()`. A change to one's name, kind or
+ports changes `schemas/automation/node-model.xml`, a published contract
+(`docs/contracts/node-model-baseline.md`).
 
 ## Safety Disclaimer
 

@@ -49,7 +49,7 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
 
 ### Semantics Anchors
 
-1. `/v0/call` requires `function_id` (no function-name dispatch in request body).
+1. `/v0/call` requires `function_id` (no function-name dispatch in request body). Its `200` response always carries `results`, empty when the provider returned none.
 2. `/v0/state` returns only devices with cached state entries.
 3. `/v0/state/{provider_id}/{device_id}` supports repeated `signal_id` filter params.
 4. `/v0/providers/health` always returns a `supervision` object.

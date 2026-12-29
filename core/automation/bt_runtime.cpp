@@ -86,14 +86,6 @@ std::string unknown_underscore_attribute(const BT::Tree &tree) {
     return "";
 }
 
-// The node types Anolis registers in BTRuntime. Only their ports are read
-// this way: BehaviorTree.CPP's own nodes keep an empty attribute as written
-// (SetBlackboard value="" sets an empty string; dropped, it throws).
-constexpr std::array<std::string_view, 11> kAnolisNodes = {
-    "ReadSignal",        "CallDevice", "CheckQuality",        "GetParameter",         "GetParameterBool",
-    "GetParameterInt64", "CheckBool",  "PeriodicPulseWindow", "RequestedPulseWindow", "EmitOnChangeOrInterval",
-    "BuildArgsJson"};
-
 // Inputs (not outputs of the same name) an Anolis node reads with no fallback: what it acts on, and the
 // value it checks or watches. An empty one is left as written, so the config
 // check and the node treat it as they did; dropped, it would read as absent
@@ -127,7 +119,9 @@ std::string text_to_parse(const std::string &bytes, const std::filesystem::path 
              element = element->NextSiblingElement()) {
             const std::string type = element->Name();
             const auto manifest = manifests.find(type);
-            if (manifest != manifests.end() && std::ranges::find(kAnolisNodes, type) != kAnolisNodes.end()) {
+            // BehaviorTree.CPP's own nodes keep an empty attribute as written
+            // (Script code="" loads; dropped, it would be refused).
+            if (manifest != manifests.end() && !factory.builtinNodes().contains(type)) {
                 std::vector<std::string> empty;
                 for (const auto *attribute = element->FirstAttribute(); attribute != nullptr;
                      attribute = attribute->Next()) {
@@ -136,12 +130,11 @@ std::string text_to_parse(const std::string &bytes, const std::filesystem::path 
                     }
                 }
                 for (const auto &port : empty) {
-                    // CallDevice's args="" already means no arguments (#806).
                     // An output named like a required input (ReadSignal's
                     // `value`) is dropped like any other.
                     const bool required = std::ranges::find(kRequiredPorts, port) != kRequiredPorts.end() &&
                                           manifest->second.ports.at(port).direction() != BT::PortDirection::OUTPUT;
-                    if (required || (type == "CallDevice" && port == "args")) {
+                    if (required) {
                         continue;
                     }
                     const std::string &fallback = manifest->second.ports.at(port).defaultValueString();
@@ -382,17 +375,7 @@ BTRuntime::BTRuntime(state::StateCache &state_cache, control::CallRouter &call_r
     LOG_INFO("[BTRuntime] Initialized");
 
     // Register custom nodes
-    factory_->registerNodeType<ReadSignalNode>("ReadSignal");
-    factory_->registerNodeType<CallDeviceNode>("CallDevice");
-    factory_->registerNodeType<CheckQualityNode>("CheckQuality");
-    factory_->registerNodeType<GetParameterNode>("GetParameter");
-    factory_->registerNodeType<GetParameterBoolNode>("GetParameterBool");
-    factory_->registerNodeType<GetParameterInt64Node>("GetParameterInt64");
-    factory_->registerNodeType<CheckBoolNode>("CheckBool");
-    factory_->registerNodeType<PeriodicPulseWindowNode>("PeriodicPulseWindow");
-    factory_->registerNodeType<RequestedPulseWindowNode>("RequestedPulseWindow");
-    factory_->registerNodeType<EmitOnChangeOrIntervalNode>("EmitOnChangeOrInterval");
-    factory_->registerNodeType<BuildArgsJsonNode>("BuildArgsJson");
+    register_nodes(*factory_);
 
     LOG_INFO("[BTRuntime] Registered custom node types");
 }

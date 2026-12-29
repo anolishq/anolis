@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -17,6 +19,12 @@ namespace automation {
 
 class ParameterManager;
 
+// Monotonic, so a wall-clock jump does not distort a schedule.
+inline int64_t steady_now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 // Typed blackboard payload consumed by all custom BT nodes.
 struct BTServiceContext {
     state::StateCache* state_cache = nullptr;
@@ -31,6 +39,8 @@ struct BTServiceContext {
     std::function<std::string(const std::string&, const std::string&, bool, const std::string&)> on_call_result;
     /// Told that a call was refused because AUTO has ended or is ending (#762).
     std::function<void()> on_automation_stopped;
+    /// The time the scheduling nodes read, in milliseconds. A test sets its own.
+    std::function<int64_t()> now_ms = steady_now_ms;
 };
 
 inline constexpr const char* kBTServiceContextKey = "anolis.bt_service_context";

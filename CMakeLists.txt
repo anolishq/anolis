@@ -113,6 +113,19 @@ if(BUILD_TESTING)
     endif()
     add_subdirectory(tests/recording)
 
+    # The type names in the model are the compiler's (int64_t is "long" on
+    # Linux), so the committed file is compared there only (#817).
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME node_model.dump
+            COMMAND ${CMAKE_COMMAND}
+                    -DRUNTIME=$<TARGET_FILE:anolis-runtime>
+                    -DAUTOMATION=${ANOLIS_ENABLE_AUTOMATION}
+                    -DCOMMITTED=${CMAKE_SOURCE_DIR}/schemas/automation/node-model.xml
+                    -P ${CMAKE_SOURCE_DIR}/tests/contracts/node-model/check-dump.cmake
+        )
+    endif()
+
     if(ANOLIS_ENABLE_PYTHON_CTEST)
         find_package(Python3 COMPONENTS Interpreter QUIET)
         if(NOT Python3_Interpreter_FOUND)

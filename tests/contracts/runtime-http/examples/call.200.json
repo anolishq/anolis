@@ -6,5 +6,16 @@
   "provider_id": "sim0",
   "device_id": "motorctl0",
   "function_id": 1,
-  "post_call_poll_triggered": true
+  "post_call_poll_triggered": true,
+  "results": {
+    "applied_duty": {
+      "type": "double",
+      "double": 0.75
+    },
+    "steps": {
+      "type": "uint64",
+      "uint64": 7
+    },
+    "last_fault": null
+  }
 }
