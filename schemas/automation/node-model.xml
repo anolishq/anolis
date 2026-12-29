@@ -1,0 +1,99 @@
+<root BTCPP_format="4">
+    <TreeNodesModel>
+        <Action ID="BuildArgsJson">
+            <input_port name="arg1_bool" type="bool">Boolean argument value</input_port>
+            <input_port name="arg1_name" type="std::string" default="">Argument key name</input_port>
+            <input_port name="arg1_num" type="double">Numeric argument value</input_port>
+            <input_port name="arg1_str" type="std::string">String argument value</input_port>
+            <input_port name="arg1_type" type="std::string" default="">Optional type override: int64|double|bool|string</input_port>
+            <input_port name="arg2_bool" type="bool">Boolean argument value</input_port>
+            <input_port name="arg2_name" type="std::string" default="">Argument key name</input_port>
+            <input_port name="arg2_num" type="double">Numeric argument value</input_port>
+            <input_port name="arg2_str" type="std::string">String argument value</input_port>
+            <input_port name="arg2_type" type="std::string" default="">Optional type override: int64|double|bool|string</input_port>
+            <input_port name="arg3_bool" type="bool">Boolean argument value</input_port>
+            <input_port name="arg3_name" type="std::string" default="">Argument key name</input_port>
+            <input_port name="arg3_num" type="double">Numeric argument value</input_port>
+            <input_port name="arg3_str" type="std::string">String argument value</input_port>
+            <input_port name="arg3_type" type="std::string" default="">Optional type override: int64|double|bool|string</input_port>
+            <input_port name="arg4_bool" type="bool">Boolean argument value</input_port>
+            <input_port name="arg4_name" type="std::string" default="">Argument key name</input_port>
+            <input_port name="arg4_num" type="double">Numeric argument value</input_port>
+            <input_port name="arg4_str" type="std::string">String argument value</input_port>
+            <input_port name="arg4_type" type="std::string" default="">Optional type override: int64|double|bool|string</input_port>
+            <input_port name="arg5_bool" type="bool">Boolean argument value</input_port>
+            <input_port name="arg5_name" type="std::string" default="">Argument key name</input_port>
+            <input_port name="arg5_num" type="double">Numeric argument value</input_port>
+            <input_port name="arg5_str" type="std::string">String argument value</input_port>
+            <input_port name="arg5_type" type="std::string" default="">Optional type override: int64|double|bool|string</input_port>
+            <input_port name="arg6_bool" type="bool">Boolean argument value</input_port>
+            <input_port name="arg6_name" type="std::string" default="">Argument key name</input_port>
+            <input_port name="arg6_num" type="double">Numeric argument value</input_port>
+            <input_port name="arg6_str" type="std::string">String argument value</input_port>
+            <input_port name="arg6_type" type="std::string" default="">Optional type override: int64|double|bool|string</input_port>
+            <output_port name="json" type="std::string">Output JSON object string</output_port>
+        </Action>
+        <Action ID="CallDevice">
+            <input_port name="args" type="std::string" default="">Arguments as a JSON object after the json: prefix (e.g., 'json:{"target":30.0}'), or a blackboard reference holding one</input_port>
+            <input_port name="device_handle" type="std::string">Device handle (provider_id/device_id)</input_port>
+            <input_port name="function_name" type="std::string">Function identifier</input_port>
+            <input_port name="reason" type="std::string" default="">Optional emission reason included in the success log</input_port>
+            <output_port name="error" type="std::string">Error message if call failed</output_port>
+            <output_port name="success" type="bool">Call result (true/false)</output_port>
+        </Action>
+        <Condition ID="CheckBool">
+            <input_port name="expected" type="bool" default="true">Expected value (default: true)</input_port>
+            <input_port name="value" type="bool">Boolean value to compare</input_port>
+        </Condition>
+        <Condition ID="CheckQuality">
+            <input_port name="device_handle" type="std::string">Device handle (provider_id/device_id)</input_port>
+            <input_port name="expected_quality" type="std::string" default="OK">Expected quality (default: OK)</input_port>
+            <input_port name="signal_id" type="std::string">Signal identifier</input_port>
+        </Condition>
+        <Action ID="EmitOnChangeOrInterval">
+            <input_port name="force" type="bool" default="false">Force immediate emission</input_port>
+            <input_port name="keepalive_s" type="long" default="30">Emit at least this often (seconds)</input_port>
+            <input_port name="key" type="std::string">Deterministic command key/signature</input_port>
+            <input_port name="min_spacing_ms" type="long" default="0">Minimum spacing between emissions</input_port>
+            <input_port name="sent" type="bool">Optional: the success output of the call an emit drives. When the call fails, emit again, min_spacing_ms (1000 ms if 0) after the last emit</input_port>
+            <output_port name="emit" type="bool">True if command should be emitted this tick</output_port>
+            <output_port name="reason" type="std::string">Emission decision reason</output_port>
+        </Action>
+        <Action ID="GetParameter">
+            <input_port name="param" type="std::string">Parameter name</input_port>
+            <output_port name="value" type="double">Parameter value (numeric only: double or int64)</output_port>
+        </Action>
+        <Action ID="GetParameterBool">
+            <input_port name="param" type="std::string">Parameter name</input_port>
+            <output_port name="value" type="bool">Parameter value (bool)</output_port>
+        </Action>
+        <Action ID="GetParameterInt64">
+            <input_port name="param" type="std::string">Parameter name</input_port>
+            <output_port name="value" type="long">Parameter value (int64)</output_port>
+        </Action>
+        <Action ID="PeriodicPulseWindow">
+            <input_port name="enabled" type="bool" default="true">Enable periodic pulse scheduling</input_port>
+            <input_port name="interval_s" type="long" default="60">Pulse interval (seconds)</input_port>
+            <input_port name="max_pulses_per_hour" type="long" default="0">Optional cap (0=disabled)</input_port>
+            <input_port name="pulse_s" type="long" default="1">Pulse width (seconds)</input_port>
+            <input_port name="startup_delay_s" type="long" default="0">Initial delay before first pulse (seconds)</input_port>
+            <output_port name="active" type="bool">True when inside active pulse window</output_port>
+            <output_port name="elapsed_ms" type="long">Milliseconds elapsed since node enabled</output_port>
+            <output_port name="pulse_index" type="long">Current pulse index after startup delay</output_port>
+        </Action>
+        <Action ID="ReadSignal">
+            <input_port name="device_handle" type="std::string">Device handle (provider_id/device_id)</input_port>
+            <input_port name="signal_id" type="std::string">Signal identifier</input_port>
+            <output_port name="quality" type="std::string">Signal quality (OK/STALE/UNAVAILABLE/FAULT)</output_port>
+            <output_port name="value" type="double">Signal value (as double); written only on SUCCESS</output_port>
+        </Action>
+        <Action ID="RequestedPulseWindow">
+            <input_port name="delay_s" type="long" default="0">Delay from a request to its pulse (seconds)</input_port>
+            <input_port name="max_queued" type="long" default="1">Most requests outstanding, the running one included</input_port>
+            <input_port name="pulse_s" type="long" default="1">Pulse width (seconds)</input_port>
+            <input_port name="request" type="long">Counter an operator increases, once per request</input_port>
+            <output_port name="active" type="bool">True while a requested pulse is on</output_port>
+            <output_port name="queued" type="long">Requests waiting behind the current one</output_port>
+        </Action>
+    </TreeNodesModel>
+</root>

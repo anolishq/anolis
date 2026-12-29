@@ -107,14 +107,17 @@ workbench UI.
 
 ## Automation Quickstart
 
-Enable automation in runtime config:
+[`examples/automation/`](https://github.com/anolishq/anolis/tree/main/examples/automation)
+is a complete example on the simulator: point `command` in its
+`anolis-runtime.yaml` at your provider build and start the runtime on it from the
+repository root. To enable automation in `examples/anolis-runtime.yaml` instead:
 
 <!-- validate: runtime-config fragment -->
 
 ```yaml
 automation:
   enabled: true
-  behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  behavior_tree: automation/temperature-ramp.xml
   parameters:
     - name: temp_setpoint
       type: double
@@ -124,7 +127,9 @@ automation:
 ```
 
 If your machine has actuating outputs, you must also declare safe-state
-`mode_transition_hooks` or the runtime will refuse `MANUAL -> AUTO` — see
+`mode_transition_hooks` or the runtime will refuse `MANUAL -> AUTO`. This tree
+heats `tempctl0`, so copy the hook and the `safety` block from
+`examples/automation/anolis-runtime.yaml` — see
 [automation.md](automation.md) and [safety.md](safety.md#manual-to-auto).
 
 **Declare `safety.safe_state` as well.** These are two different declarations

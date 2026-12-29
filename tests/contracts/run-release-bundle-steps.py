@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Run release.yml's contract bundle steps without a release (#899).
+Run release.yml's contract and example bundle steps without a release (#899).
 
 The release job packs each contract's schema, fixtures and validators, then runs
-the bundled validators from an extract. A file missing from a bundle would show
+the bundled validators from an extract. It packs the simulator example (#820) and
+checks its configs from an extract too. A file missing from a bundle would show
 only after a tag, so CI runs the same steps, read from the workflow itself, on a
 copy of the tracked files.
 """
@@ -23,7 +24,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-BUNDLES = 4  # telemetry, runtime-config, machine-profile, runtime-http
+BUNDLES = 6  # telemetry, runtime-config, machine-profile, runtime-http, node-model, simulator example
 
 
 def _copy_tracked_files(dest: Path) -> None:
@@ -44,7 +45,7 @@ def main() -> int:
     steps = [
         step
         for step in workflow["jobs"]["release-contracts"]["steps"]
-        if re.fullmatch(r"(Package|Verify) .* schema artifact", step.get("name", ""))
+        if re.fullmatch(r"(Package|Verify) .* (schema|example) artifact", step.get("name", ""))
     ]
     # What this does not do must not be in those steps, or the release would run
     # something else than CI did.
@@ -95,7 +96,7 @@ def main() -> int:
                 if not wanted or wanted - inside:
                     print(f"ERROR: '{step['name']}' left out {', '.join(sorted(wanted - inside)) or 'everything'}")
                     return 1
-    print(f"\nAll {BUNDLES} contract bundles check out from an extract.")
+    print(f"\nAll {BUNDLES} bundles check out from an extract.")
     return 0
 
 

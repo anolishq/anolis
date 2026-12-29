@@ -27,13 +27,26 @@ is a complete example, and the workbench writes projects in the same layout.
 
 - The profile must have a `components:` block naming the runtime and provider
   versions.
-- What is installed: `config/anolis-runtime.*.yaml`, `config/provider-*.yaml`,
-  the files directly in `behaviors/` and `machine-profile.yaml`, under
+- What is installed: the runtime configs, `config/provider-*.yaml`, the files
+  directly in `behaviors/` and `machine-profile.yaml`, under
   `<prefix>/projects/<name>/`, and the file `runtime_profiles.manual` names,
-  rendered as `<prefix>/config/runtime.yaml`. The files are copied as written,
+  rendered as `<prefix>/config/runtime.yaml`. The runtime configs are
+  `config/anolis-runtime.*.yaml` and every file `runtime_profiles` names,
+  whatever it is called. The files are copied as written,
   apart from the provider command and project path rewrites and the bind and
   auth change described under [Security](../security.md#defaults); a comment
   ships as it is, unless it holds a token (below).
+- Every `runtime_profiles` entry must name a file in `config/`. The install looks
+  a variant up as `config/<file name>`, whatever directory the entry gives, so
+  the bundle step stops and names the entry when that file is missing, or when
+  the entry's own path holds a different file of the same name. The install has no
+  YAML parser, so an entry must be a plain `<key>: config/<file>` line, two
+  spaces in, with LF line ends, and given once: a map on one line, an anchor or
+  alias, an entry from a merge key, a quoted key, a space in the key or the path,
+  or a quote in the file name stops the bundle step too. Each named file gets the
+  same checks as the others, so one with a token, or with a provider that
+  `components.providers` does not pin, stops the bundle step, even when it is not
+  the variant you install (#1047).
 - The directory's name is the installed project's name. A path written as
   `../anolis-projects/projects/<name>/config/<file>` or
   `.../behaviors/<file>`, where `<name>` is lower case letters, digits and `-`,
@@ -305,7 +318,35 @@ does not ship, such as a dropped provider, so that you can delete them.
 > names it: `--prefix /opt/anolsi`, a typo for a live `/opt/anolis`, stops
 > nothing and deletes nothing. A prefix that does not exist but that its units
 > run from is still uninstalled, units and environment files included. A refusal
-> changes nothing. If the run journal is on its own mount, unmount it first.
+> changes nothing, but for the second look below, which comes when the services
+> have been stopped. If the run journal is on its own mount, unmount it first.
+>
+> Only `<prefix>/anolis-data` is kept, so the uninstall also stops when there is
+> recorded data elsewhere under the prefix, and names each directory. It looks
+> before it changes anything, and once more when it has stopped the services and
+> removed nothing, for what the runtime recorded until then. If a service will
+> not stop, the uninstall goes on when it finds no data, and what the runtime
+> first writes after that is deleted. Before you move anything, stop the runtime
+> with `systemctl stop anolis-runtime`, and leave it stopped: without its data
+> it cannot record the open run, and it can start without a latched stop. Then
+> move the directories out of the prefix, or delete them, and run the uninstall
+> again.
+>
+> It looks at the directory that `runtime.data_dir` in
+> `<prefix>/config/runtime.yaml` names, where any file counts but an empty
+> `.anolis-store` at its top, and everywhere under the prefix for a run journal
+> (`runs/index.jsonl`, `runs/*.events.jsonl`) or a latched stop
+> (`estop/*.json`), such as those of an earlier `data_dir`. A `data_dir` that is
+> a directory the install itself fills, such as `<prefix>/config`, counts only
+> with a file in its `runs/` or `estop/`.
+>
+> A `runtime.yaml` the installer cannot read stops the uninstall too, and it says
+> which part, with the line where one line is at fault: the installer has no YAML parser, so an alias, a quoted
+> key, a `runtime` block on one line, or a `data_dir` that is null, holds an
+> escape sequence or runs over two lines is refused. Write that part more
+> plainly, or move the file out of the prefix: with no `runtime.yaml`, only the
+> search is made.
+>
 > Another `anolis-*` unit, such as the workbench's `anolis-workbench.service`,
 > is kept, and the uninstall prints the commands that remove it.
 

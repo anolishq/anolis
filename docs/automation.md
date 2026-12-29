@@ -11,6 +11,7 @@ Automation in Anolis is a behavior-tree layer above core runtime services.
    - `GET/POST /v0/parameters`
    - `GET /v0/automation/status`
    - `GET /v0/automation/tree`
+4. Node model for tree editors: `schemas/automation/node-model.xml`
 
 Build-time option:
 
@@ -112,14 +113,18 @@ defaults, and the startup log lists each parameter with its default value.
 then `source: operator`. The runtime always starts in `IDLE`, so a value that
 reverted on restart takes effect only once an operator re-enters `AUTO`.
 
-Example:
+[`examples/automation/`](https://github.com/anolishq/anolis/tree/main/examples/automation)
+holds a complete config and tree for the simulator, and
+[the simulator quickstart](quickstart-simulator.md#5-let-a-behavior-tree-control-it)
+runs them. The part of a config that names a tree and its parameters, for a
+config in `examples/`:
 
 <!-- validate: runtime-config fragment -->
 
 ```yaml
 automation:
   enabled: true
-  behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  behavior_tree: automation/temperature-ramp.xml
   parameters:
     - name: temp_setpoint
       type: double
@@ -159,9 +164,15 @@ automation:
       - to: FAULT
         fail_on_error: false
         calls:
-          - device_handle: sim0/motorctl0
-            function_name: set_motor_duty
-            args: { motor_index: 1, duty: 0.0 }
+          - device_handle: sim0/tempctl0
+            function_name: set_mode
+            args: { mode: open }
+          - device_handle: sim0/tempctl0
+            function_name: set_relay
+            args: { relay_index: 1, state: false }
+          - device_handle: sim0/tempctl0
+            function_name: set_relay
+            args: { relay_index: 2, state: false }
 ```
 
 `fail_on_error` (default `true`) makes a failed `before_transition` call veto
@@ -184,13 +195,24 @@ Constraint rules:
 
 ## Custom BT Nodes (Runtime)
 
+[Automation nodes](automation-nodes.md) lists every node with its ports. A tree
+editor reads the same from `schemas/automation/node-model.xml`, which each
+release carries and `anolis-runtime --dump-node-model` prints
+([contract](contracts/node-model-baseline.md)).
+
 Core runtime nodes include the following. `CheckQuality` and `CheckBool` are
 Conditions; the rest are Actions.
 
+These inputs must be set: `device_handle`, `function_name`, `signal_id`, `param`,
+`CheckBool`'s `value`, `RequestedPulseWindow`'s `request` and
+`EmitOnChangeOrInterval`'s `key`. A node without one fails at every tick. Any
+other input, and any output, may be left out; `BuildArgsJson` has a rule for
+which go together.
+
 1. `CallDevice`: calls `function_name` on `device_handle`. Its `args` is a
    JSON object after the `json:` prefix (`args='json:{"target":30.0}'`), or a
-   blackboard reference holding one (`args="{target_args}"`); with no `args`
-   it sends no arguments. Literal `args` that are not a JSON object refuse the
+   blackboard reference holding one (`args="{target_args}"`); with no `args`,
+   or an empty one, it sends no arguments. Literal `args` that are not a JSON object refuse the
    tree when it loads. Args that cannot be read at tick fail the node and count
    as a failed call, so they reach FAULT after
    `automation.max_consecutive_call_failures`.
@@ -207,10 +229,14 @@ Conditions; the rest are Actions.
    HTTP and events use (`UNKNOWN` is accepted for `UNAVAILABLE`). Any other
    name refuses the tree when it loads, or fails the node when it comes from
    the blackboard.
-4. `GetParameter`
-5. `GetParameterBool`
-6. `GetParameterInt64`
-7. `CheckBool`
+4. `GetParameter`: writes the runtime parameter `param` to `value` as a double.
+   It reads `double` and `int64` parameters. Any other type, or a name
+   `automation.parameters` does not declare, fails the node and leaves `value` as
+   it was; the config check refuses both when `param` is a literal.
+5. `GetParameterBool`: the same for a `bool` parameter, written as a bool.
+6. `GetParameterInt64`: the same for an `int64` parameter, written as an int64.
+7. `CheckBool`: SUCCESS when `value` equals `expected` (default `true`), and
+   FAILURE when it does not or either cannot be read.
 8. `PeriodicPulseWindow`: `active` is true for `pulse_s` at the start of
    each `interval_s`, or, with a positive `max_pulses_per_hour` (0, the
    default, is no cap), each 3600/`max_pulses_per_hour` seconds if that is
@@ -281,6 +307,36 @@ Conditions; the rest are Actions.
     </Fallback>
     ```
 
+11. `BuildArgsJson`: writes the `args` of a `CallDevice` to `json`, from up to six
+    slots, `arg1_` to `arg6_`. `argN_name` is the argument's name, and a slot with
+    no name is skipped. A named slot takes its value from exactly one of
+    `argN_num`, `argN_bool` and `argN_str`: with none, or more than one, the node
+    fails. `argN_type` may be left out. If set, it is `double` or `int64` with
+    `argN_num`, `bool` with `argN_bool`, or `string` with `argN_str`; anything else
+    fails the node. Without it a number is sent as a double, so set `int64` for an
+    integer argument; its value must then be a whole number that an int64 holds.
+    With no named slot `json` is `{}`, which sends no arguments.
+
+    `argN_num` is a double, which has these effects:
+
+    - The output of `GetParameterInt64` cannot feed it: the types differ, and the
+      tree is refused. Read the parameter with `GetParameter`.
+    - A whole number above 2^53 (about 9 × 10^15) is rounded to one a double holds.
+    - NaN or infinity as a double argument becomes `null`, and the `CallDevice` that
+      reads it fails as a counted call.
+
+    An input that cannot be read fails the node, also in a slot with no name. When
+    two slots have the same name, the later one wins.
+
+    A failure of this node is logged but does not count towards
+    `automation.max_consecutive_call_failures`: in a `Sequence` the `CallDevice`
+    after it is not reached, nothing is sent, and the runtime stays in `AUTO`.
+
+    ```xml
+    <BuildArgsJson arg1_name="motor_index" arg1_type="int64" arg1_num="1"
+                   arg2_name="duty" arg2_num="{duty}" json="{pump_args}"/>
+    ```
+
 Use runtime capability metadata and parameter constraints to keep BT logic generic.
 
 ### Underscore attributes
@@ -349,7 +405,7 @@ instead of sending one with no arguments.
 
 ### Empty attributes
 
-An empty attribute on a port of an Anolis node (`now_ms=""`) is read as the
+An empty attribute on a port of an Anolis node (`arg1_num=""`) is read as the
 port left out when the port has no default or an empty default, so the
 node runs as if the attribute were not there. Groot2 1.10.0 with its default preferences
 saves every port a node's model declares, writing `attr=""` for each one the
@@ -358,12 +414,11 @@ port whose default is not empty (`interval_s=""` on `PeriodicPulseWindow`)
 refuses the tree, naming the node and the port: leave the port out to take
 the default, or give it a value.
 
-Three cases keep an empty attribute as written, as before: an input the
+Two cases keep an empty attribute as written, as before: an input the
 node needs, with no fallback (`device_handle`, `function_name`,
 `signal_id`, `param`, `CheckBool`'s `value`, `RequestedPulseWindow`'s
 `request` and `EmitOnChangeOrInterval`'s `key`), which the config check or
-the node treats as it did; `args=""` on
-`CallDevice`, which means no arguments; and every port of a
+the node treats as it did; and every port of a
 BehaviorTree.CPP node, such as `SetBlackboard value=""`, which sets an
 empty string.
 
@@ -386,18 +441,18 @@ writes to the root blackboard.
 
 ### 1) Start runtime with automation enabled
 
-`examples/anolis-runtime.yaml` ships with `automation.enabled: false`. Before
-starting, set `automation.enabled: true` and `behavior_tree`, and add the
-`parameters` and `mode_transition_hooks` blocks from
-[Runtime Parameters](#runtime-parameters). Without the hook, step 4 returns
-HTTP 409.
+`examples/automation/anolis-runtime.yaml` has automation on, with a tree, a
+parameter, a fault hook and `safety.safe_state`. Without the hook, step 4 would
+return HTTP 409. Its provider `command` is `./bin/anolis-provider-sim`, as the
+simulator quickstart has it: in a source checkout, set it to your build of
+anolis-provider-sim, and start from the repository root.
 
 ```bash
 # Linux
-./build/dev-release/core/anolis-runtime --config ./examples/anolis-runtime.yaml
+./build/dev-release/core/anolis-runtime --config ./examples/automation/anolis-runtime.yaml
 
 # Windows
-.\build\dev-windows-release\core\Release\anolis-runtime.exe --config .\examples\anolis-runtime.yaml
+.\build\dev-windows-release\core\Release\anolis-runtime.exe --config .\examples\automation\anolis-runtime.yaml
 ```
 
 ### 2) Verify startup mode
@@ -415,7 +470,7 @@ curl -s http://127.0.0.1:8080/v0/parameters | jq
 
 curl -s -X POST http://127.0.0.1:8080/v0/parameters \
   -H "Content-Type: application/json" \
-  -d '{"name":"temp_setpoint","value":30.0}' | jq
+  -d '{"name":"temp_setpoint","value":40.0}' | jq
 ```
 
 ### 4) Move into AUTO
