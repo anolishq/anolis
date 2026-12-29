@@ -93,6 +93,37 @@ bool ensure_sequence(const YAML::Node &node, const std::string &path, std::strin
     return true;
 }
 
+// Where a YAML merge key `<<` is, or nullopt. yaml-cpp keeps it as an ordinary
+// key, so what it should bring in would be left at the defaults (#1096). Quoted,
+// it is an ordinary key to YAML as well. `seen` ends the walk at a node an alias
+// leads back to.
+std::optional<std::string> find_merge_key(const YAML::Node &node, const std::string &path,
+                                          std::vector<YAML::Node> &seen) {
+    if ((!node.IsMap() && !node.IsSequence()) ||
+        std::ranges::any_of(seen, [&node](const YAML::Node &other) { return other.is(node); })) {
+        return std::nullopt;
+    }
+    seen.push_back(node);
+    if (node.IsSequence()) {
+        for (std::size_t i = 0; i < node.size(); ++i) {
+            if (auto found = find_merge_key(node[i], std::format("{}[{}]", path, i), seen)) {
+                return found;
+            }
+        }
+        return std::nullopt;
+    }
+    for (const auto &entry : node) {
+        const std::string key = entry.first.IsScalar() ? entry.first.Scalar() : "?";
+        if (key == "<<" && entry.first.Tag() != "!") {
+            return std::format("{} (line {})", path.empty() ? "the top level" : path, entry.first.Mark().line + 1);
+        }
+        if (auto found = find_merge_key(entry.second, path.empty() ? key : std::format("{}.{}", path, key), seen)) {
+            return found;
+        }
+    }
+    return std::nullopt;
+}
+
 void warn_unknown_keys(const YAML::Node &node, const std::string &path,
                        std::initializer_list<const char *> valid_keys) {
     if (!node || !node.IsMap()) {
@@ -813,6 +844,12 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
         YAML::Node yaml = YAML::LoadFile(config_path);
         if (!yaml.IsMap()) {
             error = "Config root must be a map";
+            return false;
+        }
+        std::vector<YAML::Node> seen;
+        if (const auto place = find_merge_key(yaml, "", seen)) {
+            error = "the YAML merge key '<<' in " + *place +
+                    " is not supported; write the keys it should bring in where they are used";
             return false;
         }
 

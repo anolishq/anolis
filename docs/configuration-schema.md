@@ -25,6 +25,9 @@ Supported runtime YAML sections:
 Unknown keys at the top level and in every section are warned about and
 ignored. The schema allows unknown keys everywhere, as the runtime does.
 
+The YAML merge key `<<` is refused wherever it is, since the runtime does not
+merge. Anchors and aliases work.
+
 ## `runtime`
 
 Purpose: runtime identity and startup/shutdown timing.
