@@ -42,11 +42,11 @@ is a complete example, and the workbench writes projects in the same layout.
   the entry's own path holds a different file of the same name. The install has no
   YAML parser, so an entry must be a plain `<key>: config/<file>` line, two
   spaces in, with LF line ends, and given once: a map on one line, an anchor or
-  alias, an entry from a merge key, a quoted key, or a space or quote in the key
-  or the path stops the bundle step too. Each named file gets the same checks as
-  the others, so one with a token, or with a provider that `components.providers`
-  does not pin, stops the bundle step, even when it is not the variant you
-  install (#1047).
+  alias, an entry from a merge key, a quoted key, a space in the key or the path,
+  or a quote in the file name stops the bundle step too. Each named file gets the
+  same checks as the others, so one with a token, or with a provider that
+  `components.providers` does not pin, stops the bundle step, even when it is not
+  the variant you install (#1047).
 - The directory's name is the installed project's name. A path written as
   `../anolis-projects/projects/<name>/config/<file>` or
   `.../behaviors/<file>`, where `<name>` is lower case letters, digits and `-`,

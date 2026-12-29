@@ -4525,7 +4525,7 @@ for rc in rts:
     # produce a bundle whose checksums pass but whose runtime crash-loops.
     try:
         doc = yaml.safe_load(text) or {}
-    except (yaml.YAMLError, ValueError):  # the message quotes the file
+    except Exception:  # a bad tag raises any of several, and the message can quote the file
         sys.exit(f"{rc.name}: not a runtime config: it holds a tag or a value that cannot be loaded")
     if not isinstance(doc, dict):
         sys.exit(f"{rc.name}: not a runtime config: it holds no top-level keys")

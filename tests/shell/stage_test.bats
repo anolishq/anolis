@@ -630,12 +630,12 @@ HOW
     _named_variant telemetry config/tele.yaml
     printf 'providers: {a: b}\n' > "${PROJECT_DIR}/config/tele.yaml"
     _refuses "tele.yaml: not a runtime config: providers is not a list of mappings"
-    printf 'mqtt:\n  password: !vault hunter2\n' > "${PROJECT_DIR}/config/tele.yaml"
-    _refuses "tele.yaml: not a runtime config: "
-    [[ "${output}" != *hunter2* ]]
-    printf 'mqtt:\n  password: !!int hunter2\n' > "${PROJECT_DIR}/config/tele.yaml"
-    _refuses "tele.yaml: not a runtime config: "
-    [[ "${output}" != *hunter2* ]]
+    local tag
+    for tag in '!vault' '!!int' '!!bool' '!!timestamp'; do
+        printf 'mqtt:\n  password: %s hunter2\n' "${tag}" > "${PROJECT_DIR}/config/tele.yaml"
+        _refuses "tele.yaml: not a runtime config: "
+        [[ "${output}" != *hunter2* ]]
+    done
     [ "$(id -u)" -ne 0 ] || skip "root reads every file"
     _named_variant telemetry sub/anolis-runtime.telemetry.yaml
     mkdir "${PROJECT_DIR}/sub"
