@@ -351,8 +351,8 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
         asked = true;
         // K2 for the inventory (#1131): sent only to the provider it was
         // checked against. A withdraw or publish since gives a new generation.
-        const auto now = provider_registry.inventory();
-        const registry::PublishedProvider* current = now->find_provider(provider_id);
+        const auto published_now = provider_registry.inventory();
+        const registry::PublishedProvider* current = published_now->find_provider(provider_id);
         if (current == nullptr || current->generation != result.checked_generation) {
             result.error_message = std::format(
                 "Provider {} was withdrawn for a restart while this call waited; nothing was sent", provider_id);
