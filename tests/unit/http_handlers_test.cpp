@@ -17,12 +17,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -3348,6 +3350,89 @@ TEST_F(HttpAutomationTreeTest, AFailedStatusSaysWhetherTheEngineFaultedOrTheTree
     EXPECT_EQ("terminal_failure", reason_of("<AlwaysFailure/>")) << "a new run after the fault";
 
     bt_runtime->stop();
+}
+
+// #1106: each field of the reply carries its own number, none scaled.
+TEST(TickLatenessJsonTest, EachFieldCarriesItsOwnNumber) {
+    EXPECT_EQ(encode_tick_lateness({.period_ms = 100,
+                                    .window_ticks = 600,
+                                    .p50_ms = 0.068,
+                                    .p99_ms = 40.15,
+                                    .max_ms = 640.141,
+                                    .ticks = 987,
+                                    .missed_ticks = 26,
+                                    .run_max_ms = 2000.07,
+                                    .overdue_ms = 0.021}),
+              nlohmann::json::parse(R"({"period_ms": 100, "window_ticks": 600, "p50_ms": 0.068, "p99_ms": 40.15,
+                  "max_ms": 640.141, "ticks": 987, "missed_ticks": 26, "run_max_ms": 2000.07, "overdue_ms": 0.021})"));
+}
+
+// #1106: how late the ticks start, null until the run has ticked, and answered
+// while a tick hangs in a device call.
+TEST_F(HttpAutomationTreeTest, StatusReportsTickLatenessWhileATickHangs) {
+    std::promise<void> release;
+    const std::shared_future<void> released = release.get_future().share();
+    std::atomic<bool> hung{false};
+    auto mock = std::make_shared<NiceMock<MockProviderHandle>>();
+    ON_CALL(*mock, is_available()).WillByDefault(Return(true));
+    ON_CALL(*mock, list_devices(_)).WillByDefault(Invoke([](std::vector<Device>& devices) {
+        devices.emplace_back().set_device_id("dev1");
+        return true;
+    }));
+    ON_CALL(*mock, describe_device(_, _))
+        .WillByDefault(Invoke([](const std::string&, DescribeDeviceResponse& response) {
+            response.mutable_device()->set_device_id("dev1");
+            auto* function = response.mutable_capabilities()->add_functions();
+            function->set_name("step");
+            function->set_function_id(1);
+            return true;
+        }));
+    ON_CALL(*mock, call(_, _, _, _, _)).WillByDefault(Invoke([&](auto&&...) {
+        hung = true;
+        released.wait();
+        return true;
+    }));
+    provider_registry->add_provider("sim0", mock);
+    registry->discover_provider("sim0", *mock);
+    call_router->set_mode_manager(mode_manager.get(), "BLOCK");
+    write_file(tree_path, R"(<root BTCPP_format="4"><BehaviorTree ID="Main">)"
+                          R"(<CallDevice device_handle="sim0/dev1" function_name="step"/></BehaviorTree></root>)");
+    ASSERT_TRUE(bt_runtime->load(automation::AutomationDefinitionRef{tree_path.string()}).ok);
+    client->set_read_timeout(5, 0);
+
+    const auto lateness = [&]() -> nlohmann::json {
+        auto res = client->Get("/v0/automation/status");
+        if (!res || res->status != 200) {
+            ADD_FAILURE() << "no answer";
+            return "(no answer)";
+        }
+        return nlohmann::json::parse(res->body).value("tick_lateness", nlohmann::json("(absent)"));
+    };
+    EXPECT_TRUE(lateness().is_null());
+
+    std::string error;
+    ASSERT_TRUE(bt_runtime->start(error)) << error;
+    ASSERT_TRUE(mode_manager->set_mode(automation::RuntimeMode::AUTO, error)) << error;
+    nlohmann::json late;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    do {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        late = lateness();
+    } while (std::chrono::steady_clock::now() < deadline && !(late.is_object() && late["overdue_ms"] > 300.0));
+    EXPECT_TRUE(hung.load());
+    release.set_value();
+    bt_runtime->stop();
+
+    ASSERT_TRUE(late.is_object()) << late;
+    EXPECT_GT(late["overdue_ms"], 300.0);
+    EXPECT_EQ(late["period_ms"], 100);
+    EXPECT_EQ(late["ticks"], 1);
+    EXPECT_EQ(late["window_ticks"], 1);
+    for (const char* field : {"p50_ms", "p99_ms", "max_ms", "run_max_ms"}) {
+        EXPECT_TRUE(late[field].is_number_float()) << field;
+    }
+    EXPECT_TRUE(late["missed_ticks"].is_number_unsigned());
+    EXPECT_EQ(late.size(), 9u);
 }
 #endif  // ANOLIS_ENABLE_AUTOMATION
 

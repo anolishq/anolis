@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://anolishq.github.io/schemas/anolis/telemetry/telemetry-health-timeseries.schema.v1.json",
   "title": "Anolis Health Timeseries Contract v1",
-  "description": "Logical row contracts for the anolis_provider_health and anolis_device_health measurements ingested by the runtime health snapshot task. Metric fields are parsed from the provider metrics map using the reserved-key vocabulary (anolis-provider-sdk docs/metrics.md, watchdog keys included); unknown or unparseable keys are never written.",
+  "description": "Logical row contracts for the anolis_provider_health, anolis_device_health and anolis_automation_health measurements ingested by the runtime health snapshot task. Provider and device metric fields are parsed from the provider metrics map using the reserved-key vocabulary (anolis-provider-sdk docs/metrics.md, watchdog keys included); unknown or unparseable keys are never written.",
   "oneOf": [
     {
       "type": "object",
@@ -263,6 +263,114 @@
             },
             "excluded": {
               "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "measurement",
+        "timestamp_ms",
+        "tags",
+        "fields"
+      ],
+      "properties": {
+        "measurement": {
+          "type": "string",
+          "const": "anolis_automation_health"
+        },
+        "timestamp_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "runtime_name"
+          ],
+          "properties": {
+            "runtime_name": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "execution_status",
+            "period_ms",
+            "window_ticks",
+            "p50_ms",
+            "p99_ms",
+            "max_ms",
+            "ticks",
+            "missed_ticks",
+            "run_max_ms",
+            "overdue_ms"
+          ],
+          "properties": {
+            "execution_status": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "running",
+                "blocked",
+                "failed",
+                "completed",
+                "unknown"
+              ],
+              "description": "Automation's execution_status when the row was sampled. The other fields are current while it is running or blocked; otherwise they are the last run's, repeated."
+            },
+            "period_ms": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Time between two ticks' nominal times."
+            },
+            "window_ticks": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Ticks behind p50_ms, p99_ms and max_ms: the run's latest, at most 60 s' worth."
+            },
+            "p50_ms": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Median tick lateness over the window."
+            },
+            "p99_ms": {
+              "type": "number",
+              "minimum": 0,
+              "description": "99th percentile of tick lateness over the window (nearest rank)."
+            },
+            "max_ms": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Largest tick lateness over the window."
+            },
+            "ticks": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Ticks started this run, a run being one entry to AUTO."
+            },
+            "missed_ticks": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Ticks this run that had not started when the next was due: held up by a stall, and run late, or passed over during a refused transition out of AUTO, and never run. Can exceed ticks."
+            },
+            "run_max_ms": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Largest tick lateness this run."
+            },
+            "overdue_ms": {
+              "type": "number",
+              "minimum": 0,
+              "description": "How long the oldest tick not started had been due when the row was sampled; 0 when none was owed. Can be a fraction of a millisecond on a healthy runtime."
             }
           }
         }

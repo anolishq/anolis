@@ -182,6 +182,17 @@
     "status": {
      "code": "OK",
      "message": "ok"
+    },
+    "tick_lateness": {
+     "max_ms": "<number>",
+     "missed_ticks": "<number>",
+     "overdue_ms": "<number>",
+     "p50_ms": "<number>",
+     "p99_ms": "<number>",
+     "period_ms": 50,
+     "run_max_ms": "<number>",
+     "ticks": "<number>",
+     "window_ticks": "<number>"
     }
    },
    "request": "GET /v0/automation/status",
