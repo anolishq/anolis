@@ -3547,8 +3547,8 @@ _removable_prefix() {
 # holding any file is moved aside, the prefix is removed as one canonical path,
 # and the journal is moved back. One holding only empty directories, such as
 # the runs/ the runtime creates at startup, is empty and goes with the prefix
-# (#328); so is one whose only file is the marker the install itself wrote at
-# its top (#1147). Empty means the walk finished and found no other file: a
+# (#328); so is one whose only file is the empty marker the install itself
+# wrote at its top (#1147). Empty means the walk finished and found no other file: a
 # find that fails partway keeps the journal. Prints the kept directory (if any)
 # on stdout.
 # Pure: acts on the path given, so the bats suite can cover it without root.
@@ -3560,7 +3560,7 @@ _remove_prefix_keeping_data() {
     # Two walks, so that the marker is told by its depth and not by a -path
     # pattern, which a prefix with glob characters would widen.
     found=$(find "${data}" -mindepth 2 ! -type d -print -quit 2>/dev/null \
-        && find "${data}" -mindepth 1 -maxdepth 1 ! -type d ! \( -type f -name "${STORE_MARKER}" \) -print -quit 2>/dev/null) || walk_rc=$?
+        && find "${data}" -mindepth 1 -maxdepth 1 ! -type d ! \( -type f -size 0 -name "${STORE_MARKER}" \) -print -quit 2>/dev/null) || walk_rc=$?
     if [[ ! -d "${data}" || -L "${data}" ]] || [[ ${walk_rc} -eq 0 && -z "${found}" ]]; then
         rm -rf --one-file-system -- "${prefix}"
         return

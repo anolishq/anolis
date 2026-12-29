@@ -196,6 +196,13 @@ _assert_kept() {
     [ -f "${P}/anolis-data/runs/.anolis-store" ]
 }
 
+@test "1147: a marker with anything written in it is not the install's, and is kept" {
+    mkdir -p "${P}/anolis-data/runs"
+    printf 'disk 3, spring run\n' >"${P}/anolis-data/.anolis-store"
+    _assert_kept
+    [ "$(cat "${P}/anolis-data/.anolis-store")" = 'disk 3, spring run' ]
+}
+
 @test "1147: a prefix with glob characters does not widen what the marker is" {
     P="${FIX}/opt/a*"
     mkdir -p "${P}/bin" "${P}/anolis-data/anolis-data"
