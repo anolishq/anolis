@@ -185,6 +185,9 @@ Notes:
      still run the call, so a reading that shows no change does not prove that
      it will not.
 
+   The field speaks for this request only. When a call has failed with `true`
+   and the next try gives `false`, the first one may still have run.
+
    Take an error reply without the field, or no reply at all, as `true`. The
    `401`, `403` and `415` refusals do not have it; they come before the call is
    read, and nothing was sent.

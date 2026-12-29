@@ -417,13 +417,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/CallErrorResponse'
         "404":
-          description: Provider, device or function not found
+          description: Provider, device or function not found, or the provider answered so
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CallErrorResponse'
         "409":
-          description: Refused in this mode, while the stop is latched, or too soon after the last call
+          description: Refused in this mode, while the stop is latched, too soon after the last call, or by the provider
           content:
             application/json:
               schema:
@@ -1555,7 +1555,8 @@ components:
             Whether the provider may have run the call. False only when the
             runtime knows that the call did not reach the provider. True does
             not say that it ran: read the device's state before calling again.
-            Take a reply without this field as true. The runtime sends it with
+            It speaks for this request only: a false does not cancel an earlier
+            true for the same command. Take a reply without this field as true. The runtime sends it with
             every error reply to a call it has read; it is not in `required` so
             that replies recorded before it existed still validate.
     ModeResponse:
