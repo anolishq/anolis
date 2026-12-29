@@ -75,7 +75,7 @@ a hook that makes the outputs safe, and check the outputs before you stop it.
 At startup, once the providers have reported their devices, the runtime checks
 the devices, functions and signals the tree names (#824), and again after it
 restarts a provider. The tree still loads, and `AUTO` is not refused:
-a finding says that the machine lacks something, not that the run will fail.
+a finding says that the tree and the machine do not fit, not that the run will fail.
 
 | Node | Checked |
 | --- | --- |
@@ -114,8 +114,8 @@ Each finding is logged and listed in `preflight` of
   `device_unverified` until the health is next read, when any provider
   restarts.
 - A node that reads a signal the runtime does not poll fails at each tick,
-  unless the provider sends that signal without being asked. No setting makes
-  the runtime poll it: its provider has to give the hint.
+  unless the provider sends that signal along with one the runtime does poll. No
+  setting makes the runtime poll it: its provider has to give the hint.
 
 ## Manual Gating Policy in AUTO
 

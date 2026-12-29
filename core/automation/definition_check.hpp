@@ -42,7 +42,7 @@ struct DeclaredUse {
     std::string args_error;  ///< Why literal arguments could not be read; `args` is then empty.
 };
 
-/** @brief A device, function, signal or argument the machine does not have. */
+/** @brief A device, function, signal or argument that does not fit the machine. */
 struct DefinitionFinding {
     enum class Cause {
         UnknownDevice,
