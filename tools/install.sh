@@ -1427,7 +1427,7 @@ _print_config_refusal() {
     else
         log_info "  The file is the one this machine already had; fix it in ${cfg}, then install again."
     fi
-    [[ "${why}" != *"yaml-cpp: error at line "* ]] \
+    [[ "${why}" != *"yaml-cpp: error at line "* && "${why}" != *" (line "* ]] \
         || log_info "  The installer can have added a line or two above, so look a little higher than the line named."
 }
 
