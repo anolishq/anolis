@@ -354,7 +354,8 @@ Notes:
 6. `GET /v0/automation/status`. `preflight` lists the devices, functions,
    signals and call arguments in the automation definition that the machine does
    not have, and counts what was not checked
-   ([automation.md](automation.md#names-checked-against-the-machine)).
+   ([automation.md](automation.md#names-checked-against-the-machine)). `tick_lateness` says how late
+   automation's ticks started ([tick lateness](automation.md#tick-lateness)).
 
 ### Runs
 

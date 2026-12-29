@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "automation/tick_lateness.hpp"
+
 /**
  * @file automation_engine.hpp
  * @brief Neutral automation-engine seam (#6 / epic anolishq/anolis#111, Phase 0).
@@ -90,6 +92,7 @@ struct AutomationStatusView {
     std::string last_error;
     nlohmann::json engine_diagnostics = nlohmann::json::object();  ///< UNSTABLE / non-contractual.
     std::vector<CallFailureView> call_failures;                    ///< Calls that failed this run (#678).
+    std::optional<TickLatenessView> tick_lateness;                 ///< Unset until the run has ticked (#1106).
 };
 
 /**

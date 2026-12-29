@@ -62,6 +62,7 @@ if(ANOLIS_ENABLE_AUTOMATION)
         runtime_definition_check_test.cpp
         runtime_mode_hooks_test.cpp
         subtree_service_context_test.cpp
+        tick_lateness_test.cpp
     )
 endif()
 

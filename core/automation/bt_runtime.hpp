@@ -15,6 +15,7 @@
 #include "automation/automation_engine.hpp"
 #include "automation/bt_services.hpp"
 #include "automation/definition_check.hpp"
+#include "automation/tick_lateness.hpp"
 
 // BehaviorTree.CPP forward declarations
 namespace BT {
@@ -320,6 +321,7 @@ private:
     std::string last_error_;
     uint64_t error_count_ = 0;
     std::vector<CallFailureView> call_failures_;  // this run's failed device calls (#678)
+    TickLateness tick_lateness_;                  // this run's ticks (#1106)
 
     // Event emitter (optional, for error notifications)
     std::shared_ptr<events::EventEmitter> event_emitter_;

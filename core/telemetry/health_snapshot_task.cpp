@@ -15,14 +15,16 @@ namespace telemetry {
 HealthSnapshotTask::HealthSnapshotTask(int interval_ms, std::string runtime_name,
                                        registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,
                                        provider::ProviderSupervisor *supervisor, InfluxSink &sink,
-                                       health::StalenessPolicy staleness_policy)
+                                       health::StalenessPolicy staleness_policy,
+                                       AutomationHealthSource automation_health)
     : interval_ms_(interval_ms),
       runtime_name_(std::move(runtime_name)),
       provider_registry_(provider_registry),
       state_cache_(state_cache),
       supervisor_(supervisor),
       sink_(sink),
-      staleness_policy_(std::move(staleness_policy)) {}
+      staleness_policy_(std::move(staleness_policy)),
+      automation_health_(std::move(automation_health)) {}
 
 HealthSnapshotTask::~HealthSnapshotTask() { stop(); }
 
@@ -60,10 +62,18 @@ void HealthSnapshotTask::loop() {
             }
         }
 
+        const auto now_ms = [] { return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count(); };
+
+        if (automation_health_) {
+            if (const auto row = automation_health_()) {
+                sink_.enqueue_lines({format_automation_health_line(*row, runtime_name_, now_ms())});
+            }
+        }
+
         auto snapshot =
             health::collect_providers_health(provider_registry_, state_cache_, supervisor_, staleness_policy_);
 
-        const int64_t timestamp_ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+        const int64_t timestamp_ms = now_ms();
 
         std::vector<std::string> lines;
         for (const auto &ps : snapshot) {

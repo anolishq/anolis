@@ -1856,6 +1856,7 @@ components:
         - run_id
         - preflight
         - call_failures
+        - tick_lateness
       properties:
         status:
           $ref: '#/components/schemas/Status'
@@ -1930,6 +1931,77 @@ components:
             none did. Entering AUTO or loading a definition starts a new run
             and clears it. Each refused or failed call also emits an
             automation_call_failed event.
+        tick_lateness:
+          oneOf:
+            - $ref: '#/components/schemas/AutomationTickLateness'
+            - type: "null"
+          description: >-
+            How late automation's ticks started, or null until the current run
+            has ticked. Entering AUTO or loading a definition starts a new run.
+            Leaving AUTO keeps the last run's numbers: they are current while
+            execution_status is "running" or "blocked".
+    AutomationTickLateness:
+      type: object
+      additionalProperties: false
+      required:
+        - period_ms
+        - window_ticks
+        - p50_ms
+        - p99_ms
+        - max_ms
+        - ticks
+        - missed_ticks
+        - run_max_ms
+        - overdue_ms
+      description: >-
+        How far each tick started after its nominal time. Nominal times are one
+        period apart, and a late tick does not move the next one's. Ticks a
+        stall held up run late, one after the other. Ticks due while a
+        transition out of AUTO waits for its before-hooks are passed over and
+        never run; if the transition is refused, the next tick's lateness counts
+        from the oldest of them. "Run" is one entry to AUTO, not a run of
+        /v0/runs. If AUTO is left while a tick hangs, that stall is only ever in
+        overdue_ms, while it lasts, and so are ticks passed over during a
+        transition that goes through, for up to one period after it. On Linux,
+        time the machine spends suspended is not seen: the clock does not count
+        it.
+      properties:
+        period_ms:
+          type: integer
+          minimum: 1
+          description: The time between two nominal times, 1000 / automation.tick_rate_hz in whole milliseconds.
+        window_ticks:
+          type: integer
+          minimum: 1
+          description: >-
+            Ticks behind p50_ms, p99_ms and max_ms: this run's latest, at most
+            60 s' worth at the nominal period.
+        p50_ms: { type: number, minimum: 0, description: Median lateness over the window. }
+        p99_ms: { type: number, minimum: 0, description: 99th percentile of lateness over the window (nearest rank). }
+        max_ms:
+          type: number
+          minimum: 0
+          description: >-
+            Largest lateness over the window. After a stall longer than 60 s the
+            ticks that catch up push it out at once; run_max_ms keeps it. A
+            stall in the run's last tick is in run_max_ms only.
+        ticks: { type: integer, minimum: 1, description: Ticks started this run. }
+        missed_ticks:
+          type: integer
+          minimum: 0
+          description: >-
+            Ticks this run that had not started when the next was due: those a
+            stall held up, which still ran, late, and those passed over, which
+            never ran. It can exceed ticks.
+        run_max_ms: { type: number, minimum: 0, description: Largest lateness this run. }
+        overdue_ms:
+          type: number
+          minimum: 0
+          description: >-
+            How long the oldest tick not started has been due, at the time of
+            the request; 0 when none is owed. It grows while a tick hangs or a
+            transition out of AUTO waits. On a healthy runtime it can be a
+            fraction of a millisecond, more often at a high tick rate.
     AutomationPreflight:
       type: object
       additionalProperties: false

@@ -40,6 +40,7 @@ jobs:
       pins: ${{ steps.tlafilter.outputs.pins }}
       tla: ${{ steps.tlafilter.outputs.tla }}
       markdown: ${{ steps.tlafilter.outputs.markdown }}
+      guide: ${{ steps.tlafilter.outputs.guide }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -131,7 +132,8 @@ jobs:
               - '.github/workflows/ci.yml'
       # What the TLA+ job reads. The model check depends only on tla/, the
       # tla_tools pin and the job; the wording check reads every tracked *.md.
-      # The compatibility lane reads the provider_sim pin.
+      # The compatibility lane reads the provider_sim pin, and runs the trees of
+      # the authoring guide (#821), which code and native leave out as Markdown.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: tlafilter
         with:
@@ -144,6 +146,8 @@ jobs:
               - '.github/workflows/ci.yml'
             markdown:
               - '**/*.md'
+            guide:
+              - 'docs/automation-authoring.md'
 
   changelog:
     # Adding the label starts no run of its own: a run for `labeled` would cancel
@@ -571,7 +575,7 @@ jobs:
   anolis-provider-compat:
     name: anolis-provider-compat
     needs: [changes]
-    if: needs.changes.outputs.native == 'true' || needs.changes.outputs.pins == 'true'
+    if: needs.changes.outputs.native == 'true' || needs.changes.outputs.pins == 'true' || needs.changes.outputs.guide == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
 
