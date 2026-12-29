@@ -51,7 +51,8 @@ struct DefinitionFinding {
         UnknownFunction,
         NotAllowedInAuto,  ///< The function's allowed_modes leaves out AUTO (#566).
         InvalidArguments,
-        UnknownSignal
+        UnknownSignal,
+        SignalNotPolled  ///< The device has it, but its provider gives it no poll hint (#1173).
     };
     Cause cause = Cause::UnknownDevice;
     std::string device_handle;

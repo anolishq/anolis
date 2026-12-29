@@ -30,7 +30,8 @@ using anolis::automation::MissingReport;
 using anolis::automation::MissingReports;
 using anolis::automation::UseCounts;
 
-// p0 lists dev1, with set(value: double 0..10, required), stop() and the signal temp.
+// p0 lists dev1, with set(value: double 0..10, required), stop(), the signal
+// temp and the signal altitude, which has no poll hint.
 class DefinitionCheckTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -65,7 +66,11 @@ protected:
         stop.function_name = "stop";
         stop.allowed_modes = stop_modes;
         device.capabilities.functions_by_id = {{"set", set}, {"stop", stop}};
-        device.capabilities.signals_by_id["temp"].signal_id = "temp";
+        for (const std::string id : {"temp", "altitude"}) {
+            auto &signal = device.capabilities.signals_by_id[id];
+            signal.signal_id = id;
+            signal.is_polled = id == "temp";
+        }
         registry_.publish_provider("p0", nullptr, {device}, unregistered);
     }
 
@@ -144,6 +149,21 @@ TEST_F(DefinitionCheckTest, EachNameTheMachineLacksIsFound) {
               lines(result));
     EXPECT_EQ("3 calls, 0 args, 2 signals", text(result.checked));
     EXPECT_EQ("0 calls, 3 args, 0 signals", text(result.not_checked)) << "nothing to check these arguments against";
+}
+
+// #1173: the signal is there, but the runtime does not ask for it.
+TEST_F(DefinitionCheckTest, ASignalThatIsNotPolledIsFound) {
+    const std::string message = "p0/dev1/altitude is not polled: its provider gives it no poll_hint_hz";
+    const Lines expected{"signal_not_polled p0/dev1 - altitude: " + message};
+    const std::string read = R"(<ReadSignal device_handle="p0/dev1" signal_id="altitude" value="{a}"/>)";
+    const std::string quality = R"(<CheckQuality device_handle="p0/dev1" signal_id="altitude"/>)";
+    EXPECT_EQ(expected, lines(check(read)));
+    EXPECT_EQ(expected, lines(check(quality)));
+    const auto both = check(read + quality);
+    EXPECT_EQ(expected, lines(both));
+    ASSERT_EQ(1U, both.findings.size());
+    EXPECT_EQ(2U, both.findings[0].where.size());
+    EXPECT_EQ("0 calls, 0 args, 2 signals", text(both.checked));
 }
 
 TEST_F(DefinitionCheckTest, LiteralArgumentsAreValidated) {

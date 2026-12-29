@@ -484,7 +484,8 @@ void Runtime::preflight_automation_definition(const std::string &provider_id) co
                                  (finding.function ? "/" + *finding.function : "") +
                                  (finding.signal_id ? "/" + *finding.signal_id : "") + ": " + finding.message + " (" +
                                  joined(finding.where) + ")";
-        if (finding.cause == Cause::DeviceAbsent || finding.cause == Cause::DeviceUnverified) {
+        if (finding.cause == Cause::DeviceAbsent || finding.cause == Cause::DeviceUnverified ||
+            finding.cause == Cause::SignalNotPolled) {
             LOG_WARN(line);
         } else {
             LOG_ERROR(line);

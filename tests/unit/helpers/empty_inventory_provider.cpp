@@ -60,6 +60,8 @@
 // `--count-health <path>` it appends a line to <path> for each GetHealth, and
 // with `--undescribed` it lists broken0, whose DescribeDevice fails. With
 // `--fail-health-when <path>`, every GetHealth fails while that file exists.
+// `--no-hint-if <path>` is --stop-chain-no-hint if that file exists when it
+// starts, so a restart can add a hint (#1173).
 
 #include <array>
 #include <chrono>
@@ -270,6 +272,8 @@ int main(int argc, char **argv) {
             stop_chain_actuating = true;
         } else if (std::string(argv[i]) == "--stop-chain-no-hint") {
             stop_chain_no_hint = true;
+        } else if (std::string(argv[i]) == "--no-hint-if" && i + 1 < argc) {
+            stop_chain_no_hint = marker_present(argv[i + 1]);
         } else if (std::string(argv[i]) == "--stop-chain-estop") {
             stop_chain_estop = true;
         } else if (std::string(argv[i]) == "--close-stdin-after-hello") {

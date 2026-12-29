@@ -72,6 +72,8 @@ const char *to_string(Cause cause) {
             return "invalid_arguments";
         case Cause::UnknownSignal:
             return "unknown_signal";
+        case Cause::SignalNotPolled:
+            return "signal_not_polled";
     }
     return "unknown_device";
 }
@@ -119,7 +121,16 @@ DefinitionCheck check_definition(const registry::Inventory &inventory, const con
                 reached = true;
                 const auto &functions = device->capabilities.functions_by_id;
                 const auto function = call ? functions.find(*use.name) : functions.end();
-                exists = call ? function != functions.end() : device->capabilities.signals_by_id.contains(*use.name);
+                const auto &signals = device->capabilities.signals_by_id;
+                const auto signal = call ? signals.end() : signals.find(*use.name);
+                exists = call ? function != functions.end() : signal != signals.end();
+                // The flag StateCache picks what it polls by. The message does not say
+                // that no reading arrives: a provider may send one nobody asked for.
+                if (signal != signals.end() && !signal->second.is_polled) {
+                    find(Cause::SignalNotPolled,
+                         std::format("{}/{} is not polled: its provider gives it no poll_hint_hz", *use.device_handle,
+                                     *use.name));
+                }
                 if (function != functions.end()) {
                     const std::string automatic = mode_to_string(RuntimeMode::AUTO);
                     if (const auto modes = control::CallRouter::modes_excluding(function->second, automatic)) {

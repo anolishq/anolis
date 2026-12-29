@@ -96,7 +96,8 @@ providers:
     args: ["--exit-when", )"
             << file("exit") << R"(, "--stop-chain", )" << "\"" << dir_.generic_string() << "\""
             << R"(, "--sensor-unless", )" << file("no-sensor") << R"(, "--no-set-pwm-if", )" << file("no-set-pwm")
-            << R"(, "--slow-health-when", )" << file("slow-health") << more_args << R"(]
+            << R"(, "--slow-health-when", )" << file("slow-health") << R"(, "--no-hint-if", )" << file("no-hint")
+            << more_args << R"(]
     timeout_ms: 15000
     hello_timeout_ms: 5000
     ready_timeout_ms: 5000
@@ -294,6 +295,37 @@ TEST_F(RuntimeDefinitionCheckTest, ARestartChangesTheFindings) {
     fs::remove(dir_ / "no-set-pwm");
     crash_provider();
     EXPECT_TRUE(becomes(complete));
+}
+
+// #1173: chain_open is there, but without a hint the runtime does not poll it.
+// StateCache holds a reading of it exactly when the check finds nothing.
+TEST_F(RuntimeDefinitionCheckTest, ASignalWithoutAPollHintIsAWarningUntilARestartGivesOne) {
+    const std::string nodes = R"(<CheckQuality device_handle="bread0/gpio0" signal_id="chain_open"/>
+                                 <ReadSignal device_handle="bread0/gpio0" signal_id="chain_open" value="{v}"/>)";
+    const auto has_reading = [&] {
+        return runtime_->get_state_cache().get_signal_value("bread0/gpio0", "chain_open") != nullptr;
+    };
+    std::ofstream(dir_ / "chain") << "1";
+    touch("no-hint");
+    ASSERT_NO_FATAL_FAILURE(initialize(nodes));
+    EXPECT_EQ((Causes{{"bread0/gpio0/chain_open", "signal_not_polled"}}),
+              causes(runtime_->check_automation_definition()));
+    EXPECT_FALSE(has_reading()) << "initialize() has polled once";
+    EXPECT_TRUE(logged("WARN", "bread0/gpio0/chain_open is not polled: its provider gives it no poll_hint_hz")) << log_;
+
+    run();
+    fs::remove(dir_ / "no-hint");
+    crash_provider();
+    EXPECT_TRUE(wait_for([&] { return runtime_->check_automation_definition().findings.empty(); }));
+    EXPECT_TRUE(wait_for(has_reading));
+}
+
+TEST_F(RuntimeDefinitionCheckTest, ASignalWithAPollHintGivesNoFinding) {
+    std::ofstream(dir_ / "chain") << "1";
+    ASSERT_NO_FATAL_FAILURE(
+        initialize(R"(<ReadSignal device_handle="bread0/gpio0" signal_id="chain_open" value="{v}"/>)"));
+    EXPECT_TRUE(runtime_->check_automation_definition().findings.empty());
+    EXPECT_NE(nullptr, runtime_->get_state_cache().get_signal_value("bread0/gpio0", "chain_open"));
 }
 
 // other0 dies and is not restarted. The restart of bread0 finds its health

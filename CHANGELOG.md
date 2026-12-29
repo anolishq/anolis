@@ -55,6 +55,9 @@ commit messages only.
   is refused: such a tree still enters `AUTO`. A client that validates this
   response against a copy of the OpenAPI schema needs the new schema, which
   allows and requires the field.
+- That check also finds a tree that reads a signal the runtime does not poll, as
+  its provider gives it no `poll_hint_hz` (#1173). It logs a WARN and lists the
+  signal in `preflight` with the cause `signal_not_polled`.
 
 ### Changed
 
