@@ -82,8 +82,8 @@ commit messages only.
   more of failures, logs how long the device was gone and how many reads failed.
   At most four different messages from a device count as new within a minute, so
   messages that carry a changing value are limited too. The failed reads of an
-  outage under 10 s are counted by the next failure that is logged, and by no line
-  if none follows. The return is logged at INFO, so with `logging.level` at `warn`
+  outage under 10 s that had no line of its own are counted by the next failure
+  that is logged, and by no line if none follows. The return is logged at INFO, so with `logging.level` at `warn`
   or `error` neither it nor its count shows.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
