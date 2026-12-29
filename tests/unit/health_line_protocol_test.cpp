@@ -595,5 +595,18 @@ TEST(SinkRowsTest, TheSinkWritesTheRowsTheStorageEstimatorSizes) {
     ASSERT_EQ(lines.size(), 2u);
     written["device_health_all_metrics"] = lines[1];
 
+    AutomationHealthRow automation;
+    automation.execution_status = "running";
+    automation.tick_lateness = {.period_ms = 100,
+                                .window_ticks = 600,
+                                .p50_ms = 0.068,
+                                .p99_ms = 40.15,
+                                .max_ms = 640.141,
+                                .ticks = 864000,
+                                .missed_ticks = 6,
+                                .run_max_ms = 640.141,
+                                .overdue_ms = 0.0};
+    written["automation_health"] = format_automation_health_line(automation, "rig 1", kTimestampMs);
+
     EXPECT_EQ(written, rows);
 }

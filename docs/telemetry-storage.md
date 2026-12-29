@@ -92,6 +92,8 @@ held on disk      = on disk/day × (retention + one shard group)
 - **`polling.interval_ms` is the cadence of every polled signal.** A signal's
   `poll_hint_hz` does not change it, but one that declares none is never polled
   and never written.
+- **Automation adds a health row once its first tick has run**, and from then on in
+  every mode. The estimate counts it all day.
 - **The size of a row is exact but for its value.** The tool builds the rows as
   the runtime does, with your names. A test compares both with the same sample.
   It takes 17 characters for a double, the usual length of one with noise.

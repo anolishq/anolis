@@ -69,6 +69,7 @@ def test_rows_are_the_ones_the_sink_writes() -> None:
     made["provider_health"] = storage.provider_health_row("rig 1", "sim0", 4, t)
     made["device_health"] = storage.device_health_row(*where, t)
     made["device_health_all_metrics"] = storage.device_health_row(*where, t, metrics=storage.DEVICE_METRICS)
+    made["automation_health"] = storage.automation_health_row("rig 1", t)
     assert made == held
     assert storage.row_bytes(held["signal_double"]) == len(held["signal_double"]) + 1
 
