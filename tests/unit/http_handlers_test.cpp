@@ -961,6 +961,55 @@ TEST_F(HttpHandlersTest, PostCallFunctionNotFound) {
     EXPECT_TRUE(json["status"]["message"].get<std::string>().find("Function ID not found") != std::string::npos);
 }
 
+// A number that is not whole or not in the type's range is refused; get<Int>()
+// changes it to another number (#1178). Each literal is parsed as a request is.
+template <typename Int>
+std::optional<Int> DecodedInteger(const std::string& literal) {
+    Int value = 42;
+    std::string error;
+    if (decode_integer(nlohmann::json::parse(literal), "field", value, error)) {
+        EXPECT_EQ("", error) << literal;
+        return value;
+    }
+    EXPECT_EQ(42, value) << literal << " changed the value and was refused";
+    EXPECT_EQ(0U, error.find("'field' must be a whole number from ")) << error;
+    return std::nullopt;
+}
+
+TEST(DecodeInteger, TakesWhatTheTypeHoldsAndNothingElse) {
+    for (const std::string literal : {"true", "false", "null", "\"7\"", "[7]", "{}", "7.9", "-0.5", "1e-3", "1e300",
+                                      "-1e300", "18446744073709551616", "-9223372036854775809"}) {
+        EXPECT_EQ(std::nullopt, DecodedInteger<uint32_t>(literal)) << literal;
+        EXPECT_EQ(std::nullopt, DecodedInteger<uint64_t>(literal)) << literal;
+        EXPECT_EQ(std::nullopt, DecodedInteger<int64_t>(literal)) << literal;
+    }
+    for (const std::string literal : {"7", "7.0", "0.7e1"}) {
+        EXPECT_EQ(7U, DecodedInteger<uint32_t>(literal)) << literal;
+        EXPECT_EQ(7U, DecodedInteger<uint64_t>(literal)) << literal;
+        EXPECT_EQ(7, DecodedInteger<int64_t>(literal)) << literal;
+    }
+
+    EXPECT_EQ(0U, DecodedInteger<uint32_t>("-0.0"));
+    EXPECT_EQ(4294967295U, DecodedInteger<uint32_t>("4294967295"));
+    EXPECT_EQ(4294967295U, DecodedInteger<uint32_t>("4294967295.0"));
+    for (const std::string literal : {"-1", "-1.0", "4294967296", "4294967296.0", "4294967303", "-4294967289"}) {
+        EXPECT_EQ(std::nullopt, DecodedInteger<uint32_t>(literal)) << literal;
+    }
+
+    EXPECT_EQ(std::numeric_limits<uint64_t>::max(), DecodedInteger<uint64_t>("18446744073709551615"));
+    EXPECT_EQ(18446744073709549568U, DecodedInteger<uint64_t>("18446744073709549568.0"));
+    EXPECT_EQ(std::nullopt, DecodedInteger<uint64_t>("18446744073709551615.0")) << "reads as 2^64";
+    EXPECT_EQ(std::nullopt, DecodedInteger<uint64_t>("-1"));
+
+    EXPECT_EQ(std::numeric_limits<int64_t>::min(), DecodedInteger<int64_t>("-9223372036854775808"));
+    EXPECT_EQ(std::numeric_limits<int64_t>::max(), DecodedInteger<int64_t>("9223372036854775807"));
+    EXPECT_EQ(-9223372036854774784, DecodedInteger<int64_t>("-9223372036854774784.0"));
+    EXPECT_EQ(9223372036854774784, DecodedInteger<int64_t>("9223372036854774784.0"));
+    EXPECT_EQ(std::nullopt, DecodedInteger<int64_t>("9223372036854775808"));
+    EXPECT_EQ(std::nullopt, DecodedInteger<int64_t>("9223372036854775807.0")) << "reads as 2^63";
+    EXPECT_EQ(std::nullopt, DecodedInteger<int64_t>("-9223372036854775808.0")) << "may be a rounded -2^63 - 1";
+}
+
 // What an error reply says of a call that never left the handler, that the
 // session failed before it sent it, and that it failed without saying (#1170).
 TEST_F(HttpHandlersTest, AFailedPostCallSaysWhetherItMayHaveRun) {
