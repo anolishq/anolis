@@ -145,7 +145,7 @@ degraded/failed-device flags), both derived from one shared collector. Run ident
 (`<data_dir>/runs/index.jsonl`, synced to storage before each transition is reported, abandoned-run recovery,
 one open run at a time) — an internal file format, reached externally only via
 `/v0/runs*`. Historian *export* is `anolis-telemetry-export` (separate repo,
-pinned in `tools/install.sh`): an authenticated HTTP service (default :8091) that queries InfluxDB
+fallback version in `tools/install.sh`): an authenticated HTTP service (default :8091) that queries InfluxDB
 and serves guarded CSV/NDJSON/JSON exports; it never touches the runtime API.
 
 ## CLI / process
