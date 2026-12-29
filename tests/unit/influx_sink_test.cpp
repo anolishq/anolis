@@ -72,7 +72,7 @@ TEST(InfluxEscapeTest, EscapeTagHandlesAllSpecialChars) {
 // and space, and one at the end gets a character after it. The table is what
 // tests/observability writes to a real InfluxDB.
 TEST(InfluxEscapeTest, EscapeTagWritesWhatInfluxStores) {
-    std::ifstream in(std::filesystem::path(ANOLIS_SOURCE_DIR) / "tests/observability/fixtures/tag_values.json");
+    std::ifstream in(std::filesystem::path(ANOLIS_SOURCE_DIR) / "tests/contracts/telemetry-timeseries/tag-values.json");
     const auto cases = nlohmann::json::parse(in).at("cases");
     ASSERT_GE(cases.size(), 11u);
     for (const auto &c : cases) {

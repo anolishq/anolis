@@ -45,6 +45,9 @@ nothing left after escaping, is written as `(invalid)`. Escaping drops control
 characters, except `\n`, `\r` and `\t`, which become two visible characters.
 An id that ends in a backslash gets an `_` after it (`dev\` is stored as
 `dev\_`), because InfluxDB refuses such a tag value and the whole batch with it.
+Two ids that differ only in what is rewritten, such as `dev\` and `dev\_`, share
+one series. An id with a backslash and a space, then `\=`, then a `"` still costs
+its batch: InfluxDB reads that sequence as the start of a quoted string.
 
 ## Required fields
 

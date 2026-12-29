@@ -1,6 +1,6 @@
 """What InfluxDB stores for the tag values the runtime writes (#1029).
 
-`fixtures/tag_values.json` holds ids and the text escape_tag() in
+`tests/contracts/telemetry-timeseries/tag-values.json` holds ids and the text escape_tag() in
 core/telemetry/influx_sink.hpp writes for each; a unit test there checks that
 it does. Here that text goes to a real InfluxDB.
 """
@@ -15,7 +15,8 @@ import requests
 
 from tests.observability.harness import Influx
 
-CASES = json.loads((Path(__file__).parent / "fixtures" / "tag_values.json").read_text(encoding="utf-8"))["cases"]
+TABLE = Path(__file__).parents[1] / "contracts" / "telemetry-timeseries" / "tag-values.json"
+CASES = json.loads(TABLE.read_text(encoding="utf-8"))["cases"]
 
 
 def _write(influx: Influx, lines: list[str]) -> requests.Response:
