@@ -1,10 +1,13 @@
 #include "automation/definition_check.hpp"
 
-#include <algorithm>
 #include <format>
+#include <map>
+#include <set>
 #include <tuple>
+#include <utility>
 
 #include "control/call_router.hpp"
+#include "control/mode_manager.hpp"
 
 namespace anolis {
 namespace automation {
@@ -29,16 +32,24 @@ std::pair<Cause, std::string> judge_missing(const registry::Inventory &inventory
     if (published == nullptr) {
         return {Cause::UnknownDevice, lacks};
     }
-    const auto report = missing.find(provider);
-    if (report == missing.end() || report->second.generation != published->generation) {
+    const auto found = missing.find(provider);
+    const MissingReport *report =
+        found != missing.end() && found->second.generation == published->generation ? &found->second : nullptr;
+    if (report != nullptr) {
+        if (const auto absent = report->absent.find(handle); absent != report->absent.end()) {
+            return {Cause::DeviceAbsent,
+                    std::format("{} reports device '{}' missing: {}", provider, device, absent->second)};
+        }
+    }
+    if (const auto skipped = published->unregistered.find(device); skipped != published->unregistered.end()) {
+        return {Cause::DeviceUnverified, std::format("{} lists device '{}', but it could not be registered: {}",
+                                                     provider, device, skipped->second)};
+    }
+    if (report == nullptr) {
         return unverified("its health has not been read since a restart began");
     }
-    if (!report->second.unreadable.empty()) {
-        return unverified(std::format("its health could not be read ({})", report->second.unreadable));
-    }
-    if (const auto absent = report->second.absent.find(handle); absent != report->second.absent.end()) {
-        return {Cause::DeviceAbsent,
-                std::format("{} reports device '{}' missing: {}", provider, device, absent->second)};
+    if (!report->unreadable.empty()) {
+        return unverified(std::format("its health could not be read ({})", report->unreadable));
     }
     return {Cause::UnknownDevice, lacks};
 }
@@ -55,6 +66,8 @@ const char *to_string(Cause cause) {
             return "device_unverified";
         case Cause::UnknownFunction:
             return "unknown_function";
+        case Cause::NotAllowedInAuto:
+            return "not_allowed_in_auto";
         case Cause::InvalidArguments:
             return "invalid_arguments";
         case Cause::UnknownSignal:
@@ -66,35 +79,30 @@ const char *to_string(Cause cause) {
 DefinitionCheck check_definition(const registry::Inventory &inventory, const control::CallRouter &call_router,
                                  const std::vector<DeclaredUse> &uses, const MissingReports &missing) {
     DefinitionCheck result;
-    const auto key = [](const DefinitionFinding &f) {
-        return std::tie(f.device_handle, f.function, f.signal_id, f.cause, f.message);
+    // One finding however many places have it, in order of device, function, signal.
+    std::map<std::tuple<std::string, std::optional<std::string>, std::optional<std::string>, Cause, std::string>,
+             std::vector<std::string>>
+        findings;
+    std::set<std::string> unchecked;
+    const auto label = [](const std::optional<std::string> &value, bool left_out, const char *what) {
+        return value ? *value
+                     : (left_out ? std::format("(no {} given)", what) : std::format("({} set while running)", what));
     };
 
     for (const auto &use : uses) {
         const bool call = use.kind == DeclaredUse::Kind::Call;
-        const std::string target =
-            std::format("{}/{}", use.device_handle.value_or("(device set while running)"),
-                        use.name.value_or(call ? "(function set while running)" : "(signal set while running)"));
+        const std::string target = label(use.device_handle, use.device_left_out, "device") + "/" +
+                                   label(use.name, use.name_left_out, call ? "function" : "signal");
         const auto skip = [&](size_t UseCounts::*count, const std::string &what) {
             ++(result.not_checked.*count);
-            if (std::ranges::find(result.unchecked, what) == result.unchecked.end()) {
+            if (unchecked.insert(what).second) {
                 result.unchecked.push_back(what);
             }
         };
         const auto find = [&](Cause cause, const std::string &message) {
-            DefinitionFinding finding;
-            finding.cause = cause;
-            finding.device_handle = *use.device_handle;
-            (call ? finding.function : finding.signal_id) = use.name;
-            finding.message = message;
-            const auto same =
-                std::ranges::find_if(result.findings, [&](const auto &other) { return key(other) == key(finding); });
-            if (same != result.findings.end()) {
-                same->where.push_back(use.where);
-                return;
-            }
-            finding.where.push_back(use.where);
-            result.findings.push_back(std::move(finding));
+            findings[{*use.device_handle, call ? use.name : std::nullopt, call ? std::nullopt : use.name, cause,
+                      message}]
+                .push_back(use.where);
         };
         const auto count = call ? &UseCounts::calls : &UseCounts::signals;
 
@@ -109,8 +117,16 @@ DefinitionCheck check_definition(const registry::Inventory &inventory, const con
                 reached = cause == Cause::UnknownDevice;
             } else if (use.name) {
                 reached = true;
-                exists = call ? device->capabilities.functions_by_id.contains(*use.name)
-                              : device->capabilities.signals_by_id.contains(*use.name);
+                const auto &functions = device->capabilities.functions_by_id;
+                const auto function = call ? functions.find(*use.name) : functions.end();
+                exists = call ? function != functions.end() : device->capabilities.signals_by_id.contains(*use.name);
+                if (function != functions.end()) {
+                    const std::string automatic = mode_to_string(RuntimeMode::AUTO);
+                    if (const auto modes = control::CallRouter::modes_excluding(function->second, automatic)) {
+                        find(Cause::NotAllowedInAuto, std::format("{} is allowed only in {}; automation runs in {}",
+                                                                  *use.name, *modes, automatic));
+                    }
+                }
                 if (!exists) {
                     find(call ? Cause::UnknownFunction : Cause::UnknownSignal,
                          std::format("{} not found: {} on device {}", call ? "Function" : "Signal",
@@ -146,7 +162,10 @@ DefinitionCheck check_definition(const registry::Inventory &inventory, const con
         find(Cause::InvalidArguments, error);
     }
 
-    std::ranges::sort(result.findings, [&](const auto &a, const auto &b) { return key(a) < key(b); });
+    for (auto &[key, where] : findings) {
+        const auto &[device_handle, function, signal_id, cause, message] = key;
+        result.findings.push_back({cause, device_handle, function, signal_id, message, std::move(where)});
+    }
     return result;
 }
 

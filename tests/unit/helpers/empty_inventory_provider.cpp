@@ -55,8 +55,9 @@
 // drop a function; with `--renumber-set-pwm-if <path>`, set_pwm is function 7
 // instead of 1 if that file exists when it starts (#1131). With
 // `--slow-health-when <path>`, a GetHealth that finds that file creates
-// <path>.waiting and answers once the file is gone, or after 10 s; the number
-// in the file is how many GetHealth it answers at once before that (#824).
+// <path>.waiting and answers once the file is gone, or after 10 s (#824). With
+// `--count-health <path>` it appends a line to <path> for each GetHealth, and
+// with `--undescribed` it lists broken0, whose DescribeDevice fails.
 
 #include <array>
 #include <chrono>
@@ -232,7 +233,8 @@ int main(int argc, char **argv) {
     std::uint32_t min_interval_ms = 0;
     bool fail_health = false;
     std::string slow_health_when;
-    int health_reads = 0;
+    std::string count_health;
+    bool undescribed = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
             exit_when = argv[i + 1];
@@ -291,6 +293,10 @@ int main(int argc, char **argv) {
             async_calls = true;
         } else if (std::string(argv[i]) == "--fail-health") {
             fail_health = true;
+        } else if (std::string(argv[i]) == "--count-health" && i + 1 < argc) {
+            count_health = argv[i + 1];
+        } else if (std::string(argv[i]) == "--undescribed") {
+            undescribed = true;
         } else if (std::string(argv[i]) == "--slow-health-when" && i + 1 < argc) {
             slow_health_when = argv[i + 1];
         } else if (std::string(argv[i]) == "--sensor-unless" && i + 1 < argc) {
@@ -358,8 +364,10 @@ int main(int argc, char **argv) {
         adpp::Response response;
         response.set_request_id(request.request_id());
         response.mutable_status()->set_code(adpp::Status_Code_CODE_OK);
-        if (request.has_get_health() && !slow_health_when.empty() && marker_present(slow_health_when) &&
-            health_reads++ >= std::stoi("0" + read_word(slow_health_when))) {
+        if (request.has_get_health() && !count_health.empty()) {
+            std::ofstream(count_health, std::ios::app) << "health\n";
+        }
+        if (request.has_get_health() && !slow_health_when.empty() && marker_present(slow_health_when)) {
             const std::filesystem::path waiting(slow_health_when + ".waiting");
             std::ofstream(waiting) << "1";
             for (int i = 0; i < 1000 && marker_present(slow_health_when); ++i) {
@@ -416,6 +424,9 @@ int main(int argc, char **argv) {
             auto *list = response.mutable_list_devices();
             if (mixed) {
                 list->add_devices()->set_device_id("rlht1");
+            }
+            if (undescribed) {
+                list->add_devices()->set_device_id("broken0");
             }
             if (allowed_values) {
                 list->add_devices()->set_device_id("dcmt3");

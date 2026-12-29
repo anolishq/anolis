@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -12,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -58,22 +60,26 @@ protected:
         dir_ = fs::path(::testing::TempDir()) / ("anolis-824-runtime-" + std::to_string(nonce));
         fs::create_directories(dir_);
     }
-    void TearDown() override {
+    void stop() {
         if (loop_.joinable()) {
             std::raise(SIGTERM);
             loop_.join();
         }
         if (runtime_) {
             runtime_->shutdown();
+            runtime_.reset();
         }
         anolis::runtime::SignalHandler::install();
+    }
+    void TearDown() override {
+        stop();
         std::error_code ec;
         fs::remove_all(dir_, ec);
     }
 
     // `nodes` in one Sequence. The helper leaves out sensor0 once `no-sensor`
     // exists, and motor0's set_pwm once `no-set-pwm` does, as of its next start.
-    void initialize(const std::string &nodes, const std::string &more_args = "") {
+    void initialize(const std::string &nodes, const std::string &more_args = "", bool second_provider = false) {
         std::ofstream(dir_ / "tree.xml") << R"(<root BTCPP_format="4"><BehaviorTree ID="Main"><Sequence>)" << nodes
                                          << "</Sequence></BehaviorTree></root>";
         const auto file = [&](const char *name) { return "\"" + (dir_ / name).generic_string() + "\""; };
@@ -99,7 +105,11 @@ providers:
       backoff_ms: [50, 50, 50, 50, 50, 50, 50, 50]
       timeout_ms: 20000
       success_reset_ms: 100
-polling:
+)"
+            << (second_provider ? std::string("  - id: other0\n    command: \"") +
+                                      PROVIDER_EMPTY_INVENTORY_HELPER_PATH + "\"\n    args: [\"--allowed-values\"]\n"
+                                : "")
+            << R"(polling:
   interval_ms: 100
 telemetry:
   enabled: false
@@ -125,7 +135,7 @@ automation:
         anolis::runtime::SignalHandler::install();
         loop_ = std::thread([this] { runtime_->run(); });
     }
-    void touch(const char *name) { std::ofstream(dir_ / name) << "1"; }
+    void touch(const char *name) { std::ofstream(dir_ / name).flush(); }
 
     // Ends the provider process; the supervisor starts another.
     void crash_provider() { touch("exit"); }
@@ -177,6 +187,74 @@ TEST_F(RuntimeDefinitionCheckTest, ADeviceIsUnverifiedWhenTheHealthReadFails) {
     EXPECT_TRUE(logged("WARN", "its health could not be read (get_health failed)")) << log_;
 }
 
+TEST_F(RuntimeDefinitionCheckTest, AListedDeviceThatCannotBeDescribedIsAWarning) {
+    ASSERT_NO_FATAL_FAILURE(
+        initialize(R"(<CallDevice device_handle="bread0/broken0" function_name="go"/>)", ", \"--undescribed\""));
+    EXPECT_EQ((Causes{{"bread0/broken0/go", "device_unverified"}}), causes(runtime_->check_automation_definition()));
+    EXPECT_TRUE(logged("WARN", "bread0 lists device 'broken0', but it could not be registered: DescribeDevice failed"))
+        << log_;
+    run();
+    const auto before = generation();
+    crash_provider();
+    ASSERT_TRUE(wait_for([&] { return generation() >= before + 2; }));
+    const auto after = runtime_->check_automation_definition();
+    ASSERT_EQ(1U, after.findings.size());
+    EXPECT_NE(std::string::npos, after.findings[0].message.find("could not be registered")) << "after a restart too";
+}
+
+// The health read for the declared calls serves the check too. One more would
+// spend up to a call's timeout of the startup budget, or of a restart.
+TEST_F(RuntimeDefinitionCheckTest, AMissingDeviceCostsNoHealthRead) {
+    const auto reads = [&] {
+        std::ifstream in(dir_ / "reads");
+        return std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n');
+    };
+    const auto reads_with = [&](const std::string &nodes) {
+        std::vector<std::ptrdiff_t> seen;
+        initialize(nodes, ", \"--count-health\", \"" + (dir_ / "reads").generic_string() + "\"");
+        seen.push_back(reads());
+        run();
+        const auto before = generation();
+        crash_provider();
+        EXPECT_TRUE(wait_for([&] { return generation() >= before + 2; }));
+        stop();  // waits for the restart to return
+        seen.push_back(reads());
+        fs::remove(dir_ / "reads");
+        return seen;
+    };
+    const auto without =
+        reads_with(R"(<CallDevice device_handle="bread0/motor0" function_name="set_pwm" args="{a}"/>)");
+    const auto with = reads_with(kAllThree);
+    EXPECT_GT(without[0], 0);
+    EXPECT_GT(without[1], without[0]) << "a restart reads the health too";
+    EXPECT_EQ(without, with);
+}
+
+// A restart logs its own provider's findings again, and no other's.
+TEST_F(RuntimeDefinitionCheckTest, ARestartLogsOnlyItsOwnProvider) {
+    initialize(R"(<CallDevice device_handle="bread0/motor0" function_name="nope"/>
+                  <CallDevice device_handle="other0/dcmt3" function_name="nope"/>)",
+               "", true);
+    std::ostringstream captured;
+    std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
+    run();
+    const auto before = generation();
+    crash_provider();
+    EXPECT_TRUE(wait_for([&] { return generation() >= before + 2; }));
+    stop();  // waits for the restart to return
+    std::cerr.rdbuf(old);
+    const std::string log = log_ + captured.str();
+    const auto count = [&log](const std::string &text) {
+        int found = 0;
+        for (auto at = log.find(text); at != std::string::npos; at = log.find(text, at + 1)) {
+            ++found;
+        }
+        return found;
+    };
+    EXPECT_EQ(2, count("behavior_tree: bread0/motor0/nope: Function not found"));
+    EXPECT_EQ(1, count("behavior_tree: other0/dcmt3/nope: Function not found"));
+}
+
 TEST_F(RuntimeDefinitionCheckTest, ARestartChangesTheFindings) {
     ASSERT_NO_FATAL_FAILURE(initialize(kAllThree));
     const Causes complete{{"bread0/rlht0/set_power", "device_absent"}};
@@ -200,18 +278,14 @@ TEST_F(RuntimeDefinitionCheckTest, ARestartChangesTheFindings) {
     EXPECT_TRUE(becomes(complete));
 }
 
-// The provider is published, and one of its health reads takes as long as the
-// test likes. The check answers meanwhile, and does not guess at a missing
-// device. A restart reads the health three times: for the declared calls, for the
-// watchdog timeouts, then for the devices the definition names.
-class RuntimeDefinitionCheckHealthTest : public RuntimeDefinitionCheckTest,
-                                         public ::testing::WithParamInterface<int> {};
-
-TEST_P(RuntimeDefinitionCheckHealthTest, TheCheckDoesNotWaitForAHealthRead) {
+// The provider is published, and its health read takes as long as the test
+// likes. The check answers meanwhile, and does not guess at a missing
+// device.
+TEST_F(RuntimeDefinitionCheckTest, TheCheckDoesNotWaitForAHealthRead) {
     ASSERT_NO_FATAL_FAILURE(initialize(kAllThree));
     run();
     const auto before = generation();
-    std::ofstream(dir_ / "slow-health") << GetParam();
+    touch("slow-health");
     touch("no-sensor");
     crash_provider();
     ASSERT_TRUE(wait_for([&] { return fs::exists(dir_ / "slow-health.waiting"); })) << "no health read was held";
@@ -231,8 +305,6 @@ TEST_P(RuntimeDefinitionCheckHealthTest, TheCheckDoesNotWaitForAHealthRead) {
                Causes{{"bread0/rlht0/set_power", "device_absent"}, {"bread0/sensor0/ok", "unknown_device"}};
     }));
 }
-
-INSTANTIATE_TEST_SUITE_P(EachRead, RuntimeDefinitionCheckHealthTest, ::testing::Values(0, 1, 2));
 
 // Checks race with restarts that add and drop sensor0 and set_pwm together, so
 // one without the other is a mix of two inventories; and a report read for

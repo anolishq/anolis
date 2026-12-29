@@ -143,7 +143,7 @@ public:
 
     /// Every device call and signal read in the loaded tree, one per node, with
     /// what its ports give as literals (#824). A port that reads the
-    /// blackboard, a SubTree port included, or is left out, is unset.
+    /// blackboard, a SubTree port included, is unset, and so is one left out.
     std::vector<DeclaredUse> declared_uses() const;
 
     /// Start using the engine's configured tick rate (set via the BT-specific

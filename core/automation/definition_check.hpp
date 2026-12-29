@@ -32,9 +32,12 @@ struct DeclaredUse {
     enum class Kind { Call, Signal };
     Kind kind = Kind::Call;
     std::string where;  ///< Names the place in the log. Engine vocabulary: never on the wire.
-    // Unset when the value is only known while automation runs.
+    // Unset when the value is only known while automation runs, or, with its
+    // `_left_out`, when the definition gives none.
     std::optional<std::string> device_handle;
     std::optional<std::string> name;  ///< The function or the signal.
+    bool device_left_out = false;
+    bool name_left_out = false;
     std::optional<std::map<std::string, values::Value>> args;
     std::string args_error;  ///< Why literal arguments could not be read; `args` is then empty.
 };
@@ -44,8 +47,9 @@ struct DefinitionFinding {
     enum class Cause {
         UnknownDevice,
         DeviceAbsent,      ///< Its provider reports it unreachable: a machine fault, not a wrong name (#465).
-        DeviceUnverified,  ///< Missing, and its provider's health is not known (#995).
+        DeviceUnverified,  ///< Missing, and its provider's health is not known (#995), or it could not be registered.
         UnknownFunction,
+        NotAllowedInAuto,  ///< The function's allowed_modes leaves out AUTO (#566).
         InvalidArguments,
         UnknownSignal
     };
@@ -75,9 +79,9 @@ struct DefinitionCheck {
 /**
  * @brief What one provider's health said of its missing devices.
  *
- * It speaks only for the generation it was read under: once the provider is
- * withdrawn or published again, a missing device is unverified until its
- * health is read again.
+ * Read once for each start of the provider. It speaks only for the generation
+ * it was read under: once the provider is withdrawn or published again, a
+ * missing device is unverified until the next is read.
  */
 struct MissingReport {
     std::uint64_t generation = 0;

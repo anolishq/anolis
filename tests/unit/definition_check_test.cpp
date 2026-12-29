@@ -45,7 +45,8 @@ protected:
         fs::remove_all(dir_, ec);
     }
 
-    void publish() {
+    void publish(const std::vector<std::string> &stop_modes = {},
+                 const std::map<std::string, std::string> &unregistered = {}) {
         anolis::registry::RegisteredDevice device;
         device.provider_id = "p0";
         device.device_id = "dev1";
@@ -62,9 +63,10 @@ protected:
         anolis::values::FunctionSpec stop;
         stop.function_id = 2;
         stop.function_name = "stop";
+        stop.allowed_modes = stop_modes;
         device.capabilities.functions_by_id = {{"set", set}, {"stop", stop}};
         device.capabilities.signals_by_id["temp"].signal_id = "temp";
-        registry_.publish_provider("p0", nullptr, {device});
+        registry_.publish_provider("p0", nullptr, {device}, unregistered);
     }
 
     std::uint64_t generation() const { return registry_.inventory()->find_provider("p0")->generation; }
@@ -194,6 +196,39 @@ TEST_F(DefinitionCheckTest, APortLeftOutIsNotChecked) {
     const auto result = check(R"(<CallDevice device_handle="p0/dev1"/><ReadSignal signal_id="temp" value="{t}"/>)");
     EXPECT_EQ(Lines{}, lines(result));
     EXPECT_EQ("1 calls, 1 args, 1 signals", text(result.not_checked));
+    EXPECT_EQ((Lines{"p0/dev1/(no function given)", "the arguments of p0/dev1/(no function given)",
+                     "(no device given)/temp"}),
+              result.unchecked);
+}
+
+// The router refuses such a call at every tick, whatever its arguments.
+TEST_F(DefinitionCheckTest, AFunctionNotAllowedInAutoIsFound) {
+    const std::string node = R"(<CallDevice device_handle="p0/dev1" function_name="stop" args="{a}"/>)";
+    publish({"MANUAL", "idle"});
+    const auto result = check(node);
+    EXPECT_EQ(
+        Lines{"not_allowed_in_auto p0/dev1 stop -: stop is allowed only in MANUAL, idle; automation runs in AUTO"},
+        lines(result));
+    EXPECT_EQ("1 calls, 0 args, 0 signals", text(result.checked));
+    publish({"MANUAL", "auto"});
+    EXPECT_EQ(Lines{}, lines(check(node))) << "in any case, as the router reads it";
+}
+
+// A listed device the runtime could not register is a fault of the machine, not
+// a wrong name. Its provider's word that it is unreachable comes first, as for hooks.
+TEST_F(DefinitionCheckTest, AListedDeviceThatIsNotRegisteredIsUnverified) {
+    const std::string node = R"(<CallDevice device_handle="p0/dev2" function_name="stop"/>)";
+    publish({}, {{"dev2", "DescribeDevice failed: bus error"}});
+    const Lines expected{
+        "device_unverified p0/dev2 stop -: p0 lists device 'dev2', but it could not be registered: "
+        "DescribeDevice failed: bus error"};
+    EXPECT_EQ(expected, lines(check(node))) << "with no health read";
+    missing_["p0"] = MissingReport{generation(), {}, ""};
+    const auto result = check(node);
+    EXPECT_EQ(expected, lines(result));
+    EXPECT_EQ("1 calls, 1 args, 0 signals", text(result.not_checked));
+    missing_["p0"].absent["p0/dev2"] = "no answer";
+    EXPECT_EQ(Lines{"device_absent p0/dev2 stop -: p0 reports device 'dev2' missing: no answer"}, lines(check(node)));
 }
 
 TEST_F(DefinitionCheckTest, SubTreesAreCheckedWhereTheyAreUsed) {

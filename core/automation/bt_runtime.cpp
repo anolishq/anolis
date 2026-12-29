@@ -983,7 +983,10 @@ std::vector<DeclaredUse> BTRuntime::declared_uses() const {
             use.kind = call ? DeclaredUse::Kind::Call : DeclaredUse::Kind::Signal;
             use.where = std::format("node '{}' ({})", visited.fullPath(), kind);
             use.device_handle = literal("device_handle");
-            use.name = literal(call ? "function_name" : "signal_id");
+            const char *name_port = call ? "function_name" : "signal_id";
+            use.name = literal(name_port);
+            use.device_left_out = !ports.contains("device_handle");
+            use.name_left_out = !ports.contains(name_port);
             if (call) {
                 // Left out, args means no arguments.
                 const auto text = ports.contains("args") ? literal("args") : std::string();

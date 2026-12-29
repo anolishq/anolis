@@ -71,7 +71,7 @@ a finding says that the machine lacks something, not that the run will fail.
 
 | Node | Checked |
 | --- | --- |
-| `CallDevice` | the device, the function, and literal `args`: names, types, ranges and allowed values |
+| `CallDevice` | the device, the function, whether the function may be called in `AUTO` at all, and literal `args`: names, types, ranges and allowed values |
 | `ReadSignal`, `CheckQuality` | the device and the signal |
 
 Each finding is logged and listed in `preflight` of
@@ -81,8 +81,9 @@ Each finding is logged and listed in `preflight` of
 | --- | --- | --- |
 | `unknown_device` | the provider lists no such device | ERROR |
 | `device_absent` | the provider reports the device unreachable, for instance on a bus that is powered off | WARN |
-| `device_unverified` | the provider lists no such device, and its health is not known: it could not be read, or not yet since a restart began | WARN |
+| `device_unverified` | the provider lists the device, but the runtime could not register it, for instance as `DescribeDevice` failed. Or the provider does not list it and its health is not known: it could not be read, or not yet since a restart began | WARN |
 | `unknown_function`, `unknown_signal` | the device has no such function or signal | ERROR |
+| `not_allowed_in_auto` | the function's [`allowed_modes`](#provider-declared-function-policy) leaves out `AUTO`, so every call from the tree is refused | ERROR |
 | `invalid_arguments` | the function does not take these `args` | ERROR |
 
 - A value from the blackboard (`{key}`) is only known while the tree runs, so
@@ -95,6 +96,12 @@ Each finding is logged and listed in `preflight` of
   ERROR line at each start of a machine without it**, or a WARN when the
   provider reports the board unreachable.
 - A tree in the file that nothing references is not checked, as it cannot run.
+- A node that leaves out `device_handle`, `function_name` or `signal_id` names
+  nothing to look up. It fails at each tick; the check counts it as not
+  checked and the INFO line says that none is given.
+- The runtime reads each provider's health for this once, when that provider has
+  started, and not again until it restarts. Until then a missing device keeps
+  its `cause`, also if the board comes up: only a restart registers it.
 - A signal can exist and still have no reading: the runtime polls only signals
   their provider gives a poll hint. The check does not report that.
 

@@ -114,7 +114,7 @@ public:
      *
      * For `preflight` in `GET /v0/automation/status`. Talks to no provider and
      * waits for none: a missing device is judged by the health
-     * preflight_automation_definition() last read.
+     * preflight_declared_calls() read once its provider had started.
      */
     automation::DefinitionCheck check_automation_definition() const;
 #endif
@@ -138,8 +138,11 @@ private:
      * the wrong type for its function, or a value that type cannot hold, on
      * which startup refuses; after a
      * provider restart the caller only reports them.
+     *
+     * Keeps what each provider's health said of its missing devices for
+     * check_automation_definition().
      */
-    std::vector<std::string> preflight_declared_calls() const;
+    std::vector<std::string> preflight_declared_calls();
 
     /**
      * @brief Check that every `polling.min_rates` signal is one the runtime
@@ -173,21 +176,21 @@ private:
      * bring up, such as bread's devices on an unpowered bus.
      */
     control::AbsentDevices devices_reported_missing(std::map<std::string, std::string> *unreadable = nullptr) const;
-    // The same against one inventory and its sessions, for one provider if named.
+    // The same against one inventory and its sessions.
     static control::AbsentDevices devices_reported_missing(const registry::Inventory &inventory,
-                                                           const std::string &provider_id,
                                                            std::map<std::string, std::string> *unreadable);
 #if ANOLIS_ENABLE_AUTOMATION
     /**
      * @brief Log what check_automation_definition() finds and what it could
      *        not check, once the providers have reported and after a restart.
      *
-     * Reads a provider's health first if the definition names a device it does
-     * not list. Report only.
+     * Reads nothing from a provider: preflight_declared_calls() has just read
+     * the health it needs. Report only.
      *
      * @param provider_id Only this provider's uses; empty for all.
      */
-    void preflight_automation_definition(const std::string &provider_id = "");
+    void preflight_automation_definition(const std::string &provider_id = "") const;
+    automation::DefinitionCheck check_definition_uses(const std::vector<automation::DeclaredUse> &uses) const;
 #endif
     bool init_core_services(std::string &error);
     bool init_automation(std::string &error);
