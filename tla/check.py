@@ -15,38 +15,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-SPEC = "ModeDispatch.tla"
+MODE_DISPATCH = "ModeDispatch.tla"
+DEVICE_LOSS = "DeviceLoss.tla"
 PINS = ROOT / ".ci" / "dependency-pins.yml"
 JAR = ROOT / ".tla-tools" / "tla2tools.jar"
 
 TLC_OK = 0
 TLC_INVARIANT_VIOLATED = 12
-
-# Exact state counts. A narrowed guard or a shrunken model shows up as a changed
-# number in the diff, which a reviewer has to explain.
-PASSING = {"before-hook.cfg": ("before", 1113765), "after-hook.cfg": ("after", 1187868)}
-
-# Each must fail on exactly this invariant. A failure for any other reason, a
-# parse error included, is not a pass.
-MUST_FAIL = {
-    "regressions/auto-gate-ignores-stop-latch.cfg": "NoAutoEntryWhileLatched",
-    "regressions/issue-239-no-commit-gate.cfg": "NoAutoWhenHookless",
-    "regressions/issue-528-fault-refused.cfg": "FaultAlwaysCommits",
-    "regressions/issue-762-after-hook.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/issue-762-before-hook.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/issue-762-mode-recheck-only.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/issue-763-ordinary-during-fault.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/issue-774-fault-counted-only-in-fault.cfg": "FaultAlwaysCommits",
-    "regressions/issue-774-fault-during-recovery.cfg": "FaultAlwaysCommits",
-    "regressions/issue-776-fault-after-hook.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/issue-776-idle-before-after-hook.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/issue-776-idle-checked-at-request-only.cfg": "SafeWhenSettledOutsideAuto",
-    "regressions/stop-latch-not-rechecked.cfg": "SafeWhileStopHolds",
-    "witnesses/fault-from-auto.cfg": "NeverFaultFromAuto",
-    "witnesses/hookless.cfg": "NeverHookless",
-    "witnesses/output-driven.cfg": "NeverDriven",
-    "witnesses/stop-holds.cfg": "NeverStopHolds",
-}
 
 INVARIANTS = (
     "TypeOK",
@@ -56,6 +31,90 @@ INVARIANTS = (
     "NoAutoEntryWhileLatched",
     "SafeWhileStopHolds",
 )
+
+DEVICE_LOSS_INVARIANTS = (
+    "TypeOK",
+    "LatchedAfterTransportLoss",
+    "LatchAgreesAtRest",
+    "ReassertAfterReturn",
+    "ReassertAfterLastReturn",
+    "ReturnedReleasedWithoutAutomation",
+    "NoTreeCallToLatched",
+    "DroppedDarkLatched",
+)
+# Out-of-order delivery breaks ReassertAfterReturn (#1164), and with automation
+# on ReassertAfterLastReturn too, through a re-arm; those passing configurations
+# check the rest, and regressions/device-loss-issue-1164.cfg the gap.
+DEVICE_LOSS_ANY_RETURN = tuple(name for name in DEVICE_LOSS_INVARIANTS if name != "ReassertAfterReturn")
+DEVICE_LOSS_ANY_AUTO = tuple(name for name in DEVICE_LOSS_ANY_RETURN if name != "ReassertAfterLastReturn")
+
+
+def expected_lines(hook: str) -> list[str]:
+    fixed = ["INIT Init", "NEXT Next", "CONSTANT Ops = {o1, o2}", f'CONSTANT HookAt = "{hook}"']
+    return fixed + [f"INVARIANT {name}" for name in INVARIANTS]
+
+
+def device_loss_lines(delivery: str, release: str, invariants: tuple[str, ...]) -> list[str]:
+    fixed = [
+        "INIT Init",
+        "NEXT Next",
+        f'CONSTANT Delivery = "{delivery}"',
+        f'CONSTANT Release = "{release}"',
+        "CONSTANT MaxReads = 4",
+    ]
+    return fixed + [f"INVARIANT {name}" for name in invariants]
+
+
+# Exact text and state counts. A narrowed guard or a shrunken model shows up as a
+# changed number in the diff, which a reviewer has to explain.
+PASSING = {
+    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 1113765),
+    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 1187868),
+    "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 1046),
+    "device-loss-inorder-return.cfg": (
+        DEVICE_LOSS,
+        device_loss_lines("inorder", "return", DEVICE_LOSS_INVARIANTS),
+        749,
+    ),
+    "device-loss-any-auto.cfg": (DEVICE_LOSS, device_loss_lines("any", "auto", DEVICE_LOSS_ANY_AUTO), 2487),
+    "device-loss-any-return.cfg": (DEVICE_LOSS, device_loss_lines("any", "return", DEVICE_LOSS_ANY_RETURN), 1789),
+}
+
+# Each must fail on exactly this invariant. A failure for any other reason, a
+# parse error included, is not a pass.
+MUST_FAIL = {
+    "regressions/auto-gate-ignores-stop-latch.cfg": (MODE_DISPATCH, "NoAutoEntryWhileLatched"),
+    "regressions/issue-239-no-commit-gate.cfg": (MODE_DISPATCH, "NoAutoWhenHookless"),
+    "regressions/issue-528-fault-refused.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
+    "regressions/issue-762-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-762-before-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-762-mode-recheck-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-763-ordinary-during-fault.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-774-fault-counted-only-in-fault.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
+    "regressions/issue-774-fault-during-recovery.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
+    "regressions/issue-776-fault-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-776-idle-before-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-776-idle-checked-at-request-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/stop-latch-not-rechecked.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
+    "regressions/device-loss-issue-1164.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
+    "regressions/device-loss-issue-285.cfg": (DEVICE_LOSS, "NoTreeCallToLatched"),
+    "regressions/device-loss-issue-403.cfg": (DEVICE_LOSS, "LatchAgreesAtRest"),
+    "regressions/device-loss-issue-424.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
+    "regressions/device-loss-issue-764.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
+    "regressions/device-loss-issue-765.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
+    "regressions/device-loss-issue-801.cfg": (DEVICE_LOSS, "DroppedDarkLatched"),
+    "regressions/device-loss-drop-loss-forgotten.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
+    "regressions/device-loss-latch-never-engages.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
+    "regressions/device-loss-return-keeps-latch.cfg": (DEVICE_LOSS, "ReturnedReleasedWithoutAutomation"),
+    "regressions/device-loss-stale-transport-loss-dropped.cfg": (DEVICE_LOSS, "ReassertAfterLastReturn"),
+    "witnesses/fault-from-auto.cfg": (MODE_DISPATCH, "NeverFaultFromAuto"),
+    "witnesses/hookless.cfg": (MODE_DISPATCH, "NeverHookless"),
+    "witnesses/output-driven.cfg": (MODE_DISPATCH, "NeverDriven"),
+    "witnesses/stop-holds.cfg": (MODE_DISPATCH, "NeverStopHolds"),
+    "witnesses/device-loss-dropped.cfg": (DEVICE_LOSS, "NeverDropped"),
+    "witnesses/device-loss-latched.cfg": (DEVICE_LOSS, "NeverLatched"),
+    "witnesses/device-loss-reasserted.cfg": (DEVICE_LOSS, "NeverReasserted"),
+}
 
 WEAKENING = re.compile(r"\b(ACTION_CONSTRAINTS?|CONSTRAINTS?|CHECK_DEADLOCK)\b")
 OVERCLAIM = re.compile(r"formally verified|provably|proven safe|mathematically", re.IGNORECASE)
@@ -93,9 +152,9 @@ def java(tmp: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=HERE, capture_output=True, text=True, check=False)
 
 
-def tlc(tmp: Path, config: str, *flags: str) -> subprocess.CompletedProcess[str]:
+def tlc(tmp: Path, spec: str, config: str, *flags: str) -> subprocess.CompletedProcess[str]:
     meta = tmp / config.replace("/", "-")
-    return java(tmp, "tlc2.TLC", "-workers", "1", "-metadir", str(meta), *flags, "-config", config, SPEC)
+    return java(tmp, "tlc2.TLC", "-workers", "1", "-metadir", str(meta), *flags, "-config", config, spec)
 
 
 def check_no_weakening() -> None:
@@ -109,22 +168,17 @@ def check_no_weakening() -> None:
         raise CheckError(f"configurations not matching the manifest: {sorted(actual ^ known)}")
 
 
-def expected_lines(hook: str) -> list[str]:
-    fixed = ["INIT Init", "NEXT Next", "CONSTANT Ops = {o1, o2}", f'CONSTANT HookAt = "{hook}"']
-    return fixed + [f"INVARIANT {name}" for name in INVARIANTS]
-
-
-def check_config_is_exact(config: str, hook: str) -> None:
+def check_config_is_exact(config: str, expected: list[str]) -> None:
     # Compared as text, not parsed: a substitution or a block comment could make
     # TLC check something other than what a parser saw.
     lines = [line for line in (HERE / config).read_text().splitlines() if not line.startswith("\\*")]
-    if lines != expected_lines(hook):
+    if lines != expected:
         raise CheckError(f"{config} differs from the configuration check.py expects")
 
 
-def check_passing(tmp: Path, config: str, hook: str, states: int) -> None:
-    check_config_is_exact(config, hook)
-    result = tlc(tmp, config, "-coverage", "1")
+def check_passing(tmp: Path, config: str, spec: str, expected: list[str], states: int) -> None:
+    check_config_is_exact(config, expected)
+    result = tlc(tmp, spec, config, "-coverage", "1")
     if result.returncode != TLC_OK:
         raise CheckError(f"{config}: expected exit 0, got {result.returncode}\n{result.stdout[-3000:]}")
     distinct = re.search(r"(\d+) distinct states found, 0 states left", result.stdout)
@@ -141,8 +195,8 @@ def check_passing(tmp: Path, config: str, hook: str, states: int) -> None:
     print(f"ok   {config}: {states} states")
 
 
-def check_must_fail(tmp: Path, config: str, invariant: str) -> None:
-    result = tlc(tmp, config)
+def check_must_fail(tmp: Path, config: str, spec: str, invariant: str) -> None:
+    result = tlc(tmp, spec, config)
     wanted = f"Invariant {invariant} is violated"
     if result.returncode != TLC_INVARIANT_VIOLATED or wanted not in result.stdout:
         raise CheckError(
@@ -193,10 +247,10 @@ def main() -> int:
         ensure_jar()
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)
-            for config, (hook, states) in PASSING.items():
-                check_passing(tmp, config, hook, states)
-            for config, invariant in MUST_FAIL.items():
-                check_must_fail(tmp, config, invariant)
+            for config, (spec, expected, states) in PASSING.items():
+                check_passing(tmp, config, spec, expected, states)
+            for config, (spec, invariant) in MUST_FAIL.items():
+                check_must_fail(tmp, config, spec, invariant)
     except CheckError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
