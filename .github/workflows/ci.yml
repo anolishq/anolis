@@ -125,6 +125,7 @@ jobs:
               - 'tests/observability/**'
               - 'tools/process-dashboard/**'
               - 'core/telemetry/**'
+              - 'tests/contracts/telemetry-timeseries/**'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/ci.yml'

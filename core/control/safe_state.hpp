@@ -227,6 +227,10 @@ class SafeStateController : public IActuationLatch {
 public:
     SafeStateController(const registry::DeviceRegistry &registry, CallRouter &call_router,
                         registry::ProviderRegistry &provider_registry, const runtime::SafetyConfig &safety);
+    ~SafeStateController() override;
+
+    SafeStateController(const SafeStateController &) = delete;
+    SafeStateController &operator=(const SafeStateController &) = delete;
 
     /** @brief Attach the mode manager (nullptr when automation is disabled). */
     void set_mode_manager(automation::ModeManager *mode_manager);
@@ -308,6 +312,15 @@ public:
     EstopCapability capability() const;
 
     /**
+     * @brief Work the plan out for the inventory published now, if it is not
+     *        kept yet (#1131).
+     *
+     * The plan is kept per inventory; the runtime asks for it right after a
+     * publish, so a stop does not wait for it.
+     */
+    void prepare_plan() const;
+
+    /**
      * @brief Re-assert the planned safe state for ONE device, in place.
      *
      * Runs the same plan `trigger()` would (`plan_safe_state`), restricted to
@@ -364,6 +377,10 @@ private:
     registry::ProviderRegistry &provider_registry_;
     const runtime::SafetyConfig &safety_;
     automation::ModeManager *mode_manager_ = nullptr;  // optional
+
+    // The plan, worked out once per published inventory (#1131).
+    struct PlanKeeper;
+    std::unique_ptr<PlanKeeper> plan_keeper_;
 
     std::atomic<bool> latched_{false};
     // The thread running trigger()'s FAULT entry under a plan that drives no

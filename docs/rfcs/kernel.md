@@ -314,7 +314,6 @@ the changelog. The ones I know of:
 | A call reply with `operation_id` set, accepted and still running, is a failure that says the call was sent; it read as done (#1059) | 5 |
 | Another call can come between a call and the read that follows it; polls already can | 6 |
 | A call that waited through a provider's replacement is refused as unavailable, with its own message | 7 |
-| `device_availability` can come up to one poll before a restart finishes | 7 |
 | A safe-state call that waited through a replacement drives the new provider; today it fails | 7 |
 | AUTO is refused until a returning device's safe-state calls have finished, whether or not they succeeded | 8 |
 | When several things change during a wait, which true reason a caller is given | 10 |
@@ -322,6 +321,11 @@ the changelog. The ones I know of:
 | Status no longer waits while a stop's commands go out | 10 |
 | #784, #739, #748 | after 10 and 11 |
 | Ages no longer follow clock steps or repeated deliveries, except as D8 says | 13 |
+
+Step 7 found no change to when `device_availability` comes up across a
+restart, which this table listed: the first poll after the new session is
+published already reported a device available before the restart's checks
+ended, and still does.
 
 The time an exchange may take does not change: `ProviderHandle` still allows
 `timeout_ms` for the write and again for the read, until #986 changes it openly.

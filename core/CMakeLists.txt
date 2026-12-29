@@ -143,8 +143,13 @@ anolis_apply_warnings(anolis_provider)
 # Registry library
 add_library(anolis_registry STATIC
     registry/device_registry.cpp
+    registry/kept_per_inventory.cpp
     registry/provider_registry.cpp
 )
+
+if(ANOLIS_CHECK_INVENTORY)
+    target_compile_definitions(anolis_registry PRIVATE ANOLIS_CHECK_INVENTORY)
+endif()
 
 target_include_directories(anolis_registry PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}

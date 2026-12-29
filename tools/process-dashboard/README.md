@@ -52,7 +52,11 @@ Each panel's description carries the signal's description, its full identity,
 its value type and its unit, or "no unit declared".
 
 Queries pin all four identity tags exactly, so a signal id repeated on
-another device, provider or runtime never leaks in. Values are drawn as the
+another device, provider or runtime never leaks in. They use the ids the API
+gives, so an id that is stored under another name draws nothing: an empty one,
+one with a backslash at its end or before a comma, an equals sign or a space, or
+one with a control character
+(`docs/contracts/telemetry-timeseries-baseline.md`). Values are drawn as the
 bundled Signal History draws them (see `observability/README.md`, "How the
 panels read change-driven data"): the last value in each window, held through windows with
 no change, seeded from up to 30 days before the range while the runtime

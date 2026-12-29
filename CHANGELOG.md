@@ -18,8 +18,30 @@ commit messages only.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.
+- `ANOLIS_CHECK_INVENTORY`, a CMake option for test builds (#1131). The stop's
+  plan, the AUTO gate, the fault-hook coverage in status and the poll targets
+  are worked out once per published inventory; with the option on, every read
+  that finds one kept also works it out again and aborts on a difference. The
+  ThreadSanitizer and compatibility presets turn it on.
 
 ### Changed
+
+- A provider is withdrawn for a restart before its old process stops, and
+  published again with its new session and devices in one step (#1131). A call
+  that arrives while it is withdrawn is refused with `Provider not available`,
+  as during a restart before. A call checked against the old provider and
+  served on its session after the withdraw is refused as `UNAVAILABLE`,
+  "Provider <id> was withdrawn for a restart while this call waited; nothing
+  was sent", with no call record, where it failed as "Provider call failed:
+  Provider process not running"; under supervision that is a call whose
+  provider crashed while it waited. The tree still counts it as a failed call.
+- A call that makes outputs safe (the stop's calls, the startup safe state, a
+  re-assert, a hook on an entry to FAULT) that fails with nothing of it written
+  is sent once more if its provider was published again while it waited,
+  worked out from the new inventory: a zero is built from the new device's
+  function, and a function the new inventory lacks is a config failure (#1131).
+  A provider still down when the call fails is not retried, so 0.20.0's advice
+  stands: send the stop again once the provider is back.
 
 - **Breaking:** `GET /v0/automation/status` gives `execution_reason:
   engine_fault` when a tick throws, or when the same device call has failed
@@ -32,6 +54,11 @@ commit messages only.
 - `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
   order of provider id (#1131). The order was that of a hash map, and not
   specified.
+- **Breaking:** a runtime config with a YAML merge key (`<<`) is refused, naming
+  its place (#1096). It loaded with a warning, and every key the merge should
+  have brought in was left at its default, in `safety` and `polling` too. Write
+  the keys out where they are used. The runtime still accepts anchors and
+  aliases; `install.sh` refuses an alias, as before.
 - A device with a signal whose quality its provider left unset reads
   `UNAVAILABLE` in `GET /v0/state` and `GET /v0/state/{provider_id}/{device_id}`,
   and its health `STALE` (#524). The device read `OK` in both while the signal
@@ -40,6 +67,12 @@ commit messages only.
 
 ### Fixed
 
+- Telemetry with a device, signal, provider, parameter or runtime name that ends
+  in a backslash is stored (#1029). InfluxDB refused the whole batch it was in.
+  In InfluxDB a backslash at the end of a name, or just before a comma, an equals
+  sign or a space, gets an `_` after it: `dev\` is `dev\_`. Any other backslash
+  is stored once, as the API gives it, not twice. Rows already written keep the
+  doubled name, so a query over both needs both names.
 - A slow disk no longer holds up the runtime when it observes an emergency stop
   (#910). It wrote the software stop's latch to disk on its main loop, and until
   the disk had answered it raised no "Stop not reaching" alarm for a device the
@@ -71,6 +104,10 @@ commit messages only.
   `device_loss_latched` when it next reads successfully (#565). It stayed listed
   until the runtime restarted, and the log asked for a `MANUAL -> AUTO` that
   such a machine does not have. Its safe state is still re-asserted on return.
+- `install.sh --uninstall` removes the prefix of a machine that never recorded a
+  run (#1147). Since 0.20.0 it left `<prefix>/anolis-data` behind, reported as a
+  kept run journal, for the `.anolis-store` marker the install had put there. A
+  journal that holds any other file is still kept, with its marker.
 
 ## [0.20.0] - 2026-12-28
 

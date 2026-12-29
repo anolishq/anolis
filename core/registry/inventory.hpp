@@ -50,8 +50,13 @@ struct PublishedProvider {
     // Null when the provider's devices were published without a session, as
     // discovery alone does.
     std::shared_ptr<provider::Provider> session;
-    // Changes each time this provider's session or devices are published.
+    // Changes each time this provider's session or devices are published, and
+    // when it is withdrawn.
     std::uint64_t generation = 0;
+    // Withdrawn for a restart (#1131): no call is admitted to it until it is
+    // published again. Its stopped session and its devices stay, so status and
+    // supervision still find them.
+    bool withdrawn = false;
 };
 
 /**

@@ -74,7 +74,11 @@ public:
      * `may_dispatch` returns false, nothing is sent and the call fails; the
      * caller knows why. A session that fails the call before asking
      * `may_dispatch` at all, as one no longer healthy does (#1117), sent
-     * nothing either, and its error says why.
+     * nothing either, and its error says why. A failure's
+     * `ExchangeError::may_have_been_written` says whether the request may have
+     * reached the provider; an implementation that cannot tell leaves it true,
+     * since a call that makes outputs safe is sent again only when it is false
+     * (#1131).
      */
     virtual Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
                               const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) = 0;

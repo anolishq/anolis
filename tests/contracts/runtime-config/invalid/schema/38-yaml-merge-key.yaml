@@ -1,0 +1,9 @@
+shared: &shared
+  enabled: false
+
+providers:
+  - id: test0
+    command: ./provider
+
+http:
+  <<: *shared

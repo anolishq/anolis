@@ -1684,6 +1684,51 @@ logging:
     EXPECT_NE(error.find("timeout_ms must be >= 1000ms"), std::string::npos);
 }
 
+// ===== YAML merge keys (#1096) =====
+
+// yaml-cpp does not merge, so the keys a `<<` brings in would be left at their
+// defaults. Refused wherever it is, naming the place.
+TEST_F(ConfigTest, AMergeKeyIsRefusedNamingItsPlace) {
+    const std::string providers = "providers:\n  - id: p\n    command: /path/to/provider\n";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {providers + "base: &b {port: 9191}\nhttp:\n  <<: *b\n", "http (line 6)"},
+        {providers + "base: &b {port: 9191}\nhttp: {<<: *b}\n", "http (line 5)"},
+        {providers + "base: &b {url: http://x:1}\ntelemetry:\n  influxdb:\n    <<: [*b]\n",
+         "telemetry.influxdb (line 7)"},
+        {"base: &b {command: /path/to/provider}\nproviders:\n  - id: p\n    <<: *b\n", "providers[0] (line 4)"},
+        {providers + "base: &b {http: {enabled: false}}\n<<: *b\n", "the top level (line 5)"},
+        {providers + "http: &h\n  enabled: false\n  <<: *h\n", "http (line 6)"},
+    };
+    for (const auto& [yaml, place] : cases) {
+        SCOPED_TRACE(yaml);
+        RuntimeConfig config;
+        std::string error;
+        EXPECT_FALSE(load_config(create_config_file("merge_key.yaml", yaml), config, error));
+        EXPECT_NE(error.find("merge key '<<' in " + place), std::string::npos) << error;
+    }
+}
+
+// Anchors and aliases are resolved by yaml-cpp and stay allowed; so does a
+// quoted "<<", which YAML reads as an ordinary key, and an alias to a mapping
+// that is still open.
+TEST_F(ConfigTest, AnchorsWithoutAMergeKeyStillLoad) {
+    const auto path = create_config_file("anchors.yaml", R"(
+providers:
+  - id: p
+    command: &cmd /path/to/provider
+  - id: q
+    command: *cmd
+shared: &http {enabled: false}
+http: *http
+loop: &loop {again: *loop, "<<": 1}
+)");
+    RuntimeConfig config;
+    std::string error;
+    ASSERT_TRUE(load_config(path, config, error)) << error;
+    EXPECT_EQ(config.providers.at(1).command, "/path/to/provider");
+    EXPECT_FALSE(config.http.enabled);
+}
+
 // ===== Restart budget (#556), startup budget (#754) =====
 
 namespace {
