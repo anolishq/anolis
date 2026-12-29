@@ -440,8 +440,8 @@ header; see [install-sh.md](deploy/install-sh.md#after-installing).
 
 1. Enter `FAULT` when explicit recovery isolation is needed.
 2. Check the outputs, in `/v0/state` and on the machine. `POST /v0/mode` answers OK
-   even when the hook's calls failed. If an output is still on, or the device shows
-   no reading, cut its power.
+   even when the hook's calls failed. If an output that should be off is still on, or
+   the device shows no reading, cut its power.
 3. Diagnose and resolve root cause.
 4. Transition `FAULT -> MANUAL`.
 5. Re-verify before returning to `AUTO`.

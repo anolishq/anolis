@@ -115,7 +115,8 @@ the last tick except what is on the blackboard and in the nodes that keep time.
 Two things follow:
 
 - **A call holds up the tick.** `CallDevice` waits for the device's answer, or for
-  the provider's `timeout_ms`, and no other part of the tree runs meanwhile.
+  one or two of the provider's `timeout_ms`, and no other part of the tree runs
+  meanwhile.
 - **Do not put a `Sleep` in a control tree.** `Sleep` is one of
   BehaviorTree.CPP's own nodes, and it does return `RUNNING`. A `Sequence` then goes
   back to the `Sleep` on the next tick and skips the checks before it until the
@@ -178,11 +179,17 @@ without braces.
 ### When the provider is gone
 
 A provider that dies leaves its last reading behind, still marked `OK`, so
-`CheckQuality` does not notice. One that hangs does too, until `timeout_ms` is up: then
-the reading is gone, and the log says `Signal not found`. The write notices both: it fails, and three failures of
-one function in a row (`max_consecutive_call_failures`) put the runtime in
-`FAULT`. The fault hook cannot reach that device either. Only the device's own
-watchdog, or cutting its power, turns the heat off then.
+`CheckQuality` does not notice. One that hangs does too, for a `timeout_ms` or two:
+then the reading is gone, and the log says `Signal not found`. The write notices
+both: it fails, and three failures of one function in a row
+(`max_consecutive_call_failures`) put the runtime in `FAULT`. The fault hook cannot
+reach that device either. Only the device's own watchdog, or cutting its power,
+turns the heat off then.
+
+**A provider that hangs while the heat is on leaves it on.** `FAULT` comes only
+after about 15 s with the default `timeout_ms` of 5000, as the runtime gives a
+provider up after three requests in a row without an answer. Nothing regulates in
+that time. Choose `timeout_ms` for how long your machine can wait.
 
 ## Step 2: gate the write
 
@@ -380,14 +387,17 @@ than 15 °C below the target and goes off 5 °C below it. **Expect** relay 1 alo
 | When | What is refused |
 | --- | --- |
 | `--check-config`, and again at start before any provider runs | XML or a script that does not parse, an unknown node or port, two ports of different types on one entry, an unknown `_` attribute, literal `args` that are not `json:{...}`, a name in a script or condition that nothing sets, a `sent` that nothing writes, a literal `param` the config does not declare or of the wrong type, a literal `device_handle` whose provider the config does not have |
-| At start, once the providers have reported | nothing, but the log and `preflight` in `GET /v0/automation/status` list each device, signal or function in the tree that the machine does not have, each function not allowed in `AUTO`, and each wrong argument |
+| At start, once the providers have reported | nothing, but the log and `preflight` in `GET /v0/automation/status` list each device, signal or function named in the tree that the machine does not have, each function not allowed in `AUTO`, and literal `args` that do not fit what the function declares |
 | Going to `AUTO` | a config with outputs and no hook for `AUTO` to `FAULT` |
-| Only in `AUTO`, when the node ticks | what the row for the start lists, a wrong value that comes from the blackboard, which that row cannot see, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
+| Only in `AUTO`, when the node ticks | what the row for the start lists, a name or argument that comes from the blackboard and is wrong, a value that only the device refuses, a missing name, a signal that is text or never polled, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
 
 [Troubleshooting](automation.md#troubleshooting) has the full list for the first
-row. After each start, look at `preflight`: for the trees on this page
-`finding_count` is 0. The last row is why a tree that checks clean still needs a run
-on the simulator. In that row:
+row.
+
+After each start, look at `preflight`. For the trees on this page `finding_count` is
+0, but `not_checked` is not: the arguments of `set_relay` come from `BuildArgsJson`
+through the blackboard, so a mistake in them shows only in `AUTO`. That is why a tree
+that checks clean still needs a run on the simulator. In the last row:
 
 - a `CallDevice` that fails three times in a row, or a script that cannot run, ends
   in `FAULT`;
