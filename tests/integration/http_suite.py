@@ -185,6 +185,8 @@ class HttpGatewayTester:
         assert result["status_code"] == 200, f"Expected 200 from /v0/call, got {result}"
         body = result["body"]
         assert body.get("status", {}).get("code") == "OK", f"Call status not OK: {body.get('status')}"
+        # provider-sim returns `accepted` from every call (#722).
+        assert body.get("results") == {"accepted": {"type": "bool", "bool": True}}, f"Unexpected results: {body}"
 
         motor1_duty: Dict[str, float | None] = {"value": None}
 

@@ -1512,6 +1512,18 @@ components:
           type: integer
         post_call_poll_triggered:
           type: boolean
+        results:
+          type: object
+          description: >-
+            The values the provider returned for the call, keyed by name; empty
+            when it returned none. A result is null when the provider sent it
+            with no value. The runtime always sends `results`; it is not in
+            `required` so that responses recorded before it existed still
+            validate.
+          additionalProperties:
+            oneOf:
+              - $ref: '#/components/schemas/TypedValue'
+              - type: "null"
     ModeResponse:
       type: object
       additionalProperties: false

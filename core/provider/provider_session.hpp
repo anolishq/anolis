@@ -33,8 +33,10 @@ struct Sample {
     std::optional<std::chrono::system_clock::time_point> timestamp;
 };
 
-/** @brief A call that the provider answered with success. */
-struct Done {};
+/** @brief A call that the provider answered with success, and the values it returned, by name. */
+struct Done {
+    std::map<std::string, values::Value> results;
+};
 
 /**
  * @brief Asked once a call has the session, immediately before it is sent.

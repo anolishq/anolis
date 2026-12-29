@@ -307,7 +307,7 @@ Result<Done> ProviderHandle::call(const std::string &device_id, const values::Fu
                         "still be running, and asynchronous calls are not supported",
                         process_.provider_id(), function.function_name, device_id, resp.call().operation_id())};
     }
-    return Done{};
+    return to_done(resp.call());
 }
 
 Result<ProviderReport> ProviderHandle::health(std::optional<std::chrono::milliseconds> max_wait) {

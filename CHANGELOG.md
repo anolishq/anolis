@@ -23,6 +23,10 @@ commit messages only.
   are worked out once per published inventory; with the option on, every read
   that finds one kept also works it out again and aborts on a difference. The
   ThreadSanitizer and compatibility presets turn it on.
+- The `200` response of `POST /v0/call` has `results`, the values the provider
+  returned for the call, keyed by name and encoded as in `GET /v0/state`; `{}`
+  when it returned none (#722). They were dropped. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
 
 ### Changed
 

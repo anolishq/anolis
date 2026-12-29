@@ -484,6 +484,7 @@
     "function_id": 1,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"

@@ -162,6 +162,14 @@ Notes:
 
 1. Request currently requires `function_id`.
 2. Args use typed ADPP value encoding.
+3. A `200` carries `results`: the values the provider returned for the call, by
+   name, in the same encoding, for example
+   `{"offset": {"type": "double", "double": -1.25}}`. It is `{}` when the
+   provider returned none. As in `GET /v0/state`, a value the provider left
+   unset is `null`, and a NaN or infinite double is
+   `{"type": "double", "double": null}`. The names and types are passed on as
+   the provider sent them, not checked against what it declared. A failed call
+   has no `results`.
 
 ### Safe-state (software stop)
 

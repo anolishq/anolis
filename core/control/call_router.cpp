@@ -388,7 +388,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Forward call to provider. Its result carries this call's own failure,
     // not the provider's last one: a poll can run its exchange between this
     // one releasing the session and us looking (#950).
-    const auto called = provider->call(device_id, *func_spec, args, may_dispatch);
+    auto called = provider->call(device_id, *func_spec, args, may_dispatch);
     if (!called) {
         if (asked && !result.dispatched) {
             return result;  // refused, and may_dispatch said why
@@ -409,6 +409,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Post-call state update: immediate poll of affected device
     state_cache_.poll_device_now(request.device_handle, provider_registry);
 
+    result.results = std::move(called.value().results);
     result.success = true;
     return result;
 }

@@ -812,6 +812,49 @@ TEST_F(HttpHandlersTest, PostCallSuccess) {
     EXPECT_EQ("test_device", json["device_id"]);
     EXPECT_EQ(100, json["function_id"]);
     EXPECT_TRUE(json["post_call_poll_triggered"].get<bool>());
+    EXPECT_EQ(nlohmann::json::object(), json["results"]) << "a call that returns nothing says so";
+}
+
+// What a provider's call returned, encoded as a signal's value is (#722).
+TEST_F(HttpHandlersTest, PostCallReturnsTheProvidersResults) {
+    RegisterMockDevice();
+    EXPECT_CALL(*mock_provider, call("test_device", _, "reset", _, _))
+        .WillOnce(Invoke([](const std::string&, uint32_t, const std::string&, const ValueMap&, CallResponse& response) {
+            auto& results = *response.mutable_results();
+            results["offset"].set_double_value(-1.25);
+            results["low"].set_int64_value(std::numeric_limits<int64_t>::min());
+            results["high"].set_uint64_value(std::numeric_limits<uint64_t>::max());
+            results["done"].set_bool_value(false);
+            results["serial"].set_string_value("H-\"42\"");
+            results["raw"].set_bytes_value(std::string("\x00\xff", 2));
+            results["not_a_number"].set_double_value(std::numeric_limits<double>::quiet_NaN());
+            results["infinite"].set_double_value(std::numeric_limits<double>::infinity());
+            results["unset"].set_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+            results[""].set_bool_value(true);
+            results["bad\xff"].set_string_value("\xfe");
+            return true;
+        }));
+
+    const nlohmann::json request_body = {
+        {"provider_id", "test_provider"}, {"device_id", "test_device"}, {"function_id", 100}};
+    auto res = client->Post("/v0/call", request_body.dump(), "application/json");
+
+    ASSERT_TRUE(res);
+    ASSERT_EQ(200, res->status) << res->body;
+    const auto expected = nlohmann::json::parse(R"({
+        "offset": {"type": "double", "double": -1.25},
+        "low": {"type": "int64", "int64": -9223372036854775808},
+        "high": {"type": "uint64", "uint64": 18446744073709551615},
+        "done": {"type": "bool", "bool": false},
+        "serial": {"type": "string", "string": "H-\"42\""},
+        "raw": {"type": "bytes", "base64": "AP8="},
+        "not_a_number": {"type": "double", "double": null},
+        "infinite": {"type": "double", "double": null},
+        "unset": null,
+        "": {"type": "bool", "bool": true},
+        "bad\ufffd": {"type": "string", "string": "\ufffd"}
+    })");
+    EXPECT_EQ(expected, nlohmann::json::parse(res->body)["results"]);
 }
 
 TEST_F(HttpHandlersTest, PostCallInvalidJSON) {
