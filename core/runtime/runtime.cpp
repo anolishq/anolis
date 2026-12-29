@@ -799,7 +799,10 @@ bool Runtime::init_automation(std::string &error) {
                             ++held;
                             continue;
                         }
-                        const auto result = call_router_->execute_call(request, provider_registry_);
+                        // A hook on an entry to FAULT makes outputs safe, so it
+                        // is sent once more if its provider was published again
+                        // while it waited and nothing of it was written (#1131).
+                        const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
@@ -852,7 +855,10 @@ bool Runtime::init_automation(std::string &error) {
                             ++held;
                             continue;
                         }
-                        const auto result = call_router_->execute_call(request, provider_registry_);
+                        // A hook on an entry to FAULT makes outputs safe, so it
+                        // is sent once more if its provider was published again
+                        // while it waited and nothing of it was written (#1131).
+                        const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
@@ -1576,6 +1582,14 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // Nor beside anything it started, such as a wrapper script's worker
     // (#563): a stop that leaves any of it running fails this attempt, and
     // supervision retries, stopping the old provider again first.
+    // Withdrawn first, under its turn (#1131): a call that arrives from now on
+    // is refused before it waits, and one checked against the old provider is
+    // refused once its turn comes. The stopped session stays, so supervision
+    // retries a failed attempt.
+    {
+        const auto held = provider_turns_.for_id(provider_id)->take();
+        registry_->withdraw_provider(provider_id);
+    }
     if (auto old_provider = provider_registry_.get_provider(provider_id)) {
         if (!old_provider->stop()) {
             LOG_ERROR("[Runtime] Provider '" << provider_id
@@ -1653,9 +1667,15 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // unavailable first, even when no poll has seen the loss yet: a device the
     // new inventory drops is then latched (#801). Meanwhile the old session,
     // which no longer answers, stays published with the old devices.
-    state_cache_->mark_provider_lost(provider_id);
-    state_cache_->rebuild_poll_configs(provider_id, replacement_devices);
-    registry_->publish_provider(provider_id, provider, std::move(replacement_devices));
+    // All of it under the provider's turn (#1131), which no exchange of either
+    // session holds now: turn, then state, and nothing here starts a stop, a
+    // mode transition or a re-assert.
+    {
+        const auto held = provider_turns_.for_id(provider_id)->take();
+        state_cache_->mark_provider_lost(provider_id);
+        state_cache_->rebuild_poll_configs(provider_id, replacement_devices);
+        registry_->publish_provider(provider_id, provider, std::move(replacement_devices));
+    }
     // The stop's plan for the new inventory now, so a stop does not wait for it.
     if (safe_state_controller_) {
         safe_state_controller_->prepare_plan();

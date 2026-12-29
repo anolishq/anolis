@@ -32,6 +32,10 @@ namespace provider {
 struct ExchangeError {
     values::Status code = values::Status::Ok;
     std::string message;
+    // Whether the request may have reached the provider. True unless the
+    // session knows it stopped before writing, so an error built anywhere, a
+    // mock's included, never claims a send did not happen (K8, #1131).
+    bool may_have_been_written = true;
 };
 
 /** @brief An exchange's value, or its own error. */

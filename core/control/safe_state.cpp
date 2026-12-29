@@ -403,7 +403,9 @@ FailureCause cause_of(const CallResult &res) {
 }  // namespace
 
 CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfig &call) {
-    const auto res = call_router_.execute_call(to_call_request(call), provider_registry_);
+    // Once more if its provider was published again while it waited and
+    // nothing of it was written (#1131), checked against the new inventory.
+    const auto res = call_router_.execute_making_safe(to_call_request(call), provider_registry_);
 
     CallOutcome outcome;
     outcome.device_handle = call.device_handle;
@@ -435,7 +437,39 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
         return outcome;
     }
 
-    const auto res = call_router_.execute_call(request, provider_registry_);
+    auto res = call_router_.execute_call(request, provider_registry_);
+    // Its provider was published again while it waited, and nothing of it was
+    // written (#1131): once more, the zero built from the new device's function.
+    if (call_router_.may_send_again(request, res, provider_registry_)) {
+        LOG_WARN("[SafeState] " << device_handle << ": provider published again while the zero waited ("
+                                << res.error_message << "); sending it again");
+        const auto inventory = registry_.inventory();
+        const registry::RegisteredDevice *device = inventory->find_device(device_handle);
+        const registry::FunctionSpec *now = nullptr;
+        if (device != nullptr) {
+            const auto found = device->capabilities.functions_by_id.find(spec.function_name);
+            if (found != device->capabilities.functions_by_id.end()) {
+                now = &found->second;
+            }
+        }
+        if (now == nullptr) {
+            outcome.success = false;
+            outcome.error = "Function not found in the inventory published since: " + spec.function_name;
+            outcome.cause = FailureCause::Config;
+            outcome.sent = false;
+            return outcome;
+        }
+        request.function_id = now->function_id;
+        request.args.clear();
+        if (auto why = build_zero_args(*now, request.args); !why.empty()) {
+            outcome.success = false;
+            outcome.error = std::move(why);
+            outcome.cause = FailureCause::Config;
+            outcome.sent = false;
+            return outcome;
+        }
+        res = call_router_.execute_call(request, provider_registry_);
+    }
     outcome.success = res.success;
     if (!res.success) {
         outcome.error = res.error_message;
