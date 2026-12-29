@@ -206,7 +206,7 @@ comment. To change it, go to `FAULT`, stop the runtime, edit the file, run
 `--check-config` again and start the runtime. Go to `FAULT` first, and see that
 `relay1_state` and `relay2_state` are `false`, because stopping
 the runtime makes no call to the device. The simulated one ends with it, but a real
-heater can stay on.
+heater can stay on: if one of its relays does not go off, cut its power.
 
 ## Next
 

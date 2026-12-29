@@ -380,12 +380,14 @@ than 15 °C below the target and goes off 5 °C below it. **Expect** relay 1 alo
 | When | What is refused |
 | --- | --- |
 | `--check-config`, and again at start before any provider runs | XML or a script that does not parse, an unknown node or port, two ports of different types on one entry, an unknown `_` attribute, literal `args` that are not `json:{...}`, a name in a script or condition that nothing sets, a `sent` that nothing writes, a literal `param` the config does not declare or of the wrong type, a literal `device_handle` whose provider the config does not have |
+| At start, once the providers have reported | nothing, but the log and `preflight` in `GET /v0/automation/status` list each device, signal or function in the tree that the machine does not have, each function not allowed in `AUTO`, and each wrong argument |
 | Going to `AUTO` | a config with outputs and no hook for `AUTO` to `FAULT` |
-| Only in `AUTO`, when the node ticks | a device, signal or function that does not exist, a wrong argument name, type or range, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
+| Only in `AUTO`, when the node ticks | what the row for the start lists, a wrong value that comes from the blackboard, which that row cannot see, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
 
 [Troubleshooting](automation.md#troubleshooting) has the full list for the first
-row. The last row is why a tree that checks clean still needs a run on the
-simulator. In that row:
+row. After each start, look at `preflight`: for the trees on this page
+`finding_count` is 0. The last row is why a tree that checks clean still needs a run
+on the simulator. In that row:
 
 - a `CallDevice` that fails three times in a row, or a script that cannot run, ends
   in `FAULT`;
@@ -393,10 +395,10 @@ simulator. In that row:
   `GET /v0/automation/status` gives `execution_status: blocked` after about a second.
 
 **`execution_status: running` does not mean that the tree works.** With a misspelt
-`signal_id`, `Decide` falls back to no heat, as it should: the status is `running`,
-`call_failures` is empty, and only the log says `Signal not found`. `ForceSuccess`
-hides a failed write in the same way, but that one is in `call_failures`. Read the log
-of a new tree's first run.
+`signal_id`, `Decide` falls back to no heat, as it should: the status is `running` and
+`call_failures` is empty. Only `preflight` and the log say `Signal not found`.
+`ForceSuccess` hides a failed write in the same way, but that one is in
+`call_failures`. Read the log of a new tree's first run.
 
 ## What a new AUTO run resets
 

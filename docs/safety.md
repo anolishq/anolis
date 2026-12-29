@@ -437,9 +437,12 @@ header; see [install-sh.md](deploy/install-sh.md#after-installing).
 ### Any to FAULT, then FAULT to MANUAL
 
 1. Enter `FAULT` when explicit recovery isolation is needed.
-2. Diagnose and resolve root cause.
-3. Transition `FAULT -> MANUAL`.
-4. Re-verify before returning to `AUTO`.
+2. Check the outputs, in `/v0/state` and on the machine. `POST /v0/mode` answers OK
+   even when the hook's calls failed. If an output is still on, or the device shows
+   no reading, cut its power.
+3. Diagnose and resolve root cause.
+4. Transition `FAULT -> MANUAL`.
+5. Re-verify before returning to `AUTO`.
 
 ## Emergency Response
 
