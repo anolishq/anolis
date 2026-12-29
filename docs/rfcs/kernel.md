@@ -204,18 +204,20 @@ send is covered by tests, not by this.
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop | a whole stop or clear; for a hold, only the latch and its save | first |
+| Stop | a whole stop; for a clear or a hold, only the latch and queueing its erase or save (#910) | first |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 
 No thread waits for a turn, or saves the latch, while it holds the state lock.
 No thread starts a stop, a mode transition or a re-assert while it holds a turn
-(#427). A clear asks the stop chain after it has the stop lock. The stop lock is
+(#427). A clear asks the stop chain as it arrives, then waits for earlier saves
+without the stop lock, and asks again once it has it. It is refused if a stop
+came in between, and answers once its erase has finished (#910). The stop lock is
 what keeps a clear from restoring permission halfway through a stop (K3). A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.
 
-The kernel starts no thread. The host runs three things:
+The kernel starts no thread. The host runs four things:
 
 - polling, one pass at a time per provider; today the state cache owns these
   threads;
@@ -225,7 +227,9 @@ The kernel starts no thread. The host runs three things:
   On the polling thread they could make the stop chain's own signal go stale,
   and that latches a false stop. At shutdown the host runs those still queued
   while the providers are up, as now; from #989, the shutdown gate decides which
-  still go out.
+  still go out;
+- the latch's saves and erases, in order and apart from the stop-chain check, so
+  a slow disk cannot hide a stop (#910). At shutdown the host finishes them.
 
 A host with one thread cannot keep them apart. For it, a polling pass can be run
 one exchange at a time, with the stop-chain check between them. That adds up to
