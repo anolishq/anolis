@@ -444,6 +444,19 @@ ADPP value payload format:
 | `string` | `{"type":"string","string":"AUTO"}` |
 | `bytes` | `{"type":"bytes","base64":"AAECAw=="}` |
 
+In `POST /v0/call` and `POST /v0/parameters`, a whole number is refused with
+`400` when it is not a number, has a fraction or does not fit. `status.message`
+names the field, the range and what was sent. The ranges are:
+
+- `function_id`: 1 to 4294967295.
+- `int64`, here and as the value of an `int64` parameter: -2^63 to 2^63 - 1.
+- `uint64`: 0 to 2^64 - 1.
+
+`7.0` and `1e3` are whole numbers. A number written with a fraction or an
+exponent is read as a double, so above 2^53 it can be rounded before the runtime
+sees it: write a large one in digits alone. Written the other way, -2^63 is
+refused.
+
 A signal reading that arrives with no value has `"value": null`, in `/v0/state`
 and in `state_update` alike, whether or not it sets the value's type. Releases
 up to 0.19.0 sent the type's zero for one that sets a type (#1087). For one that

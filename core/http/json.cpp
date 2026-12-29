@@ -281,13 +281,21 @@ bool decode_value(const nlohmann::json &json, values::Value &value, std::string 
                 error = "Value type 'int64' missing 'int64' field";
                 return false;
             }
-            value = json.at("int64").get<int64_t>();
+            int64_t whole = 0;
+            if (!decode_integer(json.at("int64"), "int64", whole, error)) {
+                return false;
+            }
+            value = whole;
         } else if (type == "uint64") {
             if (!json.contains("uint64")) {
                 error = "Value type 'uint64' missing 'uint64' field";
                 return false;
             }
-            value = json.at("uint64").get<uint64_t>();
+            uint64_t whole = 0;
+            if (!decode_integer(json.at("uint64"), "uint64", whole, error)) {
+                return false;
+            }
+            value = whole;
         } else if (type == "bool") {
             if (!json.contains("bool")) {
                 error = "Value type 'bool' missing 'bool' field";
@@ -341,7 +349,10 @@ bool decode_call_request(const nlohmann::json &json, std::string &provider_id, s
 
         provider_id = json.at("provider_id").get<std::string>();
         device_id = json.at("device_id").get<std::string>();
-        function_id = json.at("function_id").get<uint32_t>();
+        // 0 is the protocol's "no id given", so it is no function's.
+        if (!decode_integer(json.at("function_id"), "function_id", function_id, error, uint32_t{1})) {
+            return false;
+        }
 
         // Args is optional
         if (json.contains("args")) {

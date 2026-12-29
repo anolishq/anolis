@@ -1288,6 +1288,8 @@ components:
       properties:
         function_id:
           type: integer
+          minimum: 0
+          maximum: 4294967295
         name:
           type: string
         label:
@@ -1396,6 +1398,12 @@ components:
           $ref: '#/components/schemas/DeviceCapabilities'
     TypedValue:
       type: object
+      description: >-
+        In a request, `int64` and `uint64` take a whole number within the
+        limits below, `7.0` included; anything else is refused with 400. Write
+        one above 2^53 in digits alone: with a fraction or an exponent it is
+        read as a double. A client that holds numbers as doubles, as JavaScript
+        does, rounds the two 64-bit maxima up by one, and values above 2^53 too.
       required: [type]
       properties:
         type:
@@ -1404,9 +1412,12 @@ components:
           type: number
         int64:
           type: integer
+          minimum: -9223372036854775808
+          maximum: 9223372036854775807
         uint64:
           type: integer
           minimum: 0
+          maximum: 18446744073709551615
         bool:
           type: boolean
         string:
@@ -1495,6 +1506,8 @@ components:
           type: string
         function_id:
           type: integer
+          minimum: 1
+          maximum: 4294967295
         args:
           type: object
           additionalProperties:
@@ -1512,6 +1525,8 @@ components:
           type: string
         function_id:
           type: integer
+          minimum: 1
+          maximum: 4294967295
         post_call_poll_triggered:
           type: boolean
         results:
@@ -1598,6 +1613,9 @@ components:
         name:
           type: string
         value:
+          description: >-
+            Must match the parameter's type. An int64 parameter takes what
+            `int64` in TypedValue does.
           $ref: '#/components/schemas/ParameterValue'
     SetParameterResponse:
       type: object

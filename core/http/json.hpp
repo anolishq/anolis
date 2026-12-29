@@ -1,7 +1,13 @@
 #pragma once
 
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <limits>
 #include <nlohmann/json.hpp>
+#include <string>
+#include <utility>
 
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
@@ -36,6 +42,51 @@ nlohmann::json encode_function_spec(const registry::FunctionSpec& spec);
 
 // Standard base64 with padding, as a `bytes` value carries it in JSON
 std::string base64_encode(const std::string& bytes);
+
+/**
+ * @brief Read a whole number from a request, refusing any other value.
+ *
+ * nlohmann's get<Int>() turns a boolean, a fraction or a number out of range into
+ * another number without an error (#1178). This takes only a number that is whole,
+ * 7.0 included, from `min` to the type's largest; otherwise `value` is untouched and
+ * `error` names the field, the range and what was sent.
+ *
+ * A number written with a fraction or an exponent, or too large for 64 bits, is
+ * held as a double, rounded to one when it was read. One that is whole and lies
+ * within the type is taken as the double's exact value. A double of -2^63 is
+ * refused: it can be a rounded -2^63 - 1, and -2^63 itself is held as an integer.
+ */
+template <typename Int>
+bool decode_integer(const nlohmann::json& json, const std::string& field, Int& value, std::string& error,
+                    Int min = std::numeric_limits<Int>::min()) {
+    constexpr Int kMax = std::numeric_limits<Int>::max();
+    bool fits = false;
+    Int read = 0;
+    const auto take = [&](auto raw) {
+        fits = std::in_range<Int>(raw);
+        if (fits) read = static_cast<Int>(raw);
+    };
+    if (json.is_number_unsigned()) {
+        take(json.get<uint64_t>());
+    } else if (json.is_number_integer()) {
+        take(json.get<int64_t>());
+    } else if (json.is_number_float()) {
+        const auto raw = json.get<double>();
+        // One above the largest value: a power of two, so exact as a double.
+        const double end = std::ldexp(1.0, std::numeric_limits<Int>::digits);
+        const double before = std::numeric_limits<Int>::is_signed ? -end : -1.0;
+        fits = raw > before && raw < end && raw == std::trunc(raw);
+        if (fits) read = static_cast<Int>(raw);
+    }
+    if (!fits || read < min) {
+        // An array or object is named by its type: dump() recurses into it.
+        error = std::format("'{}' must be a whole number from {} to {}, got {}", field, min, kMax,
+                            json.is_primitive() ? json.dump() : std::string("an ") + json.type_name());
+        return false;
+    }
+    value = read;
+    return true;
+}
 
 // Decode functions for incoming requests
 bool decode_value(const nlohmann::json& json, values::Value& value, std::string& error);
