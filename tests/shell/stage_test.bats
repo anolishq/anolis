@@ -599,7 +599,7 @@ telemetry|s/^(  telemetry: .*)/\1  # note/
 telemetry|s/^  telemetry: (.*)/  telemetry: '\1'/
 on|s/^  telemetry:/  on:/
 tele.v2|s/^  telemetry:/  tele.v2:/
-telemetry|s/^runtime_profiles:/x: \&b\n  telemetry: config\/anolis-runtime.manual.yaml\nruntime_profiles:\n  <<: *b/
+telemetry|s/^(  telemetry: .*)/\1\n  <<: *b/; s/^runtime_profiles:/x: \&b\n  telemetry: config\/anolis-runtime.manual.yaml\nruntime_profiles:/
 HOW
 }
 
