@@ -22,6 +22,7 @@
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "provider/value_codec.hpp"
+#include "state/device_loss_book.hpp"
 
 namespace anolis {
 namespace state {
@@ -107,8 +108,11 @@ void StateCache::set_device_reachability_sink(DeviceReachabilitySink sink) {
     device_reachability_sink_ = std::move(sink);
 }
 
+void StateCache::set_device_loss_book(DeviceLossBook *book) { loss_book_ = book; }
+
 bool StateCache::initialize() {
     std::unordered_map<std::string, DeviceState> new_device_states;
+    std::vector<std::string> handles;
 
     // An empty state for each polled device of the published inventory.
     const auto targets = poll_targets();
@@ -117,6 +121,7 @@ bool StateCache::initialize() {
         state.device_handle = config.provider_id + "/" + config.device_id;
         state.provider_available = true;
         state.last_poll_time = std::chrono::system_clock::now();
+        handles.push_back(state.device_handle);
         new_device_states[state.device_handle] = std::move(state);
     }
 
@@ -124,6 +129,9 @@ bool StateCache::initialize() {
         std::lock_guard<std::mutex> lock(mutex_);
         device_states_ = std::move(new_device_states);
         provider_outage_log_state_.clear();
+        if (loss_book_ != nullptr) {
+            loss_book_->initialize(handles);
+        }
     }
 
     initialized_.store(true, std::memory_order_release);
@@ -165,6 +173,7 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
 
     // A fresh state for each of this provider's polled devices
     size_t new_device_count = 0;
+    std::vector<std::string> listed;
 
     for (const auto &device : devices) {
         // Only process devices from the specified provider
@@ -199,7 +208,11 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
                 state.unavailable_emitted = prior.unavailable_emitted;
                 state.loss_was_transport = prior.loss_was_transport;
                 device_states_[state.device_handle] = state;
+                if (loss_book_ != nullptr) {
+                    loss_book_->listed(state.device_handle);
+                }
             }
+            listed.push_back(state.device_handle);
         }
     }
 
@@ -234,6 +247,9 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
                 }
             }
         }
+        if (loss_book_ != nullptr) {
+            loss_book_->drop_unlisted(provider_id, listed, shutting_down);
+        }
     }
 
     // Outside the lock, as in poll_device (#285).
@@ -258,6 +274,9 @@ void StateCache::mark_provider_lost(const std::string &provider_id) {
         if (!shutting_down && !state.unavailable_emitted) {
             state.unavailable_emitted = true;
             emit_device_availability(provider_id, handle.substr(prefix.size()), false);
+        }
+        if (loss_book_ != nullptr) {
+            loss_book_->provider_lost(handle, shutting_down);
         }
     }
 }
@@ -375,6 +394,9 @@ void StateCache::poll_provider(const std::string &provider_id, const std::vector
                     if (!shutting_down && !state_it->second.unavailable_emitted) {
                         state_it->second.unavailable_emitted = true;
                         emit_device_availability(cfg->provider_id, cfg->device_id, false);
+                    }
+                    if (loss_book_ != nullptr) {
+                        loss_book_->provider_lost(handle, shutting_down);
                     }
                 }
             }
@@ -581,6 +603,13 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
                     report_loss = true;
                     loss_seq = ++reachability_edge_seq_;
                 }
+                if (loss_book_ != nullptr) {
+                    if (provider_lost) {
+                        loss_book_->provider_lost(device_handle, shutting_down);
+                    } else {
+                        loss_book_->read_failed(device_handle, failure.code, shutting_down);
+                    }
+                }
             }
         }
 
@@ -715,6 +744,9 @@ void StateCache::update_device_state(const std::string &device_handle, const std
             state.loss_was_transport = false;
             report_return = true;
             return_seq = ++reachability_edge_seq_;
+        }
+        if (loss_book_ != nullptr) {
+            loss_book_->read_succeeded(device_handle);
         }
 
         // Update signal values with change detection

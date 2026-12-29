@@ -34,6 +34,8 @@ class EventEmitter;
 namespace anolis {
 namespace state {
 
+class DeviceLossBook;
+
 /**
  * @brief Cached signal value plus timestamp and provider-reported quality.
  *
@@ -175,6 +177,15 @@ public:
     void set_device_reachability_sink(DeviceReachabilitySink sink);
 
     /**
+     * @brief Tell `book` every loss input, under `mutex_`, in the order this
+     *        cache decides them (#1165).
+     *
+     * Beside the flags this cache keeps and the edges it sends, which do not
+     * change. Must be set before initialize(); the book must outlive the cache.
+     */
+    void set_device_loss_book(DeviceLossBook *book);
+
+    /**
      * @brief Build poll configuration and empty device snapshots from the registry.
      *
      * Must be called before `poll_once()` or `start_polling()`.
@@ -289,6 +300,7 @@ private:
     // Event emitter for change notifications
     std::shared_ptr<events::EventEmitter> event_emitter_;
     DeviceReachabilitySink device_reachability_sink_;
+    DeviceLossBook *loss_book_ = nullptr;  // set before initialize(); told under `mutex_`
 
     mutable std::mutex mutex_;
 

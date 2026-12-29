@@ -205,6 +205,7 @@ anolis_apply_warnings(anolis_signal)
 
 # State cache library
 add_library(anolis_state STATIC
+    state/device_loss_book.cpp
     state/state_cache.cpp
 )
 
