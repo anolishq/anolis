@@ -20,6 +20,12 @@ commit messages only.
   you can change. Each release carries them as
   `anolis-<version>-simulator-automation.tar.gz`, and the simulator quickstart
   uses them to end in `AUTO`.
+- `schemas/automation/node-model.xml` lists the behaviour tree nodes the runtime
+  registers, with their ports, in the XML that tree editors such as Groot2 read
+  (#817). `anolis-runtime --dump-node-model` prints it, each release carries it in
+  `anolis-<version>-node-model-schema.tar.gz`, and `docs/automation-nodes.md` is
+  made from it. Renaming or removing a node or a port is from now on a breaking
+  change.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.
@@ -55,6 +61,13 @@ commit messages only.
   `FAILURE` under `automation.on_terminal: stop`. A client that takes
   `terminal_failure` for a fault must look for `engine_fault`.
   `execution_status` is still `failed` for all of them.
+- **Breaking:** `PeriodicPulseWindow`, `RequestedPulseWindow` and
+  `EmitOnChangeOrInterval` no longer have a `now_ms` port (#817). It overrode the
+  clock for tests. A tree that sets it on a node it runs, `now_ms=""` included,
+  is refused at load and by `--check-config`: remove the attribute. Groot2 with its default
+  preferences wrote `now_ms=""` when it saved with a node model that had the port.
+- `CallDevice`'s `args` defaults to an empty string, not `{}` (#817), so Groot2
+  does not draw a new node as invalid. Either sends a call with no arguments.
 
 - `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
   order of provider id (#1131). The order was that of a hash map, and not
@@ -134,6 +147,11 @@ commit messages only.
   run (#1147). Since 0.20.0 it left `<prefix>/anolis-data` behind, reported as a
   kept run journal, for the `.anolis-store` marker the install had put there. A
   journal that holds any other file is still kept, with its marker.
+- `BuildArgsJson` refuses a NaN for an argument of type `int64` (#817), as it does
+  infinity and a fraction. It wrote a wrong number (-9223372036854775808 on
+  x86-64) and succeeded, so the call was made with it. The refusal fails the node
+  and is not a counted call failure: a `Sequence` stops there, and the runtime
+  stays in `AUTO`.
 
 ## [0.20.0] - 2026-12-28
 

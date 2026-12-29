@@ -58,3 +58,4 @@ tla/**/*.cfg text eol=lf
 
 # Compared byte for byte, or read by the runtime under test
 tests/recording/** text eol=lf
+schemas/automation/** text eol=lf

@@ -320,7 +320,8 @@ jobs:
   ui-contracts:
     name: UI and Runtime Contracts
     needs: [changes]
-    if: needs.changes.outputs.code == 'true'
+    # docs too: a generated page is compared with its source here (#817).
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
 

@@ -278,6 +278,7 @@ if(ANOLIS_ENABLE_AUTOMATION)
         automation/automation_engine.cpp
         automation/bt_runtime.cpp
         automation/bt_nodes.cpp
+        automation/node_model.cpp
     )
 
     target_include_directories(anolis_automation PUBLIC
