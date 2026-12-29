@@ -110,26 +110,63 @@ about 12 and 14 signal rows a second, of 46 possible.
 
 ## What InfluxDB keeps
 
-<!-- GAP(#442): the figures below come from the CI run of `just measure-storage`. -->
-
-Measured on **[GAP: date]** with InfluxDB **[GAP: version]** on a GitHub-hosted
-Ubuntu runner, by `just measure-storage` with no arguments
-(`tests/observability/measure_storage.py`):
+Measured on 29 December 2026 with InfluxDB 2.10.3 on a GitHub-hosted Ubuntu 26.04
+runner ([CI run 52615018763](https://github.com/anolishq/anolis/actions/runs/52615018763)),
+by `tests/observability/measure_storage.py`, which `just measure-storage` runs:
 
 | Workload | Rows | Line protocol, B/row | On disk just after writing, B/row | Compacted, B/row |
 | --- | --- | --- | --- | --- |
-| **[GAP: table]** | | | | |
+| 6 doubles with noise in every digit, a row each 500 ms, 1 day | 1,036,800 | 162.9 | 19.4 | 9.48 |
+| 6 doubles rounded to 2 decimals, a row each 500 ms, 1 day | 1,036,800 | 149.7 | 11.9 | 9.65 |
+| 6 doubles in steps of 1/16, a row each 500 ms, 1 day | 1,036,800 | 151.7 | 11.8 | 4.26 |
+| 4 bools, a string and an integer, a row each second, 1 day | 518,400 | 148.0 | 10.3 | 3.22 |
+| health of 5 devices, a provider and automation each 15 s, 7 days | 282,240 | 238.1 | 50.0 | 19.82 |
+| 3 noisy doubles and 4 in sixteenths each 500 ms, health each 15 s, 1 day | 1,249,920 | 159.8 | 8.8 | 6.89 |
 
-- The estimator's range for a signal row is the figure for doubles in steps of
-  1/16 and the one for doubles with noise: **[GAP]** and **[GAP]** bytes.
-  Health rows take **[GAP]** bytes.
-- Predicting the mixed workload from the others was off by **[GAP]**.
-- A shard group holds about **[GAP]** bytes even for a signal that hardly writes.
+- **The estimator** takes 4.3 to 9.7 bytes for a signal row, the least and the
+  most a double took, and 19.8 for a health row. The top is the rounded doubles,
+  not the noisy ones: rounding to decimals saved nothing.
+- **Observed error:** the last workload, predicted from the figures of the others,
+  came out 0.5% too large. That checks that they add up. It says nothing about
+  values unlike these.
+- **A shard group takes about 50 kB** even for a signal that writes once an hour,
+  most of it index. That is little at a group a day, and 1.2 MB a day at one an
+  hour.
 
 The measurement writes whole days of rows with past timestamps, then waits until
-InfluxDB has compacted each shard into one file. It cuts two InfluxDB settings to
-10 seconds to get there in minutes: a normal instance flushes its cache after 10
-minutes without a write, and compacts a shard fully after 4 hours without one.
+InfluxDB has compacted each shard into one file, which took 53 s. It needs two
+settings an install does not have: InfluxDB flushed its cache after 10 s without a
+write instead of 10 minutes, and compacted a shard fully after 10 s without one
+instead of 4 hours.
+
+### The newest rows take more
+
+In that run, rows took 1.2 to 3.2 times their compacted size just after they were
+written, and health rows 2.5 times. On an install, a shard is compacted fully only
+once nothing has been written to it for 4 hours. With groups of a day, which start
+at midnight UTC, that is today's group and, until about 04:00 UTC, yesterday's.
+InfluxDB compacts part of a group while it is written, so how much more it takes
+varies through the day.
+
+### A worked example
+
+The simulator at rest: 6 of its doubles change at every poll of 500 ms, and it has
+5 devices, one provider and automation, with health every 15 s.
+
+```bash
+python3 tools/telemetry-storage/telemetry_storage.py \
+  --signals 6 --devices 5 --automation --change 1 --retention 30d
+```
+
+| Expected | |
+| --- | --- |
+| Rows a day | 1,077,120, of which 40,320 health |
+| Line protocol a day | 170 MB |
+| On disk a day | 5.3 to 10.9 MB |
+| On disk, 30 days kept | 163 to 337 MB |
+
+Its values have noise in every digit, so the high end is the one to expect. The
+network carries about 15 times what the disk keeps.
 
 ### What the figures do not say
 
@@ -137,9 +174,8 @@ minutes without a write, and compacts a shard fully after 4 hours without one.
   to decimals does not make a double small, since 0.01 has no exact binary form;
   steps such as 1/16 or 0.25 do. A constant or repeating value takes almost
   nothing beyond its timestamp.
-- **They are the least it takes.** The group being written is not compacted yet,
-  and the write-ahead log holds the newest rows twice. Compacting writes the new
-  file before it deletes the old ones, so it needs room for both.
+- **They are after compaction.** Compacting also writes the new file before it
+  deletes the old ones, so for a moment it needs room for both.
 - **They are for few series.** Many more signals, devices or runtimes in one
   bucket make the index larger.
 - **They are for one filesystem.** An SD card's block size differs, and nothing
@@ -155,8 +191,8 @@ held on disk (high end) + one shard group's line protocol + room for the rest of
 ```
 
 The middle term covers the newest group while it is not compacted, generously.
-Then leave free space on top. I keep at least a fifth of the disk free: that is a
-habit, not a measurement.
+It is several times what the measurement saw. Then leave free space on top: a fifth
+of the disk is a rule of thumb, not a measurement.
 
 `install.sh --with-observability` sets 30 days, which makes groups of one day.
 The Docker Compose stack keeps everything.
@@ -168,9 +204,12 @@ is full from growth you have seen rather than from the estimate:
 days until full = free space / (growth over some days / those days)
 ```
 
-Measure over at least a few whole shard groups, since the size jumps as they are
+Measure over at least a few whole shard groups, since the size drops as they are
 compacted. `du -sh` on InfluxDB's engine directory shows it, or
 `storage_shard_disk_size` in InfluxDB's `/metrics`, which leaves out the index.
+`ls -l` and `du --apparent-size` read about 33 MB more for each bucket: InfluxDB
+reserves that length in its files, and the disk does not hold it yet.
+
 The same reading shows whether a bucket with a retention period has levelled off
 where the estimate said.
 

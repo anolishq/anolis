@@ -147,7 +147,7 @@ def test_every_missing_input_is_named(capsys: pytest.CaptureFixture[str], config
         "1 device(s), one for each provider",
         "every signal is a polled double",
         "changes at 50% of the polls (--change)",
-        "no size on disk: it is not measured yet",
+        "no --retention, so no total",
     ):
         assert assumed in out, assumed
     _, out, _ = run(capsys, "--config", config, "--inventory", SIM)

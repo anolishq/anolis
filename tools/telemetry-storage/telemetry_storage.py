@@ -31,11 +31,11 @@ DAY_MS = 86_400_000
 DAY_S = 86_400
 
 # Bytes InfluxDB keeps per row once a shard is fully compacted, as measured by
-# tests/observability/measure_storage.py (docs/telemetry-storage.md has the run).
-# A signal row's depends on its values: (values in steps of 1/16, noisy ones). None: not
-# measured yet, so no disk size is given unless --disk-bytes-per-row is.
-SIGNAL_DISK_BYTES: tuple[float, float] | None = None
-HEALTH_DISK_BYTES: float | None = None
+# tests/observability/measure_storage.py on 2026-12-29 (docs/telemetry-storage.md
+# has the run). A signal row's depends on its values: doubles in steps of 1/16
+# took the least of the doubles, and ones rounded to 0.01 the most.
+SIGNAL_DISK_BYTES = (4.3, 9.7)
+HEALTH_DISK_BYTES = 19.8
 
 # The runtime's defaults (docs/configuration-schema.md).
 DEFAULT_POLLING_MS = 500
@@ -382,12 +382,10 @@ def shard_group_s(retention_s: int) -> int:
     return DAY_S if retention_s >= 2 * DAY_S else 3600
 
 
-def disk_bytes_a_day(case: Case, given: tuple[float, float] | None) -> tuple[float, float] | None:
+def disk_bytes_a_day(case: Case, given: tuple[float, float] | None) -> tuple[float, float]:
     """What a day of rows takes on disk once compacted: the low and the high end."""
     if given:
         return case.rows * given[0], case.rows * given[1]
-    if SIGNAL_DISK_BYTES is None or HEALTH_DISK_BYTES is None:
-        return None
     health = case.health_rows * HEALTH_DISK_BYTES
     return case.signal_rows * SIGNAL_DISK_BYTES[0] + health, case.signal_rows * SIGNAL_DISK_BYTES[1] + health
 
@@ -413,30 +411,22 @@ def report(inputs: Inputs, cases: list[Case], retention_s: int | None, given: tu
     table.append(["health rows/day", *(f"{c.health_rows:,.0f}" for c in cases)])
     table.append(["rows/day", *(f"{c.rows:,.0f}" for c in cases)])
     table.append(["line protocol/day", *(size_text(c.bytes) for c in cases)])
-    daily = [disk_bytes_a_day(c, given) for c in cases]
+    disks = [disk_bytes_a_day(c, given) for c in cases]
     notes = []
-    disks = [d for d in daily if d is not None]
-    if len(disks) == len(cases):
-        table.append(["on disk/day", *(size_text(*d) for d in disks)])
-        if retention_s:
-            group = shard_group_s(retention_s)
-            days = (retention_s + group) / DAY_S
-            table.append([f"on disk, {days:.4g} days", *(size_text(d[0] * days, d[1] * days) for d in disks)])
-            notes.append(
-                f"the bucket keeps {retention_s / DAY_S:.4g} days in InfluxDB's default shard groups of "
-                f"{group / DAY_S:.4g} days for that. It deletes whole groups, so it holds up to {days:.4g} days"
-            )
-        elif retention_s == 0:
-            notes.append(
-                "retention 0 deletes nothing: the size on disk grows by the daily figure until the disk is full"
-            )
-        else:
-            notes.append("no --retention, so no total")
+    table.append(["on disk/day", *(size_text(*d) for d in disks)])
+    if retention_s:
+        group = shard_group_s(retention_s)
+        days = (retention_s + group) / DAY_S
+        table.append([f"on disk, {days:.4g} days", *(size_text(d[0] * days, d[1] * days) for d in disks)])
         notes.append(
-            "on disk is after compaction. The current shard group and the write-ahead log take more until then"
+            f"the bucket keeps {retention_s / DAY_S:.4g} days in InfluxDB's default shard groups of "
+            f"{group / DAY_S:.4g} days for that. It deletes whole groups, so it holds up to {days:.4g} days"
         )
+    elif retention_s == 0:
+        notes.append("retention 0 deletes nothing: the size on disk grows by the daily figure until the disk is full")
     else:
-        notes.append("no size on disk: it is not measured yet. Give --disk-bytes-per-row LOW HIGH")
+        notes.append("no --retention, so no total")
+    notes.append("on disk is after compaction. The newest shard group takes more until then")
     widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
     lines += [
         "  ".join([row[0].ljust(widths[0]), *(c.rjust(w) for c, w in zip(row[1:], widths[1:], strict=True))])

@@ -419,7 +419,8 @@ def summary(works: list[Workload]) -> str:
     assert mix.disk is not None and quiet.disk is not None
     signals, health = mix.signal_rows, mix.rows - mix.signal_rows
     expected = signals * (3 * a_row["noisy"] + 4 * a_row["sixteenths"]) / 7 + health * a_row["health"]
-    low, high = (signals * a_row[name] + health * a_row["health"] for name in ("sixteenths", "noisy"))
+    doubles = [a_row[name] for name in ("noisy", "rounded", "sixteenths")]
+    low, high = (signals * figure + health * a_row["health"] for figure in (min(doubles), max(doubles)))
     error = (expected - mix.disk.total) / mix.disk.total
     lines += [
         "",
@@ -428,7 +429,7 @@ def summary(works: list[Workload]) -> str:
         f"quiet: {quiet.disk.total / len(quiet.disk.shards):,.0f} B a shard group, for a series that hardly writes",
         "",
         "For tools/telemetry-storage/telemetry_storage.py:",
-        f"SIGNAL_DISK_BYTES = ({a_row['sixteenths']:.1f}, {a_row['noisy']:.1f})",
+        f"SIGNAL_DISK_BYTES = ({min(doubles):.1f}, {max(doubles):.1f})",
         f"HEALTH_DISK_BYTES = {a_row['health']:.1f}",
         "",
         "JSON: "
