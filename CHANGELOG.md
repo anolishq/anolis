@@ -34,6 +34,10 @@ commit messages only.
   are worked out once per published inventory; with the option on, every read
   that finds one kept also works it out again and aborts on a difference. The
   ThreadSanitizer and compatibility presets turn it on.
+- The `200` response of `POST /v0/call` has `results`, the values the provider
+  returned for the call, keyed by name and encoded as in `GET /v0/state`; `{}`
+  when it returned none (#722). They were dropped. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
 
 ### Changed
 
@@ -174,6 +178,24 @@ commit messages only.
   outage under 10 s that had no line of its own are counted by the next failure
   that is logged, and by no line if none follows. The return is logged at INFO, so with `logging.level` at `warn`
   or `error` neither it nor its count shows.
+- A slow disk no longer holds up the runtime when it observes an emergency stop
+  (#910). It wrote the software stop's latch, and with a run open the change to
+  `FAULT`, to disk on its main loop. Until the disk had answered it raised no
+  "Stop not reaching" alarm for a device the stop had not reached, restarted no
+  provider that had crashed, entered `FAULT` late and did not act on `SIGTERM`.
+  Actuating calls were refused throughout. The latch still engages at once, and
+  both are now written in the background. After a crash before the latch is
+  written, the runtime starts latched only if the stop chain still holds, as
+  before. `POST /v0/estop` still waits for the disk before it drives the safe
+  state, and a stop observed during that wait is still held up by it.
+- `POST /v0/estop/clear` is refused with `409` when another stop was engaged
+  after the clear arrived (#910). A clear that was waiting its turn could release
+  a stop that came after it.
+- A mode change or an engine fault that was still queued when its run was closed
+  is written to that run (#910). It could be dropped.
+- A run's events list mode changes in the order they happened (#910). A change to
+  `AUTO` whose hooks were still running when the runtime entered `FAULT` was
+  recorded after the `FAULT`.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

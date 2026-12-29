@@ -515,7 +515,8 @@ paths:
         Refused with FAILED_PRECONDITION while an observed emergency stop
         (safety.stop_chain) is in force or its status is unknown: releasing
         the stop never clears the latch, and a clear is only accepted once it
-        is released. Also refused, with the reason in status.message, while
+        is released. Also refused, with the reason in status.message, when
+        another stop was engaged after the clear arrived (#910), and while
         runtime.data_dir_must_exist finds no data store: a clear could not be
         recorded (#1077).
       responses:
@@ -533,8 +534,9 @@ paths:
                 $ref: '#/components/schemas/EstopClearResponse'
         "409":
           description: >-
-            Latch not cleared: the observed emergency stop is in force, or its
-            status is unknown. status.message says which.
+            Latch not cleared: the observed emergency stop is in force or its
+            status is unknown, another stop was engaged after the clear
+            arrived, or there is no data store. status.message says which.
           content:
             application/json:
               schema:
@@ -1512,6 +1514,18 @@ components:
           type: integer
         post_call_poll_triggered:
           type: boolean
+        results:
+          type: object
+          description: >-
+            The values the provider returned for the call, keyed by name; empty
+            when it returned none. A result is null when the provider sent it
+            with no value. The runtime always sends `results`; it is not in
+            `required` so that responses recorded before it existed still
+            validate.
+          additionalProperties:
+            oneOf:
+              - $ref: '#/components/schemas/TypedValue'
+              - type: "null"
     ModeResponse:
       type: object
       additionalProperties: false

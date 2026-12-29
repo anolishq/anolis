@@ -138,7 +138,7 @@ public:
             }
             return provider::ExchangeError{provider::to_status(last_status_code()), last_error()};
         }
-        return provider::Done{};
+        return provider::to_done(response);
     }
 
     // Set to fail calls before the dispatch check is asked, as a session no

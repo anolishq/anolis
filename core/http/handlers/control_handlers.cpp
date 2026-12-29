@@ -77,11 +77,17 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
             return;
         }
 
+        nlohmann::json results = nlohmann::json::object();
+        for (const auto &[name, value] : result.results) {
+            results[name] = encode_value(value);
+        }
+
         nlohmann::json response = {{"status", make_status(StatusCode::OK)},
                                    {"provider_id", provider_id},
                                    {"device_id", device_id},
                                    {"function_id", function_id},
-                                   {"post_call_poll_triggered", true}};
+                                   {"post_call_poll_triggered", true},
+                                   {"results", results}};
 
         send_json(res, StatusCode::OK, response);
     } catch (const std::exception &e) {

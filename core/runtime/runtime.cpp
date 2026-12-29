@@ -914,12 +914,24 @@ bool Runtime::init_automation(std::string &error) {
                 event_emitter_->emit(event);
                 LOG_INFO("[Runtime] Mode change event emitted: " << event.previous_mode << " -> " << event.new_mode);
             }
-            // Fold the mode change into the open run's event stream (if any). A
-            // tick exception's FAULT transition runs on the tick thread, so it goes
-            // through the async queue behind the fault that caused it (#282).
+            // The change is queued for the open run's event stream already. Three
+            // threads must not wait for the disk: the tick (#282), the main loop,
+            // and a software stop, which holds the lock a hold on the main loop
+            // takes (#910). Any other has it on disk before set_mode returns.
+            const bool must_not_wait = std::this_thread::get_id() == main_loop_thread_.load() ||
+                                       safe_state_controller_->entering_fault_on_this_thread() ||
+                                       (bt_runtime_ != nullptr && bt_runtime_->on_tick_thread());
+            if (run_journal_ && !must_not_wait) {
+                run_journal_->write_queued();
+            }
+        });
+        // Fold the mode change into the open run's event stream (if any), as it
+        // commits: the callback above runs after the after-hooks, so an earlier
+        // change could be recorded after a later FAULT. A tick exception's fault
+        // is queued before its FAULT transition starts, so it stays ahead of it.
+        mode_manager_->on_commit([this](automation::RuntimeMode prev, automation::RuntimeMode next) {
             if (run_journal_) {
-                run_journal_->record_mode_change(automation::mode_to_string(prev), automation::mode_to_string(next),
-                                                 bt_runtime_ != nullptr && bt_runtime_->on_tick_thread());
+                run_journal_->record_mode_change(automation::mode_to_string(prev), automation::mode_to_string(next));
             }
         });
     }
@@ -1152,12 +1164,17 @@ bool Runtime::init_runs(std::string & /*error*/) {
 void Runtime::run() {
     LOG_INFO("[Runtime] Starting main loop");
     running_ = true;
+    main_loop_thread_ = std::this_thread::get_id();
 
     // start_polling() requires initialize() to have run first.
     // initialize() already primes one synchronous poll_once() snapshot.
     state_cache_->start_polling(provider_registry_);
 
     LOG_INFO("[Runtime] State cache polling active");
+
+    // The loop below holds for an observed stop, and must not wait for the
+    // disk while the latch is written (#910).
+    safe_state_controller_->start_latch_writer();
 
     // Start BT tick loop if automation enabled
 #if ANOLIS_ENABLE_AUTOMATION

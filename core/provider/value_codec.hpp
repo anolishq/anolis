@@ -11,6 +11,7 @@
 
 #include <vector>
 
+#include "anolis/deviceprovider/v1/call.pb.h"
 #include "anolis/deviceprovider/v1/status.pb.h"
 #include "anolis/deviceprovider/v1/telemetry.pb.h"
 #include "anolis/deviceprovider/v1/value.pb.h"
@@ -36,6 +37,8 @@ anolis::deviceprovider::v1::ValueType to_proto_value_type(values::ValueType type
 values::Status to_status(anolis::deviceprovider::v1::Status_Code code);
 /** @brief The readings in a ReadSignals reply, in its order; a timestamp only when the provider gave one. */
 std::vector<Sample> to_samples(const anolis::deviceprovider::v1::ReadSignalsResponse &response);
+/** @brief The values a call returned, by name; one the provider left unset holds none. */
+Done to_done(const anolis::deviceprovider::v1::CallResponse &response);
 anolis::deviceprovider::v1::Status_Code to_proto_status(values::Status status);
 
 }  // namespace provider

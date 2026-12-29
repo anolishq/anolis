@@ -112,6 +112,14 @@ std::vector<Sample> to_samples(const adpp::ReadSignalsResponse &response) {
     return samples;
 }
 
+Done to_done(const adpp::CallResponse &response) {
+    Done done;
+    for (const auto &[name, value] : response.results()) {
+        done.results.emplace(name, to_value(value));
+    }
+    return done;
+}
+
 values::ValueType to_value_type(adpp::ValueType type) {
     switch (type) {
         case adpp::VALUE_TYPE_BOOL:

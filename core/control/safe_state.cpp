@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <format>
 #include <map>
 #include <thread>
@@ -162,6 +163,10 @@ const char *safe_state_kind_to_string(SafeStateKind kind) {
 }
 
 void SafeStateController::set_mode_manager(automation::ModeManager *mode_manager) { mode_manager_ = mode_manager; }
+
+bool SafeStateController::entering_fault_on_this_thread() const {
+    return fault_entry_thread_.load(std::memory_order_acquire) == std::this_thread::get_id();
+}
 
 bool SafeStateController::is_engaged() const { return latched_.load(std::memory_order_acquire); }
 
@@ -579,6 +584,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // safety stop; is_engaged() stays lock-free so the CallRouter latch check is
     // never blocked.
     std::lock_guard<std::mutex> lock(mutex_);
+    ++stops_;
     latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
     reset_restored_reason();
@@ -587,7 +593,9 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // comes back latched (#482).
     if (latch_store_ != nullptr) {
         std::string error;
-        if (!latch_store_->save(*latched_at_ms_, reason, error)) {
+        bool saved = false;
+        latch_writer_.submit([&] { saved = latch_store_->save(*latched_at_ms_, reason, error); }).get();
+        if (!saved) {
             LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
         } else {
             found_only_ = false;
@@ -622,19 +630,20 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
                 "[SafeState] E-stop plan drives no actuating output; running the -> FAULT mode-transition hooks "
                 "this FAULT entry fires");
         }
-        // Withdrawn however set_mode returns, so the admission never outlives it.
-        struct HookAdmission {
+        // Withdrawn however set_mode returns, so neither mark outlives it.
+        struct ThreadMark {
             std::atomic<std::thread::id> &thread;
-            HookAdmission(std::atomic<std::thread::id> &slot, bool admit) : thread(slot) {
-                if (admit) {
+            ThreadMark(std::atomic<std::thread::id> &slot, bool set) : thread(slot) {
+                if (set) {
                     thread.store(std::this_thread::get_id(), std::memory_order_release);
                 }
             }
-            HookAdmission(const HookAdmission &) = delete;
-            HookAdmission &operator=(const HookAdmission &) = delete;
-            ~HookAdmission() { thread.store(std::thread::id{}, std::memory_order_release); }
+            ThreadMark(const ThreadMark &) = delete;
+            ThreadMark &operator=(const ThreadMark &) = delete;
+            ~ThreadMark() { thread.store(std::thread::id{}, std::memory_order_release); }
         };
-        const HookAdmission admission(fault_entry_hook_thread_, admit_hooks);
+        const ThreadMark admission(fault_entry_hook_thread_, admit_hooks);
+        const ThreadMark entering(fault_entry_thread_, true);
         result.fault_ok = mode_manager_->set_mode(automation::RuntimeMode::FAULT, err);
         if (!result.fault_ok) {
             LOG_WARN("[SafeState] Could not drive FAULT on e-stop: " << err);
@@ -652,21 +661,39 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
 }
 
 std::optional<std::string> SafeStateController::clear() {
-    std::lock_guard<std::mutex> lock(mutex_);
+    const auto refuse = [](std::string why) {
+        LOG_WARN("[SafeState] E-stop latch clear refused: " << why);
+        return std::optional<std::string>(std::move(why));
+    };
+    // Judged as the clear arrives, before any wait: releasing the stop while
+    // the clear waits must not perform it. The count comes first, so a stop
+    // after it shows either there or in the guard.
+    const auto stops_at_arrival = stops_.load();
     if (clear_guard_) {
         if (auto refusal = clear_guard_()) {
-            LOG_WARN("[SafeState] E-stop latch clear refused: " << *refusal);
-            return refusal;
+            return refuse(std::move(*refusal));
         }
+    }
+    // The latch holds until the saves before this clear have finished. Waited
+    // for without mutex_, so a stop observed meanwhile is held at once (#910).
+    latch_writer_.submit([] {}).get();
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (clear_guard_) {
+        if (auto refusal = clear_guard_()) {
+            return refuse(std::move(*refusal));
+        }
+    }
+    // Whoever sent this clear cannot have known of a stop that came after it.
+    if (stops_ != stops_at_arrival) {
+        return refuse(
+            "a stop was engaged after this clear arrived; check why, make the machine safe, then clear again");
     }
     // A stop engaged while the store is missing is held only in memory, and a
     // clear could not be recorded either: the next start, with the disk back,
     // would not know of it (#1077).
     if (latch_store_ != nullptr) {
         if (const auto &why = latch_store_->unavailable(); why.has_value()) {
-            auto refusal = std::format("the data store is not there ({}); mount it, then restart the runtime", *why);
-            LOG_WARN("[SafeState] E-stop latch clear refused: " << refusal);
-            return refusal;
+            return refuse(std::format("the data store is not there ({}); mount it, then restart the runtime", *why));
         }
     }
     latched_.store(false, std::memory_order_release);
@@ -676,7 +703,11 @@ std::optional<std::string> SafeStateController::clear() {
     LOG_INFO("[SafeState] E-stop latch cleared");
     if (latch_store_ != nullptr) {
         std::string error;
-        if (!latch_store_->remove(error)) {
+        bool removed = false;
+        auto done = latch_writer_.submit([&] { removed = latch_store_->remove(error); });
+        lock.unlock();
+        done.get();
+        if (!removed) {
             // Fails toward held: what is left behind latches the next start.
             LOG_WARN("[SafeState] E-stop clear not stored (" << error << "); the next start will come back latched");
         }
@@ -711,7 +742,12 @@ void SafeStateController::set_unreachable_probe(std::function<bool(const std::st
 void SafeStateController::hold(const std::string &reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (latched_.load(std::memory_order_acquire) && !found_only_) {
+        ++stops_;
+        const bool latched = latched_.load(std::memory_order_acquire);
+        const bool found = latched && found_only_;
+        // restored_reason_ goes with this project's first stop, while
+        // found_only_ stays until one is saved.
+        if (latched && !(found && restored_reason_)) {
             // Already held: the latch keeps the time and file of when it was
             // engaged, and the stop still enters FAULT below (#547).
             LOG_WARN("[SafeState] E-stop latch already held: " << reason << ". No safe-state calls are sent.");
@@ -720,15 +756,10 @@ void SafeStateController::hold(const std::string &reason) {
             latched_at_ms_ = now_epoch_ms();
             reset_restored_reason();
             LOG_WARN("[SafeState] E-stop latch held: " << reason << ". No safe-state calls are sent.");
-            if (latch_store_ != nullptr) {
-                std::string error;
-                if (!latch_store_->save(*latched_at_ms_, reason, error)) {
-                    LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); "
-                                                                         << unpersisted_consequence());
-                } else {
-                    found_only_ = false;  // not before: the next hold() then tries again
-                }
-            }
+        }
+        if (latch_store_ != nullptr && (!latched || found)) {
+            latch_writer_.submit(
+                [this, at = latched_at_ms_.value_or(now_epoch_ms()), reason, found] { save_hold(at, reason, found); });
         }
     }
     // FAULT outside mutex_: set_mode runs the -> FAULT hooks, whose actuating
@@ -739,6 +770,29 @@ void SafeStateController::hold(const std::string &reason) {
             LOG_ERROR("[SafeState] E-stop hold could not enter FAULT: " << err);
         }
     }
+}
+
+void SafeStateController::save_hold(int64_t latched_at_epoch_ms, const std::string &reason, bool found) {
+    if (found && !found_only_) {
+        return;  // an earlier save has written this project's stop
+    }
+    std::string error;
+    bool saved = false;
+    try {
+        saved = latch_store_->save(latched_at_epoch_ms, reason, error);
+    } catch (const std::exception &e) {
+        error = e.what();  // nothing reads the future
+    }
+    if (!saved) {
+        LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
+    } else {
+        found_only_ = false;  // not before: the next hold() then tries again
+    }
+}
+
+void SafeStateController::start_latch_writer() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    latch_writer_.start();
 }
 
 void SafeStateController::attach_latch_store(std::unique_ptr<LatchStore> store) {

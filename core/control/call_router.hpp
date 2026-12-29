@@ -87,6 +87,8 @@ struct CallResult {
     // Whether the request may have reached the provider: true once it
     // succeeded, or when the session's error says so (#1131).
     bool may_have_been_written = false;
+    // What the provider returned, by name, when the call succeeded (#722).
+    std::map<std::string, values::Value> results;
 };
 
 /**
