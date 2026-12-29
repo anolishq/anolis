@@ -735,3 +735,34 @@ TEST_F(ModeManagerTest, ThrowingCommitGuardRefusesTheTransition) {
     EXPECT_EQ(error, "Mode commit guard error: registry unreadable");
     EXPECT_EQ(mode_manager_->current_mode(), RuntimeMode::MANUAL);
 }
+
+// #910: after-callbacks run unlocked, so those of a change can still be running
+// when a FAULT commits. What must know the order listens to the commits.
+TEST_F(ModeManagerTest, CommitListenersSeeChangesInTheOrderTheyHappen) {
+    std::vector<RuntimeMode> committed;
+    std::vector<RuntimeMode> notified;
+    mode_manager_->on_commit([&](RuntimeMode, RuntimeMode next) { committed.push_back(next); });
+    mode_manager_->on_mode_change([&](RuntimeMode, RuntimeMode next) {
+        if (next == RuntimeMode::AUTO) {
+            std::string fault_error;
+            EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, fault_error)) << fault_error;
+        }
+    });
+    mode_manager_->on_mode_change([&](RuntimeMode, RuntimeMode next) { notified.push_back(next); });
+
+    std::string error;
+    EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::AUTO, error)) << error;
+    EXPECT_EQ(committed, (std::vector<RuntimeMode>{RuntimeMode::AUTO, RuntimeMode::FAULT}));
+    EXPECT_EQ(notified, (std::vector<RuntimeMode>{RuntimeMode::FAULT, RuntimeMode::AUTO}));
+}
+
+TEST_F(ModeManagerTest, AThrowingCommitListenerDoesNotStopTheTransition) {
+    int notified = 0;
+    mode_manager_->on_commit([](RuntimeMode, RuntimeMode) { throw std::runtime_error("no memory"); });
+    mode_manager_->on_mode_change([&](RuntimeMode, RuntimeMode) { ++notified; });
+
+    std::string error;
+    EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, error)) << error;
+    EXPECT_EQ(mode_manager_->current_mode(), RuntimeMode::FAULT);
+    EXPECT_EQ(notified, 1);
+}

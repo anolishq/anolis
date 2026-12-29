@@ -313,6 +313,13 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error) {
         auto_entries_ += new_mode == RuntimeMode::AUTO ? 1 : 0;
         pending.end_locked();
         after_callbacks.begin_locked(previous_mode == RuntimeMode::AUTO);
+        for (const auto &listener : commit_listeners_) {
+            try {
+                listener(previous_mode, new_mode);
+            } catch (const std::exception &e) {
+                LOG_ERROR("[ModeManager] Error in mode commit listener: " << e.what());
+            }
+        }
     }
 
     LOG_INFO("[ModeManager] Mode changed: " << mode_to_string(previous_mode) << " -> " << mode_to_string(new_mode));
@@ -337,6 +344,11 @@ void ModeManager::on_before_mode_change(const BeforeModeChangeCallback &callback
 void ModeManager::add_commit_guard(const CommitGuard &guard) {
     std::lock_guard<std::mutex> lock(mutex_);
     commit_guards_.push_back(guard);
+}
+
+void ModeManager::on_commit(const ModeChangeCallback &listener) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    commit_listeners_.push_back(listener);
 }
 
 void ModeManager::on_mode_change(const ModeChangeCallback &callback) {

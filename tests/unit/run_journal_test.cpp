@@ -757,7 +757,7 @@ TEST(RunJournalTest, WhatIsQueuedIsWrittenBeforeALaterAppendOrClose) {
         std::atomic<bool> queue_one{false};
         RunJournal journal(dir, "rt1", 1000, [&](const std::filesystem::path&, bool) {
             if (queue_one.exchange(false)) {
-                target->record_mode_change("AUTO", "FAULT", true);
+                target->record_mode_change("AUTO", "FAULT");
             }
             return true;
         });
@@ -789,6 +789,65 @@ TEST(RunJournalTest, WhatIsQueuedIsWrittenBeforeALaterAppendOrClose) {
     std::filesystem::remove_all(dir);
 }
 
+// A change queued after a run's last write belongs to no run, also when the next
+// one opens before the background writer gets to it.
+TEST(RunJournalTest, AModeChangeQueuedBeforeARunOpenedIsNotInIt) {
+    auto dir = unique_dir();
+    {
+        RunJournal* target = nullptr;
+        std::atomic<bool> queue_one{false};
+        RunJournal journal(dir, "rt1", 1000, [&](const std::filesystem::path& path, bool) {
+            // Queued while the run_closed event, a close's last write, is synced.
+            if (path.filename() != "index.jsonl" && queue_one.exchange(false)) {
+                target->record_mode_change("AUTO", "FAULT");
+            }
+            return true;
+        });
+        target = &journal;
+        std::string err;
+        ASSERT_TRUE(journal.initialize(err)) << err;
+
+        for (int i = 0; i < 100; ++i) {
+            auto opened = journal.open(RunOpenSpec{}, std::nullopt);
+            ASSERT_TRUE(opened.ok) << opened.error;
+            queue_one = true;
+            ASSERT_TRUE(journal.close(opened.run.run_id, CloseReason::OperatorStop).ok);
+            auto next = journal.open(RunOpenSpec{}, std::nullopt);
+            ASSERT_TRUE(next.ok) << next.error;
+            journal.write_queued();
+            EXPECT_EQ(journal.list_events(next.run.run_id, 10, 0).size(), 1U) << "round " << i;
+            ASSERT_TRUE(journal.close(next.run.run_id, CloseReason::OperatorStop).ok);
+        }
+    }
+    std::filesystem::remove_all(dir);
+}
+
+TEST(RunJournalTest, AQueuedModeChangeKeepsTheTimeItHappened) {
+    auto dir = unique_dir();
+    {
+        StalledDisk disk;
+        RunJournal journal(dir, "rt1", 1000, disk.hook());
+        std::string err;
+        ASSERT_TRUE(journal.initialize(err)) << err;
+        const auto opened = journal.open(RunOpenSpec{}, std::nullopt);
+        ASSERT_TRUE(opened.ok) << opened.error;
+
+        disk.stall(true);
+        journal.record_mode_change("MANUAL", "AUTO");
+        EXPECT_TRUE(disk.a_write_waits());
+        journal.record_mode_change("AUTO", "FAULT");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        disk.stall(false);
+        journal.write_queued();
+
+        const auto events = journal.list_events(opened.run.run_id, 10, 0);
+        ASSERT_EQ(events.size(), 3U);
+        EXPECT_EQ(events[2].payload.value("new_mode", ""), "FAULT");
+        EXPECT_GE(events[2].recorded_at_epoch_ms, events[2].occurred_at_epoch_ms + 40);
+    }
+    std::filesystem::remove_all(dir);
+}
+
 TEST(RunJournalTest, AModeChangeThatFindsTheQueueFullIsCountedAndLogged) {
     auto dir = unique_dir();
     {
@@ -801,10 +860,10 @@ TEST(RunJournalTest, AModeChangeThatFindsTheQueueFullIsCountedAndLogged) {
         std::ostringstream captured;
         std::streambuf* old = std::cerr.rdbuf(captured.rdbuf());
         disk.stall(true);
-        journal.record_mode_change("AUTO", "FAULT", true);
+        journal.record_mode_change("AUTO", "FAULT");
         EXPECT_TRUE(disk.a_write_waits());
         for (int i = 0; i < 512 + 1; ++i) {  // a full queue, and one more
-            journal.record_mode_change("AUTO", "FAULT", true);
+            journal.record_mode_change("AUTO", "FAULT");
         }
         std::cerr.rdbuf(old);
         disk.stall(false);

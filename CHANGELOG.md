@@ -88,6 +88,9 @@ commit messages only.
   a stop that came after it.
 - A mode change or an engine fault that was still queued when its run was closed
   is written to that run (#910). It could be dropped.
+- A run's events list mode changes in the order they happened (#910). A change to
+  `AUTO` whose hooks were still running when the runtime entered `FAULT` was
+  recorded after the `FAULT`.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

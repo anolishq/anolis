@@ -235,7 +235,8 @@ Notes:
    runtime (#910). `estop.latched` is then `true` before the file is on disk.
    After a crash or a loss of power before the write has finished, the runtime
    starts latched only if the stop chain still holds. A clear sent meanwhile
-   waits for that write, and the latch holds until then.
+   waits for that write, and the latch holds until then. A stop observed while
+   `POST /v0/estop` waits for its own write still waits with it.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and

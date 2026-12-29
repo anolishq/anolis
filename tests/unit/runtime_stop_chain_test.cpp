@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <optional>
 #include <sstream>
@@ -32,6 +33,7 @@
 #include "control/latch_store.hpp"
 #include "control/mode_manager.hpp"
 #include "events/event_types.hpp"
+#include "runs/run_journal.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"
@@ -793,55 +795,123 @@ TEST(RuntimeStopChainExpectTest, AMismatchIsRaisedWhileTheLatchIsStillBeingWritt
 #endif
 }
 
-#if ANOLIS_ENABLE_AUTOMATION
-// #910: with a run open, the stop's FAULT entry is also an event of that run,
-// written to disk too. A pipe in place of the run's event file holds the write.
+#if ANOLIS_ENABLE_AUTOMATION && !defined(_WIN32)
+namespace {
+
+// Holds the writes to an open run's event file: a pipe takes its place until
+// release(), and the journal waits to open it.
+class HeldRunEvents {
+public:
+    HeldRunEvents(const Rig &rig, anolis::runs::RunJournal &journal) : journal_(journal) {
+        const auto opened = journal.open({}, std::nullopt);
+        EXPECT_TRUE(opened.ok) << opened.error;
+        run_id_ = opened.run.run_id;
+        events_ = (rig.root / "data" / "runs" / (run_id_ + ".events.jsonl")).string();
+        std::filesystem::rename(events_, events_ + ".kept");
+        EXPECT_EQ(::mkfifo(events_.c_str(), 0600), 0);
+    }
+
+    // Puts the file back, then lets the held write go. The pipe opens for
+    // writing without waiting only while something waits to read it.
+    void release() {
+        const auto pipe = events_ + ".pipe";
+        std::filesystem::rename(events_, pipe);
+        std::filesystem::rename(events_ + ".kept", events_);
+        int fd = -1;
+        EXPECT_TRUE(eventually([&] {
+            fd = ::open(pipe.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+            return fd >= 0;
+        })) << "no journal write was held";
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+
+    // The modes entered, in the order they were journaled.
+    std::vector<std::string> modes() const {
+        std::vector<std::string> modes;
+        for (const auto &event : journal_.list_events(run_id_, 100, 0)) {
+            if (event.category == anolis::runs::RunEventCategory::ModeChange) {
+                modes.push_back(event.payload.value("new_mode", ""));
+            }
+        }
+        return modes;
+    }
+
+private:
+    anolis::runs::RunJournal &journal_;
+    std::string run_id_;
+    std::string events_;
+};
+
+}  // namespace
+
+// #910: with a run open, a stop's FAULT entry is also an event of that run,
+// written to disk too. The mismatch waits for neither an observed stop's nor a
+// software stop's, which enters FAULT with the lock a hold takes.
 TEST(RuntimeStopChainExpectTest, AMismatchIsRaisedWhileTheModeChangeIsStillBeingJournaled) {
-#ifdef _WIN32
-    GTEST_SKIP() << "holds the journal write with a named pipe in the file system";
-#else
-    const auto rig = fresh_rig("anolis-910-slow-journal");
+    for (const bool software_stop_first : {false, true}) {
+        SCOPED_TRACE(software_stop_first ? "after a software stop" : "observed stop only");
+        const auto rig = fresh_rig("anolis-910-slow-journal");
+        set_chain(rig, "0");
+        set_file(rig, "estop", "0");
+        anolis::runtime::Runtime runtime(config_for(rig, kPowerLoss, kEstopArgs, "leave", true));
+        std::string error;
+        std::string log;
+        ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+        ASSERT_NE(runtime.get_run_journal(), nullptr);
+
+        MainLoop loop(runtime);
+        HeldRunEvents events(rig, *runtime.get_run_journal());
+        std::future<void> stopped;
+        if (software_stop_first) {
+            stopped = std::async(std::launch::async, [&] { runtime.get_safe_state().trigger("operator"); });
+            EXPECT_TRUE(eventually(
+                [&] { return runtime.get_mode_manager()->current_mode() == anolis::automation::RuntimeMode::FAULT; }));
+        }
+        press_the_stop(rig, runtime);
+        EXPECT_TRUE(eventually([&] { return !runtime.get_stop_chain().mismatches().empty(); }))
+            << "the mismatch waited for the run journal";
+        EXPECT_EQ(runtime.get_mode_manager()->current_mode(), anolis::automation::RuntimeMode::FAULT);
+
+        events.release();
+        EXPECT_TRUE(eventually([&] { return events.modes() == std::vector<std::string>{"FAULT"}; }))
+            << "the mode change was not journaled";
+    }
+}
+
+// A mode change from any other thread is on disk before set_mode returns, and
+// stays ahead of a FAULT that came while it waited.
+TEST(RuntimeStopChainExpectTest, AModeChangeWaitsForTheJournalAndStaysAheadOfALaterFault) {
+    const auto rig = fresh_rig("anolis-910-journal-order");
     set_chain(rig, "0");
     set_file(rig, "estop", "0");
     anolis::runtime::Runtime runtime(config_for(rig, kPowerLoss, kEstopArgs, "leave", true));
     std::string error;
     std::string log;
     ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
-    auto *journal = runtime.get_run_journal();
-    ASSERT_NE(journal, nullptr);
-    const auto opened = journal->open({}, std::nullopt);
-    ASSERT_TRUE(opened.ok) << opened.error;
-    const auto events = (rig.root / "data" / "runs" / (opened.run.run_id + ".events.jsonl")).string();
-    const auto kept = events + ".kept";
-    const auto pipe = events + ".pipe";
-    std::filesystem::rename(events, kept);
-    ASSERT_EQ(::mkfifo(events.c_str(), 0600), 0);
+    ASSERT_NE(runtime.get_run_journal(), nullptr);
+    auto &mode = *runtime.get_mode_manager();
+    const auto next = mode.current_mode() == anolis::automation::RuntimeMode::IDLE
+                          ? anolis::automation::RuntimeMode::MANUAL
+                          : anolis::automation::RuntimeMode::IDLE;
 
-    {
-        MainLoop loop(runtime);
-        press_the_stop(rig, runtime);
-        EXPECT_TRUE(eventually([&] { return !runtime.get_stop_chain().mismatches().empty(); }))
-            << "the mismatch waited for the run journal";
-        EXPECT_EQ(runtime.get_mode_manager()->current_mode(), anolis::automation::RuntimeMode::FAULT);
+    MainLoop loop(runtime);
+    HeldRunEvents events(rig, *runtime.get_run_journal());
+    auto changed = std::async(std::launch::async, [&] {
+        std::string refusal;
+        return mode.set_mode(next, refusal);
+    });
+    EXPECT_TRUE(eventually([&] { return mode.current_mode() == next; }));
+    press_the_stop(rig, runtime);
+    EXPECT_TRUE(eventually([&] { return mode.current_mode() == anolis::automation::RuntimeMode::FAULT; }));
+    EXPECT_EQ(changed.wait_for(std::chrono::milliseconds(100)), std::future_status::timeout)
+        << "set_mode returned before its change was on disk";
 
-        // Put the file back, then let the held write go. The pipe opens for
-        // writing without waiting only while something waits to read it.
-        std::filesystem::rename(events, pipe);
-        std::filesystem::rename(kept, events);
-        int fd = -1;
-        EXPECT_TRUE(eventually([&] {
-            fd = ::open(pipe.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-            return fd >= 0;
-        })) << "the journal write was not held";
-        if (fd >= 0) {
-            ::close(fd);
-        }
-        EXPECT_TRUE(eventually([&] {
-            const auto written = journal->list_events(opened.run.run_id, 10, 0);
-            return written.size() == 2 && written[1].payload.value("new_mode", "") == "FAULT";
-        })) << "the mode change was not journaled";
-    }
-#endif
+    events.release();
+    EXPECT_TRUE(changed.get());
+    const std::vector<std::string> expected = {anolis::automation::mode_to_string(next), "FAULT"};
+    EXPECT_TRUE(eventually([&] { return events.modes() == expected; })) << ::testing::PrintToString(events.modes());
 }
 #endif
 

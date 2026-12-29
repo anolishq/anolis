@@ -544,16 +544,14 @@ void RunJournal::enqueue_fault(const std::string& locus, const std::string& mess
         {RunEventCategory::AutomationFault, locus, nlohmann::json{{"message", message}}, occurred_at_epoch_ms});
 }
 
-void RunJournal::record_mode_change(const std::string& previous_mode, const std::string& new_mode, bool must_not_wait) {
-    nlohmann::json payload{{"previous_mode", previous_mode}, {"new_mode", new_mode}};
-    if (must_not_wait) {
-        // Behind any fault the tick enqueued, so the cause sorts before the effect.
-        enqueue_event({RunEventCategory::ModeChange, "", std::move(payload), now_epoch_ms()});
-        return;
-    }
-    if (auto open_id = open_run_id()) {
-        append_event(*open_id, RunEventCategory::ModeChange, "", payload, 0);
-    }
+void RunJournal::record_mode_change(const std::string& previous_mode, const std::string& new_mode) {
+    enqueue_event({RunEventCategory::ModeChange, "",
+                   nlohmann::json{{"previous_mode", previous_mode}, {"new_mode", new_mode}}, now_epoch_ms()});
+}
+
+void RunJournal::write_queued() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    write_queued_locked();
 }
 
 void RunJournal::enqueue_event(QueuedEvent event) {
@@ -581,41 +579,55 @@ void RunJournal::writer_loop() {
             }
         }
         // Taken out of the queue only under mutex_, so a synchronous write
-        // cannot get in ahead of an event that was queued before it.
+        // cannot get in ahead of an event that was queued before it. One event
+        // at a time, so a reader need not wait for the whole queue.
         std::lock_guard<std::mutex> lock(mutex_);
-        write_queued_locked();
+        write_next_locked();
     }
 }
 
 void RunJournal::write_queued_locked() {
-    std::deque<QueuedEvent> queued;
+    size_t queued = 0;
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
-        queued.swap(fault_queue_);
+        queued = fault_queue_.size();
+    }
+    for (; queued > 0; --queued) {
+        write_next_locked();
+    }
+}
+
+void RunJournal::write_next_locked() {
+    QueuedEvent item;
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        if (fault_queue_.empty()) {
+            return;  // a synchronous write took it
+        }
+        item = std::move(fault_queue_.front());
+        fault_queue_.pop_front();
     }
     // Persist off the queue lock, against whichever run is open now.
-    for (const auto& item : queued) {
-        if (!open_run_id_.has_value()) {
-            if (item.category == RunEventCategory::AutomationFault) {
-                events_dropped_.fetch_add(1);  // no run to attribute the fault to
-            }
-            continue;
+    if (!open_run_id_.has_value()) {
+        if (item.category == RunEventCategory::AutomationFault) {
+            events_dropped_.fetch_add(1);  // no run to attribute the fault to
         }
-        // Nothing above the writer thread would catch an exception, so one event
-        // that cannot be written must not end it: log it, count it, keep draining.
-        try {
-            auto res =
-                append_event_locked(*open_run_id_, item.category, item.type, item.payload, item.occurred_at_epoch_ms);
-            if (!res.ok) {
-                LOG_WARN("[RunJournal] Failed to persist " << to_string(item.category) << ": " << res.error);
-            }
-        } catch (const std::exception& e) {
-            events_dropped_.fetch_add(1);
-            LOG_ERROR("[RunJournal] Dropped " << to_string(item.category) << " after an exception: " << e.what());
-        } catch (...) {
-            events_dropped_.fetch_add(1);
-            LOG_ERROR("[RunJournal] Dropped " << to_string(item.category) << " after an unknown exception");
+        return;
+    }
+    // Nothing above the writer thread would catch an exception, so one event
+    // that cannot be written must not end it: log it, count it, keep draining.
+    try {
+        auto res =
+            append_event_locked(*open_run_id_, item.category, item.type, item.payload, item.occurred_at_epoch_ms);
+        if (!res.ok) {
+            LOG_WARN("[RunJournal] Failed to persist " << to_string(item.category) << ": " << res.error);
         }
+    } catch (const std::exception& e) {
+        events_dropped_.fetch_add(1);
+        LOG_ERROR("[RunJournal] Dropped " << to_string(item.category) << " after an exception: " << e.what());
+    } catch (...) {
+        events_dropped_.fetch_add(1);
+        LOG_ERROR("[RunJournal] Dropped " << to_string(item.category) << " after an unknown exception");
     }
 }
 

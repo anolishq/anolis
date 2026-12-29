@@ -253,6 +253,13 @@ public:
      */
     void start_latch_writer();
 
+    /**
+     * @brief True on a thread that is inside trigger()'s FAULT entry. It holds
+     *        the lock a hold() on the main loop takes, so it must not wait for
+     *        the disk there (#910).
+     */
+    bool entering_fault_on_this_thread() const;
+
     // IActuationLatch
     bool is_engaged() const override;
     bool admits_fault_entry_hooks() const override;
@@ -392,6 +399,8 @@ private:
     // The thread running trigger()'s FAULT entry under a plan that drives no
     // output; empty otherwise.
     std::atomic<std::thread::id> fault_entry_hook_thread_{};
+    // The thread running trigger()'s FAULT entry, whatever the plan; empty otherwise.
+    std::atomic<std::thread::id> fault_entry_thread_{};
     mutable std::mutex mutex_;                                 // serialize trigger()/clear(); guard metadata
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup

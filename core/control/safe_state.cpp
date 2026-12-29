@@ -164,6 +164,10 @@ const char *safe_state_kind_to_string(SafeStateKind kind) {
 
 void SafeStateController::set_mode_manager(automation::ModeManager *mode_manager) { mode_manager_ = mode_manager; }
 
+bool SafeStateController::entering_fault_on_this_thread() const {
+    return fault_entry_thread_.load(std::memory_order_acquire) == std::this_thread::get_id();
+}
+
 bool SafeStateController::is_engaged() const { return latched_.load(std::memory_order_acquire); }
 
 bool SafeStateController::admits_fault_entry_hooks() const {
@@ -622,19 +626,20 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
                 "[SafeState] E-stop plan drives no actuating output; running the -> FAULT mode-transition hooks "
                 "this FAULT entry fires");
         }
-        // Withdrawn however set_mode returns, so the admission never outlives it.
-        struct HookAdmission {
+        // Withdrawn however set_mode returns, so neither mark outlives it.
+        struct ThreadMark {
             std::atomic<std::thread::id> &thread;
-            HookAdmission(std::atomic<std::thread::id> &slot, bool admit) : thread(slot) {
-                if (admit) {
+            ThreadMark(std::atomic<std::thread::id> &slot, bool set) : thread(slot) {
+                if (set) {
                     thread.store(std::this_thread::get_id(), std::memory_order_release);
                 }
             }
-            HookAdmission(const HookAdmission &) = delete;
-            HookAdmission &operator=(const HookAdmission &) = delete;
-            ~HookAdmission() { thread.store(std::thread::id{}, std::memory_order_release); }
+            ThreadMark(const ThreadMark &) = delete;
+            ThreadMark &operator=(const ThreadMark &) = delete;
+            ~ThreadMark() { thread.store(std::thread::id{}, std::memory_order_release); }
         };
-        const HookAdmission admission(fault_entry_hook_thread_, admit_hooks);
+        const ThreadMark admission(fault_entry_hook_thread_, admit_hooks);
+        const ThreadMark entering(fault_entry_thread_, true);
         result.fault_ok = mode_manager_->set_mode(automation::RuntimeMode::FAULT, err);
         if (!result.fault_ok) {
             LOG_WARN("[SafeState] Could not drive FAULT on e-stop: " << err);
@@ -677,7 +682,7 @@ std::optional<std::string> SafeStateController::clear() {
     // Whoever sent this clear cannot have known of a stop that came after it.
     if (stops_ != stops_at_arrival) {
         return refuse(
-            "a stop was engaged after this clear was sent; check why, make the machine safe, then clear again");
+            "a stop was engaged after this clear arrived; check why, make the machine safe, then clear again");
     }
     // A stop engaged while the store is missing is held only in memory, and a
     // clear could not be recorded either: the next start, with the disk back,

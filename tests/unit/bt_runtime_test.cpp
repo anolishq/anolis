@@ -765,8 +765,13 @@ TEST(BTRuntimeTest, TickFaultJournalsCauseBeforeModeChange) {
     runtime.set_fault_sink([&journal](const std::string& locus, const std::string& message, int64_t occurred_at) {
         journal.enqueue_fault(locus, message, static_cast<uint64_t>(occurred_at));
     });
-    mode_manager.on_mode_change([&](RuntimeMode prev, RuntimeMode next) {
-        journal.record_mode_change(mode_to_string(prev), mode_to_string(next), runtime.on_tick_thread());
+    mode_manager.on_commit([&](RuntimeMode prev, RuntimeMode next) {
+        journal.record_mode_change(mode_to_string(prev), mode_to_string(next));
+    });
+    mode_manager.on_mode_change([&](RuntimeMode, RuntimeMode) {
+        if (!runtime.on_tick_thread()) {
+            journal.write_queued();
+        }
     });
     std::atomic<bool> fault_dispatched{false};
     mode_manager.on_mode_change([&](RuntimeMode, RuntimeMode next) {
@@ -831,8 +836,13 @@ TEST(BTRuntimeTest, NonTickModeChangeJournalsSynchronously) {
     ParameterManager parameter_manager;
     ASSERT_TRUE(parameter_manager.define("temp_setpoint", ParameterType::DOUBLE, 25.0));
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
-    mode_manager.on_mode_change([&](RuntimeMode prev, RuntimeMode next) {
-        journal.record_mode_change(mode_to_string(prev), mode_to_string(next), runtime.on_tick_thread());
+    mode_manager.on_commit([&](RuntimeMode prev, RuntimeMode next) {
+        journal.record_mode_change(mode_to_string(prev), mode_to_string(next));
+    });
+    mode_manager.on_mode_change([&](RuntimeMode, RuntimeMode) {
+        if (!runtime.on_tick_thread()) {
+            journal.write_queued();
+        }
     });
 
     // A running tick thread, so the check is against that thread, not against

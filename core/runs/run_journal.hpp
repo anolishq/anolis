@@ -23,9 +23,9 @@
  * and synced to storage (fsync; _commit on Windows) before the call returns, so
  * open() and close() report success only for a record on storage (run provenance
  * must not lie about a persisted run). Each event is synced the same way before
- * append_event() returns. A queued fault or mode change is synced when the queue
- * drains, so it is durable some time after enqueue returns, and a crash before
- * then loses it. When an append creates index.jsonl or a run's events file,
+ * append_event() returns. A fault or mode change is queued, and synced when the
+ * queue drains: by write_queued() for a caller that may wait, else some time
+ * later, and a crash before then loses it. When an append creates index.jsonl or a run's events file,
  * the runs directory is synced too (POSIX only). A sync failure is returned as
  * the call's error. A torn final line on crash is tolerated (skipped with a warn)
  * on the next startup, when the in-memory index is rebuilt from the log and any
@@ -34,13 +34,14 @@
  *
  * Concurrency: all run/event writes take one mutex, so concurrent HTTP requests
  * serialize on the journal. Run open/close and operator markers write on the
- * calling (HTTP/runtime) thread; engine faults, and mode changes from the
- * automation tick thread and the runtime's main loop (#910), go through a
- * non-blocking bounded queue, so neither thread ever fsyncs. The queue is
- * written in FIFO order by a single background writer, or by a synchronous
- * open, close or append before its own record, so a fault is journaled before
- * the FAULT transition it caused, and both before anything recorded after them.
- * An event that finds the queue full is dropped and counted.
+ * calling (HTTP/runtime) thread. Engine faults and mode changes go through a
+ * non-blocking bounded queue, so a thread that must not wait never fsyncs: the
+ * automation tick, the runtime's main loop, and a software stop, which holds a
+ * lock the main loop takes (#910). The queue is written in FIFO order by a
+ * background writer, which lets go of the mutex between events, or by an open,
+ * close, append or write_queued() before it goes on. So a fault is journaled
+ * before the FAULT transition it caused, and both before anything recorded after
+ * them. An event that finds the queue full is dropped and counted.
  *
  * Cardinality: at most one run is open at a time (D8); open() rejects while a run
  * is open.
@@ -110,21 +111,24 @@ public:
     /// Rejected for an unknown or already-closed run (closed runs are immutable).
     /// Used by HTTP/runtime-thread sources (operator markers, mode/parameter
     /// changes). NEVER call from the automation tick thread — use enqueue_fault,
-    /// or record_mode_change with must_not_wait set.
+    /// or record_mode_change.
     AppendEventResult append_event(const std::string& run_id, RunEventCategory category, const std::string& type,
                                    const nlohmann::json& payload, uint64_t occurred_at_epoch_ms);
 
     /// Non-blocking enqueue of an engine fault from the tick thread. The fault is
     /// journaled off-thread against whichever run is open when the queue drains,
-    /// which is before a later open or close takes effect; if none is open it is dropped (it still rode the SSE stream)
-    /// and counted. Performs no file I/O on the caller's thread.
+    /// which is before a later open or close takes effect. If none is open it is
+    /// dropped (it still rode the SSE stream) and counted. Performs no file I/O on
+    /// the caller's thread.
     void enqueue_fault(const std::string& locus, const std::string& message, uint64_t occurred_at_epoch_ms);
 
-    /// Journal a mode change into the open run, if any. With `must_not_wait`, for
-    /// the automation tick thread and the runtime's main loop, it rides the async
-    /// fault queue, so it lands after any fault enqueued first and does no file
-    /// I/O on that thread. Otherwise it is written synchronously.
-    void record_mode_change(const std::string& previous_mode, const std::string& new_mode, bool must_not_wait);
+    /// Non-blocking enqueue of a mode change, stamped now, behind whatever is
+    /// queued already. Discarded if no run is open when it drains.
+    void record_mode_change(const std::string& previous_mode, const std::string& new_mode);
+
+    /// Write what is queued now, synced to storage before this returns. Only for
+    /// a thread that may wait for the disk.
+    void write_queued();
 
     /// Oldest-first (ascending sequence) page of a run's events.
     std::vector<RunEvent> list_events(const std::string& run_id, size_t limit, size_t offset) const;
@@ -144,6 +148,7 @@ private:
     std::filesystem::path events_path(const std::string& run_id) const;
     void writer_loop();          // background fault-drain thread
     void write_queued_locked();  // write what is queued now, in order; requires mutex_ held
+    void write_next_locked();    // write the oldest queued event, if any; requires mutex_ held
 
     mutable std::mutex mutex_;
     std::filesystem::path data_dir_;
@@ -158,7 +163,7 @@ private:
     uint64_t mint_counter_ = 0;                           // disambiguates ids minted within the same ms
     std::unordered_map<std::string, uint64_t> next_seq_;  // open run_id -> next event sequence
 
-    // Bounded async queue for threads that must not wait. A separate mutex (never held
+    // Bounded queue, so that recording an event never waits. A separate mutex (never held
     // during file I/O) keeps enqueueing from ever blocking on a journal flush.
     struct QueuedEvent {
         RunEventCategory category = RunEventCategory::AutomationFault;

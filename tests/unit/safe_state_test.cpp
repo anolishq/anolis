@@ -1755,7 +1755,7 @@ TEST_F(SlowDiskTest, AClearDoesNotReleaseAStopObservedWhileItWaited) {
     stall(false);
     const auto refusal = cleared.get();
     ASSERT_TRUE(refusal.has_value()) << "the clear released a stop that came after it";
-    EXPECT_THAT(*refusal, HasSubstr("a stop was engaged after this clear was sent"));
+    EXPECT_THAT(*refusal, HasSubstr("a stop was engaged after this clear arrived"));
     EXPECT_THAT(*refusal, HasSubstr("then clear again"));
     EXPECT_TRUE(controller->is_engaged());
     EXPECT_NE(latch_file(), "");
