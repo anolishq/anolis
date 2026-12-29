@@ -1586,7 +1586,11 @@ components:
             in the order they came up, before_transition and after_transition
             alike. The mode changed all the same. Empty when every call
             succeeded, when no hook matched, and when the runtime was in this
-            mode already, since then no hook runs. The runtime always sends it;
+            mode already, since then no hook runs. If another change to FAULT
+            came first, also while this one was under way, the calls that failed
+            there are in that request's reply, or only in the log if the runtime
+            made the change itself. So an empty list does not show that the
+            outputs are off. The runtime always sends it;
             it is not in `required` so that responses recorded before it existed
             still validate.
           items:
@@ -1603,6 +1607,7 @@ components:
           type: string
         function:
           type: string
+          description: The function's name, or its id when the config gives no name.
         success:
           type: boolean
           description: Always false.
@@ -1615,8 +1620,9 @@ components:
             config: the call was refused before reaching its provider because
             the device or function does not exist or an argument is invalid, and
             fails the same way every time. Fix automation.mode_transition_hooks.
-            run: anything else, such as a provider that failed the call or the
-            e-stop latch, which holds an actuating call.
+            run: anything else, such as a provider that failed the call, the
+            e-stop latch, which holds an actuating call, or a function whose
+            allowed_modes leave out the mode, which the provider declares.
         may_have_run:
           type: boolean
           description: >-

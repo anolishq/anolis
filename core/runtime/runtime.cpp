@@ -67,10 +67,14 @@ void note_failed_hook(const ModeTransitionCallConfig &call, const control::CallR
 }
 
 // The same for a FAULT-entry call the e-stop latch holds, which is not made.
-void note_held_hook(const ModeTransitionCallConfig &call) {
-    control::CallResult not_made{};
-    not_made.error_message = "Not made: the e-stop latch holds actuation (POST /v0/estop/clear releases it)";
-    note_failed_hook(call, not_made);
+void note_held_hook(const ModeTransitionCallConfig &call) noexcept {
+    try {
+        control::CallResult not_made{};
+        not_made.error_message = "Not made: the e-stop latch holds actuation (POST /v0/estop/clear releases it)";
+        note_failed_hook(call, not_made);
+    } catch (...) {
+        return;  // as above
+    }
 }
 #endif
 
