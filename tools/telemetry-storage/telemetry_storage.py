@@ -308,7 +308,8 @@ def gather(args: argparse.Namespace) -> Inputs:
             provider, device = inputs.devices[i % count]
             inputs.signals.append(Signal(provider, device, f"signal_{i:03}", "double"))
         assumed.append(
-            "every signal is a polled double, spread evenly over the devices, and names are as long as device00 and signal_000"
+            "every signal is a polled double, spread evenly over the devices, "
+            "and names are as long as device00 and signal_000"
         )
     elif inputs.enabled:
         raise InputError("give --inventory, or --signals (and --devices): nothing else says what the runtime polls")
