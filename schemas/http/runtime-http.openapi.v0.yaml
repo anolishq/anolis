@@ -1775,7 +1775,12 @@ components:
         label:
           type: string
           description: What the operator calls the run.
-        params: { type: object, additionalProperties: true }
+        params:
+          type: object
+          additionalProperties: true
+          description: >-
+            Nested at most 64 levels deep, the object itself being the first; a
+            deeper one is refused with 400.
         tag_scope: { $ref: '#/components/schemas/TagScope' }
     RunCloseRequest:
       type: object
@@ -1839,7 +1844,12 @@ components:
         type:
           type: string
           description: Operator-defined marker type (open vocabulary), e.g. "feed" or "sample".
-        payload: { type: object, additionalProperties: true }
+        payload:
+          type: object
+          additionalProperties: true
+          description: >-
+            Nested at most 64 levels deep, the object itself being the first; a
+            deeper one is refused with 400.
         occurred_at_epoch_ms:
           type: integer
           description: When the marker occurred; defaults to the time the runtime records it.

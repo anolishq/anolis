@@ -1,5 +1,6 @@
 #include "runs/run_journal.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <exception>
@@ -259,6 +260,22 @@ nlohmann::json to_json(const Run& run) {
     return j;
 }
 
+bool nested_deeper_than(const nlohmann::json& value, size_t levels) {
+    std::vector<const nlohmann::json*> level;
+    if (value.is_structured()) level.push_back(&value);
+    for (size_t depth = 0; !level.empty(); ++depth) {
+        if (depth == levels) return true;
+        std::vector<const nlohmann::json*> next;
+        for (const auto* outer : level) {
+            for (const auto& inner : *outer) {
+                if (inner.is_structured()) next.push_back(&inner);
+            }
+        }
+        level = std::move(next);
+    }
+    return false;
+}
+
 bool label_from_open_request(const nlohmann::json& body, std::optional<std::string>& label, std::string& error) {
     const auto text = [&](const char* key) -> std::optional<std::string> {
         if (body.contains(key) && body[key].is_string()) return body[key].get<std::string>();
@@ -362,7 +379,15 @@ bool RunJournal::initialize(std::string& error) {
             if (line.empty()) continue;
             std::optional<Run> run;
             try {
-                run = run_from_json(nlohmann::json::parse(line));
+                const auto record = nlohmann::json::parse(line);
+                if (nested_deeper_than(record, kMaxRecordNesting)) {
+                    LOG_WARN("[RunJournal] Skipped a record of run "
+                             << record.value("run_id", std::string("?")) << ": its params are nested deeper than "
+                             << kMaxNesting << " levels. The run is not listed; its record stays in "
+                             << index_path_.string());
+                    continue;
+                }
+                run = run_from_json(record);
             } catch (const std::exception&) {
                 run = std::nullopt;  // torn or malformed line: skip
             }
@@ -469,8 +494,9 @@ RunJournal::AppendEventResult RunJournal::append_event_locked(const std::string&
         while (std::getline(existing, line)) {
             if (line.empty()) continue;
             try {
-                auto parsed = run_event_from_json(nlohmann::json::parse(line));
-                if (parsed && parsed->sequence > max_seq) max_seq = parsed->sequence;
+                // Not run_event_from_json(): that copies the payload, and an event
+                // whose payload is too deep to copy still holds its sequence.
+                max_seq = std::max(max_seq, nlohmann::json::parse(line).value("sequence", uint64_t{0}));
             } catch (const std::exception&) {
                 continue;  // torn/malformed line: skip it in the max-sequence scan
             }
@@ -638,11 +664,17 @@ std::vector<RunEvent> RunJournal::list_events(const std::string& run_id, size_t 
     if (!in.good()) return out;  // no events file yet => empty page
     std::string line;
     size_t index = 0;
+    size_t too_deep = 0;
     while (std::getline(in, line)) {
         if (line.empty()) continue;
         std::optional<RunEvent> event;
         try {
-            event = run_event_from_json(nlohmann::json::parse(line));
+            const auto record = nlohmann::json::parse(line);
+            if (nested_deeper_than(record, kMaxRecordNesting)) {
+                ++too_deep;
+                continue;
+            }
+            event = run_event_from_json(record);
         } catch (const std::exception&) {
             event = std::nullopt;  // torn/malformed line: skip
         }
@@ -650,6 +682,11 @@ std::vector<RunEvent> RunJournal::list_events(const std::string& run_id, size_t 
         if (index++ < offset) continue;
         if (out.size() >= limit) break;
         out.push_back(*event);
+    }
+    if (too_deep > 0) {
+        LOG_WARN("[RunJournal] Left out " << too_deep << " of the events of run " << run_id
+                                          << ": their payloads are nested deeper than " << kMaxNesting
+                                          << " levels. They stay in " << events_path(run_id).string());
     }
     return out;
 }
