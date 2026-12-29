@@ -1925,7 +1925,7 @@ components:
         from the oldest of them. "Run" is one entry to AUTO, not a run of
         /v0/runs. If AUTO is left while a tick hangs, that stall is only ever in
         overdue_ms, while it lasts, and so are ticks passed over during a
-        transition that goes through. On Linux, time the machine spends
+        transition that goes through, for up to one period after it. On Linux, time the machine spends
         suspended is not seen: the clock does not count it.
       properties:
         period_ms:

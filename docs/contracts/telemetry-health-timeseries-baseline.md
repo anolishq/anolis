@@ -116,8 +116,10 @@ of the automation engine.
    before the new run's first tick, normally at most one `period_ms`. The
    exception is `overdue_ms`, which is measured at each row. On a healthy
    runtime it can be a fraction of a millisecond, more often at a high tick
-   rate. A period or more with `execution_status` `idle` means that AUTO was
-   left and its last tick still hangs.
+   rate. With `execution_status` `idle`, a value that grows from row to row
+   means that AUTO was left and its last tick still hangs. One row with a high
+   value does not: for up to one period after a transition out of AUTO that
+   waited for its hooks, it still gives the time they took.
 6. No row is written before the first tick, or without automation.
 7. A stall in the run's last tick is in `run_max_ms` and `missed_ticks` once
    that tick returns or throws, not in `max_ms`, but only if the mode was still

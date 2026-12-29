@@ -72,7 +72,8 @@ until it has caught up.
 
 While a transition out of `AUTO` waits for its before-hooks, the tree is not
 ticked and the ticks due are passed over: they never run. If a hook refuses the
-transition, the run goes on, and those ticks were missed.
+transition, the run goes on, and those ticks were missed. They are counted when
+the next tick starts, so not if a second try leaves `AUTO` before that.
 
 `tick_lateness` in `GET /v0/automation/status` says how late they started, in
 milliseconds. It is `null` until the current run has ticked, a run being one
@@ -94,16 +95,17 @@ run: they count as missed, and the next tick to start reads about 2000 ms late,
 its lateness counted from the oldest tick passed over.
 
 - Leaving `AUTO` keeps the last run's numbers until `AUTO` is entered again.
-  They are current while `execution_status` is `running` or `blocked`, from the
-  new run's first tick: until then, normally at most one period, they are still
-  the last run's.
+  They are current while `execution_status` is `running` or `blocked`. Right after
+  `AUTO` is entered they can still be the last run's, for at most one period, and
+  then `tick_lateness` is `null` until the new run's first tick.
 - When the last tick of a run holds up others and returns, or throws, while the
   mode is still `AUTO`, those due by then count in `missed_ticks` and
   `run_max_ms`. No later tick starts, so the window does not show it.
 - **A tick still hanging when `AUTO` is left is not counted.** It shows in
   `overdue_ms` until it returns and in no other field after; the `mode_change`
   event marks the end of the run. Nor are ticks passed over during a transition
-  that goes through: they show in `overdue_ms` until it does.
+  that goes through: they show in `overdue_ms` until it does, and for up to one
+  period after.
 - On a healthy runtime `overdue_ms` can read a fraction of a millisecond above
   0: a read can fall between a tick's nominal time and its start. That is more
   likely at a high `tick_rate_hz`.
