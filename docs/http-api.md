@@ -342,7 +342,9 @@ Notes:
 ### Automation and parameters
 
 1. `GET /v0/mode`
-2. `POST /v0/mode`
+2. `POST /v0/mode` - the reply lists the hook calls that did not succeed in
+   `failed_actions` (see [automation.md](automation.md)). `200` does not say
+   that a hook's calls worked.
 3. `GET /v0/parameters`
 4. `POST /v0/parameters`
 5. `GET /v0/automation/tree` - the definition the runtime loaded, not a

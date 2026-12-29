@@ -76,6 +76,7 @@
     "mode": "AUTO"
    },
    "reply": {
+    "failed_actions": [],
     "mode": "AUTO",
     "status": {
      "code": "OK",
@@ -144,6 +145,7 @@
     "mode": "MANUAL"
    },
    "reply": {
+    "failed_actions": [],
     "mode": "MANUAL",
     "status": {
      "code": "OK",

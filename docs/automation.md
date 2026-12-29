@@ -226,6 +226,15 @@ current mode. On entry to `FAULT` it has no effect. FAULT cannot be vetoed, so
 every call in every matching hook is attempted, each failure is logged at error
 level, and the mode still changes to FAULT.
 
+The reply of `POST /v0/mode` lists the hook calls of that change that did not
+succeed in `failed_actions`, before and after the transition alike (#1184). An
+output such a call turns off may still be on. Each entry has `device_handle`,
+`function`, `error`, `cause` and `may_have_run`, which is `false` when the call
+did not reach the provider, as for one the e-stop latch holds. The list is empty
+when every call succeeded, and also when no hook ran, as when the runtime was in
+that mode already. A change the runtime makes itself, such as a fault in the
+tree, has no reply: its failures are in the log.
+
 Supported types:
 
 1. `double`
