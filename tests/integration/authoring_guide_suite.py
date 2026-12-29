@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from tests.integration.simulator_example_suite import CONFIG, EXAMPLE, REPO_ROOT, SimulatorExample, edit
+from tests.integration.simulator_example_suite import CONFIG, EXAMPLE, REPO_ROOT, SimulatorExample, edit, heat_is_off
 
 PAGE = REPO_ROOT / "docs/automation-authoring.md"
 AMBIENT = 23.0
@@ -210,6 +210,58 @@ def check_failed_write_two_gates(runtime: GuideTree) -> None:
     check_failed_write(runtime, 2)
 
 
+def check_write_rate(runtime: GuideTree, gates: int) -> None:
+    """A decision that flips five times a second is still written about once a second by each gate."""
+    runtime.begin_manual(20.0)
+    runtime.set_mode("AUTO")
+    runtime.wait("the first write", lambda: bool(runtime.log(WRITE_REASON)))
+    before = len(runtime.log(WRITE_REASON))
+    # The target jumps, since the simulator's reading cannot: the comparison sees the same thing.
+    for step in range(30):
+        runtime.set_target(20.0 if step % 2 else 60.0)
+        time.sleep(0.2)
+    writes = len(runtime.log(WRITE_REASON)) - before
+    assert 3 * gates <= writes <= 8 * gates, f"{writes} writes in about 6 s from {gates} gate(s)"
+
+
+def check_write_rate_one_gate(runtime: GuideTree) -> None:
+    check_write_rate(runtime, 1)
+
+
+def check_write_rate_two_gates(runtime: GuideTree) -> None:
+    check_write_rate(runtime, 2)
+
+
+def close_the_loop(runtime: GuideTree) -> None:
+    """What an operator can leave behind: the device heats to a setpoint of its own and refuses set_relay."""
+    runtime.call("tempctl0", "set_setpoint", value=60.0)
+    runtime.call("tempctl0", "set_mode", mode="closed")
+    runtime.wait("closed mode", lambda: runtime.value("control_mode") == "closed")
+
+
+def enter_auto_from_closed_mode(runtime: GuideTree) -> None:
+    runtime.begin_manual(20.0)
+    close_the_loop(runtime)
+    runtime.set_mode("AUTO")
+    runtime.wait("open mode, no heat", lambda: heat_is_off(runtime), timeout=3.0)
+    runtime.assert_relays_stay((False, False), 1.0)
+    assert runtime.mode() == "AUTO"
+
+
+def check_closed_mode_ends_in_fault(runtime: GuideTree) -> None:
+    enter_auto_from_closed_mode(runtime)
+    close_the_loop(runtime)
+    runtime.wait("FAULT", lambda: runtime.mode() == "FAULT", timeout=3.0)
+    runtime.wait("open mode, no heat", lambda: heat_is_off(runtime), timeout=3.0)
+
+
+def check_closed_mode_is_undone(runtime: GuideTree) -> None:
+    enter_auto_from_closed_mode(runtime)
+    close_the_loop(runtime)
+    runtime.wait("open mode, no heat", lambda: heat_is_off(runtime), timeout=8.0)
+    assert runtime.mode() == "AUTO"
+
+
 def kill_a_provider_that_restarts(runtime: GuideTree) -> None:
     args = '    args: ["--config", "examples/automation/provider-sim.yaml"]\n'
     policy = "    restart_policy: { enabled: true, max_attempts: 3, backoff_ms: [1000, 1000, 1000] }\n"
@@ -249,27 +301,64 @@ def check_deadband(runtime: GuideTree) -> None:
 
 
 def check_second_relay_helps(runtime: GuideTree) -> None:
-    runtime.begin_manual(AMBIENT + 9.0)
+    runtime.begin_manual(AMBIENT + 13.0)
     runtime.set_mode("AUTO")
-    runtime.wait("relay 1 alone, near the target", lambda: runtime.relays()[0], timeout=5.0)
+    runtime.wait("relay 1 alone, 13 C below", lambda: runtime.relays()[0], timeout=5.0)
     runtime.assert_relays_stay((True, False), 0.5)
     runtime.set_target(60.0)
     runtime.wait("both relays on", lambda: runtime.relays() == (True, True), timeout=5.0)
     assert runtime.snapshot()[0] < 50.0
+    # Still on 8 C below, where it would not have come on.
+    runtime.wait("both relays on above 52 C", lambda: runtime.snapshot()[0] > 52.0 and runtime.snapshot()[2])
     runtime.wait("relay 1 alone", lambda: runtime.relays() == (True, False))
-    assert runtime.snapshot()[0] > 49.0
+
+
+def check_one_refused_relay_reaches_fault(runtime: GuideTree) -> None:
+    """The other relay's writes reset the count, so they must be further apart than three failed ones."""
+    edit(EXAMPLE / "hold-temperature.xml", 'relay="1"', 'relay="3"')
+    # The target stays 10 C above the reading, give or take 2: without a deadband there, relay 2 would be written
+    # every second or so.
+    runtime.begin_manual(AMBIENT + 8.0)
+    runtime.set_mode("AUTO")
+    deadline = time.monotonic() + 15.0
+    high = True
+    while runtime.mode() != "FAULT":
+        assert time.monotonic() < deadline, runtime.log(FAILED_WRITE)
+        runtime.set_target(runtime.snapshot()[0] + (12.0 if high else 8.0))
+        high = not high
+        time.sleep(0.2)
 
 
 CHECKS: dict[str, list[Callable[[GuideTree], None]]] = {
-    "EveryTick": [check_holds_and_fails_safe, check_writes_every_tick, check_restart_ends_in_fault],
+    "EveryTick": [
+        check_holds_and_fails_safe,
+        check_writes_every_tick,
+        check_restart_ends_in_fault,
+        check_closed_mode_ends_in_fault,
+    ],
     "Gated": [
         check_holds_and_fails_safe,
         check_writes_when_due,
         check_failed_write_one_gate,
         check_restart_heats_again,
+        check_write_rate_one_gate,
+        check_closed_mode_is_undone,
     ],
-    "Deadband": [check_holds_and_fails_safe, check_deadband, check_failed_write_one_gate],
-    "TwoRelays": [check_holds_and_fails_safe, check_second_relay_helps, check_failed_write_two_gates],
+    "Deadband": [
+        check_holds_and_fails_safe,
+        check_deadband,
+        check_failed_write_one_gate,
+        check_write_rate_one_gate,
+        check_closed_mode_is_undone,
+    ],
+    "TwoRelays": [
+        check_holds_and_fails_safe,
+        check_second_relay_helps,
+        check_failed_write_two_gates,
+        check_write_rate_two_gates,
+        check_closed_mode_is_undone,
+        check_one_refused_relay_reaches_fault,
+    ],
 }
 
 _TREE = '<root BTCPP_format="4"><BehaviorTree ID="{}"><AlwaysSuccess/></BehaviorTree></root>'

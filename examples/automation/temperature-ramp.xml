@@ -35,7 +35,8 @@
 
   Leaving AUTO for MANUAL stops the tree, not the heat: the device goes on holding
   the last setpoint. FAULT and the software stop turn it off, if the device takes
-  the calls (anolis-runtime.yaml).
+  the calls (anolis-runtime.yaml). Stopping the runtime, or a crash, calls nothing:
+  the heat can stay on, so go to FAULT before you stop it.
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="TemperatureRamp">

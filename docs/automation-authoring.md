@@ -8,13 +8,15 @@ simulator and checks what the device does.
 
 [Automation](automation.md) is the reference for modes, parameters and what each
 node does, and [Automation nodes](automation-nodes.md) lists the ports. Read
-[Safety](safety.md) before you run a tree on real hardware.
+[Safety](safety.md) before you run a tree on real hardware. No tree here limits the
+heating when the sensor reads low but is still marked `OK`: a real heater needs a
+cut-out that does not depend on this sensor or on the runtime.
 
 ## Set up
 
 Do [the simulator quickstart](quickstart-simulator.md) up to the point where
-`examples/automation/` runs. Save each tree below as
-`examples/automation/hold-temperature.xml`, and in
+`examples/automation/` runs, then go to `FAULT` and stop that runtime. Save each
+tree below as `examples/automation/hold-temperature.xml`, and in
 `examples/automation/anolis-runtime.yaml` replace the `automation` block with
 this one. Leave the rest, the `safety` block included.
 
@@ -60,18 +62,40 @@ automation:
 - **`max` is the limit on what an operator can ask for.** The runtime refuses a
   `POST` above it. The temperature goes over it by what the control overshoots,
   so leave room.
-- **`from: AUTO`** turns the heat off on every way out of `AUTO`. One is a fault, and
-  the runtime refuses `AUTO` without a hook for it. The other is an operator going
-  to `MANUAL`: that stops the tree and not the device, so a relay the tree left on
-  would stay on, with nothing watching the temperature. If the device refuses the
-  calls, a change to `MANUAL` is refused too, and one to `FAULT` is not.
+- **`from: AUTO`** turns the heat off on every change of mode out of `AUTO`. One is a
+  fault, and the runtime refuses `AUTO` without a hook for it. The other is an operator
+  going to `MANUAL`: that stops the tree and not the device, so a relay the tree left
+  on would stay on, with nothing watching the temperature.
+- **If the device refuses the calls, the change to `MANUAL` is refused too.** The
+  tree goes on running and can go on heating. Go to `FAULT`, which cannot be refused,
+  or use the software stop. Both make the same calls, so if the device does not
+  answer those either, cut its power.
 - **`from: MANUAL`** makes every run start from a known state: open mode, both relays
-  off. The tree then does not have to ask what an operator did in `MANUAL`.
+  off. It also runs on the way from `MANUAL` to `IDLE` and `FAULT`.
 - **The `safety` block** is what the software stop uses. The hooks do not replace it,
   and it [does not replace them](automation.md#runtime-parameters).
 
-Check with `--check-config`, start, and go to `MANUAL` and then `AUTO`, as in
-the quickstart.
+### Stopping the runtime does not turn the heat off
+
+Ctrl+C, `systemctl stop` and a crash are not changes of mode: no hook runs, no safe
+state, no call to a device. An output the tree left on can stay on. What happens
+then is up to [each provider](rfcs/controller-loss.md#the-problem) and the device's
+own watchdog, until the next start runs the
+[`safety` block](safety.md#outputs-at-startup). The simulator hides this, because
+its device ends with it.
+
+So each time you load the next tree:
+
+1. Go to `FAULT`, or `MANUAL`, and see that both relays are off.
+2. Stop the runtime, save the new tree and run `--check-config`.
+3. Start the runtime and go to `MANUAL`, then `AUTO`.
+
+The quickstart has the commands. This one changes the target:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/v0/parameters \
+  -H 'Content-Type: application/json' -d '{"name": "temp_setpoint", "value": 45}'
+```
 
 ## What a tick is
 
@@ -145,9 +169,11 @@ without braces.
   output stays as it was and the mode stays `AUTO`. Give it values that every path
   sets, like `heat`.
 
+**Expect** `relay1_state` to switch on and off with `tc1_temp` close to 30, and ten `Call succeeded` lines a second in the log.
+
 ### When the provider is gone
 
-A provider that dies leaves its last reading behind, still marked `OK`, so
+A provider that dies or hangs leaves its last reading behind, still marked `OK`, so
 `CheckQuality` does not notice. The write does: it fails, and three failures of
 one function in a row (`max_consecutive_call_failures`) put the runtime in
 `FAULT`. The fault hook cannot reach that device either. Only the device's own
@@ -215,9 +241,10 @@ The pattern is now read, compute, gate, write.
   target. It holds back every change, so turning the heat off can also wait up to
   a second.
 
-The log shows each write with the gate's reason, such as `(reason=changed)` or
-`(reason=keepalive)`. Nothing shows a blackboard value, so that line and the
-device's own signals are how you see what the tree decided.
+**Expect** at most one write a second, and `tc1_temp` to go several degrees over 30,
+because the simulator heats fast and a write can wait. The log gives each write's reason, such as `(reason=changed)` or `(reason=keepalive)`. Nothing shows a
+blackboard value, so that line and the device's own signals are how you see what the
+tree decided.
 
 ## Step 3: remember between ticks
 
@@ -261,7 +288,8 @@ now:
 ```
 
 The script turns the heat on when the reading is more than 3 °C below the target,
-and keeps it on until the reading is 3 °C above.
+and keeps it on until the reading is 3 °C above. **Expect** fewer writes, and a swing
+to both sides of 30.
 
 **Set a value before a script reads it.** `Start` gives `heat` its first value.
 Without it the tree still passes `--check-config`, because the check looks for a
@@ -292,14 +320,14 @@ the same names can be used twice:
   <BehaviorTree ID="Decide">
     <Sequence>
       <RunOnce>
-        <Script name="Start" code="heat := false"/>
+        <Script name="Start" code="heat := false; boost := false"/>
       </RunOnce>
       <Fallback>
         <Sequence name="FromReading">
           <CheckQuality device_handle="sim0/tempctl0" signal_id="tc1_temp"/>
           <ReadSignal device_handle="sim0/tempctl0" signal_id="tc1_temp" value="{temp}"/>
           <GetParameter param="temp_setpoint" value="{target}"/>
-          <Script code="heat := target - temp > (heat ? -3 : 3); boost := target - temp > 10"/>
+          <Script code="heat := target - temp > (heat ? -3 : 3); boost := target - temp > (boost ? 5 : 15)"/>
         </Sequence>
         <Script name="NoReading" code="heat := false; boost := false"/>
       </Fallback>
@@ -325,8 +353,9 @@ the same names can be used twice:
 </root>
 ```
 
-The main tree now says what the machine does in three lines. Relay 2 helps while
-the reading is more than 10 °C below the target.
+The main tree now says what the machine does in three lines. Relay 2 comes on more
+than 15 °C below the target and goes off 5 °C below it. **Expect** relay 1 alone at
+30, and both relays when you ask for 60.
 
 - **Name the main tree** with `main_tree_to_execute`. A file with several trees is
   refused without it.
@@ -335,29 +364,34 @@ the reading is more than 10 °C below the target.
   a `heat` of its own. `SwitchRelay` then has no value to send: `BuildArgsJson`
   fails on every tick, nothing is written, and the mode stays `AUTO`.
 - **Failed calls are counted by device and function, not by arguments.** A
-  `set_relay` that works for relay 2 sets the count for relay 1 back to zero. Here
-  that is no problem: a failed write is repeated every second and a good one
-  every five, so three failures still come in a row. Two ungated writes, as in
-  step 1, would never get there.
+  `set_relay` that works for relay 2 sets the count for relay 1 back to zero. So a
+  relay 1 that is always refused reaches `FAULT` only if relay 2 is not written while
+  three failures come in, which takes two seconds here. That is why `boost` has a
+  deadband too, and a wide one: switched at one temperature, relay 2 could be written
+  every second and `FAULT` would never come.
 
 ## What is checked, and when
 
 | When | What is refused |
 | --- | --- |
-| `--check-config`, and again at start before any provider runs | XML or a script that does not parse, an unknown node or port, a port type that does not match, an unknown `_` attribute, literal `args` that are not `json:{...}`, a name in a script or condition that nothing sets, a `sent` that nothing writes, a literal `param` the config does not declare or of the wrong type, a literal `device_handle` whose provider the config does not have |
+| `--check-config`, and again at start before any provider runs | XML or a script that does not parse, an unknown node or port, two ports of different types on one entry, an unknown `_` attribute, literal `args` that are not `json:{...}`, a name in a script or condition that nothing sets, a `sent` that nothing writes, a literal `param` the config does not declare or of the wrong type, a literal `device_handle` whose provider the config does not have |
 | Going to `AUTO` | a config with outputs and no hook for `AUTO` to `FAULT` |
-| Only in `AUTO`, when the node ticks | a device, signal or function that does not exist, a wrong argument name, type or range, a script that reads a name before it is set, a value a SubTree was not given |
+| Only in `AUTO`, when the node ticks | a device, signal or function that does not exist, a wrong argument name, type or range, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
 
 [Troubleshooting](automation.md#troubleshooting) has the full list for the first
 row. The last row is why a tree that checks clean still needs a run on the
 simulator. In that row:
 
-- a `CallDevice` that fails three times in a row, or a script that reads an unset
-  name, ends in `FAULT`;
-- any other node only fails, and the mode stays `AUTO`. After about a second of
-  failed ticks `GET /v0/automation/status` gives `execution_status: blocked`, and
-  the log says what kind of node failed and why. Step 2's `ForceSuccess` hides a failed write from
-  `execution_status`, so look at `call_failures` too.
+- a `CallDevice` that fails three times in a row, or a script that cannot run, ends
+  in `FAULT`;
+- any other node only fails, and the mode stays `AUTO`. If that fails the whole tree,
+  `GET /v0/automation/status` gives `execution_status: blocked` after about a second.
+
+**`execution_status: running` does not mean that the tree works.** With a misspelt
+`signal_id`, `Decide` falls back to no heat, as it should: the status is `running`,
+`call_failures` is empty, and only the log says `Signal not found`. `ForceSuccess`
+hides a failed write in the same way, but that one is in `call_failures`. Read the log
+of a new tree's first run.
 
 ## What a new AUTO run resets
 
@@ -372,8 +406,9 @@ tree. For the tree above:
 runtime restarts. Neither is the device, which is why the `from: MANUAL` hook puts
 it in a known state.
 
-A change to the tree file needs a restart of the runtime. A new `AUTO` run does
-not read it again.
+A change to the tree file needs a restart of the runtime: a new `AUTO` run does not
+read it again. Go to `MANUAL` or `FAULT`
+[before you stop it](#stopping-the-runtime-does-not-turn-the-heat-off).
 
 ## Next
 

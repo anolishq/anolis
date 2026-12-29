@@ -64,6 +64,12 @@ last run wrote are gone. So every entry to `AUTO` re-sends the tree's gated
 commands and restarts its schedules. A run ended by a tick exception already
 restarted from the root (#387); leaving `AUTO` any other way now does too.
 
+Stopping the runtime is not a change of mode. Ctrl+C, `systemctl stop` or a crash in
+`AUTO` runs no transition hook and no safe state, so an output the tree left on can
+stay on: what happens then is up to
+[each provider](rfcs/controller-loss.md#the-problem). Go to `MANUAL` or `FAULT`, with
+a hook that makes the outputs safe, before you stop it.
+
 ## Manual Gating Policy in AUTO
 
 `automation.manual_gating_policy` controls manual calls while mode is `AUTO`.
