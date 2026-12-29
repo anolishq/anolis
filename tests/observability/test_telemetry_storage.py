@@ -104,10 +104,9 @@ def test_health_rows_follow_the_interval(capsys: pytest.CaptureFixture[str], con
 
 def test_bytes_are_those_of_the_rows(capsys: pytest.CaptureFixture[str], config: Path, tmp_path: Path) -> None:
     path = inventory(tmp_path, [{"signal_id": "t", "value_type": "double", "poll_hint_hz": 1.0}])
-    args = storage.argparse.Namespace(
-        config=config, inventory=path, signals=None, devices=None, runtime_name=None, polling_ms=None, health_ms=0
-    )
-    args.automation, args.change, args.rows_per_day = False, 0.5, None
+    args = storage.argparse.Namespace(config=config, inventory=path, health_ms=0, automation=False, change=0.5)
+    for name in ("signals", "devices", "runtime_name", "polling_ms", "rows_per_day", "calls_per_second"):
+        setattr(args, name, None)
     expected, high = storage.estimate(storage.gather(args))
     row = 'anolis_signal,runtime_name=rig,provider_id=sim0,device_id=d0,signal_id=t value_double=3.303925797413887,quality="OK" 1710000000000\n'  # noqa: E501
     assert high.bytes == 86_400 * len(row)
@@ -146,13 +145,14 @@ def test_every_missing_input_is_named(capsys: pytest.CaptureFixture[str], config
         "there is one provider",
         "1 device(s), one for each provider",
         "every signal is a polled double",
-        "changes at 50% of the polls (--change)",
-        "no --retention, so no total",
+        "has changed at 50% of its reads (--change)",
+        "no device is called (--calls-per-second)",
+        "no size on disk: it is not measured yet",
     ):
         assert assumed in out, assumed
     _, out, _ = run(capsys, "--config", config, "--inventory", SIM)
     assert "runtime's default" not in out and "--config)" not in out
-    assert "changes at 50% of the polls (--change)" in out, "always an assumption"
+    assert "has changed at 50% of its reads (--change)" in out, "always an assumption"
 
 
 def test_without_signals_there_is_no_estimate(capsys: pytest.CaptureFixture[str], config: Path) -> None:
@@ -206,9 +206,11 @@ def test_the_token_is_never_shown(capsys: pytest.CaptureFixture[str], config: Pa
 @pytest.mark.parametrize(
     ("retention", "held", "group"),
     [
-        ("30d", "31 days", "1 days"),
+        ("1d12h", "1.542 days", "0.04167 days"),
+        ("2d", "3 days", "1 days"),
         ("720h", "31 days", "1 days"),
-        ("1d12h", "1.542 days", "0.04167"),
+        ("179d", "180 days", "1 days"),
+        ("180d", "187 days", "7 days"),
         ("52w", "371 days", "7 days"),
     ],
 )
@@ -217,7 +219,13 @@ def test_the_size_held_includes_a_shard_group(
 ) -> None:
     _, out, _ = run(capsys, "--signals", 10, "--retention", retention, "--disk-bytes-per-row", 10, 10)
     assert f"on disk, {held}" in out
-    assert f"shard groups of {group}" in out
+    assert f"in shard groups of {group}, InfluxDB's default" in out
+
+
+def test_a_bucket_can_have_shard_groups_of_its_own(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ("--signals", 10, "--retention", "30d", "--shard-group", "7d", "--disk-bytes-per-row", 10, 10)
+    _, out, _ = run(capsys, *args)
+    assert "on disk, 37 days" in out and "in shard groups of 7 days, as given" in out
 
 
 def test_no_retention_limit_has_no_total(capsys: pytest.CaptureFixture[str]) -> None:
@@ -233,9 +241,94 @@ def test_disk_size_is_the_rows_times_the_figures(
     assert " ".join(line(out, "on disk/day")) == "4.3 to 8.6 MB 8.6 to 17.3 MB"  # 864,000 and 1,728,000 rows
     assert " ".join(line(out, "on disk, 31 days")) == "133.9 to 267.8 MB 267.8 to 535.7 MB"
     monkeypatch.setattr(storage, "SIGNAL_DISK_BYTES", (5.0, 10.0))
-    monkeypatch.setattr(storage, "HEALTH_DISK_BYTES", 100.0)
-    _, out, _ = run(capsys, "--signals", 10)
-    assert line(out, "on disk/day")[:3] == ["5.5", "to", "9.8"]  # and 11,520 health rows
+    figures = {"device": 100.0, "device_all_metrics": 1000.0, "provider": 200.0, "automation": 300.0}
+    monkeypatch.setattr(storage, "HEALTH_DISK_BYTES", figures)
+    monkeypatch.setattr(storage, "SHARD_GROUP_BYTES", 1e6)
+    # 5,760 snapshots a day of 2 devices, a provider and automation: 4.0 MB, and
+    # 14.4 MB with every metric. A shard group is a day at 30 days, an hour at 1.
+    args = ("--signals", 0, "--devices", 2, "--automation", "--retention")
+    _, out, _ = run(capsys, *args, "30d")
+    assert " ".join(line(out, "on disk/day")) == "5.0 MB 15.4 MB"
+    _, out, _ = run(capsys, *args, "1d")
+    assert " ".join(line(out, "on disk/day")) == "28.0 MB 38.4 MB"
+
+
+def test_disk_figures_in_the_wrong_order_are_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        run(capsys, "--signals", 1, "--disk-bytes-per-row", 10, 5)
+    assert "LOW is above HIGH" in capsys.readouterr().err
+
+
+# -- calls: each that succeeds reads its device once more -------------------------------
+
+
+def two_devices(tmp_path: Path) -> Path:
+    """d0 with 1 polled double, d1 with 2 and a bool."""
+    documents = []
+    for device, kinds in (("d0", ["double"]), ("d1", ["double", "double", "bool"])):
+        signals = [{"signal_id": f"s{i}", "value_type": k, "poll_hint_hz": 1.0} for i, k in enumerate(kinds)]
+        documents.append({"provider_id": "sim0", "device_id": device, "capabilities": {"signals": signals}})
+    devices = [{"provider_id": d["provider_id"], "device_id": d["device_id"]} for d in documents]
+    path = tmp_path / "two.json"
+    path.write_text(json.dumps({"devices": {"devices": devices}, "capabilities": documents}))
+    return path
+
+
+def test_calls_add_reads_of_the_called_device(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    base = ("--inventory", two_devices(tmp_path), "--polling-ms", 500, "--change", 1, "--calls-per-second")
+    # Polls: 2 a second for 4 signals, 3 of them numeric.
+    _, out, _ = run(capsys, *base, "sim0/d0=10")
+    assert line(out, "signal rows/day") == [f"{(3 * 2 + 10) * 86400:,}", f"{(4 * 2 + 10) * 86400:,}"]
+    _, out, _ = run(capsys, *base, "sim0/d1=10", "--calls-per-second", "sim0/d1=5")
+    assert line(out, "signal rows/day") == [f"{(3 * 2 + 2 * 15) * 86400:,}", f"{(4 * 2 + 3 * 15) * 86400:,}"]
+    _, out, _ = run(capsys, *base, "10")
+    assert line(out, "signal rows/day")[1] == f"{(4 * 2 + 3 * 10) * 86400:,}"
+    assert "10 calls a second all go to sim0/d1, the device with the most polled signals" in out
+    code, _, err = run(capsys, *base, "sim0/other=1")
+    assert code == 2 and "sim0/other is no provider/device" in err
+
+
+def test_automation_without_a_call_rate_is_warned_about(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    path = two_devices(tmp_path)
+    _, out, _ = run(capsys, "--inventory", path, "--automation")
+    assert out.startswith("WARNING: automation is on and no --calls-per-second is given")
+    _, out, _ = run(capsys, "--inventory", path, "--automation", "--calls-per-second", 0)
+    assert "WARNING" not in out
+    _, out, _ = run(capsys, "--inventory", path)
+    assert "WARNING" not in out and "no device is called (--calls-per-second)" in out
+
+
+# -- the config is read as the runtime reads it -----------------------------------------
+
+
+@pytest.mark.parametrize("on", ["true", '"true"', "True", "yes", "y", "ON"])
+def test_enabled_is_read_as_the_runtime_reads_it(capsys: pytest.CaptureFixture[str], tmp_path: Path, on: str) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_text(f'telemetry: {{enabled: {on}}}\npolling: {{interval_ms: "1000"}}\n')
+    code, out, _ = run(capsys, "--config", path, "--signals", 1)
+    assert code == 0 and "polled every 1000 ms" in out
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("telemetry: {enabled: maybe}", "telemetry.enabled must be true or false; got 'maybe'"),
+        ("telemetry: {enabled: 1}", "telemetry.enabled must be true or false; got 1"),
+        ("telemetry: {enabled: tRue}", "telemetry.enabled must be true or false"),
+        ("providers: 5", "providers in the config is not a list"),
+        ("telemetry: 5", "telemetry in the config is not a section"),
+        ("polling: {interval_ms: fast}", "the polling interval must be a whole number"),
+        ("- 1", "is not a runtime config"),
+        ("runtime: {name: \xff}", "is not UTF-8 text"),
+    ],
+)
+def test_a_config_it_cannot_read_is_refused_in_a_line(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, text: str, said: str
+) -> None:
+    path = tmp_path / "c.yaml"
+    path.write_bytes(text.encode("latin-1"))
+    code, out, err = run(capsys, "--config", path, "--signals", 1)
+    assert (code, out) == (2, "") and said in err and err.count("\n") == 1
 
 
 # -- measure_storage.py ---------------------------------------------------------------
@@ -296,11 +389,22 @@ def test_a_run_that_never_settles_fails_and_gives_no_figure(tmp_path: Path, caps
 
 def test_the_workloads_are_rows_the_runtime_writes() -> None:
     for work in measure.workloads():
-        rng = measure.random.Random(1)
-        made = list(measure.itertools.islice(work.make(storage.DAY_MS, 1, rng), 200))
+        made = list(measure.itertools.islice(work.make(storage.DAY_MS, 1, measure.random.Random(1)), 400))
+        last: dict[str, str] = {}
         for row in made:
             assert row.startswith(("anolis_signal,", "anolis_device_health,", "anolis_provider_health,", "anolis_auto"))
             assert row.rsplit(" ", 1)[1].isdigit() and "@" not in row
             assert sum(row.count(f"{',' if name == 'quality' else ' '}{name}=") for name in measure.ROW_FIELDS) == 1
-        keys = [(row.split(" ")[0], row.rsplit(" ", 1)[1]) for row in made]
+            series, fields, _ = row.rsplit(" ", 2)
+            if row.startswith("anolis_signal,"):
+                assert last.get(series) != fields, "a reading that has not changed is not written"
+                last[series] = fields
+        keys = [(row.rsplit(" ", 2)[0], row.rsplit(" ", 1)[1]) for row in made]
         assert len(set(keys)) == len(keys), "two rows of a series at one time are one point"
+
+
+def test_every_figure_the_estimator_needs_is_measured() -> None:
+    names = {work.name for work in measure.workloads()}
+    assert names >= {*measure.HEALTH_KINDS, *measure.DOUBLE_WORKLOADS, "quiet", "mix"}
+    if storage.HEALTH_DISK_BYTES is not None:
+        assert set(storage.HEALTH_DISK_BYTES) == set(measure.HEALTH_KINDS)

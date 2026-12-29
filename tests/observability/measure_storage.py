@@ -66,6 +66,16 @@ def noisy(level: float) -> Value:
     return lambda rng: repr(rng.gauss(level, level / 100))
 
 
+def around_zero(rng: random.Random) -> str:
+    """Noise that changes sign, as an idle load cell's: harder still to compress."""
+    return repr(rng.gauss(0, 0.01))
+
+
+def to_hundredths(value: Value) -> Value:
+    """The same readings, rounded to 2 decimals."""
+    return lambda rng: repr(round(float(value(rng)), 2))
+
+
 def stepped(level: float, step: float) -> Value:
     """A reading in fixed steps that moves a little at every poll, as a converter's does."""
     state = [round(level / step)]
@@ -83,31 +93,54 @@ def cycle(*values: str) -> Value:
 
 
 def signal_rows(
-    signals: list[tuple[str, str, str, Value]], start_ms: int, days: float, step_ms: int, rng: random.Random
+    signals: list[tuple[str, str, str, Value]],
+    start_ms: int,
+    days: float,
+    step_ms: int,
+    rng: random.Random,
+    share: float = 1,
 ) -> Iterator[str]:
-    """Every signal at every step: only changes are written, and here all are changes."""
+    """A row for each reading that differs from the last. `share`: how many of the polls bring a new one."""
     parts = []
     for device, name, kind, value in signals:
         head, tail = rows.signal_row(RUNTIME, PROVIDER, device, name, kind, "@", 0).split("@")
         parts.append((head, tail.removesuffix("0"), value))
+    last = [""] * len(parts)
     for t in range(start_ms, start_ms + int(days * rows.DAY_MS), step_ms):
         polled = t + rng.randint(0, 5)  # a poll is not on time to the millisecond
-        for head, tail, value in parts:
-            yield f"{head}{value(rng)}{tail}{polled}"
+        for i, (head, tail, value) in enumerate(parts):
+            if share < 1 and rng.random() >= share:
+                continue
+            if (now := value(rng)) != last[i]:
+                last[i] = now
+                yield f"{head}{now}{tail}{polled}"
 
 
-def health_rows(start_ms: int, days: float, rng: random.Random) -> Iterator[str]:
+def busy_metrics(i: int, rng: random.Random) -> str:
+    """Every metric, with the counters counting and the age moving."""
+    text = re.sub(r"(io_ok|sample_success_count)=\d+", lambda m: f"{m[1]}={1_000_000 + i * 30}", rows.DEVICE_METRICS)
+    return re.sub(r"watchdog_status_age_ms=\d+", f"watchdog_status_age_ms={rng.randint(0, 4999)}", text)
+
+
+def health_rows(kinds: tuple[str, ...], start_ms: int, days: float, rng: random.Random) -> Iterator[str]:
     for i, t in enumerate(range(start_ms, start_ms + int(days * rows.DAY_MS), HEALTH_MS)):
         now = t + rng.randint(0, 5)
-        yield rows.automation_health_row(RUNTIME, now, ticks=1 + i * 150, lateness=f"0.0{rng.randint(60, 99)}")
-        yield rows.provider_health_row(RUNTIME, PROVIDER, len(DEVICES), now, uptime_s=i * 15)
-        for device in DEVICES:
+        if "automation" in kinds:
+            yield rows.automation_health_row(RUNTIME, now, ticks=1 + i * 150, lateness=f"0.0{rng.randint(60, 99)}")
+        if "provider" in kinds:
+            yield rows.provider_health_row(RUNTIME, PROVIDER, len(DEVICES), now, uptime_s=i * 15)
+        for device in DEVICES if "device" in kinds else ():
             yield rows.device_health_row(RUNTIME, PROVIDER, device, now, staleness_ms=rng.randint(0, 499))
+        for device in DEVICES if "device_all_metrics" in kinds else ():
+            age = rng.randint(0, 499)
+            yield rows.device_health_row(RUNTIME, PROVIDER, device, now, staleness_ms=age, metrics=busy_metrics(i, rng))
 
 
 DOUBLES = [("analogsensor0", f"voltage_ch{i}", "double", 3.3) for i in range(1, 5)] + [
     ("tempctl0", f"tc{i}_temp", "double", 25.0) for i in (1, 2)
 ]
+# So that each of these rare changes is weighed, and not the shard they are in.
+MANY = [(f"device{d:02}", f"signal_{n}", "double", 3.3) for d in range(10) for n in range(6)]
 STATES: list[tuple[str, str, str, Callable[[], Value]]] = [
     *(("relayio0", f"relay_ch{i}_state", "bool", lambda: cycle("true", "false")) for i in range(1, 5)),
     ("tempctl0", "control_mode", "string", lambda: cycle('"open"', '"closed"')),
@@ -133,13 +166,26 @@ class Workload:
     disk: Disk | None = None
 
     @property
+    def data(self) -> float:
+        """Bytes a row in the data files, without the index."""
+        assert self.disk is not None
+        return self.disk.summed("tsm") / self.rows
+
+    @property
     def shard_groups(self) -> int:
         return math.ceil(self.days)
 
 
+HEALTH_KINDS = ("device", "device_all_metrics", "provider", "automation")
+DOUBLE_WORKLOADS = ("noisy", "noisy rounded", "rounded walk", "sixteenths", "around zero", "sparse")
+
+
 def workloads() -> list[Workload]:
-    def signals(kinds: list[tuple[str, str, str, Value]], step_ms: int = POLL_MS) -> Rows:
-        return lambda start, days, rng: signal_rows(kinds, start, days, step_ms, rng)
+    def signals(kinds: list[tuple[str, str, str, Value]], step_ms: int = POLL_MS, share: float = 1) -> Rows:
+        return lambda start, days, rng: signal_rows(kinds, start, days, step_ms, rng, share)
+
+    def health(*kinds: str) -> Rows:
+        return lambda start, days, rng: health_rows(kinds, start, days, rng)
 
     def mix(start: int, days: float, rng: random.Random) -> Iterator[str]:
         noise = [(d, s, k, noisy(level)) for d, s, k, level in DOUBLES[:3]]
@@ -149,38 +195,57 @@ def workloads() -> list[Workload]:
             for what in ("duty", "speed")
         ]
         yield from signal_rows(noise + steps, start, days, POLL_MS, rng)
-        yield from health_rows(start, days, rng)
+        yield from health_rows(("device", "provider", "automation"), start, days, rng)
+
+    def doubles(make: Callable[[float], Value]) -> list[tuple[str, str, str, Value]]:
+        return [(d, s, k, make(level)) for d, s, k, level in DOUBLES]
 
     return [
+        Workload("noisy", "6 doubles with 1% noise, 1 day", 1, signals(doubles(noisy))),
         Workload(
-            "noisy",
-            "6 doubles with noise in every digit, a row each 500 ms, 1 day",
+            "noisy rounded",
+            "the same readings rounded to 2 decimals",
             1,
-            signals([(d, s, k, noisy(level)) for d, s, k, level in DOUBLES]),
+            signals(doubles(lambda level: to_hundredths(noisy(level)))),
         ),
         Workload(
-            "rounded",
-            "6 doubles rounded to 2 decimals, a row each 500 ms, 1 day",
+            "rounded walk",
+            "6 doubles that move by 0.01 to 0.03, 1 day",
             1,
-            signals([(d, s, k, stepped(level, 0.01)) for d, s, k, level in DOUBLES]),
+            signals(doubles(lambda v: stepped(v, 0.01))),
         ),
         Workload(
             "sixteenths",
-            "6 doubles in steps of 1/16, a row each 500 ms, 1 day",
+            "6 doubles that move by 1/16 to 3/16, 1 day",
             1,
-            signals([(d, s, k, stepped(level, 1 / 16)) for d, s, k, level in DOUBLES]),
+            signals(doubles(lambda v: stepped(v, 1 / 16))),
+        ),
+        Workload(
+            "around zero",
+            "6 doubles with noise around zero, new at half the polls, 1 day",
+            1,
+            signals(doubles(lambda _: around_zero), share=0.5),
+        ),
+        Workload(
+            "sparse",
+            "60 doubles with 1% noise, new about once a minute, 1 day",
+            1,
+            signals([(d, s, k, noisy(level)) for d, s, k, level in MANY], share=1 / 120),
         ),
         Workload(
             "states",
-            "4 bools, a string and an integer, a row each second, 1 day",
+            "4 bools, a string and an integer, new each second, 1 day",
             1,
             signals([(d, s, k, value()) for d, s, k, value in STATES], 1000),
         ),
-        Workload("health", "health of 5 devices, a provider and automation each 15 s, 7 days", 7, health_rows),
+        Workload("device", "health of 5 devices, 7 days", 7, health("device")),
         Workload(
-            "quiet", "1 double, a row an hour, 7 days", 7, signals([("tempctl0", "x", "double", noisy(25))], 3_600_000)
+            "device_all_metrics", "health of 5 devices with all 17 metrics, 7 days", 7, health("device_all_metrics")
         ),
-        Workload("mix", "3 noisy doubles and 4 in sixteenths each 500 ms, health each 15 s, 1 day", 1, mix),
+        Workload("provider", "health of a provider, 7 days", 7, health("provider")),
+        Workload("automation", "health of automation, 7 days", 7, health("automation")),
+        Workload("quiet", "1 double, new once an hour, 7 days", 7, signals([(*DOUBLES[4][:3], noisy(25))], 3_600_000)),
+        Workload("mix", "3 noisy doubles, 4 in sixteenths, and health, 1 day", 1, mix),
     ]
 
 
@@ -405,32 +470,34 @@ def settle(influx: Influx, engine: Path, works: list[Workload], timeout_s: float
 
 def summary(works: list[Workload]) -> str:
     by_name = {work.name: work for work in works}
-    a_row = {}
-    lines = ["| Workload | Rows | Line protocol, B/row | On disk just after writing, B/row | Compacted, B/row |"]
-    lines.append("| --- | --- | --- | --- | --- |")
+    lines = [
+        "| Workload | Rows | Line protocol, B/row | Just written, B/row | Compacted, B/row | Of it data, B/row |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    besides = {}
     for work in works:
         assert work.disk is not None
-        a_row[work.name] = work.disk.total / work.rows
+        besides[work.name] = (work.disk.total - work.disk.summed("tsm")) / len(work.disk.shards)
         lines.append(
             f"| {work.what} | {work.rows:,} | {work.wire / work.rows:.1f} | {work.fresh / work.rows:.1f} "
-            f"| {a_row[work.name]:.2f} |"
+            f"| {work.disk.total / work.rows:.2f} | {work.data:.2f} |"
         )
-    mix, quiet = by_name["mix"], by_name["quiet"]
-    assert mix.disk is not None and quiet.disk is not None
-    signals, health = mix.signal_rows, mix.rows - mix.signal_rows
-    expected = signals * (3 * a_row["noisy"] + 4 * a_row["sixteenths"]) / 7 + health * a_row["health"]
-    doubles = [a_row[name] for name in ("noisy", "rounded", "sixteenths")]
-    low, high = (signals * figure + health * a_row["health"] for figure in (min(doubles), max(doubles)))
-    error = (expected - mix.disk.total) / mix.disk.total
+    mix = by_name["mix"]
+    assert mix.disk is not None
+    times = (mix.rows - mix.signal_rows) / (len(DEVICES) + 2)
+    expected = mix.signal_rows * (3 * by_name["noisy"].data + 4 * by_name["sixteenths"].data) / 7 + besides["quiet"]
+    expected += times * (len(DEVICES) * by_name["device"].data + by_name["provider"].data + by_name["automation"].data)
+    doubles = [by_name[name].data for name in DOUBLE_WORKLOADS]
     lines += [
         "",
-        f"mix: {mix.disk.total:,} B on disk. From the other figures: {expected:,.0f} B, {error:+.1%}; "
-        f"the estimator's range: {low:,.0f} to {high:,.0f} B",
-        f"quiet: {quiet.disk.total / len(quiet.disk.shards):,.0f} B a shard group, for a series that hardly writes",
+        f"mix: {mix.disk.total:,} B on disk. From the other figures: {expected:,.0f} B, "
+        f"{(expected - mix.disk.total) / mix.disk.total:+.1%}",
+        "besides the data, a shard group: " + ", ".join(f"{name} {size:,.0f} B" for name, size in besides.items()),
         "",
-        "For tools/telemetry-storage/telemetry_storage.py:",
-        f"SIGNAL_DISK_BYTES = ({min(doubles):.1f}, {max(doubles):.1f})",
-        f"HEALTH_DISK_BYTES = {a_row['health']:.1f}",
+        "For tools/telemetry-storage/telemetry_storage.py, the least rounded down and the rest up:",
+        f"SIGNAL_DISK_BYTES = ({math.floor(min(doubles) * 10) / 10}, {math.ceil(max(doubles) * 10) / 10})",
+        f"HEALTH_DISK_BYTES = { {kind: math.ceil(by_name[kind].data * 10) / 10 for kind in HEALTH_KINDS} }",
+        f"SHARD_GROUP_BYTES = {math.ceil(max(besides.values()) / 1000) * 1000}",
         "",
         "JSON: "
         + json.dumps(

@@ -41,12 +41,28 @@ everything it had to assume.
 
 It gives two cases:
 
-- **Expected**: numeric signals change at half of the polls, bools and strings
-  never. This is an assumption, not a finding. `--change` sets another share.
-- **High activity**: every polled signal changes at every poll, and every device
-  reports every health metric. Polling cannot write more than this. What comes on
-  top is small: a successful call polls its device once more, and each mode or
-  parameter change is a row.
+- **Expected**: a numeric signal has changed at half of its reads, bools and
+  strings never. This is an assumption, not a finding. `--change` sets another
+  share.
+- **High activity**: every polled signal has changed at every read, and every
+  device reports every health metric. With the right call rate the runtime does
+  not write more signal and health rows than this.
+
+**Calls count.** After each call that succeeds, the runtime reads the whole called
+device again, besides polling it. A tree that calls at every tick therefore writes
+far more than polling does: one that called a device with 6 signals twice a tick at
+10 Hz wrote 2.6 million rows a day, where polling alone could write 1.06 million.
+Give the rate, which for a tree is its ticks a second times the calls it makes at a
+tick:
+
+```bash
+--calls-per-second sim0/tempctl0=20
+```
+
+The option can be repeated, once for each device. A rate without a device goes to
+the one with the most signals. Without the option the tool counts no calls, and
+warns if automation is on. [Gating a command](automation-authoring.md#step-2-gate-the-write)
+so that it is sent only when it changes saves these rows, and the bus traffic with them.
 
 ### Better than assuming: measure the rate
 
@@ -74,22 +90,23 @@ from(bucket: "anolis")
 ## The formula
 
 ```text
-polls/day   = 86,400,000 / polling.interval_ms
-health/day  = 86,400,000 / telemetry.health_interval_ms      (0 if that is 0)
+reads/day of a device = 86,400,000 / polling.interval_ms + 86,400 × its successful calls/s
+snapshots/day         = 86,400,000 / telemetry.health_interval_ms      (0 if that is 0)
 
-signal rows/day = polls/day × Σ over polled signals (share of polls at which it changed)
-health rows/day = health/day × (providers + devices + 1 with automation)
+signal rows/day = Σ over polled signals (reads/day of its device × share at which it changed)
+health rows/day = snapshots/day × (providers + devices + 1 with automation)
 
 line protocol/day = Σ rows/day × bytes of that row, its newline included
 on disk/day       = Σ rows/day × measured bytes per row of that kind
+                    + measured bytes per shard group × shard groups/day
 held on disk      = on disk/day × (retention + one shard group)
 ```
 
 - **Writing follows change, not polling.** The runtime writes a signal when its
-  value or quality differs from the last poll's, so polling sets the most it can
-  write. A double with noise differs at nearly every poll; a setpoint hardly
+  value or quality differs from the last read's, so how often it reads sets the
+  most it can write. A double with noise differs at nearly every poll; a setpoint hardly
   ever does. Doubles are compared exactly: there is no deadband.
-- **`polling.interval_ms` is the cadence of every polled signal.** A signal's
+- **`polling.interval_ms` is the polling cadence of every polled signal.** A signal's
   `poll_hint_hz` does not change it, but one that declares none is never polled
   and never written.
 - **Automation adds a health row once its first tick has run**, and from then on in
@@ -97,83 +114,92 @@ held on disk      = on disk/day × (retention + one shard group)
 - **The size of a row is exact but for its value.** The tool builds the rows as
   the runtime does, with your names. A test compares both with the same sample.
   It takes 17 characters for a double, the usual length of one with noise.
-- **A shard group is deleted whole.** InfluxDB cuts a bucket into groups by time:
-  an hour each if it keeps less than 2 days, a day up to 6 months, 7 days beyond
-  that or for a bucket that keeps everything. A group goes once all of it is past
-  the retention, so up to one more group is held. The tool assumes these
-  defaults. A bucket made with its own shard group duration differs.
+- **A shard group is deleted whole.** InfluxDB cuts a bucket into groups by time,
+  and a group goes once all of it is past the retention, so up to one more group is
+  held. A bucket gets groups of an hour if it is made to keep less than 2 days, of a
+  day for less than 180 days, and of 7 days for more or for everything.
+- **Changing the retention later does not change the groups.** A bucket made to keep
+  everything, as the Docker Compose stack's is, still has groups of 7 days after
+  `influx bucket update --retention 30d`, so it holds 37 days and not 31. Add
+  `--shard-group-duration 0`, which has InfluxDB work out the length for the new
+  retention. Groups that exist keep their length until they expire. Give the tool a
+  bucket's own length with `--shard-group`; `influx bucket list` shows it.
 
-One data point for the share of polls: 4 devices of the simulator with 23 polled
-signals, 14 of them doubles, at 500 ms (2026-12-29). At rest 6 signals changed,
-at every poll, and the rest never. With both motors started, 10 did. That was
-about 12 and 14 signal rows a second, of 46 possible.
+One data point for the share of reads: 4 devices of the simulator with 23 polled
+signals, 11 of them doubles, at 500 ms (2026-12-29). At rest 6 signals had changed
+at every poll and the rest never: 12 rows a second, of 46 possible. In the minute
+after both motors were started it was 14 a second on average, as their two speeds
+changed too until they had settled.
 
 ## What InfluxDB keeps
 
-Measured on 29 December 2026 with InfluxDB 2.10.3 on a GitHub-hosted Ubuntu 26.04
-runner ([CI run 52615018763](https://github.com/anolishq/anolis/actions/runs/52615018763)),
-by `tests/observability/measure_storage.py`, which `just measure-storage` runs:
+Measured on **[GAP: date]** with InfluxDB **[GAP: version]** on a GitHub-hosted Ubuntu
+26.04 runner (**[GAP: run]**), by `tests/observability/measure_storage.py`, which
+`just measure-storage` runs. A poll is every 500 ms and a health snapshot every 15 s:
 
-| Workload | Rows | Line protocol, B/row | On disk just after writing, B/row | Compacted, B/row |
-| --- | --- | --- | --- | --- |
-| 6 doubles with noise in every digit, a row each 500 ms, 1 day | 1,036,800 | 162.9 | 19.4 | 9.48 |
-| 6 doubles rounded to 2 decimals, a row each 500 ms, 1 day | 1,036,800 | 149.7 | 11.9 | 9.65 |
-| 6 doubles in steps of 1/16, a row each 500 ms, 1 day | 1,036,800 | 151.7 | 11.8 | 4.26 |
-| 4 bools, a string and an integer, a row each second, 1 day | 518,400 | 148.0 | 10.3 | 3.22 |
-| health of 5 devices, a provider and automation each 15 s, 7 days | 282,240 | 238.1 | 50.0 | 19.82 |
-| 3 noisy doubles and 4 in sixteenths each 500 ms, health each 15 s, 1 day | 1,249,920 | 159.8 | 8.8 | 6.89 |
+| Workload | Rows | Line protocol, B/row | Just written, B/row | Compacted, B/row | Of it data, B/row |
+| --- | --- | --- | --- | --- | --- |
+| **[GAP: table]** | | | | | |
 
-- **The estimator** takes 4.3 to 9.7 bytes for a signal row, the least and the
-  most a double took, and 19.8 for a health row. The top is the rounded doubles,
-  not the noisy ones: rounding to decimals saved nothing.
-- **Observed error:** the last workload, predicted from the figures of the others,
-  came out 0.5% too large. That checks that they add up. It says nothing about
-  values unlike these.
-- **A shard group takes about 50 kB** even for a signal that writes once an hour,
-  most of it index. That is little at a group a day, and 1.2 MB a day at one an
-  hour.
+- **The estimator** takes the data figures: **[GAP]** to **[GAP]** bytes for a signal
+  row, the least and the most a double took, and for health rows **[GAP]** for a
+  device, **[GAP]** for one with all 17 metrics, **[GAP]** for a provider and
+  **[GAP]** for automation. It adds **[GAP]** bytes for each shard group, the most
+  any of these took besides its data, which is mostly index.
+- **Regular changes are cheap, rare ones are not.** Each row keeps its time twice, for
+  the value and for the quality, and a time compresses by how regular the steps are.
+  A signal that changes once a minute costs more a row than one that changes at
+  every poll, though far less in all.
+- **Observed error:** the mix, predicted from the figures of the others, came out
+  **[GAP]**. That checks that they add up. It says nothing about values unlike these.
+- **Rounding** the noisy readings to 2 decimals changed a row's size by **[GAP]**, as
+  0.01 has no exact binary form, and saved **[GAP]** of the rows, those where the
+  rounded reading had not changed.
 
 The measurement writes whole days of rows with past timestamps, then waits until
-InfluxDB has compacted each shard into one file, which took 53 s. It needs two
-settings an install does not have: InfluxDB flushed its cache after 10 s without a
-write instead of 10 minutes, and compacted a shard fully after 10 s without one
-instead of 4 hours.
+InfluxDB has compacted each shard into one file. It needs two settings an install does
+not have: InfluxDB flushed its cache after 10 s without a write instead of 10 minutes,
+and compacted a shard fully after 10 s without one instead of 4 hours.
 
 ### The newest rows take more
 
-In that run, rows took 1.2 to 3.2 times their compacted size just after they were
-written, and health rows 2.5 times. On an install, a shard is compacted fully only
-once nothing has been written to it for 4 hours. With groups of a day, which start
-at midnight UTC, that is today's group and, until about 04:00 UTC, yesterday's.
-InfluxDB compacts part of a group while it is written, so how much more it takes
-varies through the day.
+"Just written" is right after a day or a week of rows was written in one go, most of
+them still in the write-ahead log: **[GAP]** to **[GAP]** times the compacted size. An
+install writes a row at a time and InfluxDB compacts in part meanwhile, so I expect
+less there, but have not measured it.
+
+On an install, a shard is compacted fully only once nothing has been written to it for
+4 hours. With groups of a day, which start at midnight UTC, that is today's group
+and, until about 04:00 UTC, yesterday's. With groups of 7 days it is up to a week.
 
 ### A worked example
 
 The simulator at rest: 6 of its doubles change at every poll of 500 ms, and it has
-5 devices, one provider and automation, with health every 15 s.
+5 devices, one provider and automation, with health every 15 s. Nothing calls a device.
 
 ```bash
 python3 tools/telemetry-storage/telemetry_storage.py \
-  --signals 6 --devices 5 --automation --change 1 --retention 30d
+  --signals 6 --devices 5 --automation --calls-per-second 0 --change 1 --retention 30d
 ```
 
 | Expected | |
 | --- | --- |
 | Rows a day | 1,077,120, of which 40,320 health |
 | Line protocol a day | 170 MB |
-| On disk a day | 5.3 to 10.9 MB |
-| On disk, 30 days kept | 163 to 337 MB |
+| On disk a day | **[GAP]** |
+| On disk, 30 days kept | **[GAP]** |
 
-Its values have noise in every digit, so the high end is the one to expect. The
-network carries about 15 times what the disk keeps.
+Its values have 1% noise and change regularly, for which the measured figure is
+**[GAP]** bytes a row, or **[GAP]** a day.
 
 ### What the figures do not say
 
-- **They are not bytes per sample.** Compression depends on the values. Rounding
-  to decimals does not make a double small, since 0.01 has no exact binary form;
-  steps such as 1/16 or 0.25 do. A constant or repeating value takes almost
-  nothing beyond its timestamp.
+- **They are not bytes per sample.** Compression depends on the values and on when
+  they change. Steps such as 1/16 or 0.25 take less than decimal ones. A constant or
+  repeating value takes almost nothing beyond its time.
+- **The high end is not a bound for every signal.** It is the most these doubles took.
+  Long strings that keep changing take more, and so does a signal that changes less
+  often than once a minute, for each row; such a signal writes few rows.
 - **They are after compaction.** Compacting also writes the new file before it
   deletes the old ones, so for a moment it needs room for both.
 - **They are for few series.** Many more signals, devices or runtimes in one
@@ -184,18 +210,22 @@ network carries about 15 times what the disk keeps.
 ## Plan the disk
 
 With a retention period, storage grows until the first groups expire and then
-levels off. It needs:
+levels off. Plan for:
 
 ```text
 held on disk (high end) + one shard group's line protocol + room for the rest of the host
 ```
 
-The middle term covers the newest group while it is not compacted, generously.
-It is several times what the measurement saw. Then leave free space on top: a fifth
-of the disk is a rule of thumb, not a measurement.
+Take the first from the high-activity case with the right call rate, or from a
+measured rate at the busiest the machine gets. For a machine whose strings are long and
+change often, measure the size too, as below.
 
-`install.sh --with-observability` sets 30 days, which makes groups of one day.
-The Docker Compose stack keeps everything.
+The middle term covers the newest group while it is not compacted, and the room that
+compacting needs. It is several times what the measurement saw. Then leave free space
+on top: a fifth of the disk is a rule of thumb, not a measurement.
+
+`install.sh --with-observability` keeps 30 days in groups of one day. The Docker
+Compose stack keeps everything, in groups of 7 days.
 
 With no retention limit there is no level to reach. Take the time until the disk
 is full from growth you have seen rather than from the estimate:
@@ -214,7 +244,8 @@ The same reading shows whether a bucket with a retention period has levelled off
 where the estimate said.
 
 If it is too much, in the order I would try: shorten the retention, run InfluxDB
-on another host, or have the provider report a noisy reading in the steps the
-sensor resolves. Raising `polling.interval_ms` writes less too, but polls are
+on another host, gate a tree's commands so that
+they are sent only when they change, or have the provider report a noisy reading in the
+steps the sensor resolves. Raising `polling.interval_ms` writes less too, but polls are
 also what keeps a device's command watchdog fed and what the freshness checks
 expect ([Safety](safety.md)), so I would not change it for storage alone.

@@ -30,12 +30,15 @@ from typing import Any
 DAY_MS = 86_400_000
 DAY_S = 86_400
 
-# Bytes InfluxDB keeps per row once a shard is fully compacted, as measured by
-# tests/observability/measure_storage.py on 2026-12-29 (docs/telemetry-storage.md
-# has the run). A signal row's depends on its values: doubles in steps of 1/16
-# took the least of the doubles, and ones rounded to 0.01 the most.
-SIGNAL_DISK_BYTES = (4.3, 9.7)
-HEALTH_DISK_BYTES = 19.8
+# Bytes InfluxDB keeps per row in a compacted shard's data file, as measured by
+# tests/observability/measure_storage.py (docs/telemetry-storage.md has the run),
+# and what a shard group takes besides, most of it index. A signal row's depends
+# on its values and on how regularly it changes: the least and the most a double
+# took. None: not measured yet, so no disk size is given unless
+# --disk-bytes-per-row is.
+SIGNAL_DISK_BYTES: tuple[float, float] | None = None
+HEALTH_DISK_BYTES: dict[str, float] | None = None  # device, device with every metric, provider, automation
+SHARD_GROUP_BYTES = 0.0
 
 # The runtime's defaults (docs/configuration-schema.md).
 DEFAULT_POLLING_MS = 500
@@ -148,6 +151,8 @@ class Inputs:
     signals: list[Signal] = field(default_factory=list)
     change: float = DEFAULT_CHANGE
     rows_per_day: float | None = None
+    calls: dict[tuple[str, str], float] = field(default_factory=dict)  # successful calls a second
+    warnings: list[str] = field(default_factory=list)
     assumed: list[str] = field(default_factory=list)
 
 
@@ -165,6 +170,8 @@ def load_config(path: Path) -> dict[str, Any]:
         # Not its text, which quotes the file and so could show the token.
         mark = getattr(err, "problem_mark", None)
         raise InputError(f"{path} is not valid YAML" + (f", line {mark.line + 1}" if mark else "")) from None
+    except UnicodeDecodeError:
+        raise InputError(f"{path} is not UTF-8 text") from None
     if not isinstance(config, dict):
         raise InputError(f"{path} is not a runtime config")
     return config
@@ -180,9 +187,24 @@ def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def _whole(value: Any, name: str, least: int) -> int:
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
+        value = int(value)  # quoted: the runtime reads it as a number
     if isinstance(value, bool) or not isinstance(value, int) or value < least:
         raise InputError(f"{name} must be a whole number, {least} or more; got {value!r}")
     return value
+
+
+def _switch(section: dict[str, Any], key: str, name: str) -> bool:
+    """A bool as the runtime reads it: quoted or not, and false when absent."""
+    value = section.get(key, False)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value in (value.lower(), value.upper(), value.capitalize()):
+        if value.lower() in ("y", "yes", "true", "on"):
+            return True
+        if value.lower() in ("n", "no", "false", "off"):
+            return False
+    raise InputError(f"{name} must be true or false; got {value!r}")
 
 
 def read_inventory(document: Any) -> tuple[list[tuple[str, str]], list[Signal], list[str]]:
@@ -225,7 +247,7 @@ def gather(args: argparse.Namespace) -> Inputs:
     if config is None:
         assumed.append("telemetry is enabled (no --config)")
     else:
-        inputs.enabled = telemetry.get("enabled", False) is True
+        inputs.enabled = _switch(telemetry, "enabled", "telemetry.enabled")
 
     def setting(flag: Any, given: dict[str, Any], key: str, default: Any, what: str) -> Any:
         if flag is not None:
@@ -248,11 +270,16 @@ def gather(args: argparse.Namespace) -> Inputs:
         "the health interval",
         0,
     )
-    inputs.automation = args.automation or _section(config or {}, "automation").get("enabled", False) is True
+    inputs.automation = args.automation or _switch(
+        _section(config or {}, "automation"), "enabled", "automation.enabled"
+    )
     if config is None and not args.automation:
         assumed.append("automation is off (no --config or --automation)")
 
-    configured = [str(p["id"]) for p in (config or {}).get("providers") or [] if isinstance(p, dict) and "id" in p]
+    listed = (config or {}).get("providers") or []
+    if not isinstance(listed, list):
+        raise InputError("providers in the config is not a list")
+    configured = [str(p["id"]) for p in listed if isinstance(p, dict) and "id" in p]
     if args.inventory:
         try:
             document = json.loads(args.inventory.read_text(encoding="utf-8"))
@@ -283,17 +310,46 @@ def gather(args: argparse.Namespace) -> Inputs:
         raise InputError("--change is a share of the polls, from 0 to 1")
     inputs.change, inputs.rows_per_day = args.change, args.rows_per_day
     if inputs.enabled:
+        gather_calls(inputs, args.calls_per_second or [])
         if inputs.rows_per_day is None:
             assumed.append(
-                f"expected: a numeric signal changes at {inputs.change:.0%} of the polls (--change), "
+                f"expected: a numeric signal has changed at {inputs.change:.0%} of its reads (--change), "
                 "a bool, string or bytes signal never. Measure the real rate and give --rows-per-day instead"
             )
         else:
             assumed.append("expected: every row that is not health is a signal row, spread evenly over the signals")
-        assumed.append("high activity: every polled signal changes at every poll, and devices report every metric")
-        assumed.append("rows for calls, mode and parameter changes are left out: tens to hundreds of bytes each")
+        assumed.append("high activity: every polled signal has changed at every read, and devices report every metric")
+        assumed.append("rows for mode and parameter changes are left out: about 100 bytes for each change")
         assumed.append("a double's text is 17 characters, as with noise; a rounded one is shorter")
     return inputs
+
+
+def gather_calls(inputs: Inputs, given: list[tuple[str, float]]) -> None:
+    """Each successful call reads its whole device once more, besides the polls."""
+    polled = {(s.provider, s.device) for s in inputs.signals}
+    for device, rate in given:
+        if device:
+            provider, _, name = device.partition("/")
+            if (provider, name) not in polled:
+                raise InputError(f"--calls-per-second: {device} is no provider/device with a polled signal")
+            target = (provider, name)
+        elif polled:
+            target = max(sorted(polled), key=lambda d: sum(1 for s in inputs.signals if (s.provider, s.device) == d))
+            inputs.assumed.append(
+                f"{rate:g} calls a second all go to {'/'.join(target)}, the device with the most polled signals"
+            )
+        else:
+            continue
+        inputs.calls[target] = inputs.calls.get(target, 0) + rate
+    if given:
+        return
+    inputs.assumed.append("no device is called (--calls-per-second): each successful call reads its device once more")
+    if inputs.automation:
+        inputs.warnings.append(
+            "automation is on and no --calls-per-second is given, so neither case covers a tree that calls devices. "
+            "One that calls at each tick can write many times these rows: a call that succeeds reads the whole device "
+            "again. Give the rate, or measure the rows (--rows-per-day)"
+        )
 
 
 # -- the estimate -------------------------------------------------------------------
@@ -306,6 +362,7 @@ class Case:
     health_rows: float = 0
     signal_bytes: float = 0
     health_bytes: float = 0
+    health_kinds: dict[str, float] = field(default_factory=dict)  # rows/day, as in HEALTH_DISK_BYTES
 
     @property
     def rows(self) -> float:
@@ -343,13 +400,21 @@ def estimate(inputs: Inputs) -> list[Case]:
                 rows.append(automation_health_row(name, TIMESTAMP_MS))
             case.health_rows = times * len(rows)
             case.health_bytes = times * sum(map(row_bytes, rows))
+            case.health_kinds = {
+                "device_all_metrics" if metrics else "device": times * len(inputs.devices),
+                "provider": times * len(inputs.providers),
+                "automation": times if inputs.automation else 0.0,
+            }
 
-    high.signal_rows = polls * len(inputs.signals)
-    high.signal_bytes = polls * sum(map(size, inputs.signals))
+    def reads(signal: Signal) -> float:
+        return polls + inputs.calls.get((signal.provider, signal.device), 0) * DAY_S
+
+    high.signal_rows = sum(map(reads, inputs.signals))
+    high.signal_bytes = sum(reads(s) * size(s) for s in inputs.signals)
     numeric = [s for s in inputs.signals if s.value_type in NUMERIC]
     if inputs.rows_per_day is None:
-        expected.signal_rows = polls * inputs.change * len(numeric)
-        expected.signal_bytes = polls * inputs.change * sum(map(size, numeric))
+        expected.signal_rows = inputs.change * sum(map(reads, numeric))
+        expected.signal_bytes = inputs.change * sum(reads(s) * size(s) for s in numeric)
     else:
         expected.signal_rows = inputs.rows_per_day - expected.health_rows
         if expected.signal_rows < 0:
@@ -377,17 +442,20 @@ def parse_duration(text: str) -> int:
 
 def shard_group_s(retention_s: int) -> int:
     """InfluxDB's default shard group duration for a bucket's retention."""
-    if retention_s == 0 or retention_s > 183 * DAY_S:
+    if retention_s == 0 or retention_s >= 180 * DAY_S:
         return 7 * DAY_S
     return DAY_S if retention_s >= 2 * DAY_S else 3600
 
 
-def disk_bytes_a_day(case: Case, given: tuple[float, float] | None) -> tuple[float, float]:
+def disk_bytes_a_day(case: Case, given: tuple[float, float] | None, group_s: int) -> tuple[float, float] | None:
     """What a day of rows takes on disk once compacted: the low and the high end."""
     if given:
         return case.rows * given[0], case.rows * given[1]
-    health = case.health_rows * HEALTH_DISK_BYTES
-    return case.signal_rows * SIGNAL_DISK_BYTES[0] + health, case.signal_rows * SIGNAL_DISK_BYTES[1] + health
+    if SIGNAL_DISK_BYTES is None or HEALTH_DISK_BYTES is None:
+        return None
+    rest = SHARD_GROUP_BYTES * DAY_S / group_s
+    rest += sum(rows * HEALTH_DISK_BYTES[kind] for kind, rows in case.health_kinds.items())
+    return case.signal_rows * SIGNAL_DISK_BYTES[0] + rest, case.signal_rows * SIGNAL_DISK_BYTES[1] + rest
 
 
 def size_text(low: float, high: float | None = None) -> str:
@@ -397,10 +465,16 @@ def size_text(low: float, high: float | None = None) -> str:
     return text if high is None or f"{low / scale:.1f}" == f"{high / scale:.1f}" else f"{low / scale:.1f} to {text}"
 
 
-def report(inputs: Inputs, cases: list[Case], retention_s: int | None, given: tuple[float, float] | None) -> str:
+def report(
+    inputs: Inputs,
+    cases: list[Case],
+    retention_s: int | None,
+    given: tuple[float, float] | None,
+    group_s: int | None = None,
+) -> str:
     if not inputs.enabled:
         return "Telemetry is disabled in the config (telemetry.enabled): the runtime writes nothing.\n"
-    lines = [
+    lines = [f"WARNING: {warning}\n" for warning in inputs.warnings] + [
         f"{len(inputs.signals)} polled signals, {len(inputs.devices)} devices, {len(inputs.providers)} providers; "
         f"polled every {inputs.polling_ms} ms, "
         + (f"health every {inputs.health_ms} ms" if inputs.health_ms else "no health snapshots"),
@@ -411,22 +485,31 @@ def report(inputs: Inputs, cases: list[Case], retention_s: int | None, given: tu
     table.append(["health rows/day", *(f"{c.health_rows:,.0f}" for c in cases)])
     table.append(["rows/day", *(f"{c.rows:,.0f}" for c in cases)])
     table.append(["line protocol/day", *(size_text(c.bytes) for c in cases)])
-    disks = [disk_bytes_a_day(c, given) for c in cases]
+    default_s = shard_group_s(retention_s or 0)
+    group = group_s or default_s
+    daily = [disk_bytes_a_day(c, given, group) for c in cases]
+    disks = [d for d in daily if d is not None]
     notes = []
-    table.append(["on disk/day", *(size_text(*d) for d in disks)])
-    if retention_s:
-        group = shard_group_s(retention_s)
-        days = (retention_s + group) / DAY_S
-        table.append([f"on disk, {days:.4g} days", *(size_text(d[0] * days, d[1] * days) for d in disks)])
-        notes.append(
-            f"the bucket keeps {retention_s / DAY_S:.4g} days in InfluxDB's default shard groups of "
-            f"{group / DAY_S:.4g} days for that. It deletes whole groups, so it holds up to {days:.4g} days"
-        )
-    elif retention_s == 0:
-        notes.append("retention 0 deletes nothing: the size on disk grows by the daily figure until the disk is full")
+    if len(disks) == len(cases):
+        table.append(["on disk/day", *(size_text(*d) for d in disks)])
+        if retention_s:
+            days = (retention_s + group) / DAY_S
+            table.append([f"on disk, {days:.4g} days", *(size_text(d[0] * days, d[1] * days) for d in disks)])
+        elif retention_s == 0:
+            notes.append(
+                "retention 0 deletes nothing: the size on disk grows by the daily figure until the disk is full"
+            )
+        else:
+            notes.append("no --retention, so no total")
+        notes.append("on disk is after compaction. The newest shard group takes more until then")
     else:
-        notes.append("no --retention, so no total")
-    notes.append("on disk is after compaction. The newest shard group takes more until then")
+        notes.append("no size on disk: it is not measured yet. Give --disk-bytes-per-row LOW HIGH")
+    if retention_s:
+        source = "as given" if group_s else "InfluxDB's default for a bucket made with that retention (--shard-group)"
+        notes.append(
+            f"the bucket keeps {retention_s / DAY_S:.4g} days in shard groups of {group / DAY_S:.4g} days, {source}. "
+            f"It deletes whole groups, so it holds up to {(retention_s + group) / DAY_S:.4g} days"
+        )
     widths = [max(len(row[i]) for row in table) for i in range(len(table[0]))]
     lines += [
         "  ".join([row[0].ljust(widths[0]), *(c.rjust(w) for c, w in zip(row[1:], widths[1:], strict=True))])
@@ -449,6 +532,14 @@ def _amount(text: str) -> float:
     if not 0 <= value < float("inf"):
         raise argparse.ArgumentTypeError("must be 0 or more")
     return value
+
+
+def _calls(text: str) -> tuple[str, float]:
+    device, _, rate = text.rpartition("=")
+    try:
+        return device, _amount(rate)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not RATE or PROVIDER/DEVICE=RATE") from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -474,15 +565,28 @@ def main(argv: list[str] | None = None) -> int:
         help="the measured rate in place of --change: the rise of total_written in GET /v0/telemetry/status "
         "over some minutes, times 86400 over those seconds",
     )
+    parser.add_argument(
+        "--calls-per-second",
+        type=_calls,
+        action="append",
+        metavar="[PROVIDER/DEVICE=]RATE",
+        help="successful calls a second, by a tree or a client: for each device, or in all. A tree's is its ticks a "
+        "second times the calls it makes at a tick. May be repeated",
+    )
+    parser.add_argument(
+        "--shard-group", type=parse_duration, help="the bucket's shard group duration, if not InfluxDB's default"
+    )
     parser.add_argument("--retention", type=parse_duration, help="the bucket's, such as 30d; 0 keeps everything")
     parser.add_argument(
         "--disk-bytes-per-row", type=_amount, nargs=2, metavar=("LOW", "HIGH"), help="over the measured figures"
     )
     args = parser.parse_args(argv)
     given = tuple(args.disk_bytes_per_row) if args.disk_bytes_per_row else None
+    if given and given[0] > given[1]:
+        parser.error("--disk-bytes-per-row: LOW is above HIGH")
     try:
         inputs = gather(args)
-        text = report(inputs, estimate(inputs), args.retention, given)
+        text = report(inputs, estimate(inputs), args.retention, given, args.shard_group)
     except (InputError, OSError) as err:
         print(f"telemetry_storage: {err}", file=sys.stderr)
         return 2
