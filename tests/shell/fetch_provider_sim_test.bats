@@ -102,6 +102,8 @@ _downloads() { grep -c '^gh release download' "${CALLS}"; }
     [[ "$err" == *"::error::Could not download release v9.9.9 of example/sim"* ]] || false
     [[ "$err" != *"No release"* ]] || false
     [ "$(_downloads)" -eq 3 ]
+    # It waits between attempts, and not after the last.
+    [ "$(grep '^sleep' "${CALLS}")" = $'sleep 5\nsleep 10' ]
 }
 
 # gh says "release not found" for a release that exists when its request for the
