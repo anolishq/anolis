@@ -799,17 +799,10 @@ bool Runtime::init_automation(std::string &error) {
                             ++held;
                             continue;
                         }
-                        auto result = call_router_->execute_call(request, provider_registry_);
-                        // A hook on an entry to FAULT makes outputs safe: if its
-                        // provider was published again while it waited and
-                        // nothing of it was written, once more (#1131).
-                        if (request.fault_entry_hook &&
-                            call_router_->may_send_again(request, result, provider_registry_)) {
-                            LOG_WARN("[Runtime] " << call.device_handle << ": provider published again while the "
-                                                  << "FAULT hook waited (" << result.error_message
-                                                  << "); sending it again");
-                            result = call_router_->execute_call(request, provider_registry_);
-                        }
+                        // A hook on an entry to FAULT makes outputs safe, so it
+                        // is sent once more if its provider was published again
+                        // while it waited and nothing of it was written (#1131).
+                        const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
@@ -862,17 +855,10 @@ bool Runtime::init_automation(std::string &error) {
                             ++held;
                             continue;
                         }
-                        auto result = call_router_->execute_call(request, provider_registry_);
-                        // A hook on an entry to FAULT makes outputs safe: if its
-                        // provider was published again while it waited and
-                        // nothing of it was written, once more (#1131).
-                        if (request.fault_entry_hook &&
-                            call_router_->may_send_again(request, result, provider_registry_)) {
-                            LOG_WARN("[Runtime] " << call.device_handle << ": provider published again while the "
-                                                  << "FAULT hook waited (" << result.error_message
-                                                  << "); sending it again");
-                            result = call_router_->execute_call(request, provider_registry_);
-                        }
+                        // A hook on an entry to FAULT makes outputs safe, so it
+                        // is sent once more if its provider was published again
+                        // while it waited and nothing of it was written (#1131).
+                        const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;

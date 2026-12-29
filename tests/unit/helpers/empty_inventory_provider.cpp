@@ -52,7 +52,8 @@
 // With `--log-tag <tag>`, each line of that log starts with "<tag> ", so two
 // launches writing one log can be told apart; with `--no-set-pwm-if <path>`,
 // motor0 lists no set_pwm if that file exists when it starts, so a restart can
-// drop a function (#1131).
+// drop a function; with `--renumber-set-pwm-if <path>`, set_pwm is function 7
+// instead of 1 if that file exists when it starts (#1131).
 
 #include <array>
 #include <chrono>
@@ -224,6 +225,7 @@ int main(int argc, char **argv) {
     std::string log_requests;
     std::string log_tag;
     std::string no_set_pwm_if;
+    std::string renumber_set_pwm_if;
     std::uint32_t min_interval_ms = 0;
     bool fail_health = false;
     for (int i = 1; i < argc; ++i) {
@@ -274,6 +276,8 @@ int main(int argc, char **argv) {
             log_requests = argv[i + 1];
         } else if (std::string(argv[i]) == "--log-tag" && i + 1 < argc) {
             log_tag = argv[i + 1];
+        } else if (std::string(argv[i]) == "--renumber-set-pwm-if" && i + 1 < argc) {
+            renumber_set_pwm_if = argv[i + 1];
         } else if (std::string(argv[i]) == "--no-set-pwm-if" && i + 1 < argc) {
             no_set_pwm_if = argv[i + 1];
         } else if (std::string(argv[i]) == "--min-interval-ms" && i + 1 < argc) {
@@ -287,6 +291,7 @@ int main(int argc, char **argv) {
         }
     }
     const bool without_set_pwm = !no_set_pwm_if.empty() && marker_present(no_set_pwm_if);
+    const int set_pwm_id = !renumber_set_pwm_if.empty() && marker_present(renumber_set_pwm_if) ? 7 : 1;
 #ifndef _WIN32
     if (!sigpipe_to.empty()) {
         struct sigaction current {};
@@ -476,7 +481,7 @@ int main(int argc, char **argv) {
             if ((id == "motor0" || stop_chain_actuating) && !without_set_pwm) {
                 auto *fn = caps->add_functions();
                 fn->set_name("set_pwm");
-                fn->set_function_id(1);
+                fn->set_function_id(set_pwm_id);
                 fn->mutable_policy()->set_category(adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
                 fn->mutable_policy()->set_min_interval_ms(min_interval_ms);
                 auto *pwm = fn->add_args();  // numeric, so the zero rung can drive it

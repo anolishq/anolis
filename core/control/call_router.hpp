@@ -168,6 +168,17 @@ public:
                         registry::ProviderRegistry &provider_registry) const;
 
     /**
+     * @brief execute_call, then, for a call that makes outputs safe (a
+     *        safe-state call or a hook on an entry to FAULT), once more if
+     *        may_send_again says so (#1131).
+     *
+     * For a call sent as declared, so checking it against the new inventory is
+     * all that working it out again needs. A zero, whose arguments come from
+     * the function's spec, is built again by its caller instead.
+     */
+    CallResult execute_making_safe(const CallRequest &request, registry::ProviderRegistry &provider_registry);
+
+    /**
      * @brief Validate device existence, selector resolution, and argument shape.
      *
      * This does not check runtime mode, provider availability, or provider RPC

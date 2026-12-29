@@ -106,8 +106,16 @@ protected:
     }
 
     std::shared_ptr<ProviderHandle> launch(const std::string &tag, const std::vector<std::string> &extra = {}) {
-        std::vector<std::string> args{"--stop-chain", dir_.string(), "--log-requests",  log_.string(),
-                                      "--log-tag",    tag,           "--no-set-pwm-if", (dir_ / "no-set-pwm").string()};
+        std::vector<std::string> args{"--stop-chain",
+                                      dir_.string(),
+                                      "--log-requests",
+                                      log_.string(),
+                                      "--log-tag",
+                                      tag,
+                                      "--no-set-pwm-if",
+                                      (dir_ / "no-set-pwm").string(),
+                                      "--renumber-set-pwm-if",
+                                      (dir_ / "renumber").string()};
         args.insert(args.end(), extra.begin(), extra.end());
         auto handle = std::make_shared<ProviderHandle>("p0", PROVIDER_EMPTY_INVENTORY_HELPER_PATH, args, 5000, 1000,
                                                        1000, 1000, turns_.for_id("p0"));
@@ -223,7 +231,8 @@ TEST_F(ReplacementTest, AStopsCallThatWaitedDrivesTheNewProvider) {
 }
 
 // A zero is built again from the new device's function, and drives the new
-// process.
+// process: the new launch numbers set_pwm 7, so the old zero's id would not
+// resolve.
 TEST_F(ReplacementTest, AZeroThatWaitedIsBuiltAgainForTheNewProvider) {
     anolis::runtime::SafetyConfig safety;
     safety.safe_state.zero_is_safe = true;
@@ -233,13 +242,70 @@ TEST_F(ReplacementTest, AZeroThatWaitedIsBuiltAgainForTheNewProvider) {
     auto stopped = std::async(std::launch::async, [&] { return stop.trigger("test"); });
     holding_->wait_until_held();
     withdraw();
+    std::ofstream(dir_ / "renumber") << "x";
     replace();
     holding_->release();
     const auto result = stopped.get();
 
     ASSERT_EQ(result.actions.size(), 1U);
     EXPECT_TRUE(result.actions[0].success) << result.actions[0].error;
+    EXPECT_EQ(calls_logged(), std::vector<std::string>{"new call motor0/7"});
+}
+
+// A zero whose function the new inventory lacks is a config failure with no
+// call made, and nothing reaches either process.
+TEST_F(ReplacementTest, AZeroTheNewInventoryLacksIsAConfigFailure) {
+    anolis::runtime::SafetyConfig safety;
+    safety.safe_state.zero_is_safe = true;
+    anolis::control::SafeStateController stop(registry_, router_, providers_, safety);
+
+    holding_->hold_next_call();
+    auto stopped = std::async(std::launch::async, [&] { return stop.trigger("test"); });
+    holding_->wait_until_held();
+    withdraw();
+    std::ofstream(dir_ / "no-set-pwm") << "x";
+    replace();
+    holding_->release();
+    const auto result = stopped.get();
+
+    ASSERT_EQ(result.actions.size(), 1U);
+    EXPECT_FALSE(result.actions[0].success);
+    EXPECT_FALSE(result.actions[0].sent);
+    EXPECT_EQ(result.actions[0].cause, anolis::control::FailureCause::Config);
+    EXPECT_NE(result.actions[0].error.find("Function not found in the inventory published since"), std::string::npos)
+        << result.actions[0].error;
+    EXPECT_TRUE(calls_logged().empty());
+}
+
+// A hook on an entry to FAULT makes outputs safe too: the runtime's hook
+// runners send it through execute_making_safe, which sends it once more.
+TEST_F(ReplacementTest, AFaultEntryHookThatWaitedDrivesTheNewProvider) {
+    auto hook = set_pwm();
+    hook.fault_entry_hook = true;
+    holding_->hold_next_call();
+    auto call = std::async(std::launch::async, [&] { return router_.execute_making_safe(hook, providers_); });
+    holding_->wait_until_held();
+    withdraw();
+    replace();
+    holding_->release();
+    const auto result = call.get();
+
+    EXPECT_TRUE(result.success) << result.error_message;
     EXPECT_EQ(calls_logged(), std::vector<std::string>{"new call motor0/1"});
+}
+
+// An ordinary call through execute_making_safe is not sent again.
+TEST_F(ReplacementTest, AnOrdinaryCallIsNotSentAgainEvenThroughExecuteMakingSafe) {
+    holding_->hold_next_call();
+    auto call = std::async(std::launch::async, [&] { return router_.execute_making_safe(set_pwm(), providers_); });
+    holding_->wait_until_held();
+    withdraw();
+    replace();
+    holding_->release();
+    const auto result = call.get();
+
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(calls_logged().empty());
 }
 
 // A stop's call whose function the new inventory lacks is a config failure,

@@ -403,15 +403,9 @@ FailureCause cause_of(const CallResult &res) {
 }  // namespace
 
 CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfig &call) {
-    const CallRequest request = to_call_request(call);
-    auto res = call_router_.execute_call(request, provider_registry_);
-    // Its provider was published again while it waited, and nothing of it was
-    // written (#1131): once more, checked against the new inventory.
-    if (call_router_.may_send_again(request, res, provider_registry_)) {
-        LOG_WARN("[SafeState] " << call.device_handle << ": provider published again while the call waited ("
-                                << res.error_message << "); sending it again");
-        res = call_router_.execute_call(request, provider_registry_);
-    }
+    // Once more if its provider was published again while it waited and
+    // nothing of it was written (#1131), checked against the new inventory.
+    const auto res = call_router_.execute_making_safe(to_call_request(call), provider_registry_);
 
     CallOutcome outcome;
     outcome.device_handle = call.device_handle;

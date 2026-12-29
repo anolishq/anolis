@@ -428,6 +428,16 @@ bool CallRouter::may_send_again(const CallRequest& request, const CallResult& re
            published->generation != result.checked_generation;
 }
 
+CallResult CallRouter::execute_making_safe(const CallRequest& request, registry::ProviderRegistry& provider_registry) {
+    auto result = execute_call(request, provider_registry);
+    if ((request.safe_state || request.fault_entry_hook) && may_send_again(request, result, provider_registry)) {
+        LOG_WARN("[CallRouter] " << request.device_handle << ": provider published again while the call waited ("
+                                 << result.error_message << "); sending it again");
+        result = execute_call(request, provider_registry);
+    }
+    return result;
+}
+
 bool CallRouter::latch_holds(const CallRequest& request, const registry::FunctionSpec& spec) const {
     return !request.safe_state && actuation_latch_ != nullptr && actuation_latch_->is_engaged() &&
            registry::is_actuating(spec) && !(request.fault_entry_hook && actuation_latch_->admits_fault_entry_hooks());
