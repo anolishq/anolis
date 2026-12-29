@@ -228,8 +228,7 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
                     const int64_t effective = effective_signal_stale_after_ms(declared, bounds.stale_ms);
                     if (cached.quality == values::Quality::Fault) {
                         ++ds.fault_signal_count;
-                    } else if (cached.quality == values::Quality::Stale || cached.quality == values::Quality::Unknown ||
-                               cached.age(now).count() > effective) {
+                    } else if (cached.quality != values::Quality::Ok || cached.age(now).count() > effective) {
                         ++ds.stale_signal_count;
                     }
                 }

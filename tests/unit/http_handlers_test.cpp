@@ -526,6 +526,47 @@ TEST(SignalSpecEncoding, EmitsUnitAndDescriptionWhenDeclared) {
     EXPECT_EQ("Process temperature", json["description"]);
 }
 
+// #524: a device is as bad as its worst signal, by the qualities the API
+// reports. One the provider left unset is UNAVAILABLE for both.
+TEST(DeviceStateEncoding, TheDevicesQualityIsItsWorstSignals) {
+    using Q = values::Quality;
+    const auto device_quality = [](const std::vector<Q>& qualities) {
+        state::DeviceState state;
+        state.provider_available = true;
+        for (const auto quality : qualities) {
+            state.signals["s" + std::to_string(state.signals.size())].quality = quality;
+        }
+        const auto json = http::encode_device_state(state, "p", "d");
+        if (qualities.size() == 1) {
+            EXPECT_EQ(json["quality"], json["values"][0]["quality"]);
+        }
+        return json["quality"].get<std::string>();
+    };
+    EXPECT_EQ(device_quality({}), "OK");
+    for (const auto quality : {Q::Unspecified, Q::Ok, Q::Stale, Q::Fault, Q::Unknown}) {
+        device_quality({quality});  // agrees with its one signal
+    }
+    EXPECT_EQ(device_quality({Q::Ok, Q::Ok}), "OK");
+    EXPECT_EQ(device_quality({Q::Ok, Q::Stale}), "STALE");
+    EXPECT_EQ(device_quality({Q::Unspecified, Q::Ok}), "UNAVAILABLE");
+    EXPECT_EQ(device_quality({Q::Ok, Q::Unknown}), "UNAVAILABLE");
+    EXPECT_EQ(device_quality({Q::Ok, Q::Stale, Q::Fault}), "FAULT");
+    EXPECT_EQ(device_quality({Q::Unspecified, Q::Fault, Q::Stale}), "UNAVAILABLE");
+    EXPECT_EQ(device_quality({Q::Fault, Q::Unknown, Q::Stale}), "UNAVAILABLE");
+}
+
+TEST(DeviceStateEncoding, AFilterLeavesOutTheOtherSignalsAndTheirQuality) {
+    state::DeviceState state;
+    state.provider_available = true;
+    state.signals["good"].quality = values::Quality::Ok;
+    state.signals["bad"].quality = values::Quality::Fault;
+    const auto json = http::encode_device_state(state, "p", "d", {"good", "missing"});
+    ASSERT_EQ(json["values"].size(), 1u);
+    EXPECT_EQ(json["values"][0]["signal_id"], "good");
+    EXPECT_EQ(json["quality"], "OK");
+    EXPECT_EQ(http::encode_device_state(state, "p", "d")["quality"], "FAULT");
+}
+
 TEST(SignalSpecEncoding, OmitsEmptyUnitAndDescription) {
     registry::SignalSpec spec;
     spec.signal_id = "count";

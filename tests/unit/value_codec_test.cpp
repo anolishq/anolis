@@ -116,15 +116,15 @@ TEST(ValueCodecTest, TheApiReportsFourQualities) {
     EXPECT_EQ(events::to_event_quality(kUnnamedQuality), events::Quality::UNAVAILABLE);
 }
 
-// A device's quality folds worse() over its signals from Ok, so an unspecified
-// signal never makes it worse than Ok (#524), as the protobuf order did.
-TEST(ValueCodecTest, TheWorstPickFollowsTheProtocolOrder) {
+// By severity, not the protocol's numbers, where Unspecified is below Ok (#524).
+TEST(ValueCodecTest, TheWorstPickFollowsSeverity) {
     using Q = values::Quality;
-    EXPECT_EQ(values::worse(Q::Ok, Q::Unspecified), Q::Ok);
+    EXPECT_EQ(values::worse(Q::Ok, Q::Unspecified), Q::Unspecified);
+    EXPECT_EQ(values::worse(Q::Unspecified, Q::Fault), Q::Unspecified);
     EXPECT_EQ(values::worse(Q::Ok, Q::Stale), Q::Stale);
     EXPECT_EQ(values::worse(Q::Stale, Q::Fault), Q::Fault);
     EXPECT_EQ(values::worse(Q::Fault, Q::Unknown), Q::Unknown);
-    EXPECT_EQ(values::worse(Q::Unknown, kUnnamedQuality), kUnnamedQuality);
+    EXPECT_EQ(values::worse(Q::Fault, kUnnamedQuality), kUnnamedQuality);
     EXPECT_EQ(values::worse(Q::Fault, Q::Stale), Q::Fault);
 }
 

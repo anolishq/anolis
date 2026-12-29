@@ -437,7 +437,10 @@ Signal quality values:
 3. `UNAVAILABLE`
 4. `FAULT`
 
-Device-level quality is computed as worst signal quality.
+Device-level quality is computed as worst signal quality, from `OK` through
+`STALE` and `FAULT` to `UNAVAILABLE`, the worst. A signal is `UNAVAILABLE` when
+its provider cannot tell its quality, or did not set one, which the provider
+protocol does not allow.
 
 ## Practical Examples
 

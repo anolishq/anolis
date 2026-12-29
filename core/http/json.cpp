@@ -113,13 +113,16 @@ nlohmann::json encode_signal_value(const state::CachedSignalValue &cached, const
 }
 
 nlohmann::json encode_device_state(const state::DeviceState &state, const std::string &provider_id,
-                                   const std::string &device_id) {
+                                   const std::string &device_id, const std::vector<std::string> &only) {
     nlohmann::json values = nlohmann::json::array();
 
     // Determine worst-case quality for device-level quality
     auto worst_quality = values::Quality::Ok;
 
     for (const auto &[signal_id, cached] : state.signals) {
+        if (!only.empty() && std::ranges::find(only, signal_id) == only.end()) {
+            continue;
+        }
         values.push_back(encode_signal_value(cached, signal_id));
         worst_quality = values::worse(worst_quality, cached.quality);
     }

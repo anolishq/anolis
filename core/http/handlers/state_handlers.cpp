@@ -82,36 +82,9 @@ void HttpServer::handle_get_device_state(const httplib::Request &req, httplib::R
     auto now = std::chrono::system_clock::now();
     auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
 
-    // Build filtered or full state
-    nlohmann::json values = nlohmann::json::array();
-
-    auto worst_quality = values::Quality::Ok;
-
-    for (const auto &[signal_id, cached] : state->signals) {
-        // Apply filter if specified
-        if (!filter_signals.empty()) {
-            bool found = false;
-            for (const auto &fs : filter_signals) {
-                if (fs == signal_id) {
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) continue;
-        }
-
-        values.push_back(encode_signal_value(cached, signal_id));
-        worst_quality = values::worse(worst_quality, cached.quality);
-    }
-
-    std::string device_quality = state->provider_available ? quality_to_string(worst_quality) : "UNAVAILABLE";
-
-    nlohmann::json response = {{"status", make_status(StatusCode::OK)},
-                               {"generated_at_epoch_ms", now_ms},
-                               {"provider_id", provider_id},
-                               {"device_id", device_id},
-                               {"quality", device_quality},
-                               {"values", values}};
+    nlohmann::json response = encode_device_state(*state, provider_id, device_id, filter_signals);
+    response["status"] = make_status(StatusCode::OK);
+    response["generated_at_epoch_ms"] = now_ms;
 
     send_json(res, StatusCode::OK, response);
 }

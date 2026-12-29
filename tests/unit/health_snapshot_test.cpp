@@ -463,7 +463,10 @@ TEST_F(HealthSnapshotCollectorTest, UnmatchedExclusionsAreReported) {
 
 TEST_F(HealthSnapshotCollectorTest, DegradedQualityDrivesStale) {
     RegisterDevices(1);
-    for (auto q : {adpp::SignalValue_Quality_QUALITY_STALE, adpp::SignalValue_Quality_QUALITY_UNKNOWN}) {
+    // Unset (#524) is no better than UNKNOWN: nobody vouched for the value.
+    for (auto q : {adpp::SignalValue_Quality_QUALITY_STALE, adpp::SignalValue_Quality_QUALITY_UNKNOWN,
+                   adpp::SignalValue_Quality_QUALITY_UNSPECIFIED}) {
+        SCOPED_TRACE(static_cast<int>(q));
         auto poll_time = PollWithQuality(q);
         auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
                                                      poll_time + std::chrono::milliseconds(100));
@@ -473,19 +476,6 @@ TEST_F(HealthSnapshotCollectorTest, DegradedQualityDrivesStale) {
         EXPECT_EQ(d->stale_signal_count, 1u);
         EXPECT_EQ(d->fault_signal_count, 0u);
     }
-}
-
-TEST_F(HealthSnapshotCollectorTest, UnspecifiedQualityIsNeutral) {
-    // A fresh sample with unset quality (legacy provider) stays OK.
-    RegisterDevices(1);
-    auto poll_time = PollWithQuality(adpp::SignalValue_Quality_QUALITY_UNSPECIFIED);
-    auto snap = health::collect_providers_health(*provider_registry, *state_cache, nullptr, {500, 0, 0},
-                                                 poll_time + std::chrono::milliseconds(100));
-    const auto *d = find_dev(snap, "dev0");
-    ASSERT_NE(d, nullptr);
-    EXPECT_EQ(d->health, "OK");
-    EXPECT_EQ(d->stale_signal_count, 0u);
-    EXPECT_EQ(d->fault_signal_count, 0u);
 }
 
 TEST_F(HealthSnapshotCollectorTest, NormalAgeDoesNotAgeFlagBeforeLiveness) {

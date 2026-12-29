@@ -26,6 +26,11 @@ commit messages only.
 - `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
   order of provider id (#1131). The order was that of a hash map, and not
   specified.
+- A device with a signal whose quality its provider left unset reads
+  `UNAVAILABLE` in `GET /v0/state` and `GET /v0/state/{provider_id}/{device_id}`,
+  and its health `STALE` (#524). The device read `OK` in both while the signal
+  read `UNAVAILABLE`. The provider protocol does not allow an unset quality, and
+  the provider SDKs set `OK` unless told otherwise.
 
 ### Fixed
 
