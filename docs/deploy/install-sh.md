@@ -284,9 +284,10 @@ does not ship, such as a dropped provider, so that you can delete them.
 > `<prefix>/projects/<profile>`, your installed config and behaviours — and deletes
 > the environment files holding the runtime's API token, including the
 > workbench service's copy at `/etc/anolis/workbench-runtime-token`. Recorded data is kept:
-> the run journal in `<prefix>/anolis-data` (when it holds anything), observability
-> data, packages and the system user. With observability installed, the InfluxDB
-> credentials in `/etc/anolis/observability.env` and
+> the run journal in `<prefix>/anolis-data` (when it holds any file but the
+> install's own `.anolis-store` marker), observability data, packages and the
+> system user. With observability installed, the InfluxDB credentials in
+> `/etc/anolis/observability.env` and
 > `/etc/anolis/observability-grafana.env` are kept with the instance they
 > unlock, and a later `--with-observability` install reuses them. On a host an
 > uninstall before 0.1.54 stripped of them, that install mints new tokens with

@@ -81,26 +81,37 @@ struct InfluxConfig {
  * of the three has its character set validated upstream.
  * Line protocol is newline-delimited, so a `\n` in a device id splits one row
  * into two malformed ones and the whole batch is rejected: silent, repeated
- * telemetry loss. A trailing backslash is as bad, escaping the separator that
- * ends the tag set. Control bytes are therefore neutralised the same way as in
- * field strings, and a literal backslash is escaped so it cannot consume the
- * delimiter that follows it.
+ * telemetry loss. Control bytes are therefore neutralised the same way as in
+ * field strings.
+ *
+ * A backslash is written as it is: InfluxDB unescapes only `,`, `=` and space in
+ * a tag, so a doubled one is stored doubled (#1029). When InfluxDB splits the
+ * line, one at the end pairs with the separator after it, which costs the batch,
+ * and one just before an escape pairs with that escape, which can.
+ * kBackslashGuard goes between them: `dev\` is stored as `dev\_`, and `a\ b`
+ * as `a\_ b`.
  *
  * Line protocol has no empty tag value, and one costs the whole batch (#578).
  * An id that is empty, or holds nothing but dropped bytes, becomes
  * kInvalidTagValue, so its row is kept.
  */
 inline constexpr const char *kInvalidTagValue = "(invalid)";
+inline constexpr char kBackslashGuard = '_';
 
 inline std::string escape_tag(const std::string &s) {
     std::string result;
     result.reserve(s.size() + 10);  // Reserve extra for escapes
+    const auto guard = [&result] {
+        if (result.ends_with('\\')) {
+            result += kBackslashGuard;
+        }
+    };
     for (char c : s) {
         switch (c) {
             case ',':
             case '=':
             case ' ':
-            case '\\':
+                guard();
                 result += '\\';
                 result += c;
                 continue;
@@ -122,7 +133,11 @@ inline std::string escape_tag(const std::string &s) {
         }
         result += c;
     }
-    return result.empty() ? kInvalidTagValue : result;
+    if (result.empty()) {
+        return kInvalidTagValue;
+    }
+    guard();
+    return result;
 }
 
 /**

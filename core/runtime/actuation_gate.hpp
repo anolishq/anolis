@@ -24,7 +24,8 @@ namespace anolis {
 
 namespace registry {
 class DeviceRegistry;
-}
+class Inventory;
+}  // namespace registry
 
 namespace automation {
 class ModeManager;
@@ -89,6 +90,11 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::DeviceRe
                                                         const control::CallRouter &call_router,
                                                         const AutomationConfig &automation);
 
+/** @brief As above, against the given inventory (#1131). */
+std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventory &inventory,
+                                                        const control::CallRouter &call_router,
+                                                        const AutomationConfig &automation);
+
 /** @brief Outcome of the refuse-hookless evaluation. */
 struct HooklessAutoGate {
     bool refused = false;
@@ -128,6 +134,14 @@ struct HooklessAutoGate {
 HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &registry,
                                              const control::CallRouter &call_router, const AutomationConfig &automation,
                                              const SafetyConfig &safety);
+
+/** @brief As above, against the given inventory, which is all it reads (#1131). */
+HooklessAutoGate evaluate_hookless_auto_gate(const registry::Inventory &inventory,
+                                             const control::CallRouter &call_router, const AutomationConfig &automation,
+                                             const SafetyConfig &safety);
+
+/** @brief The gate's outcome as text, every field, for the check build (#1131). */
+std::string describe_hookless_auto_gate(const HooklessAutoGate &gate);
 
 /**
  * @brief Install the refuse-hookless gate on every transition into AUTO.

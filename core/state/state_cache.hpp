@@ -19,6 +19,7 @@
 
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "registry/provider_registry.hpp"
 #include "values/status.hpp"
 #include "values/value.hpp"
@@ -318,13 +319,22 @@ private:
     // Guarded by `mutex_`.
     std::unordered_map<std::string, CarriedReachability> departed_;
 
-    // Polling configuration (built from registry at init)
+    // What is polled: each device with a polled signal, and those signals.
     struct PollConfig {
         std::string provider_id;
         std::string device_id;
         std::vector<std::string> signal_ids;  // Default signals only
     };
-    std::vector<PollConfig> poll_configs_;
+    struct PollTargets {
+        std::vector<PollConfig> all;
+        std::unordered_map<std::string, size_t> by_handle;  // "provider/device" -> index in all
+    };
+    static PollTargets poll_targets_of(const registry::Inventory &inventory);
+    static std::string describe_poll_targets(const PollTargets &targets);
+    // Worked out once per published inventory, so a publish changes them in
+    // one step (#1131).
+    registry::KeptPerInventory<PollTargets> poll_targets_{"poll_targets", poll_targets_of, describe_poll_targets};
+    std::shared_ptr<const PollTargets> poll_targets() const { return poll_targets_.get(registry_.inventory()); }
 
     // Polling control
     std::atomic<bool> polling_active_;

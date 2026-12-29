@@ -33,11 +33,27 @@ fi
 echo "Using provider pin: ${repo}@${ref}" >&2
 
 mkdir -p "${dir}"
-if ! gh release download "${ref}" -R "${repo}" -D "${dir}" \
-    --pattern '*-linux-x86_64.tar.gz' --pattern SHA256SUMS >&2; then
-    echo "::error::No release ${ref} in ${repo}; the provider_sim pin in .ci/dependency-pins.yml must name a release tag" >&2
-    exit 1
-fi
+# A download can fail on a network fault, so it is tried three times; --clobber
+# replaces whatever a failed attempt wrote. Only a 404 from the API blames the
+# pin. gh's own "release not found" does not mean that: `gh release` also looks
+# for a draft of that name, and reports finding none even when its request for
+# the published release failed.
+attempt=1
+until gh release download "${ref}" -R "${repo}" -D "${dir}" --clobber \
+    --pattern '*-linux-x86_64.tar.gz' --pattern SHA256SUMS >&2; do
+    lookup=$(gh api --include --silent "repos/${repo}/releases/tags/${ref}") || true
+    if [[ "${lookup%%$'\n'*}" =~ ^HTTP/[0-9.]+\ 404 ]]; then
+        echo "::error::No release ${ref} in ${repo}; the provider_sim pin in .ci/dependency-pins.yml must name a release tag" >&2
+        exit 1
+    fi
+    if [[ ${attempt} -eq 3 ]]; then
+        echo "::error::Could not download release ${ref} of ${repo} in ${attempt} attempts; gh's errors are above" >&2
+        exit 1
+    fi
+    echo "Download of ${ref} failed (attempt ${attempt} of 3); retrying" >&2
+    sleep $((attempt * 5))
+    attempt=$((attempt + 1))
+done
 
 # Exactly one tarball, so the extract below cannot take a stray match.
 shopt -s nullglob

@@ -119,6 +119,19 @@ TEST_F(SafeStateTest, NoDeclaredSafeStateReportsNoneAndLatches) {
     EXPECT_TRUE(cap.latched);
 }
 
+// #1131: the plan is kept per published inventory, and worked out again for
+// the next one: a restart that drops an actuator takes it out of the plan.
+TEST_F(SafeStateTest, ThePlanFollowsAPublishedInventory) {
+    RegisterActuator();
+    auto controller = make_controller();
+    EXPECT_EQ(controller->capability().uncovered_functions, std::vector<std::string>{"sim0/heater/set_output"});
+
+    registry->commit_provider_devices("sim0", {}, true);
+    const auto cap = controller->capability();
+    EXPECT_TRUE(cap.uncovered_functions.empty()) << "the plan of the inventory before the publish";
+    EXPECT_EQ(cap.uncovered_actuating_functions, 0u);
+}
+
 TEST_F(SafeStateTest, HooksRungRunsDeclaredHooks) {
     RegisterActuator();
     safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
