@@ -75,12 +75,12 @@ a hook that makes the outputs safe, and check the outputs before you stop it.
 At startup, once the providers have reported their devices, the runtime checks
 the devices, functions and signals the tree names (#824), and again after it
 restarts a provider. The tree still loads, and `AUTO` is not refused:
-a finding says that the machine lacks something, not that the run will fail.
+a finding says that the tree and the machine do not fit, not that the run will fail.
 
 | Node | Checked |
 | --- | --- |
 | `CallDevice` | the device, the function, whether the function may be called in `AUTO` at all, and literal `args`: names, types, ranges and allowed values |
-| `ReadSignal`, `CheckQuality` | the device and the signal |
+| `ReadSignal`, `CheckQuality` | the device, the signal, and whether the runtime polls the signal |
 
 Each finding is logged and listed in `preflight` of
 `GET /v0/automation/status`, with its `cause`:
@@ -91,6 +91,7 @@ Each finding is logged and listed in `preflight` of
 | `device_absent` | the provider reports the device unreachable, for instance on a bus that is powered off | WARN |
 | `device_unverified` | the provider lists the device, but the runtime could not register it, for instance as `DescribeDevice` failed. Or the provider does not list it and its health is not known: it could not be read, or not yet since a restart began | WARN |
 | `unknown_function`, `unknown_signal` | the device has no such function or signal | ERROR |
+| `signal_not_polled` | the device has the signal, but its provider gives it no [poll hint](providers.md#building-a-provider), so the runtime does not poll it | WARN |
 | `not_allowed_in_auto` | the function's [`allowed_modes`](#provider-declared-function-policy) leaves out `AUTO`, so every call from the tree is refused | ERROR |
 | `invalid_arguments` | the function does not take these `args` | ERROR |
 
@@ -112,8 +113,9 @@ Each finding is logged and listed in `preflight` of
   a restart registers it. If that read failed, the device stays
   `device_unverified` until the health is next read, when any provider
   restarts.
-- A signal can exist and still have no reading: the runtime polls only signals
-  their provider gives a poll hint. The check does not report that.
+- A node that reads a signal the runtime does not poll fails at each tick,
+  unless the provider sends that signal along with one the runtime does poll. No
+  setting makes the runtime poll it: its provider has to give the hint.
 
 ## Tick lateness
 

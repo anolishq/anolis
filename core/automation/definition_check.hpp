@@ -42,7 +42,7 @@ struct DeclaredUse {
     std::string args_error;  ///< Why literal arguments could not be read; `args` is then empty.
 };
 
-/** @brief A device, function, signal or argument the machine does not have. */
+/** @brief A device, function, signal or argument that does not fit the machine. */
 struct DefinitionFinding {
     enum class Cause {
         UnknownDevice,
@@ -51,7 +51,8 @@ struct DefinitionFinding {
         UnknownFunction,
         NotAllowedInAuto,  ///< The function's allowed_modes leaves out AUTO (#566).
         InvalidArguments,
-        UnknownSignal
+        UnknownSignal,
+        SignalNotPolled  ///< The device has it, but its provider gives it no poll hint (#1173).
     };
     Cause cause = Cause::UnknownDevice;
     std::string device_handle;

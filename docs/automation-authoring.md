@@ -387,9 +387,9 @@ than 15 °C below the target and goes off 5 °C below it. **Expect** relay 1 alo
 | When | What is refused |
 | --- | --- |
 | `--check-config`, and again at start before any provider runs | XML or a script that does not parse, an unknown node or port, two ports of different types on one entry, an unknown `_` attribute, literal `args` that are not `json:{...}`, a name in a script or condition that nothing sets, a `sent` that nothing writes, a literal `param` the config does not declare or of the wrong type, a literal `device_handle` whose provider the config does not have |
-| At start, once the providers have reported | nothing, but the log and `preflight` in `GET /v0/automation/status` list each device, signal or function named in the tree that the machine does not have, each function not allowed in `AUTO`, and literal `args` that do not fit what the function declares |
+| At start, once the providers have reported | nothing, but the log and `preflight` in `GET /v0/automation/status` list each device, signal or function named in the tree that the machine does not have, each signal the runtime does not poll, each function not allowed in `AUTO`, and literal `args` that do not fit what the function declares |
 | Going to `AUTO` | a config with outputs and no hook for `AUTO` to `FAULT` |
-| Only in `AUTO`, when the node ticks | what the row for the start lists, a name or argument that comes from the blackboard and is wrong, a value that only the device refuses, a missing name, a signal that is text or never polled, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
+| Only in `AUTO`, when the node ticks | what the row for the start lists, a name or argument that comes from the blackboard and is wrong, a value that only the device refuses, a missing name, a signal that is text, a script that reads a name before it is set, a script that puts a value of the wrong type in a port's entry, a value a SubTree was not given |
 
 [Troubleshooting](automation.md#troubleshooting) has the full list for the first
 row.

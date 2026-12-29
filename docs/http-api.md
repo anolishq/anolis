@@ -351,11 +351,12 @@ Notes:
    file that is valid UTF-8 this is the exact text `automation_version.digest`
    hashes. JSON carries only UTF-8, so other files are served with U+FFFD in
    place of the invalid sequences and do not hash to the digest.
-6. `GET /v0/automation/status`. `preflight` lists the devices, functions,
-   signals and call arguments in the automation definition that the machine does
-   not have, and counts what was not checked
-   ([automation.md](automation.md#names-checked-against-the-machine)). `tick_lateness` says how late
-   automation's ticks started ([tick lateness](automation.md#tick-lateness)).
+6. `GET /v0/automation/status`. `preflight` lists what in the automation
+   definition does not fit the machine: devices, functions, signals and call
+   arguments. It also counts what was not checked
+   ([automation.md](automation.md#names-checked-against-the-machine)).
+   `tick_lateness` says how late automation's ticks started
+   ([tick lateness](automation.md#tick-lateness)).
 
 ### Runs
 
