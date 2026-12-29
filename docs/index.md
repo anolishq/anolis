@@ -30,8 +30,8 @@ Welcome to the Anolis documentation! Use this file as the canonical documentatio
 1. [cli.md](cli.md) - `anolis-runtime` options, environment variables and exit codes.
 2. [configuration-schema.md](configuration-schema.md) - Compact narrative map of schema sections.
 3. [observability.md](observability.md) - Telemetry to InfluxDB and the Grafana dashboards.
-4. [telemetry-storage.md](telemetry-storage.md) - How much telemetry a runtime writes, what InfluxDB keeps of it, and planning the disk.
-5. [automation.md](automation.md) - Automation architecture, mode semantics, and operation.
+4. [automation.md](automation.md) - Automation architecture, mode semantics, and operation.
+5. [automation-authoring.md](automation-authoring.md) - Write a behavior tree, step by step, on the simulator.
 6. [automation-nodes.md](automation-nodes.md) - The behavior tree nodes and their ports.
 7. [providers.md](providers.md) - Provider model and runtime interaction rules.
 8. [safety.md](safety.md) - Safety boundaries and operational expectations.

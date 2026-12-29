@@ -1,6 +1,8 @@
 # Automation
 
-Automation in Anolis is a behavior-tree layer above core runtime services.
+Automation in Anolis is a behavior-tree layer above core runtime services. To write
+a tree, start with [Write an automation tree](automation-authoring.md): this page is
+the reference for modes, parameters and what each node does.
 
 ## Contract and Build Context
 
@@ -61,6 +63,12 @@ pulse windows wait out their startup delay again, and blackboard entries the
 last run wrote are gone. So every entry to `AUTO` re-sends the tree's gated
 commands and restarts its schedules. A run ended by a tick exception already
 restarted from the root (#387); leaving `AUTO` any other way now does too.
+
+Stopping the runtime is not a change of mode. Ctrl+C, `systemctl stop`, a crash or a
+hang in `AUTO` runs no transition hook and no safe state, so an output the tree left on can
+stay on: what happens then is up to
+[each provider](rfcs/controller-loss.md#the-problem). Go to `MANUAL` or `FAULT`, with
+a hook that makes the outputs safe, and check the outputs before you stop it.
 
 ## Names checked against the machine
 
@@ -224,7 +232,9 @@ automation:
 the transition: the runtime issues none of the remaining calls and stays in the
 current mode. On entry to `FAULT` it has no effect. FAULT cannot be vetoed, so
 every call in every matching hook is attempted, each failure is logged at error
-level, and the mode still changes to FAULT.
+level, and the mode still changes to FAULT. `POST /v0/mode` then answers `200 OK` all
+the same, so check the outputs after going to `FAULT`: one whose call failed can
+still be on.
 
 Supported types:
 
