@@ -67,6 +67,10 @@ commit messages only.
   `device_loss_latched` when it next reads successfully (#565). It stayed listed
   until the runtime restarted, and the log asked for a `MANUAL -> AUTO` that
   such a machine does not have. Its safe state is still re-asserted on return.
+- `install.sh --uninstall` removes the prefix of a machine that never recorded a
+  run (#1147). Since 0.20.0 it left `<prefix>/anolis-data` behind, reported as a
+  kept run journal, for the `.anolis-store` marker the install had put there. A
+  journal that holds any other file is still kept, with its marker.
 
 ## [0.20.0] - 2026-12-28
 
