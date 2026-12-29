@@ -5,15 +5,16 @@
  * @brief Read-only view of the per-device loss latch.
  *
  * CallRouter consults this to refuse behaviour-tree calls to a device that went
- * unreachable and has not been deliberately re-armed. Kept narrow so
- * `anolis_control`'s router does not depend on the latch's mutation surface.
+ * unreachable and has not been deliberately re-armed, and the status report
+ * lists the latched devices. DeviceLossBook keeps the latch (#1165); this keeps
+ * its readers off its inputs.
  */
 
 #include <string>
 #include <vector>
 
 namespace anolis {
-namespace control {
+namespace state {
 
 class IDeviceLossLatch {
 public:
@@ -31,5 +32,5 @@ public:
     virtual std::vector<std::string> latched() const = 0;
 };
 
-}  // namespace control
+}  // namespace state
 }  // namespace anolis

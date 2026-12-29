@@ -21,7 +21,6 @@
 #if ANOLIS_ENABLE_AUTOMATION
 #include "automation/definition_check.hpp"
 #endif
-#include "control/i_device_loss_latch.hpp"
 #include "control/stop_chain.hpp"
 #include "events/event_types.hpp"
 #include "health/health_snapshot.hpp"
@@ -29,6 +28,7 @@
 #include "http/http_config.hpp"
 #include "provider/provider_session.hpp"  // Updated include
 #include "registry/provider_registry.hpp"
+#include "state/i_device_loss_latch.hpp"
 
 // Forward declarations
 namespace anolis {
@@ -87,13 +87,13 @@ struct HttpServerDependencies {
     std::shared_ptr<events::EventEmitter> event_emitter = nullptr;
     automation::ModeManager *mode_manager = nullptr;
     automation::ParameterManager *parameter_manager = nullptr;
-    telemetry::InfluxSink *telemetry_sink = nullptr;               // optional: telemetry health surface
-    runs::RunJournal *run_journal = nullptr;                       // optional: run registry
-    std::string run_journal_unavailable;                           // why there is none, if one was expected
-    control::SafeStateController *safe_state = nullptr;            // optional: e-stop safe-state + latch
-    const control::IDeviceLossLatch *device_loss_latch = nullptr;  // optional: per-device loss latch (#285)
-    const control::StopChainMonitor *stop_chain = nullptr;         // optional: observed emergency stop (#483)
-    health::StalenessPolicy staleness_policy;                      // #220: device-liveness thresholds
+    telemetry::InfluxSink *telemetry_sink = nullptr;             // optional: telemetry health surface
+    runs::RunJournal *run_journal = nullptr;                     // optional: run registry
+    std::string run_journal_unavailable;                         // why there is none, if one was expected
+    control::SafeStateController *safe_state = nullptr;          // optional: e-stop safe-state + latch
+    const state::IDeviceLossLatch *device_loss_latch = nullptr;  // optional: per-device loss latch (#285)
+    const control::StopChainMonitor *stop_chain = nullptr;       // optional: observed emergency stop (#483)
+    health::StalenessPolicy staleness_policy;                    // #220: device-liveness thresholds
     // Optional (#698): the actuating functions no dispatchable AUTO->FAULT hook
     // call drives, as "provider/device/function". Set only with automation.
     std::function<std::vector<std::string>()> fault_uncovered_functions;
@@ -202,14 +202,14 @@ private:
     provider::ProviderSupervisor *supervisor_;         // optional: nullptr when supervision disabled
     automation::ParameterManager *parameter_manager_;  // optional
     std::shared_ptr<events::EventEmitter> event_emitter_;
-    automation::ModeManager *mode_manager_;               // optional
-    telemetry::InfluxSink *telemetry_sink_;               // optional: nullptr when telemetry disabled
-    runs::RunJournal *run_journal_;                       // optional: nullptr when run registry unavailable
-    std::string run_journal_unavailable_;                 // why it is unavailable, if known (#1077)
-    control::SafeStateController *safe_state_;            // optional: e-stop safe-state + latch
-    const control::IDeviceLossLatch *device_loss_latch_;  // optional: per-device loss latch (#285)
-    const control::StopChainMonitor *stop_chain_;         // optional: observed emergency stop (#483)
-    health::StalenessPolicy staleness_policy_;            // #220: device-liveness thresholds
+    automation::ModeManager *mode_manager_;             // optional
+    telemetry::InfluxSink *telemetry_sink_;             // optional: nullptr when telemetry disabled
+    runs::RunJournal *run_journal_;                     // optional: nullptr when run registry unavailable
+    std::string run_journal_unavailable_;               // why it is unavailable, if known (#1077)
+    control::SafeStateController *safe_state_;          // optional: e-stop safe-state + latch
+    const state::IDeviceLossLatch *device_loss_latch_;  // optional: per-device loss latch (#285)
+    const control::StopChainMonitor *stop_chain_;       // optional: observed emergency stop (#483)
+    health::StalenessPolicy staleness_policy_;          // #220: device-liveness thresholds
     std::function<std::vector<std::string>()> fault_uncovered_functions_;  // optional (#698)
 #if ANOLIS_ENABLE_AUTOMATION
     automation::BTRuntime *bt_runtime_;                              // optional

@@ -246,11 +246,9 @@ anolis_apply_warnings(anolis_health)
 # Call router library
 add_library(anolis_control STATIC
     control/call_router.cpp
-    control/device_loss_latch.cpp
     control/latch_store.cpp
     control/latch_writer.cpp
     control/mode_manager.cpp
-    control/reissue_worker.cpp
     control/safe_state.cpp
     control/stop_chain.cpp
 )

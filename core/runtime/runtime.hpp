@@ -7,10 +7,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -20,8 +23,6 @@
 #endif
 #include "config.hpp"
 #include "control/call_router.hpp"
-#include "control/device_loss_latch.hpp"
-#include "control/reissue_worker.hpp"
 #include "control/safe_state.hpp"
 #include "control/stop_chain.hpp"
 #include "events/event_emitter.hpp"
@@ -32,6 +33,7 @@
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
 #include "runs/run_journal.hpp"
+#include "state/device_loss_book.hpp"
 #include "state/state_cache.hpp"
 #include "telemetry/health_snapshot_task.hpp"
 #include "telemetry/influx_sink.hpp"
@@ -106,7 +108,7 @@ public:
     control::SafeStateController &get_safe_state() { return *safe_state_controller_; }
     const control::StopChainMonitor &get_stop_chain() const { return *stop_chain_; }
     control::CallRouter &get_call_router() { return *call_router_; }
-    const control::DeviceLossLatch &get_device_loss_latch() const { return *device_loss_latch_; }
+    const state::DeviceLossBook &get_device_loss_book() const { return *device_loss_book_; }
 #if ANOLIS_ENABLE_AUTOMATION
     // Null unless automation is enabled in the config.
     automation::ModeManager *get_mode_manager() { return mode_manager_.get(); }
@@ -216,8 +218,11 @@ private:
      */
     bool restart_provider(const std::string &provider_id, const provider::ProviderConfig &provider_config);
 
-    /** @brief Wire StateCache's reachability sink to the device-loss latch (#285). */
-    void wire_device_loss_latch();
+    /**
+     * @brief Log each latch the book engages (#285, #483), and start the thread
+     *        that runs its due re-asserts (#427).
+     */
+    void wire_device_loss_book();
     // safety.stop_chain (#483): build the monitor, and install its clear guard
     // and its expected-loss reason.
     void wire_stop_chain();
@@ -251,13 +256,15 @@ private:
     std::unique_ptr<state::StateCache> state_cache_;
     std::unique_ptr<control::CallRouter> call_router_;
     std::unique_ptr<control::SafeStateController> safe_state_controller_;
-    std::unique_ptr<control::DeviceLossLatch> device_loss_latch_;
+    // Each device's loss, the latch and its due re-asserts (#285, #1165); told
+    // by state_cache_.
+    std::unique_ptr<state::DeviceLossBook> device_loss_book_;
     std::unique_ptr<control::StopChainMonitor> stop_chain_;  // reads state_cache_ and config_
-    // Runs the latch's safe-state re-asserts off the thread that delivered the
-    // edge (#427): no re-assert starts on a thread that may hold a provider's
-    // turn (kernel RFC, D6). Declared after everything it
-    // calls into, so it is joined before they are destroyed.
-    std::unique_ptr<control::ReissueWorker> reissue_worker_;
+    // Names a loss that is not a fault (#483); set before polling starts.
+    std::function<std::optional<std::string>(const std::string &)> expected_loss_;
+    // Runs the book's due safe-state re-asserts, on no thread that may hold a
+    // provider's turn (#427, kernel RFC D6). Joined by shutdown().
+    std::thread reassert_thread_;
     std::unique_ptr<http::HttpServer> http_server_;
     std::unique_ptr<telemetry::InfluxSink> telemetry_sink_;
     std::unique_ptr<telemetry::HealthSnapshotTask> health_snapshot_task_;

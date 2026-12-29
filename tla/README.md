@@ -77,11 +77,16 @@ noticed, latched and its safe state re-asserted:
 - the tree's call, which the router refuses for a latched device (#285)
 
 The code paths it stands for are `core/state/state_cache.cpp` (`poll_device`,
-`update_device_state`, `rebuild_poll_configs`), `core/control/device_loss_latch.cpp`,
-`core/control/reissue_worker.cpp` and the re-arm in `core/runtime/runtime.cpp`.
+`update_device_state`, `rebuild_poll_configs`), `core/state/device_loss_book.cpp`,
+which keeps the latch and the due re-asserts, `state::run_reasserts`, which runs
+them, and the re-arm in `core/runtime/runtime.cpp`.
 
-Delivery order is a constant. With edges delivered in the order they were decided
-every property holds. Delivered in any order, `ReassertAfterReturn` fails: a device
+Delivery order is a constant. Since #1165 the cache tells the book each read under
+its own lock, so the code delivers in the order the edges were decided: the
+in-order configurations are the code. The out-of-order ones are the delivery the
+runtime had before, with the latch's stale-edge rules, and stay as its record. With
+edges delivered in the order they were decided every property holds. Delivered in
+any order, `ReassertAfterReturn` fails: a device
 that comes back, then reports a loss it answered while an earlier transport loss
 is still in flight, gets no re-assert, and a re-arm then releases it (#1164). With
 automation on, a re-arm in such a race also breaks `ReassertAfterLastReturn`. The

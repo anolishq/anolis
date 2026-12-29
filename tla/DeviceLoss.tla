@@ -93,7 +93,8 @@ RearmReleases == ~(~applied.r /\ applied.t)
 RearmReleasesAll == TRUE
 
 \* A stale transport loss fails closed: it latches, and asks for the re-assert
-\* the return it lost the race to did not ask for (device_loss_latch.cpp:42-50).
+\* the return it lost the race to did not ask for (DeviceLossLatch, removed by
+\* #1165: in order no edge is stale).
 StaleTransportLossLatches == TRUE
 \* A stale transport loss dropped like any other stale edge.
 StaleTransportLossDropped == FALSE
@@ -186,7 +187,8 @@ ReAdd ==
     /\ UNCHANGED <<reads, dropsLeft, seq, pending, lastDecided, latched, applied,
                    queued, running, darkT, owed, droppedDark, treeToLatched>>
 
-\* The latch applies one edge (device_loss_latch.cpp, apply_reachability_edge).
+\* The latch applies one edge (DeviceLossLatch::apply_reachability_edge until
+\* #1165, DeviceLossBook since).
 \* `ask` says whether it asks for a re-assert; the worker queues it once.
 Applies(e) ==
     IF IsStale(e)
@@ -215,7 +217,8 @@ Deliver ==
                        seq, lastDecided, running, darkT, owed, droppedDark,
                        treeToLatched>>
 
-\* The re-assert worker (reissue_worker.cpp): one at a time, in order.
+\* The re-asserts (ReissueWorker until #1165, state::run_reasserts since): one at a
+\* time, in order.
 StartReassert ==
     /\ queued /\ ~running
     /\ queued' = FALSE /\ running' = TRUE /\ owed' = FALSE

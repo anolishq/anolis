@@ -7,12 +7,10 @@ set(ANOLIS_UNIT_TEST_SOURCES
     sanity_test.cpp
     state_cache_test.cpp
     call_router_test.cpp
-    device_loss_latch_test.cpp
     device_loss_book_test.cpp
-    device_loss_book_comparison_test.cpp
     safe_state_test.cpp
     refusal_order_test.cpp
-    reissue_worker_test.cpp
+    run_reasserts_test.cpp
     reissue_off_provider_lock_test.cpp
     actuation_gate_test.cpp
     config_test.cpp
