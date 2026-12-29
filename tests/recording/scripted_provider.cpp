@@ -9,7 +9,10 @@
 //   devices   DescribeDeviceResponse, one per device, in order
 //   reads     by device id: ReadSignalsResponse, or {"status": Status} to fail
 //   calls     by "device/function": CallResponse, or {"status": Status} to fail;
-//             a call with no entry succeeds with no results
+//             a call with no entry succeeds with no results. {"fault": ...}
+//             spoils the reply to a call the provider has had: "silent" sends
+//             none, "unparsable" and "oversized" send a bad frame, "exit" ends
+//             the provider
 //   health    GetHealthResponse
 //
 // The log gets one line of JSON per request, without its request id.
@@ -50,8 +53,7 @@ bool read_request(adpp::Request &request) {
     return size <= 1024U * 1024U && std::cin.read(payload.data(), size) && request.ParseFromString(payload);
 }
 
-void write_response(const adpp::Response &response) {
-    const std::string payload = response.SerializeAsString();
+void write_frame(const std::string &payload) {
     const auto size = static_cast<uint32_t>(payload.size());
     for (const unsigned shift : {0U, 8U, 16U, 24U}) {
         std::cout.put(static_cast<char>((size >> shift) & 0xFFU));
@@ -75,6 +77,15 @@ void log_request(const std::string &path, adpp::Request request) {
         throw std::runtime_error("a request has no JSON form");
     }
     std::ofstream(path, std::ios::app) << line << "\n";
+}
+
+// How the script spoils the reply to this request, or empty.
+std::string fault(const json &script, const adpp::Request &request) {
+    if (!request.has_call()) {
+        return "";
+    }
+    const auto key = request.call().device_id() + "/" + request.call().function_name();
+    return script.at("calls").value(key, json::object()).value("fault", "");
 }
 
 void answer(const json &script, const adpp::Request &request, adpp::Response &response) {
@@ -147,10 +158,23 @@ int main(int argc, char **argv) {
         while (read_request(request)) {
             log_request(args[3], request);
             std::ifstream file(args[1]);
-            adpp::Response response;
-            response.set_request_id(request.request_id());
-            answer(json::parse(file), request, response);
-            write_response(response);
+            const json script = json::parse(file);
+            const std::string spoiled = fault(script, request);
+            if (spoiled == "exit") {
+                return 0;
+            }
+            if (spoiled == "unparsable") {
+                write_frame("\xff");
+            } else if (spoiled == "oversized") {
+                write_frame(std::string((1024U * 1024U) + 1U, 'x'));
+            } else if (spoiled.empty()) {
+                adpp::Response response;
+                response.set_request_id(request.request_id());
+                answer(script, request, response);
+                write_frame(response.SerializeAsString());
+            } else if (spoiled != "silent") {
+                throw std::runtime_error("unknown fault " + spoiled);
+            }
         }
     } catch (const std::exception &error) {
         std::cerr << "scripted_provider: " << error.what() << "\n";

@@ -50,6 +50,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Missing required argument: duty"
@@ -71,6 +72,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Argument 'duty': Value 101 above maximum 100"
@@ -92,6 +94,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Argument 'duty': -1 is negative but the parameter is uint64"
@@ -113,6 +116,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Argument 'duty': Type mismatch: expected uint64, got string"
@@ -138,6 +142,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Unknown argument: extra"
@@ -163,6 +168,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Argument 'mode': Value 'sideways' not in allowed values: slow, fast"
@@ -179,6 +185,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "NOT_FOUND",
      "message": "Function ID not found: 99"
@@ -195,6 +202,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "NOT_FOUND",
      "message": "Device not found in registry"
@@ -211,6 +219,7 @@
     "provider_id": "absent"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "NOT_FOUND",
      "message": "Provider not found: absent"
@@ -224,6 +233,7 @@
     "device_id": "heater0"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Missing 'provider_id'"
