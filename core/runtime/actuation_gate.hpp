@@ -46,7 +46,8 @@ struct ModeTransitionCallConfig;
  *        into `next`.
  *
  * Marked automated, and tagged `fault_entry_hook` when `next` is FAULT, which
- * is what lets the e-stop's own FAULT entry run it under rung none (#251).
+ * is what has it sent once more if its provider was published again meanwhile
+ * (#1131). A software stop makes these calls itself, as its own (#1195).
  * Both the before- and after-transition hooks build their calls here.
  */
 control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, automation::RuntimeMode next);

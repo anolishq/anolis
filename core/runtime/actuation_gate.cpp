@@ -155,8 +155,8 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::Inventory &inventor
     if (control::plan_safe_state(inventory, call_router, safety).drives_no_output()) {
         msg << ". Note: that hook satisfies this gate but is NOT the e-stop's safe state — POST /v0/estop runs "
                "safety.safe_state, and on this inventory it would drive no actuating output, so the e-stop would "
-               "run only the -> FAULT hooks that match the mode it is pressed in (in IDLE, only after_transition "
-               "hooks: the IDLE gate refuses before_transition calls) and report safe_state_achieved=false. "
+               "run only the -> FAULT hooks that match the mode it is pressed in, or in FAULT the mode FAULT was "
+               "entered from, and report safe_state_achieved=false. "
                "Declare safety.safe_state that drives these outputs (a setpoint, or zero_is_safe, counts for an "
                "output only if its call passes validation)";
     }

@@ -1,0 +1,355 @@
+"""A software stop whose own plan drives no output makes the FAULT hook calls
+itself, whatever else is changing the mode (#1195).
+
+Two providers: `rig`, which the tests spoil, and `rig2`, which stays healthy.
+Each logs every request before it answers, so its log is the record of the calls
+it received.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import random
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import psutil
+import pytest
+import requests
+
+from tests.recording.machine import Script, config
+from tests.support.runtime_fixture import RuntimeFixture
+
+BROKEN = {"status": {"code": "CODE_INTERNAL", "message": "bearing seized"}}
+SILENT = {"fault": "silent"}
+TIMEOUT_S = 1.5
+TREE = """<root BTCPP_format="4"><BehaviorTree ID="MainTree">
+  <CallDevice device_handle="rig/pump0" function_name="set_speed" args='json:{"rpm":100.0}'/>
+</BehaviorTree></root>"""
+
+
+def call(handle: str, function: str, args: dict[str, Any]) -> dict[str, Any]:
+    return {"device_handle": handle, "function_name": function, "args": args}
+
+
+RIG_PUMP = call("rig/pump0", "set_speed", {"rpm": 0.0})
+HEATER = call("rig2/heater0", "set_duty", {"duty": 0})
+PUMP = call("rig2/pump0", "set_speed", {"rpm": 0.0})
+BOTH = ["heater0/set_duty", "pump0/set_speed"]  # what rig2 gets from HEATER and PUMP
+SITES = ("before_transition", "after_transition")
+
+
+def hook(*calls: dict[str, Any], from_mode: str = "*") -> list[dict[str, Any]]:
+    return [{"from": from_mode, "to": "FAULT", "calls": list(calls)}]
+
+
+class Request(threading.Thread):
+    """A POST in the background."""
+
+    def __init__(self, url: str, body: Any):
+        super().__init__(daemon=True)
+        self.url, self.body = url, body
+        self.status, self.took = 0, 0.0
+        self.reply: Any = None
+        self.start()
+
+    def run(self) -> None:
+        began = time.monotonic()
+        reply = requests.post(self.url, json=self.body, timeout=30)
+        self.took = time.monotonic() - began
+        self.status, self.reply = reply.status_code, reply.json()
+
+    def done(self) -> Any:
+        self.join(30)
+        assert self.status == 200, (self.url, self.status, self.reply)
+        return self.reply
+
+
+class Machine:
+    def __init__(self, fixture: RuntimeFixture, directory: Path, scripts: dict[str, Script]):
+        self.fixture = fixture
+        self.url = fixture.base_url
+        self.directory = directory
+        self.scripts = scripts
+
+    def received(self, provider: str = "rig2") -> list[str]:
+        whole = (self.directory / f"{provider}.jsonl").read_bytes().rpartition(b"\n")[0]
+        calls = [json.loads(line).get("call") for line in whole.splitlines()]
+        return [f"{sent['deviceId']}/{sent['functionName']}" for sent in calls if sent]
+
+    def spoil(self, handle: str, function: str, answer: dict[str, Any]) -> None:
+        provider, _, device = handle.partition("/")
+        self.scripts[provider].content["calls"][f"{device}/{function}"] = answer
+        self.scripts[provider].write()
+
+    def hang(self) -> None:
+        self.spoil("rig/pump0", "set_speed", SILENT)
+
+    def enter(self, mode: str) -> Request:
+        return Request(f"{self.url}/v0/mode", {"mode": mode})
+
+    def mode(self) -> str:
+        return str(requests.get(f"{self.url}/v0/mode", timeout=30).json()["mode"])
+
+    def press(self) -> Request:
+        return Request(f"{self.url}/v0/estop", {})
+
+    def clear(self) -> None:
+        requests.post(f"{self.url}/v0/estop/clear", timeout=30).raise_for_status()
+
+    def log(self) -> str:
+        assert self.fixture.capture is not None
+        return self.fixture.capture.get_all_output()
+
+    def until(self, what: str, condition: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 15
+        while not condition():
+            assert time.monotonic() < deadline, f"{what} did not happen\n{self.log()[-3000:]}"
+            time.sleep(0.005)
+
+    def process(self, provider: str) -> psutil.Process:
+        marker = str(self.directory / f"{provider}.jsonl")
+        assert self.fixture.process_info is not None
+        children = psutil.Process(self.fixture.process_info.process.pid).children(recursive=True)
+        return next(child for child in children if marker in child.cmdline())
+
+
+Start = Callable[..., Machine]
+
+
+@pytest.fixture
+def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start]:
+    """Starts a machine with these mode_transition_hooks, in MANUAL, and without a
+    declared safe state unless `safe_state` gives one."""
+    provider = runtime_exe.resolve().parents[1] / "tests" / "recording" / f"scripted_provider{runtime_exe.suffix}"
+    assert provider.exists(), f"build the scripted_provider target first: {provider} is missing"
+    fixtures: list[RuntimeFixture] = []
+
+    def _start(
+        hooks: dict[str, Any],
+        *,
+        safe_state: dict[str, Any] | None = None,
+        tree: str | None = None,
+        restart_after_ms: int = 600_000,
+    ) -> Machine:
+        scripts = {name: Script(tmp_path / f"{name}.json") for name in ("rig", "rig2")}
+        settings = config(provider, scripts["rig"].path, tmp_path / "rig.jsonl", unique_port, tmp_path / "data")
+        first = settings["providers"][0]
+        first["timeout_ms"] = int(TIMEOUT_S * 1000)
+        first["restart_policy"]["backoff_ms"] = [restart_after_ms] * 3
+        second = copy.deepcopy(first)
+        second["id"] = "rig2"
+        second["args"] = ["--script", scripts["rig2"].path.as_posix(), "--log", (tmp_path / "rig2.jsonl").as_posix()]
+        settings["providers"].append(second)
+        settings["automation"]["mode_transition_hooks"] = hooks
+        settings["safety"] = {"on_startup": "leave"}
+        if safe_state is not None:
+            settings["safety"]["safe_state"] = safe_state
+        if tree is not None:
+            (tmp_path / "tree.xml").write_text(tree, encoding="utf-8")
+            settings["automation"]["behavior_tree"] = (tmp_path / "tree.xml").as_posix()
+        fixture = RuntimeFixture(runtime_exe, provider, http_port=unique_port, config_dict=settings)
+        fixtures.append(fixture)
+        assert fixture.start(wait_for_ready=True, provider_id="rig2", min_device_count=3), (
+            fixture.capture.get_all_output() if fixture.capture else "no output"
+        )
+        machine = Machine(fixture, tmp_path, scripts)
+        machine.enter("MANUAL").done()
+        return machine
+
+    yield _start
+    for fixture in fixtures:
+        fixture.cleanup()
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_a_stop_while_a_clients_change_to_fault_hangs(start: Start, site: str) -> None:
+    machine = start({site: hook(RIG_PUMP, HEATER, PUMP)})
+    machine.hang()
+    change = machine.enter("FAULT")
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    stop = machine.press()
+    reply = stop.done()
+    assert machine.received() == BOTH
+    # The provider is given up after the call it did not answer, so the healthy
+    # one waits no longer than for the change alone.
+    assert stop.took < TIMEOUT_S + 1.0, reply
+    assert [(entry["device_handle"], entry["may_have_run"]) for entry in reply["failed_actions"]] == [
+        ("rig/pump0", False)
+    ], reply
+    assert (reply["software_safe_state"], reply["safe_state_achieved"], reply["actions"]) == ("none", False, [])
+    held = [entry["device_handle"] for entry in change.done()["failed_actions"] if not entry["may_have_run"]]
+    assert held == ["rig2/heater0", "rig2/pump0"], "the latch let the other change's calls through"
+    assert machine.received() == BOTH
+    assert machine.mode() == "FAULT"
+    assert machine.log().count("[ModeManager] Mode changed: MANUAL -> FAULT") == 1
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_a_stop_while_the_trees_own_fault_hangs(start: Start, site: str) -> None:
+    machine = start({site: hook(RIG_PUMP, HEATER, PUMP, from_mode="AUTO")}, tree=TREE)
+    machine.enter("AUTO").done()
+    machine.until("a call of the tree", lambda: machine.received("rig") != [])
+    machine.spoil("rig/pump0", "set_speed", BROKEN)
+    machine.until("the third failure", lambda: machine.log().count("[CallRouter] Call failed") >= 2)
+    machine.hang()
+    machine.until("the fault", lambda: "times in a row" in machine.log())
+    time.sleep(0.3)
+    reply = machine.press().done()
+    assert machine.received()[-2:] == BOTH, reply
+    assert machine.mode() == "FAULT"
+
+    # Again, in FAULT: it is matched against AUTO, where FAULT was entered from.
+    before = len(machine.received())
+    machine.press().done()
+    assert machine.received()[before:] == BOTH
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_no_output_is_left_out_whenever_the_stop_comes(start: Start, site: str) -> None:
+    """Healthy providers: the change takes a few ms, and the stop comes 0 to 12 ms after it."""
+    machine = start({site: hook(*[RIG_PUMP] * 8, HEATER, PUMP)})
+    when = random.Random(4)
+    for number in range(120):
+        before = len(machine.received())
+        change = machine.enter("FAULT")
+        time.sleep(when.random() * 0.012)
+        stop = machine.press()
+        change.done()
+        assert stop.done()["failed_actions"] == []
+        # What is sent last is the stop's whole sequence.
+        assert machine.received()[before:][-2:] == BOTH, f"round {number}"
+        machine.clear()
+        machine.enter("MANUAL").done()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="holds the latch's save with a named pipe")
+def test_a_stop_whose_save_is_slow_while_the_other_change_commits(start: Start) -> None:
+    machine = start({"before_transition": hook(RIG_PUMP, HEATER, PUMP)})
+    machine.press().done()
+    (latch,) = (machine.directory / "data" / "estop").glob("*.json")
+    machine.clear()
+    machine.enter("MANUAL").done()
+    before = len(machine.received())
+
+    pipe = latch.with_name(latch.name + ".tmp")
+    os.mkfifo(pipe)
+    rig = machine.process("rig")
+    rig.suspend()
+    change = machine.enter("FAULT")
+    time.sleep(0.2)
+    stop = machine.press()
+    machine.until("the latch", lambda: machine.log().count("E-stop engaged") == 2)
+    rig.resume()
+    change.done()
+    assert machine.mode() == "FAULT"
+    assert machine.received()[before:] == [], "control: the latch holds the other change's calls"
+    assert stop.is_alive(), "control: the stop still waits for its save"
+    with pipe.open("rb") as reader:
+        reader.read()
+    stop.done()
+    assert machine.received()[before:] == BOTH
+
+
+def test_an_output_turned_on_by_hand_in_fault_is_turned_off(start: Start) -> None:
+    machine = start({"before_transition": hook(PUMP)})
+    machine.enter("FAULT").done()
+    turn_on = {"provider_id": "rig2", "device_id": "pump0", "function_id": 1}
+    on = {**turn_on, "args": {"rpm": {"type": "double", "double": 100.0}}}
+    requests.post(f"{machine.url}/v0/call", json=on, timeout=30).raise_for_status()
+    before = len(machine.received())
+    machine.press().done()
+    assert machine.received()[before:] == ["pump0/set_speed"]
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_a_stop_in_idle_makes_the_calls(start: Start, site: str) -> None:
+    machine = start({site: hook(HEATER, PUMP)})
+    machine.enter("IDLE").done()
+    reply = machine.press().done()
+    assert (machine.received(), reply["failed_actions"], machine.mode()) == (BOTH, [], "FAULT")
+
+
+def test_its_calls_pass_allowed_modes_and_min_interval(start: Start) -> None:
+    """As its ladder's do. `service` is allowed in MANUAL only, `pulse` once in 10 minutes."""
+    calls = [call("rig2/heater0", "service", {}), call("rig2/heater0", "pulse", {"level": 0})]
+    machine = start({"before_transition": hook(*calls)})
+    for _ in range(2):
+        assert machine.press().done()["failed_actions"] == []
+    assert machine.received() == ["heater0/service", "heater0/pulse"] * 2
+
+
+def test_two_presses_at_once_each_make_the_whole_sequence(start: Start) -> None:
+    machine = start({"before_transition": hook(HEATER, PUMP), "after_transition": hook(PUMP)})
+    presses = [machine.press(), machine.press()]
+    for stop in presses:
+        assert stop.done()["failed_actions"] == []
+    assert machine.received() == [*BOTH, "pump0/set_speed"] * 2
+
+
+def test_leaving_fault_while_the_stop_runs(start: Start) -> None:
+    """MANUAL and IDLE do not keep a call from being made, and the stop ends in FAULT."""
+    machine = start({"before_transition": hook(RIG_PUMP, HEATER, PUMP)})
+    machine.enter("FAULT").done()
+    before = len(machine.received())
+    machine.hang()
+    sent = len(machine.received("rig"))
+    stop = machine.press()
+    machine.until("the call that hangs", lambda: len(machine.received("rig")) > sent)
+    machine.enter("MANUAL").done()
+    machine.enter("IDLE").done()
+    assert stop.is_alive(), "control: the stop had ended"
+    stop.done()
+    assert machine.received()[before:] == BOTH
+    assert machine.mode() == "FAULT"
+
+
+def test_a_press_during_a_providers_restart_and_one_after(start: Start) -> None:
+    machine = start({"before_transition": hook(RIG_PUMP, HEATER, PUMP)}, restart_after_ms=1500)
+    machine.process("rig").kill()
+    machine.until("the loss", lambda: "crashed" in machine.log())
+    reply = machine.press().done()
+    assert [(entry["device_handle"], entry["may_have_run"]) for entry in reply["failed_actions"]] == [
+        ("rig/pump0", False)
+    ], reply
+    assert (machine.received("rig"), machine.received()) == ([], BOTH)
+
+    machine.until("the restart", lambda: "Provider restarted successfully: rig" in machine.log())
+    assert machine.press().done()["failed_actions"] == []
+    assert (machine.received("rig"), machine.received()) == (["pump0/set_speed"], BOTH * 2)
+
+
+def test_no_hook_that_matches_is_said_in_the_log(start: Start) -> None:
+    machine = start({"before_transition": hook(HEATER, PUMP, from_mode="AUTO")})
+    reply = machine.press().done()
+    assert (machine.received(), reply["failed_actions"]) == ([], [])
+    line = "E-stop drove nothing: its plan drives no actuating output, and no -> FAULT hook matches MANUAL"
+    machine.until("the log line", lambda: line in machine.log())
+
+
+def test_the_log_does_not_say_that_the_stops_own_calls_were_not_made(start: Start) -> None:
+    machine = start({"before_transition": hook(HEATER), "after_transition": hook(PUMP)})
+    machine.press().done()
+    machine.until("the end", lambda: "E-stop ladder=none" in machine.log())
+    assert "not made" not in machine.log()
+    assert "E-stop drove rig2/heater0/set_duty (-> FAULT hook)" in machine.log()
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_with_a_declared_safe_state_the_hooks_stay_held(start: Start, site: str) -> None:
+    machine = start({site: hook(RIG_PUMP, HEATER, PUMP)}, safe_state={"hooks": [PUMP]})
+    machine.hang()
+    change = machine.enter("FAULT")
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    reply = machine.press().done()
+    change.done()
+    assert machine.received() == ["pump0/set_speed"], "only the declared call"
+    machine.press().done()
+    assert machine.received() == ["pump0/set_speed"] * 2
+    assert (reply["software_safe_state"], reply["safe_state_achieved"], reply["failed_actions"]) == ("hooks", True, [])

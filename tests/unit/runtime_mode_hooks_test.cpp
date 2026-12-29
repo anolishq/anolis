@@ -111,9 +111,9 @@ TEST(RuntimeModeHooksTest, FaultHookFailureWithFailOnErrorTrueStillIssuesTheRema
     expect_fault_hooks_all_run("anolis-542-explicit", "        fail_on_error: true\n");
 }
 
-// #1193: a stop that drives nothing itself lists the FAULT hooks that failed. A
-// change to FAULT at the same time has a list of its own, and neither gets the
-// other's calls. Whichever commits second may have run no hook at all.
+// #1193, #1195: a stop whose plan drives nothing makes the FAULT hook calls and
+// lists those that failed. A change to FAULT at the same time has a list of its
+// own, and neither gets the other's calls.
 TEST(RuntimeModeHooksTest, AStopAndAModeChangeAtOnceEachListTheirOwnFailedHooks) {
     const auto rig = fresh_rig("anolis-1193-at-once");
     anolis::runtime::Runtime runtime(
@@ -149,9 +149,8 @@ TEST(RuntimeModeHooksTest, AStopAndAModeChangeAtOnceEachListTheirOwnFailedHooks)
         };
         const auto by_stop = failed(stop.failed_hook_calls);
         const auto by_change = failed(of_change);
-        EXPECT_TRUE(by_stop == 0 || by_stop == 2) << by_stop;
+        EXPECT_EQ(by_stop, 2) << "the stop did not make every call";
         EXPECT_TRUE(by_change == 0 || by_change == 2) << by_change;
-        EXPECT_GE(by_stop + by_change, 2);
         EXPECT_EQ(stop.failed_hook_calls.size(), static_cast<size_t>(by_stop)) << "a stop's own calls are not held";
     }
     runtime.shutdown();

@@ -850,3 +850,17 @@ TEST_F(ModeManagerTest, RequestsAtOnceDoNotMixTheirFailedHookCalls) {
         ASSERT_EQ(noted, 2) << "the requests did not overlap";
     }
 }
+
+// #1195: what a stop matches a hook's `from` against.
+TEST_F(ModeManagerTest, FaultRemembersTheModeItWasEnteredFrom) {
+    std::string error;
+    EXPECT_EQ(mode_manager_->fault_entered_from(), RuntimeMode::MANUAL) << "not in FAULT: the current mode";
+    ASSERT_TRUE(mode_manager_->set_mode(RuntimeMode::AUTO, error)) << error;
+    EXPECT_EQ(mode_manager_->fault_entered_from(), RuntimeMode::AUTO);
+    ASSERT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, error)) << error;
+    EXPECT_EQ(mode_manager_->fault_entered_from(), RuntimeMode::AUTO);
+    ASSERT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, error)) << error;
+    EXPECT_EQ(mode_manager_->fault_entered_from(), RuntimeMode::AUTO) << "a request in FAULT changes nothing";
+    ASSERT_TRUE(mode_manager_->set_mode(RuntimeMode::MANUAL, error)) << error;
+    EXPECT_EQ(mode_manager_->fault_entered_from(), RuntimeMode::MANUAL);
+}

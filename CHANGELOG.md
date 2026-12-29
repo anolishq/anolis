@@ -53,7 +53,7 @@ commit messages only.
   latch holds is listed too, with `may_have_run: false`. A client that validates
   responses against an older copy of the OpenAPI file refuses the new key.
 - The reply of `POST /v0/estop` has `failed_actions`, the calls of the `FAULT`
-  hooks that the stop let run and that did not succeed (#1193). On a machine
+  hooks that the stop made and that did not succeed (#1193). On a machine
   whose safe state drives no output, those hooks are all that turns the outputs
   off, and the reply was the same whether they worked or not. It is `[]` when the
   stop's own plan drives any output, since the latch then holds the hooks. A client that validates responses against an
@@ -226,6 +226,14 @@ commit messages only.
 
 ### Fixed
 
+- A software stop on an automation machine without a declared safe state no longer
+  keeps an output on (#1195). When it came while another change to `FAULT` was still
+  sending its hooks, its latch refused the rest of those calls and the stop made none
+  itself. The stop now makes the calls of the matching `-> FAULT` hooks on every
+  press, in `FAULT` and `IDLE` too, and enters `FAULT` after them. They pass
+  `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do. These
+  hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
+  calls. Nothing changes for a machine whose `safety.safe_state` drives an output.
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert

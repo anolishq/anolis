@@ -96,8 +96,8 @@ only increments 1 and 2 change behaviour.
    anolishq/anolis-workbench#644).
 
 The latch refuses every function not declared READ, CONFIG included, manual
-calls included. Safe-state calls are exempt, and so is the FAULT-entry hook a
-software stop with no declared safe state lets through (#251).
+calls included. Safe-state calls are exempt, and so are the FAULT hook calls that a
+software stop with no declared safe state makes itself (#251, #1195).
 
 The runtime never:
 

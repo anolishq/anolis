@@ -44,6 +44,9 @@ const char* mode_to_string(RuntimeMode mode);
  */
 std::optional<RuntimeMode> string_to_mode(const std::string& str);
 
+/** Whether a hook's `from` or `to` matches `mode`: it names it, or is empty or "*". */
+bool mode_filter_matches(const std::string& filter, RuntimeMode mode);
+
 /**
  * A mode-transition hook call that did not succeed: it failed, was refused, or
  * was not made because the e-stop latch holds actuation (#1184).
@@ -115,6 +118,13 @@ public:
      * Get current runtime mode (thread-safe).
      */
     RuntimeMode current_mode() const;
+
+    /**
+     * The mode FAULT was entered from while the mode is FAULT, else the current
+     * mode: what the `from` of a -> FAULT hook is matched against for a software
+     * stop, which can come in FAULT too (#1195). One reading of both.
+     */
+    RuntimeMode fault_entered_from() const;
 
     /**
      * Check if currently in IDLE mode (thread-safe).
@@ -254,7 +264,8 @@ private:
 
     mutable std::mutex mutex_;
     RuntimeMode current_mode_;
-    std::uint64_t auto_entries_;  // commits into AUTO, and starting in it
+    RuntimeMode fault_entered_from_;  // at the last commit into FAULT
+    std::uint64_t auto_entries_;      // commits into AUTO, and starting in it
     // FAULT requests between validation and their commit (or return).
     int fault_requests_pending_ = 0;
     // Transitions out of AUTO between validation and their commit (or return).

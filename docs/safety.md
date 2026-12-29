@@ -416,9 +416,8 @@ header; see [install-sh.md](deploy/install-sh.md#after-installing).
 > only for the autonomous path; `POST /v0/estop` runs `safety.safe_state`, which
 > is a separate declaration the gate never checks. Declaring only the hook
 > leaves the software stop's ladder driving nothing. With nothing to drive, the
-> stop's own entry into FAULT runs the `-> FAULT` hooks that match the mode it
-> was pressed in — in IDLE only the `after_transition` ones, because the IDLE
-> gate refuses `before_transition` calls — and reports
+> stop makes the calls of the `-> FAULT` hooks that match the mode it was pressed
+> in ([below](#a-stop-without-a-declared-safe-state)) and reports
 > `safe_state_achieved: false`: the runtime cannot
 > tell whether those hooks make the machine safe. The same holds when
 > `safety.safe_state` is declared but none of it can drive an actuating output
@@ -465,8 +464,8 @@ is the thing that has failed.
    software stop: it runs the declared safe-state ladder and
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
-   Its calls, and the `FAULT` hooks it lets through when no safe state is
-   declared, go ahead of every request that waits for the same provider: polls,
+   Its calls, and those of the `FAULT` hooks when no safe state is declared, go
+   ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
    It requires the runtime, the providers, and the bus to be working. A device
@@ -492,15 +491,41 @@ Per principle 5, the software stop does not replace the hardware emergency stop
 or interlocks. A machine that declares no software safe-state
 (`safety.safe_state`) reports `software_safe_state: "none"` and still latches,
 but its ladder performs no safe-state actuation at all. On an automation machine
-the stop's entry into FAULT still runs the matching `-> FAULT` mode-transition
-hooks; the stop does not count them as a safe state. Its reply lists the hook
-calls that did not succeed in `failed_actions` (#1193): an output such a call
-turns off may still be on, so check it on the machine and cut its power if it is.
-`may_have_run` says whether the call may have reached the device. **An empty list
-does not show that the outputs are off.** It is empty when the hooks worked, and
-also when no hook matched or when another change to `FAULT` came first, since this
-stop then runs none. The latch also holds the calls which that change had still to
-make. The reply is the same in each case, so check the outputs.
+the stop makes the calls of the matching `-> FAULT` hooks instead; it does not count
+them as a safe state.
+
+### A stop without a declared safe state
+
+On an automation machine whose `safety.safe_state` drives no actuating output, the
+matching `-> FAULT` mode-transition hooks are what the stop has (#1195). It makes
+their calls itself, `before_transition` first and then `after_transition`, in the
+order of the config, and enters `FAULT` after the last one. They pass the gates that a
+declared safe state's calls pass: the latch, `IDLE`, `allowed_modes` and
+`min_interval_ms`. The latch refuses the hook calls of any other change to `FAULT`
+that is under way, so each output gets the stop's call last.
+
+- **Every press makes the calls**, also when the runtime is in `FAULT` already. That
+  turns off an output someone turned on by hand in `FAULT`. After a provider came
+  back, a second press sends the calls to it.
+- **The calls have to be safe to repeat.** A hook that opens a valve for a moment or
+  doses does so on every press.
+- **A device held as lost is called too**, unlike with a declared safe state: its
+  return re-asserts nothing here.
+- **`from` is matched** against the mode the stop was pressed in, or in `FAULT`
+  against the mode `FAULT` was entered from. A machine whose only hook is
+  `from: AUTO` gets nothing from a stop in `MANUAL`; the log says "E-stop drove
+  nothing". Leave `from` out to cover every mode.
+- **A press takes as long as its calls**, with about one `timeout_ms` for each
+  provider that does not answer, in `FAULT` too. Presses queue: a second one starts
+  when the first has ended.
+- **One physical device behind two providers** can get its calls in either order. The
+  runtime orders the calls to each provider, not between them.
+
+The reply lists the calls that did not succeed in `failed_actions` (#1193): an output
+such a call turns off may still be on, so check it on the machine and cut its power if
+it is. `may_have_run` says whether the call may have reached the device. **An empty
+list does not show that the outputs are off.** It is empty when the calls worked, and
+also when no hook matched. The reply is the same in both cases, so check the outputs.
 
 **A declared `safety.safe_state` has to cover every output.** Once it drives any, or
 when it uses `safe_state.hooks` at all, the latch holds the actuating `FAULT` hooks,

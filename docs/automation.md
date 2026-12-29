@@ -257,10 +257,12 @@ to a safe value:
 > This hook is **not** the software stop's safe state. `POST /v0/estop` runs
 > `safety.safe_state`, which this gate does not check — declare both. A machine
 > with the hook and no `safety.safe_state` passes the gate while its software stop
-> has no safe state of its own: the stop runs this hook on its way into FAULT
-> (except in IDLE, where the IDLE gate refuses `before_transition` calls) and
+> has no safe state of its own: the stop then makes the calls of this hook itself, on
+> every press and in any mode, IDLE and FAULT included, and
 > reports `safe_state_achieved: false`. Once `safety.safe_state` declares a rung,
-> the stop's latch refuses this hook and the rung alone drives the outputs.
+> the stop's latch refuses this hook and the rung alone drives the outputs. See
+> [safety.md](safety.md#a-stop-without-a-declared-safe-state) for what such a hook
+> has to allow for.
 
 A hook of a transition into `AUTO`, `FAULT -> MANUAL` or `IDLE -> MANUAL` is also
 refused once a FAULT has been requested since its transition was requested. If
@@ -306,7 +308,7 @@ to `FAULT`. The list holds only this request's own hook calls. It is empty when
 every call succeeded, when no hook matched, and when the runtime was in that mode
 already. If another change to `FAULT` came first, also while this one was under
 way, the hook calls that failed there are in the reply of that `POST /v0/mode` or
-`POST /v0/estop`, whose `failed_actions` lists the `FAULT` hooks it let run (#1193).
+`POST /v0/estop`, whose `failed_actions` lists the `FAULT` hook calls it made (#1193).
 They are only in the log if the runtime itself made the change, as for a fault in
 the tree.
 

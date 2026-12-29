@@ -39,14 +39,25 @@ std::optional<RuntimeMode> string_to_mode(const std::string &str) {
     return std::nullopt;  // Strict validation - no silent defaults
 }
 
+bool mode_filter_matches(const std::string &filter, RuntimeMode mode) {
+    return filter.empty() || filter == "*" || filter == mode_to_string(mode);
+}
+
 ModeManager::ModeManager(RuntimeMode initial_mode)
-    : current_mode_(initial_mode), auto_entries_(initial_mode == RuntimeMode::AUTO ? 1 : 0) {
+    : current_mode_(initial_mode),
+      fault_entered_from_(initial_mode),
+      auto_entries_(initial_mode == RuntimeMode::AUTO ? 1 : 0) {
     LOG_INFO("[ModeManager] Initialized in " << mode_to_string(initial_mode) << " mode");
 }
 
 RuntimeMode ModeManager::current_mode() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return current_mode_;
+}
+
+RuntimeMode ModeManager::fault_entered_from() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return current_mode_ == RuntimeMode::FAULT ? fault_entered_from_ : current_mode_;
 }
 
 std::uint64_t ModeManager::auto_entries() const {
@@ -323,6 +334,9 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
         }
 
         current_mode_ = new_mode;
+        if (new_mode == RuntimeMode::FAULT) {
+            fault_entered_from_ = previous_mode;
+        }
         auto_entries_ += new_mode == RuntimeMode::AUTO ? 1 : 0;
         pending.end_locked();
         after_callbacks.begin_locked(previous_mode == RuntimeMode::AUTO);
