@@ -3604,7 +3604,7 @@ _refuse_data_in_prefix() {
 
     # runs/ and estop/ too, for one that is a link to somewhere else.
     for dir in ${dd:+"${dd}" "${dd}/runs" "${dd}/estop"} "${prefix}"/anolis-data{,/runs,/estop}; do
-        real=$(realpath -mL -- "${dir}") || die "uninstall: cannot resolve ${dir}; ${state}"
+        real=$(realpath -mL -- "${dir}") || die "uninstall: cannot resolve ${dir}; ${state}${back:+. ${back}}"
         [[ -d "${real}" && "${real}/" == "${prefix}/"* && "${real}/" != "${prefix}/anolis-data/"* ]] || continue
         [[ "${dir##*/}" == @(runs|estop) || ! "${real#"${prefix}"}" =~ ${own} ]] || continue
         ! _holds_files "${real}" || dirs+=("${real}")
@@ -3616,14 +3616,14 @@ _refuse_data_in_prefix() {
     mapfile -d '' -t found < <(cd -- "${prefix}" && LC_ALL=C find . -regextype posix-extended -path ./anolis-data -prune -o ! -type d \
         -regex '.*/(estop/[^/]*\.json|runs/(index\.jsonl|[^/]*\.events\.jsonl))' -printf '%h\0' && printf 'end\0')
     [[ ${#found[@]} -gt 0 && "${found[-1]}" == end ]] \
-        || die "uninstall: could not search ${prefix} for run journals and latched stops; ${state}"
+        || die "uninstall: could not search ${prefix} for run journals and latched stops; ${state}${back:+. ${back}}"
     unset 'found[-1]'
     dirs+=("${found[@]/#./"${prefix}"}")
 
     [[ ${#dirs[@]} -gt 0 ]] || return 0
     log_err "uninstall: ${prefix} holds recorded data outside ${prefix}/anolis-data, the one directory an uninstall keeps; ${state}"
-    if [[ -z "${back}" ]]; then
-        log_info "Stop the runtime first, and leave it stopped: without its data it cannot record the open run, and it starts without a latched stop."
+    if [[ "${state}" != stopped* ]]; then
+        log_info "Stop the runtime first, and leave it stopped: without its data it cannot record the open run, and it can start without a latched stop."
         log_info "  systemctl stop anolis-runtime"
     fi
     log_info "Move this out of ${prefix}, or delete it if you do not need it, and run --uninstall again:"
@@ -3738,11 +3738,10 @@ do_uninstall() {
         [[ -f "${SYSTEMD_DIR}/${name}" ]] || continue
         if systemctl stop "${name}" 2>/dev/null; then stopped+=("${name}"); else running+=("${name}"); fi
     done
-    if [[ -n "${real_prefix}" && ${#running[@]} -gt 0 ]]; then
-        _refuse_data_in_prefix "${real_prefix}" "could not stop ${running[*]}, and removed nothing"
-    elif [[ -n "${real_prefix}" && ${#stopped[@]} -gt 0 ]]; then
-        _refuse_data_in_prefix "${real_prefix}" "stopped ${stopped[*]}, and removed nothing" \
-            "To keep the install instead, leave the data where it is and start what was running again: systemctl start ${stopped[*]}"
+    if [[ -n "${real_prefix}" && $((${#running[@]} + ${#stopped[@]})) -gt 0 ]]; then
+        _refuse_data_in_prefix "${real_prefix}" \
+            "${running[*]:+could not stop ${running[*]}, }${stopped[*]:+stopped ${stopped[*]}, }and removed nothing" \
+            "${stopped[*]:+To keep the install instead, leave the data where it is and start what was running again: systemctl start ${stopped[*]}}"
     fi
     for name in "${INSTALL_UNITS[@]}"; do
         unit="${SYSTEMD_DIR}/${name}"

@@ -608,6 +608,8 @@ runtime:\n  data_dir: /x\n    y
 runtime:\n  data_dir: /x\n    y\n  name: z
 runtime:\n  data_dir: ~
 runtime:\n  data_dir: Null
+runtime:\n  data_dir: NULL
+runtime:\n  data_dir: null
 runtime:\n  data_dir: ""
 runtime:\n  data_dir:
 FORMS
@@ -748,6 +750,35 @@ FORMS
     [ "$status" -eq 1 ]
     [[ "${output}" == *"could not stop anolis-runtime.service, and removed nothing"* ]]
     [[ "${output}" == *"Stop the runtime first"* ]]
+}
+
+@test "1155: when one unit stops and the runtime does not, the refusal says both, and how to go back" {
+    _config "${P}/journal"
+    mkdir "${P}/journal"
+    _unit
+    cp "${SYSTEMD_DIR}/anolis-runtime.service" "${SYSTEMD_DIR}/anolis-telemetry-export.service"
+    systemctl() {
+        [[ "$1" == stop && "$2" == anolis-runtime.service ]] || return 0
+        touch "${P}/journal/x"
+        return 1
+    }
+    run _do_uninstall
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"could not stop anolis-runtime.service, stopped anolis-telemetry-export.service, and removed nothing"* ]]
+    [[ "${output}" == *"Stop the runtime first"* ]]
+    [[ "${output}" == *"systemctl start anolis-telemetry-export.service"* ]]
+}
+
+@test "1155: a search that fails after the units stopped says how to go back" {
+    [ "$(id -u)" -ne 0 ] || skip "root reads every directory"
+    _config ../anolis-data
+    _unit
+    systemctl() { [[ "$1" != stop ]] || { mkdir "${P}/locked"; chmod 000 "${P}/locked"; }; }
+    run _do_uninstall
+    chmod 700 "${P}/locked"
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"could not search ${P}"*"stopped anolis-runtime.service, and removed nothing"* ]]
+    [[ "${output}" == *"systemctl start anolis-runtime.service"* ]]
 }
 
 @test "1155: each directory is named once, whatever is beside it, and as the shell takes it" {

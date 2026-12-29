@@ -53,7 +53,7 @@ commit messages only.
   itself fills, such as `<prefix>/config`, only files in its `runs/` or `estop/`
   do. It also stops on a `runtime.yaml` the installer cannot read, such as one
   with an alias, a quoted key or its `runtime` block on one line, and names the
-  part and line: write it more plainly, or move the file out of the prefix.
+  part: write it more plainly, or move the file out of the prefix.
 
 ### Fixed
 

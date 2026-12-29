@@ -305,16 +305,19 @@ does not ship, such as a dropped provider, so that you can delete them.
 > names it: `--prefix /opt/anolsi`, a typo for a live `/opt/anolis`, stops
 > nothing and deletes nothing. A prefix that does not exist but that its units
 > run from is still uninstalled, units and environment files included. A refusal
-> changes nothing. If the run journal is on its own mount, unmount it first.
+> changes nothing, but for the second look below, which comes when the services
+> have been stopped. If the run journal is on its own mount, unmount it first.
 >
 > Only `<prefix>/anolis-data` is kept, so the uninstall also stops when there is
 > recorded data elsewhere under the prefix, and names each directory. It looks
 > before it changes anything, and once more when it has stopped the services and
-> removed nothing, for what the runtime recorded until then. Before you move
-> anything, stop the runtime with `systemctl stop anolis-runtime`, and leave it
-> stopped: without its data it cannot record the open run, and it starts without
-> a latched stop. Then move the directories out of the prefix, or delete them,
-> and run the uninstall again.
+> removed nothing, for what the runtime recorded until then. If a service will
+> not stop, the uninstall goes on when it finds no data, and what the runtime
+> first writes after that is deleted. Before you move anything, stop the runtime
+> with `systemctl stop anolis-runtime`, and leave it stopped: without its data
+> it cannot record the open run, and it can start without a latched stop. Then
+> move the directories out of the prefix, or delete them, and run the uninstall
+> again.
 >
 > It looks at the directory that `runtime.data_dir` in
 > `<prefix>/config/runtime.yaml` names, where any file counts but an empty
@@ -325,7 +328,7 @@ does not ship, such as a dropped provider, so that you can delete them.
 > with a file in its `runs/` or `estop/`.
 >
 > A `runtime.yaml` the installer cannot read stops the uninstall too, and it says
-> which part and line: the installer has no YAML parser, so an alias, a quoted
+> which part, with the line where one line is at fault: the installer has no YAML parser, so an alias, a quoted
 > key, a `runtime` block on one line, or a `data_dir` that is null, holds an
 > escape sequence or runs over two lines is refused. Write that part more
 > plainly, or move the file out of the prefix: with no `runtime.yaml`, only the
