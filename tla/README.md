@@ -28,8 +28,8 @@ The code paths it stands for are `core/control/mode_manager.cpp`,
 
 ## What it does not cover
 
-Device loss and the device-loss latch, provider supervision, ADPP, timing, argument
-validation, and failure counting. A provider is an environment that answers, and
+Device loss and the device-loss latch (see [Device loss model](#device-loss-model)),
+provider supervision, ADPP, timing, argument validation, and failure counting. A provider is an environment that answers, and
 one output on one provider stands for the machine.
 
 Hooks are abstracted hard. A leave-AUTO hook makes the output safe unless the
@@ -58,6 +58,50 @@ a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
 only says a FAULT request is not refused at its commit and not overtaken by a
 recovery.
 
+## Device loss model
+
+`DeviceLoss.tla` (#794) is a second bounded model, of how one device's loss is
+noticed, latched and its safe state re-asserted:
+
+- the state cache's reads deciding reachability edges: the first failure since the
+  device was last back, again if the outage worsens to a transport failure (#764),
+  a return, and a provider that did not answer, which is not a device loss (#301)
+- the delivery of those edges to the device-loss latch, in the order they were
+  decided or in any order, as a poll thread and a post-call read can (#403)
+- the latch: engaging on a transport loss, stale edges, and a re-arm that releases
+  only a device whose newest edge is not a transport loss (#765); without
+  automation, a return releases instead (#565)
+- the re-assert worker, one at a time, a device already waiting not queued twice
+- a restart that drops the device, sending a transport loss if it was not answering
+  (#801), and lists it again with what the cache kept of it (#424)
+- the tree's call, which the router refuses for a latched device (#285)
+
+The code paths it stands for are `core/state/state_cache.cpp` (`poll_device`,
+`update_device_state`, `rebuild_poll_configs`), `core/control/device_loss_latch.cpp`,
+`core/control/reissue_worker.cpp` and the re-arm in `core/runtime/runtime.cpp`.
+
+Delivery order is a constant. With edges delivered in the order they were decided
+every property holds. Delivered in any order, `ReassertAfterReturn` fails: a device
+that comes back, then reports a loss it answered while an earlier transport loss
+is still in flight, gets no re-assert, and a re-arm then releases it (#1164). With
+automation on, a re-arm in such a race also breaks `ReassertAfterLastReturn`. The
+out-of-order configurations check the other properties, and
+`regressions/device-loss-issue-1164.cfg` pins the gap. The latch's stale-edge
+rules run only out of order, so `ReassertAfterLastReturn` without automation is
+what checks them.
+
+The tree's call is one step, so `NoTreeCallToLatched` pins only that the router's
+refusal is in place; the gap between its check and its send is covered by tests,
+as in `ModeDispatch.tla`. A re-arm changes nothing without automation, where there
+is no AUTO to enter.
+
+It does not cover: more than one device; the re-assert's own calls, which are
+assumed to run; the runtime shutting down, which suppresses loss edges (#350); the
+expected-loss log (#483); the events the cache emits; and AUTO waiting for a
+returning device's re-assert (kernel RFC, D9), which comes with kernel step 8
+(#1165). Reads are bounded by `MaxReads`, and a restart drops the device at most
+once.
+
 ## Run it
 
 ```sh
@@ -75,9 +119,9 @@ mismatch.
   changes. Add a new one instead, and say why in the PR.
 - A new invariant needs a regression that makes it fail. The invariant set is pinned
   in `check.py`.
-- `check.py` requires the exact content of the two passing configurations. Invariant
-  and guard text in `ModeDispatch.tla` is not frozen, so a reviewer has to read any
-  change to that file.
+- `check.py` requires the exact content of every passing configuration. Invariant
+  and guard text in `ModeDispatch.tla` and `DeviceLoss.tla` is not frozen, so a
+  reviewer has to read any change to either file.
 - State counts are pinned in `check.py`. If one changes, say why in the PR.
 - Every action must be taken at least once. An action that never fires is a dead
   part of the model.

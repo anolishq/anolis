@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import signal
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from tests.integration import (
     signal_fault_injection_suite,
     signal_handling_suite,
     simulation_devices_suite,
+    simulator_example_suite,
 )
 from tests.integration.automation_suite import (
     AUTOMATION_CHECKS,
@@ -256,6 +258,66 @@ def test_auto_refused_without_safe_state_hooks(
         assert tester.manual_actuation_ok()
     finally:
         tester.cleanup()
+
+
+@pytest.fixture
+def simulator_example(
+    runtime_exe: Path, provider_exe: Path, unique_port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    simulator_example_suite.lay_out(tmp_path, provider_exe, unique_port)
+    monkeypatch.chdir(tmp_path)
+    example = simulator_example_suite.SimulatorExample(runtime_exe, provider_exe, http_port=unique_port)
+    try:
+        yield example
+    finally:
+        example.cleanup()
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("check", simulator_example_suite.CHECKS)
+def test_simulator_example(simulator_example: simulator_example_suite.SimulatorExample, check) -> None:
+    check(simulator_example)
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("function", ["set_setpoint", "set_mode"])
+def test_simulator_example_check_catches_a_broken_tree(
+    simulator_example: simulator_example_suite.SimulatorExample, tmp_path: Path, function: str
+) -> None:
+    simulator_example_suite.break_function(tmp_path, function)
+    with pytest.raises(AssertionError, match="not reached: 30 C in closed mode"):
+        simulator_example_suite.check_follows_parameter(simulator_example)
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(60)
+def test_simulator_example_checks_clean(
+    simulator_example: simulator_example_suite.SimulatorExample, runtime_exe: Path
+) -> None:
+    for command in (
+        ["./bin/anolis-provider-sim", "--check-config", "examples/automation/provider-sim.yaml"],
+        [str(runtime_exe), "--check-config", str(simulator_example_suite.CONFIG)],
+    ):
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        assert result.returncode == 0, result.stdout
+        assert "Config valid" in result.stdout
+        assert "[WARN]" not in result.stdout and "[ERROR]" not in result.stdout, result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(60)
+def test_snippets_that_name_the_example_tree_load(
+    simulator_example: simulator_example_suite.SimulatorExample, runtime_exe: Path, tmp_path: Path
+) -> None:
+    failures = {}
+    for config in simulator_example_suite.configs_from_snippets(tmp_path):
+        command = [str(runtime_exe), "--check-config", str(config)]
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        if result.returncode != 0:
+            failures[config.name] = result.stdout.splitlines()[-1]
+    assert not failures
 
 
 @pytest.mark.integration

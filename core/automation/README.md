@@ -48,6 +48,8 @@ Typed context fields consumed by BT nodes:
 - `call_router` (required): write path for `CallDevice`
 - `provider_registry` (required): execution dependency for `CallRouter::execute_call`
 - `parameter_manager` (optional): read path for `GetParameter`
+- `now_ms` (the monotonic clock unless set): the time `PeriodicPulseWindow`,
+  `RequestedPulseWindow` and `EmitOnChangeOrInterval` schedule by
 
 **Important:** We pass **references**, not full snapshots, for efficiency.
 StateCache's `get_signal_value()` is thread-safe. This design is acceptable because:
@@ -80,7 +82,9 @@ Base classes for Anolis-specific BT nodes:
 - `EmitOnChangeOrIntervalNode` - Gates command emission by change/keepalive
 - `BuildArgsJsonNode` - Builds JSON args payload from typed slots
 
-All nodes registered with BehaviorTree.CPP factory.
+All nodes are registered by `register_nodes()`. A change to one's name, kind or
+ports changes `schemas/automation/node-model.xml`, a published contract
+(`docs/contracts/node-model-baseline.md`).
 
 ## Safety Disclaimer
 
@@ -92,16 +96,25 @@ FAULT mode is _policy_, not a certified safety mechanism.
 
 ## Demo & Documentation
 
-Demo behavior tree available at: `tests/integration/fixtures/behaviors/demo.xml`
+Example behavior tree and configs: `examples/automation/`
 Full documentation: `docs/automation.md`
 
-Enable automation in `anolis-runtime.yaml`:
+Enable automation in `examples/anolis-runtime.yaml`:
 
 ```yaml
 automation:
   enabled: true
-  behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  behavior_tree: automation/temperature-ramp.xml
+  parameters:
+    - name: temp_setpoint
+      type: double
+      default: 30.0
+      min: 20.0
+      max: 60.0
 ```
+
+The runtime refuses `AUTO` without a fault hook, and this tree heats `tempctl0`:
+copy the hook and the `safety` block from `examples/automation/anolis-runtime.yaml`.
 
 ## References
 
