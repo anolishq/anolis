@@ -1,0 +1,59 @@
+{
+  "cases": [
+    {
+      "id": "dev0",
+      "written": "dev0",
+      "stored": "dev0"
+    },
+    {
+      "id": "a\\b",
+      "written": "a\\b",
+      "stored": "a\\b"
+    },
+    {
+      "id": "a\\\\b",
+      "written": "a\\\\b",
+      "stored": "a\\\\b"
+    },
+    {
+      "id": "dev\\",
+      "written": "dev\\_",
+      "stored": "dev\\_"
+    },
+    {
+      "id": "dev\\\\",
+      "written": "dev\\\\_",
+      "stored": "dev\\\\_"
+    },
+    {
+      "id": "a\\,b",
+      "written": "a\\\\,b",
+      "stored": "a\\,b"
+    },
+    {
+      "id": "a\\=b",
+      "written": "a\\\\=b",
+      "stored": "a\\=b"
+    },
+    {
+      "id": "a\\ b",
+      "written": "a\\\\ b",
+      "stored": "a\\ b"
+    },
+    {
+      "id": "a,b=c d",
+      "written": "a\\,b\\=c\\ d",
+      "stored": "a,b=c d"
+    },
+    {
+      "id": "a\nb",
+      "written": "a\\nb",
+      "stored": "a\\nb"
+    },
+    {
+      "id": "",
+      "written": "(invalid)",
+      "stored": "(invalid)"
+    }
+  ]
+}

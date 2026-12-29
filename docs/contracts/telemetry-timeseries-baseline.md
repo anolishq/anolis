@@ -43,6 +43,8 @@ own companion baseline: `telemetry-health-timeseries-baseline.md`.
 All required tags are non-empty strings. An id that is empty, or has
 nothing left after escaping, is written as `(invalid)`. Escaping drops control
 characters, except `\n`, `\r` and `\t`, which become two visible characters.
+An id that ends in a backslash gets an `_` after it (`dev\` is stored as
+`dev\_`), because InfluxDB refuses such a tag value and the whole batch with it.
 
 ## Required fields
 
