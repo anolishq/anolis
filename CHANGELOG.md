@@ -275,10 +275,10 @@ commit messages only.
   it as a call does; it was refused there.
 - `CallDevice` no longer sends a whole number from 2^63 to 2^64 - 1 in its `args`
   as a negative one (#1183). For an `int64` or `double` argument 2^64 - 1 went out
-  as -1, inside limits of -10 to 10 too. Such a call is now refused, and the
-  message has the number from the tree. A `uint64` argument takes every value up
-  to 2^64 - 1; those from 2^63 were refused as negative. The check at start that
-  compares a tree with the machine reports the same literals.
+  as -1, inside limits of -10 to 10 too. Such a call is now refused and counts as
+  a failed one, and the message has the number from the tree. A `uint64` argument
+  takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
+  check at start that compares a tree with the machine reports the same literals.
 
 ## [0.20.0] - 2026-12-28
 
