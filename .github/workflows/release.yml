@@ -568,6 +568,35 @@ jobs:
             '{schema_version: $schema_version, repo: $repo, component: $component, version: $version, tag: $tag, asset: $asset, sha256: $sha256, source_schema_path: $source_schema_path, source_baseline_path: $source_baseline_path, source_fixture_manifest_path: $source_fixture_manifest_path}' \
             > runtime-http-schema-manifest.json
 
+      - name: Package simulator automation example artifact
+        # Laid out as docs/quickstart-simulator.md extracts it, beside bin/ (#820).
+        id: example_package
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          EXAMPLE_ARTIFACT="anolis-${VERSION}-simulator-automation.tar.gz"
+          RUNTIME_CONFIG_PATH="examples/automation/anolis-runtime.yaml"
+          PROVIDER_CONFIG_PATH="examples/automation/provider-sim.yaml"
+          TREE_PATH="examples/automation/temperature-ramp.xml"
+
+          mkdir -p example-staging/examples/automation
+          cp "${RUNTIME_CONFIG_PATH}" "${PROVIDER_CONFIG_PATH}" "${TREE_PATH}" example-staging/examples/automation/
+          tar -czf "${EXAMPLE_ARTIFACT}" -C example-staging examples
+          echo "artifact=${EXAMPLE_ARTIFACT}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify simulator automation example artifact
+        # Check both configs from an extract beside bin/, as a user has it. A
+        # warning fails it too.
+        run: |
+          VERIFY_DIR=$(mktemp -d)
+          tar -xzf "${{ steps.example_package.outputs.artifact }}" -C "${VERIFY_DIR}"
+          mkdir "${VERIFY_DIR}/bin"
+          cp "${{ steps.binaries.outputs.runtime }}" "${{ steps.binaries.outputs.provider }}" "${VERIFY_DIR}/bin/"
+          cd "${VERIFY_DIR}"
+          ./bin/anolis-provider-sim --check-config examples/automation/provider-sim.yaml > check.log 2>&1 || { cat check.log; exit 1; }
+          ./bin/anolis-runtime --check-config examples/automation/anolis-runtime.yaml >> check.log 2>&1 || { cat check.log; exit 1; }
+          cat check.log
+          if grep -E '\[(WARN|ERROR)\]' check.log; then exit 1; fi
+
       - name: Upload contract artifacts to release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
@@ -582,6 +611,7 @@ jobs:
             machine-profile-schema-manifest.json
             anolis-*-runtime-http-schema.tar.gz
             runtime-http-schema-manifest.json
+            anolis-*-simulator-automation.tar.gz
 
   validate-artifact:
     name: Validate release artifact

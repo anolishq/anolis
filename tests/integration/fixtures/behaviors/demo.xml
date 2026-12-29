@@ -1,20 +1,14 @@
 <?xml version="1.0"?>
 <root BTCPP_format="4">
     <!-- 
-     Demo Behavior Tree
-    
-    This BT demonstrates basic automation with anolis-provider-sim:
-    1. Check tempctl0 temperature quality
-    2. Ramp through multiple temperature setpoints using JSON args
-    3. If STALE/FAULT, log and halt
-    
-    Device: tempctl0 (simulated temperature controller)
-    Signals: tc1_temp, tc2_temp (thermocouple readings)
-    Functions: set_setpoint(value: double)
-    
-    Args format: JSON object string, e.g., '{"target":30.0}'
-    Validation: Handled by CallRouter using ArgSpec metadata
-    
+    Fixture for the automation suite (automation_suite.py), which needs a tree
+    that loads and ticks. To learn from a tree, read
+    examples/automation/temperature-ramp.xml instead.
+
+    Every tick it checks that tc1_temp has quality OK, then sends set_setpoint
+    25 and 30 one after the other. If the quality is not OK the tick ends in
+    FAILURE with nothing sent. It uses none of the readings, and it leaves
+    tempctl0 in open mode, where a setpoint does not move the temperature.
     -->
 
     <BehaviorTree ID="TempRampSequence">

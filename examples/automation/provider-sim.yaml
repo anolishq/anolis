@@ -1,0 +1,10 @@
+# The simulated hardware: one temperature controller. The simulator adds a
+# chaos_control device for injecting faults.
+devices:
+  - id: tempctl0
+    type: tempctl
+    initial_temp: 23.0
+
+simulation:
+  mode: non_interacting
+  tick_rate_hz: 10.0
