@@ -1587,10 +1587,11 @@ components:
             alike. The mode changed all the same. Empty when every call
             succeeded, when no hook matched, and when the runtime was in this
             mode already, since then no hook runs. If another change to FAULT
-            came first, also while this one was under way, the calls that failed
-            there are in that request's reply, or only in the log if the runtime
-            made the change itself. So an empty list does not show that the
-            outputs are off. The runtime always sends it;
+            came first, also while this one was under way, the hook calls that
+            failed there are in the reply of that POST /v0/mode, or only in the
+            log if a software stop or the runtime itself made the change. So an
+            empty list does not show that the outputs are off. The runtime always
+            sends it;
             it is not in `required` so that responses recorded before it existed
             still validate.
           items:

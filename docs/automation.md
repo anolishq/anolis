@@ -300,11 +300,12 @@ when the config gives no name), `error`, `cause` and `may_have_run`, which is
 holds.
 
 **An empty list does not show that the outputs are off**, so check them after going
-to `FAULT`. The list holds only calls that this request made. It is empty when
+to `FAULT`. The list holds only this request's own hook calls. It is empty when
 every call succeeded, when no hook matched, and when the runtime was in that mode
 already. If another change to `FAULT` came first, also while this one was under
-way, the calls that failed there are in that request's reply, or only in the log if
-the runtime made the change itself, as for a fault in the tree.
+way, the hook calls that failed there are in the reply of that `POST /v0/mode`. They
+are only in the log if a software stop made the change, or the runtime itself, as
+for a fault in the tree.
 
 Supported types:
 
