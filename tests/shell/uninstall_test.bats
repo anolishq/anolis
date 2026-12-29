@@ -12,10 +12,11 @@
 # prefix's children by glob, which turns an empty or `//` prefix into every
 # top-level directory on the machine.
 #
-# rm and mv are stubbed in every test: each call is recorded, and carried out
+# rm, rmdir and mv are stubbed in every test: each call is recorded, and carried out
 # only when every path operand lies strictly inside this test's fixture. A
 # refusal test therefore cannot delete anything even when the guard under test
-# is broken -- the guard must not be its own test's safety.
+# is broken -- the guard must not be its own test's safety. systemctl is only
+# recorded.
 #
 # Not covered on its own: the two-component check. Every input that collapses
 # to `/` or a top-level directory also lacks bin/anolis-runtime, and a test
@@ -28,11 +29,18 @@ INSTALL_SH="${BATS_TEST_DIRNAME}/../../tools/install.sh"
 
 setup() {
     export ANOLIS_INSTALL_SH_NO_MAIN=1
-    source "${INSTALL_SH}"
-    set +u
-
     FIX="$(mktemp -d "${BATS_TEST_TMPDIR}/fx.XXXXXX")"
     [[ -d "${FIX}" && "${FIX}" == /*/* ]] || return 1
+    # do_uninstall's paths outside the prefix are in the fixture too.
+    mkdir -p "${FIX}/etc/anolis" "${FIX}/etc/systemd"
+    # shellcheck disable=SC1090
+    source <(sed -E \
+        -e "s|^readonly ([A-Z_]+)=\"/etc/anolis/|readonly \\1=\"${FIX}/etc/anolis/|" \
+        -e "s|^readonly SYSTEMD_DIR=.*|readonly SYSTEMD_DIR=\"${FIX}/etc/systemd\"|" \
+        "${INSTALL_SH}")
+    set +u
+    [[ "${SYSTEMD_DIR}" == "${FIX}/etc/systemd" && "${RUNTIME_ENV_FILE}" == "${FIX}/etc/anolis/runtime.env" ]] || return 1
+    _obs_provisioned() { return 1; }
     CALLS="${BATS_TEST_TMPDIR}/calls.log"
     : >"${CALLS}"
 
@@ -48,7 +56,7 @@ setup() {
 
 # bats removes its own output file after teardown; let it.
 teardown() {
-    unset -f rm mv find
+    unset -f rm mv rmdir systemctl find awk
 }
 
 _confined() {
@@ -70,6 +78,14 @@ mv() {
     _confined "$@" || { echo "stub refused: mv $*" >&2; return 99; }
     command mv "$@"
 }
+
+rmdir() {
+    printf 'rmdir %s\n' "$*" >>"${CALLS}"
+    _confined "$@" || { echo "stub refused: rmdir $*" >&2; return 99; }
+    command rmdir "$@"
+}
+
+systemctl() { printf 'systemctl %s\n' "$*" >>"${CALLS}"; }
 
 # The guard refused: non-zero, nothing removed or moved, fixture untouched.
 # Every check returns explicitly, so this holds when called under `||`, where
@@ -329,4 +345,285 @@ _assert_kept() {
 
 @test "304: an unreadable mount table is refused, not skipped" {
     ANOLIS_MOUNTINFO="${BATS_TEST_TMPDIR}/no-such-mountinfo" assert_each_refused "${P}"
+}
+
+# --- #1155: runtime.data_dir elsewhere under the prefix -----------------------
+
+# Install a runtime.yaml that sets data_dir to <value>, as the install does it.
+_config() {  # [<data_dir>]
+    PREFIX="${P}"
+    printf 'runtime:\n  name: x\n%s\nhttp:\n  port: 8080\n' "${1:+  data_dir: $1}" >"${P}/config/runtime.yaml"
+    _pin_runtime_data_dir "${P}/config/runtime.yaml" new >/dev/null
+}
+
+_journal() { mkdir -p "$1/runs" && printf '{"run":1}\n' >"$1/runs/index.jsonl"; }
+_latch() { mkdir -p "$1/estop" && printf '{}\n' >"$1/estop/00000000deadbeef.json"; }
+
+_unit() {
+    printf '[Service]\nWorkingDirectory=%s\nExecStart=%s/bin/anolis-runtime\n' "${P}" "${P}" >"${SYSTEMD_DIR}/anolis-runtime.service"
+    printf 'ANOLIS_API_TOKEN=fake\n' >"${RUNTIME_ENV_FILE}"
+}
+
+# Everything under the fixture: names, types, modes, times and link targets.
+_state() { command find "${FIX}" -printf '%p %y %m %T@ %l %s\n' | LC_ALL=C sort; }
+
+# --uninstall stops, says each <text>, and has changed and called nothing.
+_stops() {  # <text>...
+    local before text
+    _unit
+    before=$(_state)
+    : >"${CALLS}"
+    PREFIX="${P}"
+    run do_uninstall
+    [ "$status" -ne 0 ] || { echo "not refused: ${output}"; return 1; }
+    for text in "nothing was changed" "$@"; do
+        [[ "${output}" == *"${text}"* ]] || { echo "no '${text}' in: ${output}"; return 1; }
+    done
+    [ ! -s "${CALLS}" ] || { cat "${CALLS}"; return 1; }
+    [ "$(_state)" = "${before}" ] || { diff <(echo "${before}") <(_state); return 1; }
+}
+
+_uninstalls() {  # to the end
+    _unit
+    PREFIX="${P}"
+    run do_uninstall
+    [ "$status" -eq 0 ] && [[ "${output}" == *"uninstall complete"* ]] || { echo "${output}"; return 1; }
+    [ ! -e "${P}/bin" ] && [ ! -e "${RUNTIME_ENV_FILE}" ] && [ ! -e "${SYSTEMD_DIR}/anolis-runtime.service" ]
+}
+
+# The line of the message that names <dir>, whole.
+_names() { grep -qxF "    $1" <<<"${output}" || { echo "not named: $1 in: ${output}"; return 1; }; }
+
+@test "1155: ../anolis-data is the default place: kept, as before" {
+    _config ../anolis-data
+    grep -qx "  data_dir: ${P}/anolis-data" "${P}/config/runtime.yaml"
+    _journal "${P}/anolis-data"
+    _uninstalls
+    [ -f "${P}/anolis-data/runs/index.jsonl" ]
+    [ "$(ls -A "${P}")" = "anolis-data" ]
+}
+
+@test "1155: a relative data_dir under config/ that holds a journal stops the uninstall" {
+    _config data
+    _journal "${P}/config/data"
+    _stops
+    _names "${P}/config/data"
+}
+
+@test "1155: an absolute data_dir under the prefix that holds a journal stops it, until it is moved" {
+    _config "${P}/journal"
+    _journal "${P}/journal"
+    _stops
+    _names "${P}/journal"
+    command mv "${P}/journal" "${FIX}/journal"
+    _uninstalls
+    [ ! -e "${P}" ]
+    [ -f "${FIX}/journal/runs/index.jsonl" ]
+}
+
+@test "1155: a data_dir outside the prefix is not touched, as before" {
+    _config "${FIX}/srv/anolis"
+    _journal "${FIX}/srv/anolis"
+    _uninstalls
+    [ ! -e "${P}" ]
+    [ -f "${FIX}/srv/anolis/runs/index.jsonl" ]
+}
+
+@test "1155: any file in the configured data_dir counts, and an empty one does not" {
+    local file
+    _config "${P}/journal"
+    for file in notes.txt estop/00000000deadbeef.json estop/x.cleared runs/r.events.jsonl; do
+        mkdir -p "${P}/journal/estop" "${P}/journal/runs"
+        touch "${P}/journal/.anolis-store" "${P}/journal/${file}"
+        _stops || { echo "file: ${file}"; return 1; }
+        _names "${P}/journal"
+        command rm "${P}/journal/${file}"
+    done
+    # Empty directories and the install's own marker are no data.
+    _uninstalls
+    [ ! -e "${P}" ]
+}
+
+@test "1155: a data_dir that cannot be walked stops it" {
+    [ "$(id -u)" -ne 0 ] || skip "root reads every directory"
+    _config "${P}/journal"
+    mkdir -p "${P}/journal/runs"
+    chmod 000 "${P}/journal/runs"
+    # The first look, on its own: the second is made to find nothing.
+    find() { [[ "$1" == . ]] || command find "$@"; }
+    _stops || { chmod 700 "${P}/journal/runs"; return 1; }
+    _names "${P}/journal"
+    unset -f find
+    # The second, on its own.
+    command rm "${P}/config/runtime.yaml"
+    _stops "could not search ${P}" || { chmod 700 "${P}/journal/runs"; return 1; }
+    chmod 700 "${P}/journal/runs"
+}
+
+@test "1155: a data_dir reached through .. or a link is judged by where it is" {
+    # .. is resolved as the runtime does, before any link: here opt/other/.. is
+    # opt/, and not etc/.
+    ln -s "${FIX}/etc/systemd" "${FIX}/opt/other"
+    _config "${FIX}/opt/other/../anolis/journal"
+    mkdir "${P}/journal"
+    touch "${P}/journal/x"
+    _stops
+    _names "${P}/journal"
+    # From outside the prefix into it, the directory itself or one above it.
+    ln -s "${P}/journal" "${FIX}/link"
+    ln -s "${P}" "${FIX}/up"
+    local dir
+    for dir in "${FIX}/link" "${FIX}/up/journal"; do
+        _config "${dir}"
+        _stops || { echo "dir: ${dir}"; return 1; }
+        _names "${P}/journal"
+    done
+}
+
+@test "1155: files a link inside or outside the prefix brings in count, journal names or not" {
+    # Only the first look follows a link, so the names are not a journal's.
+    mkdir -p "${P}/store"
+    touch "${P}/store/x"
+    ln -s "${P}/store" "${FIX}/link"
+    _config "${FIX}/link"
+    _stops
+    _names "${P}/store"
+    mkdir "${FIX}/srv"
+    ln -s "${P}/store" "${FIX}/srv/runs"
+    _config "${FIX}/srv"
+    _stops
+    _names "${P}/store"
+    # The default place, as a link to another directory under the prefix.
+    ln -s "${P}/store" "${P}/anolis-data"
+    _config
+    _stops
+    _names "${P}/store"
+    command rm "${P}/config/runtime.yaml"
+    _stops
+    _names "${P}/store"
+}
+
+@test "1155: a data_dir under the prefix that is a link out of it does not stop it: only the link goes" {
+    _journal "${FIX}/disk"
+    ln -s "${FIX}/disk" "${P}/journal"
+    _config "${P}/journal"
+    _uninstalls
+    [ ! -e "${P}" ]
+    [ -f "${FIX}/disk/runs/index.jsonl" ]
+}
+
+@test "1155: a data_dir the install itself fills counts only with a journal or a latch in it" {
+    local rel
+    mkdir -p "${P}/projects/x/config" "${P}/telemetry-export/venv"
+    touch "${P}/projects/x/config/provider-a.yaml" "${P}/telemetry-export/venv/x"
+    for rel in "" /config /projects/x /projects/x/config /bin /.prev; do
+        _config "${P}${rel}"
+        _journal "${P}${rel}"
+        _stops || { echo "journal in '${rel}'"; return 1; }
+        _names "${P}${rel}/runs"
+        command rm -r "${P}${rel}/runs"
+        _latch "${P}${rel}"
+        _stops || { echo "latch in '${rel}'"; return 1; }
+        _names "${P}${rel}/estop"
+        command rm -r "${P}${rel}/estop"
+        # Any file in its runs/ or estop/ counts.
+        mkdir -p "${P}${rel}/estop"
+        touch "${P}${rel}/estop/x.cleared"
+        _stops || { echo "note in '${rel}'"; return 1; }
+        command rm -r "${P}${rel}/estop"
+    done
+    _config "${P}/config"
+    _uninstalls
+    [ ! -e "${P}" ]
+}
+
+@test "1155: a data_dir above the prefix is outside it" {
+    _config "${FIX}/opt"
+    _journal "${FIX}/opt"
+    _uninstalls
+    [ ! -e "${P}" ]
+    [ -f "${FIX}/opt/runs/index.jsonl" ]
+}
+
+@test "1155: data of an earlier data_dir, or in a backup, stops it, whatever the config names" {
+    local rel
+    _config ../anolis-data
+    _journal "${P}/anolis-data"
+    for rel in old/data projects/x/data .prev/state/projects/x/data config/anolis-data; do
+        _journal "${P}/${rel}"
+        _latch "${P}/${rel}"
+        _stops || { echo "in ${rel}"; return 1; }
+        _names "${P}/${rel}/runs"
+        _names "${P}/${rel}/estop"
+        [[ "${output}" != *"  ${P}/anolis-data"* ]]
+        command rm -r "${P:?}/${rel}"
+    done
+    _uninstalls
+    [ -f "${P}/anolis-data/runs/index.jsonl" ]
+}
+
+@test "1155: with no data_dir in the config, the place beside it counts" {
+    printf 'runtime:\n  name: x\n' >"${P}/config/runtime.yaml"
+    mkdir -p "${P}/config/anolis-data"
+    touch "${P}/config/anolis-data/x"
+    _stops
+    _names "${P}/config/anolis-data"
+}
+
+@test "1155: a config that cannot be read stops it, and moved away the prefix is searched instead" {
+    local cfg="${P}/config/runtime.yaml" form
+    while IFS= read -r form; do
+        printf "${form}\n" >"${cfg}"
+        _stops "${cfg}" "Or move that file out" || { echo "form: ${form}"; return 1; }
+    done <<'FORMS'
+runtime: {data_dir: /x}
+runtime: &r\n  data_dir: /x
+{runtime: {data_dir: /x}}
+d: &d /x\nruntime:\n  data_dir: *d
+b: &b\n  data_dir: /x\nruntime:\n  <<: *b
+runtime:\n  data_dir: &d /x
+runtime:\n  data_dir: !!str /x
+runtime:\n  data_dir: |\n    /x
+runtime:\n  data_dir:\n    /x
+runtime:\n  data_dir: "/x
+FORMS
+    command rm "${cfg}"
+    mkdir "${cfg}"
+    _stops "${cfg}"
+    rmdir "${cfg}"
+    ln -s "${FIX}/nowhere" "${cfg}"
+    _stops "${cfg}"
+    command rm "${cfg}"
+    # The way out: no config. A journal is still found, and without one it goes.
+    _journal "${P}/journal"
+    _stops
+    _names "${P}/journal/runs"
+    command rm -r "${P}/journal"
+    _uninstalls
+    [ ! -e "${P}" ]
+}
+
+@test "1155: a config the reader fails on, or that nobody may read, stops it" {
+    _config "${P}/journal"
+    awk() { return 2; }
+    _stops "${P}/config/runtime.yaml"
+    unset -f awk
+    [ "$(id -u)" -ne 0 ] || skip "root reads every file"
+    chmod 000 "${P}/config/runtime.yaml"
+    _stops "${P}/config/runtime.yaml"
+}
+
+@test "1155: a prefix or data_dir with a space or glob characters" {
+    P="${FIX}/opt/a [b]* c"
+    mkdir -p "${P}/bin" "${P}/config"
+    touch "${P}/bin/anolis-runtime"
+    _config "${P}/my journal"
+    _journal "${P}/my journal"
+    _stops
+    _names "${P}/my journal"
+    [ "$(grep -c "my journal" <<<"${output}")" -eq 1 ]
+    command mv "${P}/my journal" "${P}/anolis-data"
+    _config
+    _uninstalls
+    [ -f "${P}/anolis-data/runs/index.jsonl" ]
 }

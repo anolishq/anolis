@@ -3541,6 +3541,85 @@ _removable_prefix() {
     printf '%s' "${real}"
 }
 
+# True when the directory $1 holds any file but the marker the install wrote at
+# its top, or cannot be walked to the end. Two walks, so that the marker is told
+# by its depth and not by a -path pattern, which a prefix with glob characters
+# would widen.
+_holds_files() {
+    local found
+    found=$(find "$1" -mindepth 2 ! -type d -print -quit 2>/dev/null \
+        && find "$1" -mindepth 1 -maxdepth 1 ! -type d ! \( -type f -size 0 -name "${STORE_MARKER}" \) -print -quit 2>/dev/null) || return 0
+    [[ -n "${found}" ]]
+}
+
+# Refuse an uninstall that would delete recorded runtime data: only
+# <prefix>/anolis-data is kept, and runtime.data_dir can name another directory
+# under the prefix (#1155). $1 is the canonical prefix. Changes nothing.
+#
+# Two looks. The directory the installed config names counts with any file in
+# it, except where it is one the install itself fills, such as config/; there,
+# and everywhere else under the prefix, a run journal or a latched stop counts.
+# The second look needs no config, so it also finds the data of an earlier
+# data_dir, and of a config that is gone.
+_refuse_data_in_prefix() {
+    local prefix="$1" cfg="$1/config/runtime.yaml" dd="" reason="" dir real scan last=""
+    local -a dirs=()
+    local own='^(/(bin|config(/providers)?|projects(/[^/]+(/(config|behaviors))?)?|(\.prev|observability|telemetry-export)(/.*)?))?$'
+
+    if [[ -e "${cfg}" || -L "${cfg}" ]]; then
+        if [[ ! -f "${cfg}" || ! -r "${cfg}" ]]; then
+            reason="it is not a file that can be read"
+        elif ! reason=$(_http_config_check "${cfg}" ""); then
+            reason="the installer's reader failed (awk)"
+        elif [[ -z "${reason}" ]]; then
+            dd=$(_yaml_block_value "${cfg}" runtime data_dir)
+            if grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${cfg}"; then
+                reason="the runtime block is written on one line"
+            elif [[ "${dd}" == [\&\!\|\>\{\[]* ]] \
+                || [[ -z "${dd}" && -n "$(_yaml_block_value "${cfg}" runtime data_dir present)" ]]; then
+                reason="runtime.data_dir is not a plain value on its own line"
+            fi
+        fi
+        if [[ -n "${reason}" ]]; then
+            log_err "uninstall: cannot tell from ${cfg} where the runtime keeps its data: ${reason}; nothing was changed"
+            log_info "Write runtime: as a block with data_dir on a line of its own, and run --uninstall again."
+            log_info "Or move that file out of ${prefix}: without it, the uninstall looks for run journals and latched stops under ${prefix} itself."
+            exit 1
+        fi
+        # As the runtime resolves it: beside the config when it is not absolute,
+        # and .. before any link.
+        dd="${dd:-anolis-data}"
+        [[ "${dd}" == /* ]] || dd="${prefix}/config/${dd}"
+    fi
+
+    # runs/ and estop/ too, for one that is a link to somewhere else.
+    for dir in ${dd:+"${dd}" "${dd}/runs" "${dd}/estop"} "${prefix}"/anolis-data{,/runs,/estop}; do
+        real=$(realpath -mL -- "${dir}") || die "uninstall: cannot resolve ${dir}; nothing was changed"
+        [[ -d "${real}" && "${real}/" == "${prefix}/"* && "${real}/" != "${prefix}/anolis-data/"* ]] || continue
+        [[ "${dir##*/}" == @(runs|estop) || ! "${real#"${prefix}"}" =~ ${own} ]] || continue
+        ! _holds_files "${real}" || dirs+=("${real}")
+    done
+
+    # From inside the prefix, so that no pattern holds its name.
+    scan=$(cd -- "${prefix}" && find . -path ./anolis-data -prune -o ! -type d \
+        \( -path '*/runs/index.jsonl' -o -path '*/runs/*.events.jsonl' -o -path '*/estop/*.json' \) -printf '%h\n') \
+        || die "uninstall: could not search ${prefix} for run journals and latched stops; nothing was changed"
+    while IFS= read -r dir; do
+        [[ -z "${dir}" ]] || dirs+=("${prefix}${dir#.}")
+    done <<<"${scan}"
+
+    [[ ${#dirs[@]} -gt 0 ]] || return 0
+    log_err "uninstall: ${prefix} holds recorded data outside ${prefix}/anolis-data, the one directory an uninstall keeps; nothing was changed"
+    log_info "Move this out of ${prefix} first, or delete it if you do not need it, and run --uninstall again:"
+    while IFS= read -r dir; do
+        # Moving a directory takes the runs/ and estop/ in it along.
+        [[ -n "${last}" && "${dir}" == "${last}"/* ]] && continue
+        log_info "  ${dir}"
+        last="${dir}"
+    done < <(printf '%s\n' "${dirs[@]}" | LC_ALL=C sort -u)
+    exit 1
+}
+
 # Remove the install prefix, keeping recorded runtime data (#304). The run
 # journal lives at <prefix>/anolis-data; an uninstall must not silently destroy
 # it -- the same contract the observability data has further down. A journal
@@ -3556,12 +3635,7 @@ _remove_prefix_keeping_data() {
     local prefix
     prefix=$(_removable_prefix "${1:-}") || return 1
     local data="${prefix}/anolis-data"
-    local found walk_rc=0
-    # Two walks, so that the marker is told by its depth and not by a -path
-    # pattern, which a prefix with glob characters would widen.
-    found=$(find "${data}" -mindepth 2 ! -type d -print -quit 2>/dev/null \
-        && find "${data}" -mindepth 1 -maxdepth 1 ! -type d ! \( -type f -size 0 -name "${STORE_MARKER}" \) -print -quit 2>/dev/null) || walk_rc=$?
-    if [[ ! -d "${data}" || -L "${data}" ]] || [[ ${walk_rc} -eq 0 && -z "${found}" ]]; then
+    if [[ ! -d "${data}" || -L "${data}" ]] || ! _holds_files "${data}"; then
         rm -rf --one-file-system -- "${prefix}"
         return
     fi
@@ -3612,8 +3686,9 @@ do_uninstall() {
 
     # Refuse before anything is stopped: a prefix that is not provably an
     # install is not touched at all.
+    local real_prefix=""
     if [[ -e "${PREFIX}" || -L "${PREFIX}" ]]; then
-        _removable_prefix "${PREFIX}" >/dev/null \
+        real_prefix=$(_removable_prefix "${PREFIX}") \
             || die "uninstall: ${PREFIX} is not a removable install prefix; nothing was changed"
     fi
 
@@ -3631,6 +3706,8 @@ do_uninstall() {
         [[ "${owner}" == "${want}" ]] \
             || die "uninstall: ${name} runs the install at ${owner}, not ${PREFIX}; nothing was changed (to remove that install: --uninstall --prefix ${owner})"
     done
+
+    [[ -z "${real_prefix}" ]] || _refuse_data_in_prefix "${real_prefix}"
 
     # Stop and disable services
     for name in "${INSTALL_UNITS[@]}"; do

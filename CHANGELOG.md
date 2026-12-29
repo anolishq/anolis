@@ -42,6 +42,15 @@ commit messages only.
   and its health `STALE` (#524). The device read `OK` in both while the signal
   read `UNAVAILABLE`. The provider protocol does not allow an unset quality, and
   the provider SDKs set `OK` unless told otherwise.
+- **Breaking:** `install.sh --uninstall` stops, before it changes anything, when
+  the prefix holds recorded data outside `<prefix>/anolis-data`, the one
+  directory it keeps (#1155). It deleted a run journal and a latched stop there
+  and said only that it had removed the prefix. It names each directory: move it
+  out of the prefix, or delete it, and run the uninstall again. What counts is
+  any file in the directory `runtime.data_dir` names, and a run journal or a
+  latched stop anywhere under the prefix. It also stops on a `runtime.yaml` the
+  installer cannot read, such as one with its `runtime` block on one line: write
+  it as a block, or move the file out of the prefix.
 
 ### Fixed
 

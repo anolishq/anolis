@@ -306,6 +306,21 @@ does not ship, such as a dropped provider, so that you can delete them.
 > nothing and deletes nothing. A prefix that does not exist but that its units
 > run from is still uninstalled, units and environment files included. A refusal
 > changes nothing. If the run journal is on its own mount, unmount it first.
+>
+> Only `<prefix>/anolis-data` is kept, so the uninstall also stops, before it
+> changes anything, when there is recorded data elsewhere under the prefix, and
+> names each directory: move it out, or delete it, and run the uninstall again.
+> It looks at the directory that `runtime.data_dir` in
+> `<prefix>/config/runtime.yaml` names, where any file counts but an empty
+> `.anolis-store`, and everywhere under the prefix for a run journal
+> (`runs/index.jsonl`, `runs/*.events.jsonl`) or a latched stop
+> (`estop/*.json`), such as those of an earlier `data_dir`. A `data_dir` that is
+> a directory the install itself fills, such as `<prefix>/config`, counts only
+> with a file in its `runs/` or `estop/`. A `runtime.yaml` the installer cannot
+> read, such as one with its `runtime` block on one line, stops the uninstall
+> too. Write it as a block, or move the file out of the prefix: with no
+> `runtime.yaml`, only the search is made.
+>
 > Another `anolis-*` unit, such as the workbench's `anolis-workbench.service`,
 > is kept, and the uninstall prints the commands that remove it.
 
