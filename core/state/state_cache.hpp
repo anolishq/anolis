@@ -359,11 +359,12 @@ private:
     std::unordered_map<std::string, ProviderOutageLogState> provider_outage_log_state_;
 
     // What the log has said about a device whose reads fail, by handle (#1144).
-    // A good read ends the outage but keeps the rest, so a device that fails
-    // every other read is limited too. Kept across a provider rebuild, which
-    // does not end the device's outage, and for a device a rebuild drops, whose
-    // return does. Never erased: one entry for each handle that has failed, with
-    // at most kMaxReadFailureMessages messages. Guarded by `mutex_`.
+    // A good read ends the outage but keeps the messages and when a line was
+    // last logged, so a device that fails every other read is limited too. Kept
+    // across a provider rebuild, which does not end the device's outage, and for
+    // a device a rebuild drops, whose return does. Never erased: one entry for
+    // each handle that has failed, with at most kMaxReadFailureMessages messages.
+    // Guarded by `mutex_`.
     struct ReadFailureLogState {
         // This outage, from its first failed read to the next good one.
         std::uint64_t failed_reads = 0;

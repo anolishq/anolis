@@ -670,8 +670,8 @@ void StateCache::log_read_recovery(const std::string &device_handle) {
             return;
         }
         gone = now - state.first_failure;
-        // This line counts the outage's reads. Any left from a shorter one
-        // before it wait for the next failure that is logged.
+        // This line counts the outage's reads. If a shorter one before it left
+        // some, all of them wait for the next failure that is logged.
         if (state.uncounted <= failed_reads) {
             state.uncounted = 0;
             state.uncounted_since = now;
