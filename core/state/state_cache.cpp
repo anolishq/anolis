@@ -32,6 +32,8 @@ constexpr auto kReadFailureLogInterval = std::chrono::seconds(60);
 // Different messages one device can have logged at once within an interval. A
 // message with a value in it differs on every read, and must not defeat the limit.
 constexpr size_t kMaxReadFailureMessages = 4;
+// An outage this long has its return logged even if none of its failures were.
+constexpr auto kLongReadOutage = std::chrono::seconds(10);
 }  // namespace
 
 // CachedSignalValue methods
@@ -632,19 +634,19 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
 void StateCache::log_read_failure(const std::string &provider_id, const std::string &device_id,
                                   const std::string &message) {
     const std::string device_handle = provider_id + "/" + device_id;
-    const auto now = read_log_clock_();
     bool is_new = false;
-    std::uint64_t failed_since_log = 0;
-    std::chrono::duration<double> since_log{};
+    std::uint64_t counted = 0;
+    std::chrono::duration<double> counted_time{};
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        const auto now = read_log_clock_();
         auto &state = read_failure_log_state_[device_handle];
         const bool starts_outage = state.failed_reads == 0;
         if (starts_outage) {
             state.first_failure = now;
         }
         ++state.failed_reads;
-        ++state.failed_since_log;
+        ++state.uncounted;
 
         // One not seen for an interval is new again, unless this outage is
         // still failing with it: polls can be further apart than that.
@@ -661,19 +663,20 @@ void StateCache::log_read_failure(const std::string &provider_id, const std::str
         if (!is_new && now - state.last_log_time < kReadFailureLogInterval) {
             return;
         }
-        failed_since_log = state.failed_since_log;
-        since_log = now - state.last_log_time;
+        counted = std::exchange(state.uncounted, 0);
+        counted_time = now - std::exchange(state.uncounted_since, now);
         state.last_log_time = now;
-        state.failed_since_log = 0;
         state.logged = true;
     }
 
+    std::string count;
+    if (!is_new || counted > 1) {
+        count = std::format(" (latest of {} failed read(s) in the last {:.1f} s)", counted, counted_time.count());
+    }
     if (is_new) {
-        LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << message);
+        LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << message << count);
     } else {
-        LOG_ERROR(
-            std::format("[StateCache] ReadSignals failed again for {}: {} ({} failed read(s) in the last {:.1f} s)",
-                        device_handle, message, failed_since_log, since_log.count()));
+        LOG_ERROR("[StateCache] ReadSignals failed again for " << device_handle << ": " << message << count);
     }
 }
 
@@ -688,10 +691,18 @@ void StateCache::log_read_recovery(const std::string &device_handle) {
         }
         auto &state = it->second;
         failed_reads = std::exchange(state.failed_reads, 0);
-        if (!std::exchange(state.logged, false)) {
+        const bool logged = std::exchange(state.logged, false);
+        const auto now = read_log_clock_();
+        if (failed_reads == 0 || (!logged && now - state.first_failure < kLongReadOutage)) {
             return;
         }
-        gone = read_log_clock_() - state.first_failure;
+        gone = now - state.first_failure;
+        // This line counts the outage's reads. Any left from a shorter one
+        // before it wait for the next failure that is logged.
+        if (state.uncounted <= failed_reads) {
+            state.uncounted = 0;
+            state.uncounted_since = now;
+        }
     }
     LOG_INFO(std::format("[StateCache] {} is read again after {:.1f} s and {} failed read(s)", device_handle,
                          gone.count(), failed_reads));

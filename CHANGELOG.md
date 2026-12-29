@@ -44,10 +44,13 @@ commit messages only.
   the log (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600
   lines an hour at one poll a second. Now a failure is logged at once if its
   message is new or not seen for a minute, and repeats become one ERROR line a
-  minute with the number of failed reads. The first good read after a logged
-  failure logs how long the device was gone and how many reads failed. At most
-  four different messages from a device count as new within a minute, so
-  messages that carry a changing value are limited too.
+  minute. Either line gives the number of failed reads it stands for when there
+  is more than one. The first good read after a logged failure, or after 10 s or
+  more of failures, logs how long the device was gone and how many reads failed.
+  At most four different messages from a device count as new within a minute, so
+  messages that carry a changing value are limited too. The only failed reads
+  that no line counts are those still waiting for one when the runtime stops, or
+  when the device stops failing after an outage of less than 10 s.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

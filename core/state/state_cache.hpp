@@ -362,7 +362,9 @@ private:
 
         // Across outages.
         std::chrono::steady_clock::time_point last_log_time{};
-        std::uint64_t failed_since_log = 0;
+        // Failed reads the next line that logs a failure counts, and since when.
+        std::uint64_t uncounted = 0;
+        std::chrono::steady_clock::time_point uncounted_since{};
         // Messages already logged, and when each was last seen. More than one,
         // so an outage that alternates between two does not log every read.
         std::unordered_map<std::string, std::chrono::steady_clock::time_point> messages;
@@ -387,7 +389,7 @@ private:
     void log_read_failure(const std::string &provider_id, const std::string &device_id, const std::string &message);
 
     // Helper: End a device's outage at a good read, and log that if the outage
-    // had a line.
+    // had a line or was long.
     void log_read_recovery(const std::string &device_handle);
 
     // Helper: Update cached values from ReadSignalsResponse (emits events on change)

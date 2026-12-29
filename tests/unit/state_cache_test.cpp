@@ -11,6 +11,8 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -708,11 +710,12 @@ TEST_F(StateCacheReadFailureLogTest, AnHourUnreachableLogsALineAMinuteAndTheRetu
     }
     EXPECT_EQ(lines_with(log, "dev1").size(), 60U) << log;
     // Every summary covers the 60 reads since the line before it.
-    EXPECT_EQ(lines_with(log,
-                         "[ERROR] [StateCache] ReadSignals failed again for sim0/dev1: no ack (60 failed read(s) "
-                         "in the last 60.0 s)")
-                  .size(),
-              59U)
+    EXPECT_EQ(
+        lines_with(log,
+                   "[ERROR] [StateCache] ReadSignals failed again for sim0/dev1: no ack (latest of 60 failed read(s) "
+                   "in the last 60.0 s)")
+            .size(),
+        59U)
         << log;
 
     const std::string back = poll("");
@@ -749,11 +752,12 @@ TEST_F(StateCacheReadFailureLogTest, ADeviceThatFailsEveryOtherReadIsLimited) {
         log += poll("");
     }
     const size_t lines = lines_with(log, "dev1").size();
-    RecordProperty("lines_in_an_hour", static_cast<int>(lines));
     EXPECT_EQ(lines, 120U) << "1800 reads failed";
     // Only a failure that was logged has a return.
     EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 1.0 s and 1 failed read(s)").size(), 60U);
-    EXPECT_EQ(lines_with(log, "failed again for sim0/dev1: no ack (30 failed read(s) in the last 60.0 s)").size(), 59U);
+    EXPECT_EQ(
+        lines_with(log, "failed again for sim0/dev1: no ack (latest of 30 failed read(s) in the last 59.0 s)").size(),
+        59U);
 }
 
 TEST_F(StateCacheReadFailureLogTest, AFailureAfterAQuietMinuteIsLoggedAtOnce) {
@@ -763,8 +767,14 @@ TEST_F(StateCacheReadFailureLogTest, AFailureAfterAQuietMinuteIsLoggedAtOnce) {
     for (int i = 0; i < 60; ++i) {
         EXPECT_EQ(poll(""), "") << "a return was logged for a failure that was not";
     }
+    // The one that was not logged is counted here.
     std::string log = poll("no ack");
-    EXPECT_EQ(lines_with(log, "[ERROR] [StateCache] ReadSignals failed for dev1: no ack").size(), 1U) << log;
+    EXPECT_EQ(lines_with(log,
+                         "[ERROR] [StateCache] ReadSignals failed for dev1: no ack (latest of 2 failed read(s) in "
+                         "the last 62.0 s)")
+                  .size(),
+              1U)
+        << log;
     log = poll("");
     EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 1.0 s and 1 failed read(s)").size(), 1U) << log;
 }
@@ -779,7 +789,8 @@ TEST_F(StateCacheReadFailureLogTest, ANewMessageSoonAfterAReturnIsLoggedAtOnce) 
 }
 
 // An outage that starts as a repeat has no line of its own yet. It gets the
-// summary when the minute is up, and its return speaks of it alone.
+// summary when the minute is up, and its return speaks of it alone. The return
+// before it accounted for the reads up to there, so the summary counts from it.
 TEST_F(StateCacheReadFailureLogTest, ALongOutageSoonAfterAnotherGetsItsSummaryAndItsOwnReturn) {
     poll("no ack");  // 0 s
     poll("no ack");
@@ -791,7 +802,9 @@ TEST_F(StateCacheReadFailureLogTest, ALongOutageSoonAfterAnotherGetsItsSummaryAn
     }
     EXPECT_EQ(log, "");
     log = poll("no ack");  // 60 s
-    EXPECT_EQ(lines_with(log, "failed again for sim0/dev1: no ack (59 failed read(s) in the last 60.0 s)").size(), 1U)
+    EXPECT_EQ(
+        lines_with(log, "failed again for sim0/dev1: no ack (latest of 57 failed read(s) in the last 57.0 s)").size(),
+        1U)
         << log;
     for (int i = 61; i < 104; ++i) {
         poll("no ack");
@@ -819,8 +832,7 @@ TEST_F(StateCacheReadFailureLogTest, AMessageThatChangesOnEveryReadIsStillLimite
     for (int i = 0; i < 3600; ++i) {
         log += poll("register reads " + std::to_string(i));
     }
-    EXPECT_GE(lines_with(log, "dev1").size(), 60U) << log;
-    EXPECT_LE(lines_with(log, "dev1").size(), 300U) << log;
+    EXPECT_EQ(lines_with(log, "dev1").size(), 240U) << log;
 }
 
 // Polls further apart than the minute: each read is a line, and none claims a
@@ -828,7 +840,9 @@ TEST_F(StateCacheReadFailureLogTest, AMessageThatChangesOnEveryReadIsStillLimite
 TEST_F(StateCacheReadFailureLogTest, PollsSlowerThanTheLimitStillSummarise) {
     poll("no ack", std::chrono::minutes(2));
     const std::string log = poll("no ack", std::chrono::minutes(2));
-    EXPECT_EQ(lines_with(log, "failed again for sim0/dev1: no ack (1 failed read(s) in the last 120.0 s)").size(), 1U)
+    EXPECT_EQ(
+        lines_with(log, "failed again for sim0/dev1: no ack (latest of 1 failed read(s) in the last 120.0 s)").size(),
+        1U)
         << log;
 }
 
@@ -875,6 +889,168 @@ TEST_F(StateCacheReadFailureLogTest, ARemovedDeviceThatComesBackEndsOnlyAnOutage
 
     remove_and_return();
     EXPECT_EQ(poll(""), "") << "a return was logged for a device that had not failed";
+}
+
+// The log must not end at the return from a blip when a longer outage followed.
+TEST_F(StateCacheReadFailureLogTest, AnUnloggedOutageOfTenSecondsLogsItsReturn) {
+    poll("no ack");
+    poll("");
+    for (int i = 0; i < 9; ++i) {
+        EXPECT_EQ(poll("no ack"), "");
+    }
+    EXPECT_EQ(poll(""), "") << "a 9 s outage logged its return";
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_EQ(poll("no ack"), "");
+    }
+    const std::string log = poll("");
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 10.0 s and 10 failed read(s)").size(), 1U) << log;
+}
+
+// Lines in an hour for devices that fail in a pattern: `bad` failed reads, then
+// `good` ones. CHANGELOG.md gives some of these.
+TEST_F(StateCacheReadFailureLogTest, LinesInAnHour) {
+    struct Pattern {
+        const char *name;
+        int step_s, bad, good;
+        bool changing;
+        size_t lines;
+    };
+    for (const Pattern &p : {
+             Pattern{"gone", 1, 1, 0, false, 60},
+             Pattern{"every other read", 1, 1, 1, false, 120},
+             Pattern{"longest outages without a return", 1, 9, 1, false, 120},
+             Pattern{"shortest outages with a return", 1, 10, 1, false, 387},
+             Pattern{"every other read, 10 s apart", 10, 1, 1, false, 240},
+             Pattern{"every other read, 30 s apart", 30, 1, 1, false, 120},
+             Pattern{"changing message, every other read", 1, 1, 1, true, 480},
+         }) {
+        state_cache = std::make_unique<state::StateCache>(*registry, 100, &test_shutting_down, &test_read_log_clock);
+        ASSERT_TRUE(state_cache->initialize());
+        std::string log;
+        int failed = 0;
+        for (int i = 0; i < 3600 / p.step_s; ++i) {
+            const bool fails = i % (p.bad + p.good) < p.bad;
+            failed += fails ? 1 : 0;
+            const std::string message = p.changing ? "register reads " + std::to_string(i) : "no ack";
+            log += poll(fails ? message : "", std::chrono::seconds(p.step_s));
+        }
+        EXPECT_EQ(lines_with(log, "dev1").size(), p.lines) << p.name << ", " << failed << " failed reads";
+    }
+}
+
+// Every failed read is counted by a line, unless it was in an outage under 10 s
+// and the device has not failed since the last line. Random outages, checked
+// against the reads themselves: a line's count and time must fit the reads it
+// speaks of, and a failure line must leave none out.
+TEST_F(StateCacheReadFailureLogTest, EveryFailedReadIsAccountedFor) {
+    static const std::regex counted(
+        R"(ReadSignals failed .*\((?:latest of )?(\d+) failed read\(s\) in the last (\d+)\.0 s\))");
+    static const std::regex back(R"(is read again after (\d+)\.0 s and (\d+) failed read\(s\))");
+    std::mt19937 rng(1144);
+    for (int sequence = 0; sequence < 150; ++sequence) {
+        state_cache = std::make_unique<state::StateCache>(*registry, 100, &test_shutting_down, &test_read_log_clock);
+        ASSERT_TRUE(state_cache->initialize());
+        const unsigned messages = 1 + rng() % 6;
+        const int step = std::vector<int>{1, 1, 3, 25, 70}[rng() % 5];
+        const unsigned change = 2 + rng() % 40;  // the state changes one poll in `change`
+        std::vector<int> failed;                 // when each read failed
+        size_t accounted = 0;                    // how many of them, from the first, a line has counted
+        int outage_start = -1;
+        int last_failure_line = 0;
+        bool logged = false;
+        for (int i = 0; i < 300; ++i) {
+            const int now = i * step;
+            const bool fails = rng() % change == 0 ? outage_start < 0 : outage_start >= 0;
+            const std::string log =
+                poll(fails ? "m" + std::to_string(rng() % messages) : "", std::chrono::seconds(step));
+            const std::string where =
+                "sequence " + std::to_string(sequence) + " at " + std::to_string(now) + " s: " + log;
+            const auto failed_from = [&failed](int from) {
+                return static_cast<size_t>(failed.end() - std::lower_bound(failed.begin(), failed.end(), from));
+            };
+            std::smatch match;
+            if (fails) {
+                failed.push_back(now);
+                if (outage_start < 0) {
+                    outage_start = now;
+                }
+                if (lines_with(log, "ReadSignals failed").empty()) {
+                    ASSERT_LT(now - last_failure_line, 60) << where;
+                    continue;
+                }
+                size_t count = 1;
+                if (std::regex_search(log, match, counted)) {
+                    count = std::stoul(match[1]);
+                    ASSERT_EQ(count, failed_from(now - std::stoi(match[2]) + 1)) << where;
+                }
+                ASSERT_GE(count, failed.size() - accounted) << "failed reads left out, " << where;
+                accounted = failed.size();
+                last_failure_line = now;
+                logged = true;
+            } else if (outage_start >= 0) {
+                const bool has_return = std::regex_search(log, match, back);
+                ASSERT_EQ(has_return, logged || now - outage_start >= 10) << where;
+                if (has_return) {
+                    ASSERT_EQ(std::stoi(match[1]), now - outage_start) << where;
+                    ASSERT_EQ(std::stoul(match[2]), failed_from(outage_start)) << where;
+                    if (failed.size() - accounted <= failed_from(outage_start)) {
+                        accounted = failed.size();
+                    }
+                }
+                outage_start = -1;
+                logged = false;
+            } else {
+                ASSERT_EQ(log, "") << where;
+            }
+        }
+    }
+}
+
+// Each device has its own record: another one's failures, messages and good
+// reads change nothing in it.
+TEST_F(StateCacheReadFailureLogTest, DevicesDoNotShareARecord) {
+    EXPECT_CALL(*mock_provider, list_devices(_)).WillOnce(Invoke([](std::vector<Device> &devices) {
+        for (const char *id : {"dev1", "dev2"}) {
+            Device device;
+            device.set_device_id(id);
+            devices.push_back(device);
+        }
+        return true;
+    }));
+    EXPECT_CALL(*mock_provider, describe_device(_, _))
+        .Times(2)
+        .WillRepeatedly(Invoke([](const std::string &id, DescribeDeviceResponse &response) {
+            response.mutable_device()->set_device_id(id);
+            auto *signal = response.mutable_capabilities()->add_signals();
+            signal->set_signal_id("temp");
+            signal->set_value_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+            signal->set_poll_hint_hz(1.0);
+            return true;
+        }));
+    ASSERT_TRUE(registry->discover_provider("sim0", *mock_provider));
+    ASSERT_TRUE(state_cache->initialize());
+    bool dev2_fails = false;
+    EXPECT_CALL(*mock_provider, read_signals("dev2", _, _, _))
+        .WillRepeatedly(
+            Invoke([&dev2_fails](const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
+                                 anolis::deviceprovider::v1::Status_Code &) { return !dev2_fails; }));
+
+    std::string log = poll("no ack") + poll("no ack");  // 0 s and 1 s, dev2 well
+    EXPECT_EQ(lines_with(log, "[StateCache]").size(), 1U) << log;
+    EXPECT_EQ(lines_with(log, "ReadSignals failed for dev1: no ack").size(), 1U) << log;
+
+    dev2_fails = true;
+    log = poll("no ack");  // 2 s
+    EXPECT_EQ(lines_with(log, "[StateCache]").size(), 1U) << log;
+    EXPECT_EQ(lines_with(log, "ReadSignals failed for dev2: no ack").size(), 1U) << log;
+
+    dev2_fails = false;
+    log = poll("no ack");  // 3 s
+    EXPECT_EQ(lines_with(log, "[StateCache]").size(), 1U) << log;
+    EXPECT_EQ(lines_with(log, "sim0/dev2 is read again after 1.0 s and 1 failed read(s)").size(), 1U) << log;
+    log = poll("");  // 4 s
+    EXPECT_EQ(lines_with(log, "[StateCache]").size(), 1U) << log;
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 4.0 s and 4 failed read(s)").size(), 1U) << log;
 }
 
 // The poll loop and a read after a call count into one record.
