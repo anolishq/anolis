@@ -68,9 +68,10 @@ commit messages only.
 - With telemetry on, each health snapshot also writes the same numbers to
   InfluxDB as `anolis_automation_health`, with `execution_status`, which says
   whether they are current or the last run's (#1106).
-- That check also finds a tree that reads a signal the runtime does not poll, as
-  its provider gives it no `poll_hint_hz` (#1173). It logs a WARN and lists the
-  signal in `preflight` with the cause `signal_not_polled`.
+- The startup check of a behavior tree's names (#824) also finds a signal the
+  runtime does not poll, as its provider gives it no `poll_hint_hz` (#1173). It
+  logs a WARN and lists the signal in `preflight` with the cause
+  `signal_not_polled`.
 
 ### Changed
 
