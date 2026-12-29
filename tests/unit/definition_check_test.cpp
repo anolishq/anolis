@@ -30,8 +30,8 @@ using anolis::automation::MissingReport;
 using anolis::automation::MissingReports;
 using anolis::automation::UseCounts;
 
-// p0 lists dev1, with set(value: double 0..10, required), stop(), the signal
-// temp and the signal altitude, which has no poll hint.
+// p0 lists dev1, with set(value: double 0..10, required; count: int64 -10..10), stop(),
+// the signal temp and the signal altitude, which has no poll hint.
 class DefinitionCheckTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -61,6 +61,12 @@ protected:
         value.min_double = 0.0;
         value.max_double = 10.0;
         set.args.push_back(value);
+        anolis::values::ArgSpec count;
+        count.name = "count";
+        count.type = anolis::values::ValueType::Int64;
+        count.min_int64 = -10;
+        count.max_int64 = 10;
+        set.args.push_back(count);
         anolis::values::FunctionSpec stop;
         stop.function_id = 2;
         stop.function_name = "stop";
@@ -184,6 +190,11 @@ TEST_F(DefinitionCheckTest, LiteralArgumentsAreValidated) {
     ASSERT_EQ(1U, found(R"(args='json:{"value":11}')").size());
     EXPECT_NE(std::string::npos, found(R"(args='json:{"value":11}')")[0].find("Argument 'value'"));
     EXPECT_EQ(Lines{}, found(R"(args='json:{"value":10}')"));
+    // Judged as the number in the tree, as at the call, not as -1 (#1183).
+    EXPECT_EQ(Lines{at + "Argument 'count': 18446744073709551615 exceeds the maximum of an int64 parameter"},
+              found(R"(args='json:{"value":1,"count":18446744073709551615}')"));
+    EXPECT_EQ(Lines{at + "Argument 'value': 18446744073709551615 cannot be represented exactly as a double"},
+              found(R"(args='json:{"value":18446744073709551615}')"));
 }
 
 // With `args` from the blackboard, "Missing required argument" would be false.

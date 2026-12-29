@@ -343,7 +343,12 @@ which go together.
    or an empty one, it sends no arguments. Literal `args` that are not a JSON object refuse the
    tree when it loads. Args that cannot be read at tick fail the node and count
    as a failed call, so they reach FAULT after
-   `automation.max_consecutive_call_failures`.
+   `automation.max_consecutive_call_failures`. For an integer argument, write a
+   number in digits alone: `7.0` and `1e3` are refused. An `int64` one takes -2^63
+   to 2^63 - 1 and a `uint64` one 0 to 2^64 - 1, sent as written. A `double` one
+   refuses a number in digits beyond 2^53 (about 9 × 10^15) either way, up to what
+   64 bits hold. One that is larger still, or written with a fraction or an
+   exponent, is read as a double and can be rounded.
 2. `ReadSignal`: writes a signal's value to its `value` port as a double, and
    its quality to `quality` with the names HTTP and events use (`OK`, `STALE`,
    `FAULT`, `UNAVAILABLE`; a quality the provider did not set is

@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <variant>
 
 #include "automation/parameter_manager.hpp"
@@ -247,8 +249,11 @@ std::string parse_call_args(std::string text, std::map<std::string, values::Valu
         for (auto &[key, value] : json_args.items()) {
             if (value.is_number_float()) {
                 args[key] = values::Value{value.get<double>()};
+            } else if (value.is_number_unsigned() && !std::in_range<int64_t>(value.get<uint64_t>())) {
+                // Beyond int64, which would make it negative (#1183). The
+                // router judges it against the argument's declared type.
+                args[key] = values::Value{value.get<uint64_t>()};
             } else if (value.is_number_integer()) {
-                // JSON integers could be int or uint - use int64 as safe default
                 args[key] = values::Value{value.get<int64_t>()};
             } else if (value.is_boolean()) {
                 args[key] = values::Value{value.get<bool>()};
