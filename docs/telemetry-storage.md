@@ -250,9 +250,9 @@ change often, measure the size too, as below.
 
 The middle term covers the newest group while it is not compacted, and the room that
 compacting needs. A row in the write-ahead log stays under its line protocol, by the
-computation above, except on a machine that writes a single row at a time, where it is
-8% more. That machine writes very little. Then leave free space on top: a fifth of the disk
-is a rule of thumb, not a measurement.
+same computation, except where a write holds only a row or two. There it can be about a
+third more, on a machine that writes very little. Then leave free space on top: a fifth
+of the disk is a rule of thumb, not a measurement.
 
 `install.sh --with-observability` keeps 30 days in groups of one day. The Docker
 Compose stack keeps everything, in groups of 7 days.
