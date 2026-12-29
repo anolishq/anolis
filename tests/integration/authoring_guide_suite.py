@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+import requests
+
 from tests.integration.simulator_example_suite import CONFIG, EXAMPLE, REPO_ROOT, SimulatorExample, edit, heat_is_off
 
 PAGE = REPO_ROOT / "docs/automation-authoring.md"
@@ -119,6 +121,8 @@ class GuideTree(SimulatorExample):
 def check_holds_and_fails_safe(runtime: GuideTree) -> None:
     """What every tree on the page does: holds the target, and leaves no heat on when it cannot."""
     runtime.begin_manual(45.0)
+    status = requests.get(f"{runtime.base_url}/v0/automation/status", timeout=5).json()
+    assert status["preflight"]["finding_count"] == 0, status["preflight"]
     # Without the tree nothing heats.
     runtime.assert_relays_stay((False, False), 2.0)
 
