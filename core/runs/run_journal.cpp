@@ -5,6 +5,7 @@
 #include <chrono>
 #include <exception>
 #include <fstream>
+#include <map>
 #include <random>
 
 #ifdef _WIN32
@@ -375,16 +376,14 @@ bool RunJournal::initialize(std::string& error) {
     if (in.good()) {
         std::string line;
         size_t skipped = 0;
+        std::map<std::string, size_t> too_deep;  // run id -> its records skipped
         while (std::getline(in, line)) {
             if (line.empty()) continue;
             std::optional<Run> run;
             try {
                 const auto record = nlohmann::json::parse(line);
                 if (nested_deeper_than(record, kMaxRecordNesting)) {
-                    LOG_WARN("[RunJournal] Skipped a record of run "
-                             << record.value("run_id", std::string("?")) << ": its params are nested deeper than "
-                             << kMaxNesting << " levels. The run is not listed; its record stays in "
-                             << index_path_.string());
+                    ++too_deep[record.value("run_id", std::string("?"))];
                     continue;
                 }
                 run = run_from_json(record);
@@ -402,6 +401,10 @@ bool RunJournal::initialize(std::string& error) {
         }
         if (skipped > 0) {
             LOG_WARN("[RunJournal] Skipped " << skipped << " malformed run-log line(s) during recovery");
+        }
+        for (const auto& [id, count] : too_deep) {
+            LOG_WARN("[RunJournal] Skipped " << count << " record(s) of run " << id << ", nested deeper than "
+                                             << kMaxNesting << " levels. They stay in " << index_path_.string());
         }
     }
 
@@ -664,14 +667,14 @@ std::vector<RunEvent> RunJournal::list_events(const std::string& run_id, size_t 
     if (!in.good()) return out;  // no events file yet => empty page
     std::string line;
     size_t index = 0;
-    size_t too_deep = 0;
+    bool too_deep = false;
     while (std::getline(in, line)) {
         if (line.empty()) continue;
         std::optional<RunEvent> event;
         try {
             const auto record = nlohmann::json::parse(line);
             if (nested_deeper_than(record, kMaxRecordNesting)) {
-                ++too_deep;
+                too_deep = true;
                 continue;
             }
             event = run_event_from_json(record);
@@ -683,10 +686,11 @@ std::vector<RunEvent> RunJournal::list_events(const std::string& run_id, size_t 
         if (out.size() >= limit) break;
         out.push_back(*event);
     }
-    if (too_deep > 0) {
-        LOG_WARN("[RunJournal] Left out " << too_deep << " of the events of run " << run_id
-                                          << ": their payloads are nested deeper than " << kMaxNesting
-                                          << " levels. They stay in " << events_path(run_id).string());
+    // Once per run, or a client that polls the run fills the log.
+    if (too_deep && too_deep_events_logged_.insert(run_id).second) {
+        LOG_WARN("[RunJournal] Leaving events of run " << run_id << " out of its list, nested deeper than "
+                                                       << kMaxNesting << " levels. They stay in "
+                                                       << events_path(run_id).string());
     }
     return out;
 }

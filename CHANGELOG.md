@@ -179,9 +179,9 @@ commit messages only.
   release build crashed on a depth of about 65,000 to 75,000, without running a
   hook or a safe state, so an output could stay on. A value just below that was
   stored, and could then crash the runtime at each start. A record that an older
-  release stored deeper than 64 levels is now skipped: the run is not listed, or
-  the event is left out of its run's events. The log names the run, and the
-  files are not changed.
+  release stored deeper than 64 levels is now skipped. A run with no other
+  record is not listed, and an event is left out of its run's events. The log
+  names the run, and the record stays in its file.
 
 ### Fixed
 

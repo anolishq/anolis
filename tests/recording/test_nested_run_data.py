@@ -151,7 +151,7 @@ def test_a_stored_record_that_is_deeper_is_skipped(machine: tuple[Start, Path], 
     deep = record.replace('{"a":2}', arrays(levels))
     assert deep != record
     with index.open("a") as out:
-        out.write(deep.replace(left_open, "deep-open") + "\n")
+        out.write((deep.replace(left_open, "deep-open") + "\n") * 2)
         out.write(deep.replace(left_open, "deep-closed").replace('"state":"open"', '"state":"closed"') + "\n")
     marker = events.read_text().splitlines()[-1]
     sequence = json.loads(marker)["sequence"]
@@ -175,8 +175,11 @@ def test_a_stored_record_that_is_deeper_is_skipped(machine: tuple[Start, Path], 
         seen = life.get(f"/v0/runs/{left_open}/events")["events"]
         assert [event["sequence"] for event in seen] == [*range(1, sequence + 1), sequence + 2]
         assert seen[-1]["category"] == "run_closed"
+        for query in ("", "?limit=1", "?offset=2", "", ""):
+            life.get(f"/v0/runs/{left_open}/events{query}")
+        # One line for each run, however many records it has and reads it gets.
         log = life.log()
-        for skipped in ("run deep-open", "run deep-closed", f"of the events of run {left_open}"):
+        for skipped in ("2 record(s) of run deep-open", "1 record(s) of run deep-closed", f"events of run {left_open}"):
             assert sum(skipped in line and "nested deeper" in line for line in log.splitlines()) == 1, skipped
         # Another run can be opened, and nothing written before is changed.
         assert life.post(f"/v0/runs/{life.open()}/close", "{}")[0] == 200

@@ -384,9 +384,9 @@ tied to a run by its time window.
 A run's `params` and a marker's `payload` may be nested 64 levels deep. The
 object itself is the first level, and each object or array inside another adds
 one. A deeper one is refused with `400`. An older release may have stored one:
-that run is not listed, or that event is left out of its run's events, which
-shows as a gap in `sequence`. The log names the run, and the files keep the
-record.
+that record is skipped. A run with no other record is not listed, and an event
+is left out of its run's events, which shows as a gap in `sequence`. The log
+names the run, and the record stays in its file.
 
 Without a run journal, every `/v0/runs` route answers `503` UNAVAILABLE.
 `status.message` is `Run registry unavailable: <reason>` when the runtime knows

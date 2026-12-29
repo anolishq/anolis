@@ -336,6 +336,8 @@ TEST(RunJournalTest, ARecordNestedTooDeeplyIsSkippedAndItsSequenceStaysSpent) {
     }
     const std::string deep = nested_object(1000000);
     append_torn(dir / "runs" / "index.jsonl", R"({"run_id":"rt1-DEEP","state":"open","params":)" + deep + "}\n");
+    // Of this run only one record is too deep: the other one still counts.
+    append_torn(dir / "runs" / "index.jsonl", R"({"run_id":")" + id + R"(","state":"closed","params":)" + deep + "}\n");
     append_torn(dir / "runs" / (id + ".events.jsonl"),
                 R"({"run_id":")" + id + R"(","sequence":7,"category":"annotation","payload":)" + deep + "}\n");
 
