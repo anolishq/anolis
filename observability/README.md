@@ -155,13 +155,16 @@ To change retention on an existing bucket, select it by id. In
 ```bash
 influx bucket update \
   --id "$(influx bucket list --name anolis --hide-headers | cut -f1)" \
-  --retention 30d --shard-group-duration 0
+  --retention 30d --shard-group-duration 1d
 ```
 
-`--retention 0` keeps data forever. `--shard-group-duration 0` has InfluxDB work
-out how long a shard group is for the new retention. InfluxDB deletes whole
-groups, and without it the bucket keeps the 7 days of one that keeps everything:
-30 days would hold up to 37, and less than 7 days is refused.
+Give both. InfluxDB deletes whole shard groups, and changing the retention alone
+leaves their length as it was: 7 days in a bucket made to keep everything, so 30
+days would hold up to 37. InfluxDB also refuses a retention shorter than the shard
+group. The lengths it picks for a new bucket are `1h` for less than 2 days of
+retention, `1d` for less than 180 days, and `7d` from there.
+
+To keep data forever, use `--retention 0 --shard-group-duration 7d`.
 
 How much disk a retention period takes, and how to estimate it, is in
 [Telemetry storage](https://github.com/anolishq/anolis/blob/main/docs/telemetry-storage.md).
