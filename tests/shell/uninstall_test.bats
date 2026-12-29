@@ -149,6 +149,99 @@ assert_each_refused() {
     [ -f "${P}/anolis-data/runs/index.jsonl" ]
 }
 
+# The install writes <data_dir>/.anolis-store (#1077). It is the installer's own
+# file, not a recording.
+_assert_kept() {
+    run --separate-stderr _remove_prefix_keeping_data "${P}"
+    [ "$status" -eq 0 ] || return 1
+    [ "${output}" = "${P}/anolis-data" ] || { echo "not kept: '${output}'" >&2; return 1; }
+    [ "$(ls -A "${P}")" = "anolis-data" ] || return 1
+}
+
+@test "1147: runs/ and the install's own .anolis-store are not a journal -- the whole prefix goes" {
+    mkdir -p "${P}/anolis-data/runs"
+    touch "${P}/anolis-data/.anolis-store"
+    run --separate-stderr _remove_prefix_keeping_data "${P}"
+    [ "$status" -eq 0 ]
+    [ -z "${output}" ]
+    [ ! -e "${P}" ]
+    [ -z "$(ls -A "${FIX}/opt")" ]
+}
+
+@test "1147: a journal beside the marker is kept, and the marker with it" {
+    mkdir -p "${P}/anolis-data/runs"
+    touch "${P}/anolis-data/.anolis-store"
+    printf '{"run":1}\n' >"${P}/anolis-data/runs/index.jsonl"
+    _assert_kept
+    [ "$(cat "${P}/anolis-data/runs/index.jsonl")" = '{"run":1}' ]
+    [ -f "${P}/anolis-data/.anolis-store" ]
+}
+
+@test "1147: any other file directly under anolis-data is kept, and the marker with it" {
+    local name
+    for name in notes.txt .anolis-store.bak .anolis-storex x.anolis-store .hidden; do
+        mkdir -p "${P}/bin" "${P}/anolis-data"
+        touch "${P}/bin/anolis-runtime" "${P}/anolis-data/.anolis-store" "${P}/anolis-data/${name}"
+        _assert_kept || { echo "name: ${name}"; return 1; }
+        [ -f "${P}/anolis-data/${name}" ]
+        [ -f "${P}/anolis-data/.anolis-store" ]
+        command rm "${P}/anolis-data/${name}"
+    done
+}
+
+@test "1147: a .anolis-store deeper down is a file like any other" {
+    mkdir -p "${P}/anolis-data/runs"
+    touch "${P}/anolis-data/.anolis-store" "${P}/anolis-data/runs/.anolis-store"
+    _assert_kept
+    [ -f "${P}/anolis-data/runs/.anolis-store" ]
+}
+
+@test "1147: a prefix with glob characters does not widen what the marker is" {
+    P="${FIX}/opt/a*"
+    mkdir -p "${P}/bin" "${P}/anolis-data/anolis-data"
+    touch "${P}/bin/anolis-runtime" "${P}/anolis-data/anolis-data/.anolis-store"
+    _assert_kept
+    [ -f "${P}/anolis-data/anolis-data/.anolis-store" ]
+}
+
+@test "1147: a symlink in anolis-data is kept, one named .anolis-store included" {
+    local link
+    for link in runs/link .anolis-store; do
+        mkdir -p "${P}/bin" "${P}/anolis-data/runs"
+        touch "${P}/bin/anolis-runtime"
+        ln -s "${FIX}/sentinel" "${P}/anolis-data/${link}"
+        _assert_kept || { echo "link: ${link}"; return 1; }
+        [ -L "${P}/anolis-data/${link}" ]
+        command rm "${P}/anolis-data/${link}"
+    done
+    [ -f "${FIX}/sentinel" ]
+}
+
+@test "1147: a directory the walk cannot read is kept, marker or not" {
+    [ "$(id -u)" -ne 0 ] || skip "root reads every directory"
+    mkdir -p "${P}/anolis-data/runs"
+    touch "${P}/anolis-data/.anolis-store" "${P}/anolis-data/runs/index.jsonl"
+    chmod 000 "${P}/anolis-data/runs"
+    _assert_kept || { chmod 700 "${P}/anolis-data/runs"; return 1; }
+    chmod 700 "${P}/anolis-data/runs"
+    [ -f "${P}/anolis-data/runs/index.jsonl" ]
+}
+
+@test "1147: a walk that fails keeps a journal that shows only the marker" {
+    mkdir -p "${P}/anolis-data/runs"
+    touch "${P}/anolis-data/.anolis-store"
+    # Each walk on its own: the deep one, then the one of the top level.
+    local fail
+    for fail in "-mindepth 2" "-maxdepth 1"; do
+        mkdir -p "${P}/bin"
+        touch "${P}/bin/anolis-runtime"
+        find() { [[ "$*" != *"${fail}"* ]] && command find "$@"; }
+        _assert_kept || { unset -f find; echo "failing: ${fail}"; return 1; }
+        unset -f find
+    done
+    [ -f "${P}/anolis-data/.anolis-store" ]
+}
+
 @test "304: no anolis-data at all -- the whole prefix goes (pre-#303 machines)" {
     run --separate-stderr _remove_prefix_keeping_data "${P}"
     [ "$status" -eq 0 ]
