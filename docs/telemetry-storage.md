@@ -59,8 +59,9 @@ tick:
 --calls-per-second sim0/tempctl0=20
 ```
 
-The option can be repeated, once for each device. A rate without a device goes to
-the one with the most signals. Without the option the tool counts no calls, and
+The option can be repeated, once for each device. A rate without a device counts for
+the one where it adds the most rows, which can differ between the two cases, or, with
+no inventory, as if one device had every signal. Without the option the tool counts no calls, and
 warns if automation is on. [Gating a command](automation-authoring.md#step-2-gate-the-write)
 so that it is sent only when it changes saves these rows, and the bus traffic with them.
 
@@ -109,6 +110,9 @@ held on disk      = on disk/day × (retention + one shard group)
 - **`polling.interval_ms` is the polling cadence of every polled signal.** A signal's
   `poll_hint_hz` does not change it, but one that declares none is never polled
   and never written.
+- **A device can have a health row without being in the inventory**, when its provider
+  reports it and the runtime has not registered it, such as one missing at startup. The
+  estimate leaves those out.
 - **Automation adds a health row once its first tick has run**, and from then on in
   every mode. The estimate counts it all day.
 - **The size of a row is exact but for its value.** The tool builds the rows as
@@ -180,9 +184,16 @@ and compacted a shard fully after 10 s without one instead of 4 hours.
 ### The newest rows take more
 
 "Just written" is right after a day or a week of rows was written in one go, most of
-them still in the write-ahead log: 1.2 to 3.2 times the compacted size. An
-install writes a row at a time and InfluxDB compacts in part meanwhile, so I expect
-less there, but have not measured it.
+them still in the write-ahead log: 1.2 to 3.2 times the compacted size. That was 7 to
+16% of the line protocol for signal rows, and 19 to 40% for health rows.
+
+**An install that writes few rows at a time takes more than that in the log**, because
+each write names its series again. The runtime writes once a second, or at 100 rows.
+Computed from how InfluxDB encodes its log, and not measured, a signal row takes
+about 17 bytes there in writes of 100 rows, 36 in writes of 12, 61 in writes of 6 and
+176 in writes of one. The simulator at rest writes 12 rows a second, so about 4 times
+the compacted size. The log is emptied each time InfluxDB writes its cache to a data
+file, by default at 25 MiB or after 10 minutes without a write.
 
 On an install, a shard is compacted fully only once nothing has been written to it for
 4 hours. With groups of a day, which start at midnight UTC, that is today's group
@@ -214,8 +225,9 @@ bytes a row: about 10.6 MB a day, and 330 MB for 30 days.
   they change. Steps such as 1/16 or 0.25 take less than decimal ones. A constant or
   repeating value takes almost nothing beyond its time.
 - **The high end is not a bound for every signal.** It is the most these doubles took.
-  Long strings that keep changing take more, and so does a signal that changes less
-  often than once a minute, for each row; such a signal writes few rows.
+  Long strings that keep changing take more. So does a row of a signal that changes less
+  often than once a minute, or of one with noise around zero that changes that rarely,
+  about 14 bytes by computation. Such signals write few rows.
 - **They are after compaction.** Compacting also writes the new file before it
   deletes the old ones, so for a moment it needs room for both.
 - **They are for few series.** Many more signals, devices or runtimes in one
@@ -237,8 +249,9 @@ measured rate at the busiest the machine gets. For a machine whose strings are l
 change often, measure the size too, as below.
 
 The middle term covers the newest group while it is not compacted, and the room that
-compacting needs. It is generous: just written, signal rows took 7 to 16% of their line
-protocol, and health rows 19 to 40%. Then leave free space on top: a fifth of the disk
+compacting needs. A row in the write-ahead log stays under its line protocol, by the
+computation above, except on a machine that writes a single row at a time, where it is
+8% more. That machine writes very little. Then leave free space on top: a fifth of the disk
 is a rule of thumb, not a measurement.
 
 `install.sh --with-observability` keeps 30 days in groups of one day. The Docker

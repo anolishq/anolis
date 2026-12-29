@@ -23,6 +23,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,8 @@ class Inputs:
     change: float = DEFAULT_CHANGE
     rows_per_day: float | None = None
     calls: dict[tuple[str, str], float] = field(default_factory=dict)  # successful calls a second
+    calls_anywhere: float = 0  # the same, of no device in particular
+    known_devices: bool = False  # which signal is on which device is from an inventory
     warnings: list[str] = field(default_factory=list)
     assumed: list[str] = field(default_factory=list)
 
@@ -287,6 +290,9 @@ def gather(args: argparse.Namespace) -> Inputs:
         inputs.devices, inputs.signals, notes = read_inventory(document)
         assumed.extend(notes)
         inputs.providers = sorted({p for p, _ in inputs.devices} | set(configured))
+        inputs.known_devices = True
+        if inputs.health_ms:
+            assumed.append("left out: health rows for devices a provider reports and the runtime has not registered")
     elif args.signals is not None:
         inputs.providers = configured or ["provider0"]
         if not configured:
@@ -323,6 +329,16 @@ def gather(args: argparse.Namespace) -> Inputs:
     return inputs
 
 
+def _numeric(signals: list[Signal]) -> list[Signal]:
+    return [s for s in signals if s.value_type in NUMERIC]
+
+
+def busiest(signals: list[Signal]) -> tuple[str, ...]:
+    """The device with the most of these signals, where a call adds the most rows; empty when there are none."""
+    counts = Counter((s.provider, s.device) for s in signals)
+    return max(sorted(counts), key=lambda device: counts[device]) if counts else ()
+
+
 def gather_calls(inputs: Inputs, given: list[tuple[str, float]]) -> None:
     """Each successful call reads its whole device once more, besides the polls."""
     polled = {(s.provider, s.device) for s in inputs.signals}
@@ -332,22 +348,32 @@ def gather_calls(inputs: Inputs, given: list[tuple[str, float]]) -> None:
             if (provider, name) not in polled:
                 raise InputError(f"--calls-per-second: {device} is no provider/device with a polled signal")
             target = (provider, name)
-        elif polled:
-            target = max(sorted(polled), key=lambda d: sum(1 for s in inputs.signals if (s.provider, s.device) == d))
-            inputs.assumed.append(
-                f"{rate:g} calls a second all go to {'/'.join(target)}, the device with the most polled signals"
+            inputs.calls[target] = inputs.calls.get(target, 0) + rate
+        else:
+            inputs.calls_anywhere += rate
+    if inputs.calls_anywhere:
+        note = f"{inputs.calls_anywhere:g} calls a second name no device: "
+        if inputs.known_devices:
+            cases = [("high activity", inputs.signals, "polled")]
+            if inputs.rows_per_day is None:
+                cases.insert(0, ("expected", _numeric(inputs.signals), "numeric"))
+            note += ", ".join(
+                f"{case} counts them for {'/'.join(busiest(signals)) or 'none'}, with the most {kind} signals"
+                for case, signals, kind in cases
             )
         else:
-            continue
-        inputs.calls[target] = inputs.calls.get(target, 0) + rate
+            note += "each is counted as reading every signal, as if one device had them all"
+        inputs.assumed.append(note)
     if given:
         return
     inputs.assumed.append("no device is called (--calls-per-second): each successful call reads its device once more")
     if inputs.automation:
         inputs.warnings.append(
-            "automation is on and no --calls-per-second is given, so neither case covers a tree that calls devices. "
-            "One that calls at each tick can write many times these rows: a call that succeeds reads the whole device "
-            "again. Give the rate, or measure the rows (--rows-per-day)"
+            "automation is on and no --calls-per-second is given, so "
+            + ("neither case covers" if inputs.rows_per_day is None else "high activity does not cover")
+            + " a tree that calls devices. One that calls at each tick can write many times these rows: a call that "
+            "succeeds reads the whole device again. Give the rate"
+            + (", or measure the rows (--rows-per-day)" if inputs.rows_per_day is None else "")
         )
 
 
@@ -405,15 +431,24 @@ def estimate(inputs: Inputs) -> list[Case]:
                 "automation": times if inputs.automation else 0.0,
             }
 
-    def reads(signal: Signal) -> float:
-        return polls + inputs.calls.get((signal.provider, signal.device), 0) * DAY_S
+    def written(signals: list[Signal]) -> tuple[float, float]:
+        """Rows and bytes a day if each of these had changed at every read."""
+        called = busiest(signals)
+        count = size_sum = 0.0
+        for signal in signals:
+            device = (signal.provider, signal.device)
+            calls = inputs.calls.get(device, 0)
+            if not inputs.known_devices or device == called:
+                calls += inputs.calls_anywhere
+            reads = polls + calls * DAY_S
+            count += reads
+            size_sum += reads * size(signal)
+        return count, size_sum
 
-    high.signal_rows = sum(map(reads, inputs.signals))
-    high.signal_bytes = sum(reads(s) * size(s) for s in inputs.signals)
-    numeric = [s for s in inputs.signals if s.value_type in NUMERIC]
+    high.signal_rows, high.signal_bytes = written(inputs.signals)
+    numeric = _numeric(inputs.signals)
     if inputs.rows_per_day is None:
-        expected.signal_rows = inputs.change * sum(map(reads, numeric))
-        expected.signal_bytes = inputs.change * sum(reads(s) * size(s) for s in numeric)
+        expected.signal_rows, expected.signal_bytes = (inputs.change * total for total in written(numeric))
     else:
         expected.signal_rows = inputs.rows_per_day - expected.health_rows
         if expected.signal_rows < 0:
@@ -441,9 +476,17 @@ def parse_duration(text: str) -> int:
 
 def parse_shard_group(text: str) -> int:
     """Seconds, from what a bucket shows: 168h0m0s in the CLI, 604800 in the API; n/a or 0 for InfluxDB's default."""
-    if text == "n/a":
+    if text in ("n/a", "0"):
         return 0
-    return parse_duration(text if text == "0" or not text.isdecimal() else f"{text}s")
+    try:
+        seconds = parse_duration(f"{text}s" if text.isdecimal() else text)
+    except argparse.ArgumentTypeError:
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a shard group duration such as 1d, 168h0m0s or 604800, or n/a"
+        ) from None
+    if seconds < 3600:
+        raise argparse.ArgumentTypeError(f"{text!r} is under an hour, the least InfluxDB uses")
+    return seconds
 
 
 def shard_group_s(retention_s: int) -> int:
@@ -568,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
         type=_calls,
         action="append",
         metavar="[PROVIDER/DEVICE=]RATE",
-        help="successful calls a second, by a tree or a client: for each device, or in all. A tree's is its ticks a "
+        help="successful calls a second, by a tree or a client: to one device, or to any. A tree's is its ticks a "
         "second times the calls it makes at a tick. May be repeated",
     )
     parser.add_argument(
@@ -585,6 +628,8 @@ def main(argv: list[str] | None = None) -> int:
     given = tuple(args.disk_bytes_per_row) if args.disk_bytes_per_row else None
     if given and given[0] > given[1]:
         parser.error("--disk-bytes-per-row: LOW is above HIGH")
+    if args.shard_group and args.retention and args.shard_group > args.retention:
+        parser.error("--shard-group is longer than --retention, which InfluxDB refuses")
     try:
         inputs = gather(args)
         text = report(inputs, estimate(inputs), args.retention, given, args.shard_group)

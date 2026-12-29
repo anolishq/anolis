@@ -235,6 +235,19 @@ def test_a_bucket_that_shows_no_shard_group_has_the_default(capsys: pytest.Captu
     assert "on disk, 31 days" in out and "in shard groups of 1 days, InfluxDB's default" in out
 
 
+@pytest.mark.parametrize(
+    ("shown", "said"),
+    [("30m", "under an hour"), ("7", "under an hour"), ("60d", "longer than --retention"), ("weekly", "or n/a")],
+)
+def test_a_shard_group_influxdb_cannot_have_is_refused(
+    capsys: pytest.CaptureFixture[str], shown: str, said: str
+) -> None:
+    with pytest.raises(SystemExit):
+        run(capsys, "--signals", 1, "--retention", "30d", "--shard-group", shown)
+    err = capsys.readouterr().err
+    assert said in err and "keep everything" not in err
+
+
 def test_no_retention_limit_has_no_total(capsys: pytest.CaptureFixture[str]) -> None:
     _, out, _ = run(capsys, "--signals", 10, "--retention", "0", "--disk-bytes-per-row", 5, 10)
     assert "until the disk is full" in out and "on disk/day" in out
@@ -288,17 +301,40 @@ def test_calls_add_reads_of_the_called_device(capsys: pytest.CaptureFixture[str]
     assert line(out, "signal rows/day") == [f"{(3 * 2 + 10) * 86400:,}", f"{(4 * 2 + 10) * 86400:,}"]
     _, out, _ = run(capsys, *base, "sim0/d1=10", "--calls-per-second", "sim0/d1=5")
     assert line(out, "signal rows/day") == [f"{(3 * 2 + 2 * 15) * 86400:,}", f"{(4 * 2 + 3 * 15) * 86400:,}"]
-    _, out, _ = run(capsys, *base, "10")
-    assert line(out, "signal rows/day")[1] == f"{(4 * 2 + 3 * 10) * 86400:,}"
-    assert "10 calls a second all go to sim0/d1, the device with the most polled signals" in out
     code, _, err = run(capsys, *base, "sim0/other=1")
     assert code == 2 and "sim0/other is no provider/device" in err
+
+
+# The device a call adds the most to is not the same in the two cases.
+def test_calls_of_no_device_go_where_each_case_gains_most(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    documents = []
+    for device, kinds in (("board", ["bool"] * 16), ("sensor", ["double"] * 5)):
+        signals = [{"signal_id": f"s{i}", "value_type": k, "poll_hint_hz": 1.0} for i, k in enumerate(kinds)]
+        documents.append({"provider_id": "sim0", "device_id": device, "capabilities": {"signals": signals}})
+    path = tmp_path / "board.json"
+    devices = [{"provider_id": "sim0", "device_id": d["device_id"]} for d in documents]
+    path.write_text(json.dumps({"devices": {"devices": devices}, "capabilities": documents}))
+    _, out, _ = run(capsys, "--inventory", path, "--polling-ms", 500, "--change", 1, "--calls-per-second", 10)
+    assert line(out, "signal rows/day") == [f"{5 * (2 + 10) * 86400:,}", f"{(21 * 2 + 16 * 10) * 86400:,}"]
+    assert "expected counts them for sim0/sensor, with the most numeric signals" in out
+    assert "high activity counts them for sim0/board, with the most polled signals" in out
+
+
+# Which signal is on which device is not known, so one device could have them all.
+def test_calls_without_an_inventory_read_every_signal(capsys: pytest.CaptureFixture[str]) -> None:
+    args = ("--signals", 23, "--devices", 5, "--polling-ms", 500, "--change", 1, "--calls-per-second", 10)
+    _, out, _ = run(capsys, *args)
+    assert line(out, "signal rows/day") == [f"{23 * (2 + 10) * 86400:,}"] * 2
+    assert "10 calls a second name no device: each is counted as reading every signal" in out
 
 
 def test_automation_without_a_call_rate_is_warned_about(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     path = two_devices(tmp_path)
     _, out, _ = run(capsys, "--inventory", path, "--automation")
     assert out.startswith("WARNING: automation is on and no --calls-per-second is given")
+    assert "so neither case covers a tree" in out
+    _, out, _ = run(capsys, "--inventory", path, "--automation", "--rows-per-day", 1e6)
+    assert "so high activity does not cover a tree" in out and "or measure" not in out, "a measured rate has them"
     _, out, _ = run(capsys, "--inventory", path, "--automation", "--calls-per-second", 0)
     assert "WARNING" not in out
     _, out, _ = run(capsys, "--inventory", path)
