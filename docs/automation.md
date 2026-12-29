@@ -318,6 +318,10 @@ which go together.
     An input that cannot be read fails the node, also in a slot with no name. When
     two slots have the same name, the later one wins.
 
+    A failure of this node is logged but does not count towards
+    `automation.max_consecutive_call_failures`: in a `Sequence` the `CallDevice`
+    after it is not reached, nothing is sent, and the runtime stays in `AUTO`.
+
     ```xml
     <BuildArgsJson arg1_name="motor_index" arg1_type="int64" arg1_num="1"
                    arg2_name="duty" arg2_num="{duty}" json="{pump_args}"/>

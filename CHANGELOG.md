@@ -76,8 +76,10 @@ commit messages only.
   until the runtime restarted, and the log asked for a `MANUAL -> AUTO` that
   such a machine does not have. Its safe state is still re-asserted on return.
 - `BuildArgsJson` refuses a NaN for an argument of type `int64` (#817), as it does
-  infinity and a fraction. It wrote -9223372036854775808 and succeeded, so the
-  device was sent that number.
+  infinity and a fraction. It wrote a wrong number (-9223372036854775808 on
+  x86-64) and succeeded, so the call was made with it. The refusal fails the node
+  and is not a counted call failure: a `Sequence` stops there, and the runtime
+  stays in `AUTO`.
 
 ## [0.20.0] - 2026-12-28
 
