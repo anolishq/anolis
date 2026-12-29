@@ -159,7 +159,7 @@ Key: BTs never bypass CallRouter or StateCache.
   - Thread-safe access to all runtime components
 
 - **Provider Communication**: Serialized per-provider
-  - One turn per provider (`ProviderTurn`), first come, first served, for each exchange
+  - One turn per provider (`ProviderTurn`) for each exchange: a software stop's calls first, then first come, first served
   - No two exchanges reach one provider process at once
   - Multiple providers can be called in parallel
 

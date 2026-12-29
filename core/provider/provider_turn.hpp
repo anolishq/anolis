@@ -4,9 +4,10 @@
  * @file provider_turn.hpp
  * @brief One provider's turn: who may make the next exchange (kernel RFC, D6; #1117).
  *
- * Held for one exchange. First come, first served: waiters are served in the
- * order they arrived, so polling cannot starve a call. #986 extends the order
- * with priorities; there are none yet.
+ * Held for one exchange. A software stop's own requests go ahead of every other
+ * waiter (#986); an exchange in progress is not interrupted. Otherwise first
+ * come, first served: waiters are served in the order they arrived, so polling
+ * cannot starve a call.
  *
  * Order of locks (D6): the stop lock, then a turn, then state. The kernel's
  * state locks may be taken while a turn is held; no thread waits for a turn
@@ -64,6 +65,12 @@ private:
     std::atomic<int> scopes_{0};
 };
 
+/** @brief Who goes first among those that wait for a provider's turn, the first named first (#986). */
+enum class Priority {
+    Stop,  // a software stop's own calls, and the read after each, which the stop waits for
+    Rest,
+};
+
 class ProviderTurn {
 public:
     /** @brief The turn while it is held; given back when this goes. Movable, not copyable. */
@@ -91,7 +98,7 @@ public:
     ProviderTurn &operator=(const ProviderTurn &) = delete;
 
     /** @brief Wait for the turn, without a bound. */
-    Held take();
+    Held take(Priority priority = Priority::Rest);
 
     /**
      * @brief Wait at most `max_wait` for the turn (#411).
@@ -112,18 +119,23 @@ public:
     std::uint64_t served() const;
 
 private:
+    using Ticket = std::pair<Priority, std::uint64_t>;
+
+    // Joins the queue. Under mutex_.
+    Ticket join(Priority priority);
+    // Whether `ticket` is served now. Under mutex_.
+    bool is_next(const Ticket &ticket) const { return !held_ && *waiting_.begin() == ticket; }
+    // Leaves the queue as the holder. Under mutex_.
+    void hold(const Ticket &ticket);
     void give_back();
-    // Moves serving_ past tickets whose waiters gave up. Under mutex_.
-    void skip_abandoned();
 
     const std::shared_ptr<const MakingSafe> making_safe_;
     mutable std::mutex mutex_;
     std::condition_variable served_cv_;
     std::uint64_t next_ticket_ = 0;
-    std::uint64_t serving_ = 0;
+    std::set<Ticket> waiting_;  // in the order they are served
     bool held_ = false;
     std::uint64_t taken_ = 0;
-    std::set<std::uint64_t> abandoned_;
     // The address ThreadSanitizer knows the turn by: not mutex_'s, which it
     // already tracks, so that a timed wait that fails is not seen as a double
     // lock of mutex_.

@@ -220,7 +220,7 @@ void ProviderSupervisor::clear_crash_detected(const std::string &provider_id) {
     state_it->second.crash_detected = false;
 }
 
-void ProviderSupervisor::record_heartbeat(const std::string &provider_id) {
+void ProviderSupervisor::record_seen(const std::string &provider_id) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto state_it = states_.find(provider_id);
 

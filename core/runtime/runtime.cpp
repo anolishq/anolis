@@ -801,7 +801,8 @@ bool Runtime::init_automation(std::string &error) {
                     }
 
                     for (const auto &call : hook.calls) {
-                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
                         // Under a rung the latch holds a FAULT entry's actuating
                         // hooks on purpose: the ladder is the safe-state authority
                         // (#251). Not made, so not reported as failures (#648).
@@ -862,7 +863,8 @@ bool Runtime::init_automation(std::string &error) {
                     }
 
                     for (const auto &call : hook.calls) {
-                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
                             continue;
@@ -1281,7 +1283,7 @@ void Runtime::run() {
                 }
             } else {
                 // Provider is healthy: record heartbeat for timing/observability.
-                supervisor_->record_heartbeat(id);
+                supervisor_->record_seen(id);
                 // Reset attempts only after the provider has remained healthy for the
                 // configured stability window (avoids clearing crash streak too early).
                 if (supervisor_->should_mark_recovered(id)) {

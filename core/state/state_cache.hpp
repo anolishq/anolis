@@ -287,7 +287,8 @@ public:
      * observe any resulting state change without waiting for the next full poll
      * cycle.
      */
-    void poll_device_now(const std::string &device_handle, registry::ProviderRegistry &provider_registry);
+    void poll_device_now(const std::string &device_handle, registry::ProviderRegistry &provider_registry,
+                         provider::Priority priority = provider::Priority::Rest);
 
     /** @brief Get the number of devices currently represented in the cache. */
     size_t device_count() const;
@@ -405,7 +406,8 @@ private:
 
     // Helper: Poll single device
     bool poll_device(const std::string &provider_id, const std::string &device_id,
-                     const std::vector<std::string> &signal_ids, provider::ProviderSession &provider);
+                     const std::vector<std::string> &signal_ids, provider::ProviderSession &provider,
+                     provider::Priority priority = provider::Priority::Rest);
 
     // Helper: Log a failed read, or count it into a summary once a minute if
     // its message was already logged (#1144).

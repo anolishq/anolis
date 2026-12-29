@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "control/mode_manager.hpp"
 #include "runtime/config.hpp"
@@ -273,6 +275,68 @@ TEST_F(SilentProviderTest, WithThreeAllowedTheFirstMissedReadDoesNot) {
     EXPECT_TRUE(runtime_->get_provider_registry().get_provider("bread0")->is_available());
 }
 #endif
+
+// #986: requests that wait for bread0 when the stop comes are served after its
+// first call. With `declared`, that is a safe_state call; without, the FAULT
+// hook which the stop lets through when nothing is declared (#251).
+void expect_the_stop_goes_first(const std::string &name, bool declared) {
+    const auto rig = fresh_rig(name);
+    auto config = config_for(rig, std::string("      - to: FAULT\n        calls:\n") + kMotorCall);
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    if (declared) {
+        auto &hooks = config.automation.mode_transition_hooks.before_transition;
+        config.safety.safe_state.hooks = hooks.at(0).calls;
+        hooks.clear();
+    }
+    auto &bread = config.providers.at(0);
+    bread.timeout_ms = 9000;
+    bread.args.insert(bread.args.end(), {"--stop-chain-estop", "--log-requests", (rig.root / "requests").string()});
+    anolis::runtime::Runtime runtime(config);
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    ASSERT_TRUE(runtime.get_mode_manager()->set_mode(RuntimeMode::MANUAL, error)) << error;
+    const auto requests = [&] {
+        std::ifstream in(rig.root / "requests");
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(in, line);) {
+            lines.push_back(line);
+        }
+        return lines;
+    };
+    const auto before = requests().size();
+
+    std::ofstream(rig.root / "hold_read") << "1";
+    const auto session = runtime.get_provider_registry().get_provider("bread0");
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i) {  // the first is in progress, the others wait
+        threads.emplace_back([&] { (void)session->read("gpio0", {"chain_open"}); });
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    threads.emplace_back([&] { runtime.get_safe_state().trigger("test"); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    EXPECT_EQ(requests().size(), before + 1) << "control: one read in progress";
+    std::filesystem::remove(rig.root / "hold_read");
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    const auto served = requests();
+    ASSERT_GE(served.size(), before + 5);
+    EXPECT_EQ(served.at(before), "read gpio0");
+    EXPECT_EQ(served.at(before + 1), "call motor0/1");
+    // The read after the call goes first as well. The turn is free between the
+    // two, so one waiting read may come in between, and no more.
+    const auto after = std::find(served.begin() + static_cast<std::ptrdiff_t>(before), served.end(), "read motor0");
+    EXPECT_LE(after - served.begin(), static_cast<std::ptrdiff_t>(before) + 3);
+    runtime.shutdown();
+}
+
+TEST(RuntimeModeHooksTest, AStopGoesAheadOfTheRequestsThatWait) {
+    expect_the_stop_goes_first("anolis-986-first", true);
+}
+
+TEST(RuntimeModeHooksTest, AHookThatAStopLetsThroughGoesAheadToo) {
+    expect_the_stop_goes_first("anolis-986-first-hook", false);
+}
 
 // Any other target keeps the veto: the transition is refused and the calls
 // after the failure are not issued.

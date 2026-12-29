@@ -4,7 +4,7 @@
  *
  * Tests:
  * - get_snapshot returns nullopt for unknown providers
- * - record_heartbeat populates last_seen_ago_ms
+ * - record_seen populates last_seen_ago_ms
  * - recovery reset semantics (attempt_count reset after stability window)
  * - next_restart_in_ms semantics across all
  * four states (healthy, backoff, eligible, circuit-open)
@@ -63,7 +63,7 @@ TEST(ProviderSupervisorTest, GetAllSnapshotsEmptyBeforeRegistration) {
 }
 
 // ---------------------------------------------------------------------------
-// record_heartbeat populates last_seen_ago_ms and uptime_seconds
+// record_seen populates last_seen_ago_ms and uptime_seconds
 // ---------------------------------------------------------------------------
 
 TEST(ProviderSupervisorTest, BeforeHeartbeatLastSeenAgoMsIsNullopt) {
@@ -80,7 +80,7 @@ TEST(ProviderSupervisorTest, AfterHeartbeatLastSeenAgoMsIsPresent) {
     ProviderSupervisor sup;
     sup.register_provider("prov", make_enabled_policy());
 
-    sup.record_heartbeat("prov");
+    sup.record_seen("prov");
 
     auto snap = sup.get_snapshot("prov");
     ASSERT_TRUE(snap.has_value());
@@ -92,7 +92,7 @@ TEST(ProviderSupervisorTest, AfterHeartbeatLastSeenAgoMsIsPresent) {
 TEST(ProviderSupervisorTest, HeartbeatDoesNotAffectUnknownProvider) {
     ProviderSupervisor sup;
     // Should not crash when provider is not registered
-    sup.record_heartbeat("unknown");
+    sup.record_seen("unknown");
     auto snap = sup.get_snapshot("unknown");
     EXPECT_FALSE(snap.has_value());
 }
@@ -127,12 +127,12 @@ TEST(ProviderSupervisorTest, CrashResetsProcessStartTimeForRecoveryWindow) {
     sup.register_provider("prov", policy);
 
     // Establish initial healthy heartbeat and let it age past recovery window.
-    sup.record_heartbeat("prov");
+    sup.record_seen("prov");
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
 
     // Crash must reset process_start_time so a fresh heartbeat starts a new window.
     sup.record_crash("prov");
-    sup.record_heartbeat("prov");
+    sup.record_seen("prov");
     EXPECT_FALSE(sup.should_mark_recovered("prov"));
 }
 
@@ -143,7 +143,7 @@ TEST(ProviderSupervisorTest, ShouldMarkRecoveredAfterStabilityWindow) {
     sup.register_provider("prov", policy);
 
     sup.record_crash("prov");
-    sup.record_heartbeat("prov");
+    sup.record_seen("prov");
 
     EXPECT_TRUE(sup.should_mark_recovered("prov"));
 }
@@ -176,7 +176,7 @@ TEST(ProviderSupervisorTest, RecordSuccessCloseCircuitBreaker) {
 TEST(ProviderSupervisorTest, NextRestartInMsIsNulloptWhenHealthy) {
     ProviderSupervisor sup;
     sup.register_provider("prov", make_enabled_policy());
-    sup.record_heartbeat("prov");
+    sup.record_seen("prov");
 
     auto snap = sup.get_snapshot("prov");
     ASSERT_TRUE(snap.has_value());
@@ -279,7 +279,7 @@ TEST(ProviderSupervisorTest, ConcurrentReadsAndWritesAreThreadSafe) {
                         sup.record_success("prov");
                     }
                 } else {
-                    sup.record_heartbeat("prov");
+                    sup.record_seen("prov");
                 }
             }
         });

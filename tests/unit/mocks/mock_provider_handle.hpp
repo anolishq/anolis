@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -103,8 +104,17 @@ public:
     // sets the shared fields to another exchange's failure and `own_failure`
     // to this one's sees which the caller reports (#950).
     std::optional<provider::ExchangeError> own_failure;
+    // The priority of each read and call, in their order (#986). Read it once
+    // nothing else uses the mock.
+    std::vector<provider::Priority> priorities;
+    std::mutex priorities_mutex;
     provider::Result<std::vector<provider::Sample>> read(const std::string &device_id,
-                                                         const std::vector<std::string> &signal_ids) override {
+                                                         const std::vector<std::string> &signal_ids,
+                                                         provider::Priority priority) override {
+        {
+            const std::lock_guard<std::mutex> lock(priorities_mutex);
+            priorities.push_back(priority);
+        }
         ReadSignalsResponse response;
         anolis::deviceprovider::v1::Status_Code code = anolis::deviceprovider::v1::Status_Code_CODE_OK;
         if (!read_signals(device_id, signal_ids, response, code)) {
@@ -117,7 +127,12 @@ public:
     }
     provider::Result<provider::Done> call(const std::string &device_id, const values::FunctionSpec &function,
                                           const std::map<std::string, values::Value> &args,
-                                          const provider::DispatchCheck &may_dispatch) override {
+                                          const provider::DispatchCheck &may_dispatch,
+                                          provider::Priority priority) override {
+        {
+            const std::lock_guard<std::mutex> lock(priorities_mutex);
+            priorities.push_back(priority);
+        }
         if (fails_before_dispatch) {
             return *fails_before_dispatch;
         }

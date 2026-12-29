@@ -388,7 +388,8 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Forward call to provider. Its result carries this call's own failure,
     // not the provider's last one: a poll can run its exchange between this
     // one releasing the session and us looking (#950).
-    auto called = provider->call(device_id, *func_spec, args, may_dispatch);
+    const auto priority = request.stop ? provider::Priority::Stop : provider::Priority::Rest;
+    auto called = provider->call(device_id, *func_spec, args, may_dispatch, priority);
     if (!called) {
         if (asked && !result.dispatched) {
             return result;  // refused, and may_dispatch said why
@@ -406,8 +407,9 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     log_call_record(request, resolved_function_name, args, "OK");
     result.may_have_been_written = true;
 
-    // Post-call state update: immediate poll of affected device
-    state_cache_.poll_device_now(request.device_handle, provider_registry);
+    // Post-call state update: immediate poll of affected device. A stop waits
+    // for it before its next call, so it goes ahead as the call did (#986).
+    state_cache_.poll_device_now(request.device_handle, provider_registry, priority);
 
     result.results = std::move(called.value().results);
     result.success = true;

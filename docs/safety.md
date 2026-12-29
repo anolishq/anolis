@@ -456,6 +456,10 @@ is the thing that has failed.
    software stop: it runs the declared safe-state ladder and
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
+   Its calls, and the `FAULT` hooks it lets through when no safe state is
+   declared, go ahead of every request that waits for the same provider: polls,
+   the tree's calls and other clients' (#986). A request in progress is finished
+   first, and one more can come in between two of the stop's.
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
    has not come back) is not called: its entry is reported not driven

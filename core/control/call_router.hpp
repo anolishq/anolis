@@ -58,6 +58,11 @@ struct CallRequest {
     // IActuationLatch::admits_fault_entry_hooks); every other gate still
     // applies. Never set from an HTTP call.
     bool fault_entry_hook = false;
+    // True only for a software stop's own calls, and the FAULT-entry hooks it
+    // admits: they go ahead of every other request that waits for the provider
+    // (#986). Narrower than `safe_state`, which the startup safe state and
+    // re-asserts also set. Never set from an HTTP call.
+    bool stop = false;
     // Set on a hook call of an ordinary transition that moves toward
     // actuation: the count of FAULT requests when that transition was
     // requested. The call is refused once a FAULT has been requested since, so

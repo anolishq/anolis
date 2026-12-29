@@ -134,12 +134,12 @@ public:
     void clear_crash_detected(const std::string &provider_id);
 
     /**
-     * @brief Record a healthy heartbeat from the runtime loop.
+     * @brief Record that the runtime loop saw the provider available.
      *
-     * The first heartbeat after startup or crash establishes the current
+     * The first time after startup or crash establishes the current
      * process start time used for uptime and recovery-window calculations.
      */
-    void record_heartbeat(const std::string &provider_id);
+    void record_seen(const std::string &provider_id);
 
     /**
      * @brief Get an immutable supervision snapshot for one provider.
@@ -157,9 +157,9 @@ private:
         bool circuit_open = false;                                // True when max attempts exceeded
         bool crash_detected = false;                              // True if we're currently handling a crash
         std::chrono::steady_clock::time_point next_restart_time;  // Earliest next restart, or probe when open
-        // Set on first record_heartbeat after start/restart; reset to {} by record_crash.
+        // Set on first record_seen after start/restart; reset to {} by record_crash.
         std::chrono::steady_clock::time_point process_start_time;
-        // Updated by record_heartbeat every healthy loop iteration.
+        // Updated by record_seen every healthy loop iteration.
         std::chrono::steady_clock::time_point last_healthy_time;
     };
 
