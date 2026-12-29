@@ -70,6 +70,12 @@ KeepOnDrop(rep, t) == [rep |-> rep, t |-> t, valid |-> rep]
 \* #424: nothing is kept, so the device returns with no return edge.
 KeepNothing(rep, t) == NoRecord
 
+\* What the cache keeps of a device dropped with #801's loss: that loss, so its
+\* return sends a return edge (state_cache.cpp:216-226).
+KeptAfterDropLoss == KeepOnDrop(TRUE, TRUE)
+\* The #801 loss sent and then forgotten: the cache keeps what it had before.
+KeptAsBeforeDropLoss == KeepOnDrop(lossRep, lossT)
+
 \* The latch engages on a transport loss only.
 LatchesOn(e) == e.t
 \* A latch that never engages.
@@ -160,7 +166,7 @@ Drop ==
     /\ present' = FALSE /\ dropsLeft' = dropsLeft - 1
     /\ IF DropSendsLoss
        THEN /\ Decide(FALSE, TRUE)
-            /\ departed' = KeepOnDrop(TRUE, TRUE)
+            /\ departed' = KeptAfterDropLoss
        ELSE /\ NoEdge
             /\ departed' = KeepOnDrop(lossRep, lossT)
     /\ droppedDark' = ~avail
@@ -270,7 +276,8 @@ LatchAgreesAtRest == AtRest => applied = lastDecided
 ReassertAfterReturn == (AtRest /\ ~queued /\ ~running /\ ~darkT) => ~owed
 
 \* The same for a device whose newest edge is a return, which holds in any
-\* delivery order: the return, the newest edge, asks for the re-assert if the
+\* delivery order without automation (with it, a re-arm in #1164's race breaks
+\* it): the return, the newest edge, asks for the re-assert if the
 \* device is latched when it arrives, and a transport loss that arrives after
 \* it fails closed and asks for it then.
 ReassertAfterLastReturn == (AtRest /\ ~queued /\ ~running /\ lastDecided.r) => ~owed

@@ -103,6 +103,7 @@ MUST_FAIL = {
     "regressions/device-loss-issue-764.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-issue-765.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
     "regressions/device-loss-issue-801.cfg": (DEVICE_LOSS, "DroppedDarkLatched"),
+    "regressions/device-loss-drop-loss-forgotten.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-latch-never-engages.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
     "regressions/device-loss-return-keeps-latch.cfg": (DEVICE_LOSS, "ReturnedReleasedWithoutAutomation"),
     "regressions/device-loss-stale-transport-loss-dropped.cfg": (DEVICE_LOSS, "ReassertAfterLastReturn"),
