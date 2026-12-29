@@ -307,19 +307,29 @@ does not ship, such as a dropped provider, so that you can delete them.
 > run from is still uninstalled, units and environment files included. A refusal
 > changes nothing. If the run journal is on its own mount, unmount it first.
 >
-> Only `<prefix>/anolis-data` is kept, so the uninstall also stops, before it
-> changes anything, when there is recorded data elsewhere under the prefix, and
-> names each directory: move it out, or delete it, and run the uninstall again.
+> Only `<prefix>/anolis-data` is kept, so the uninstall also stops when there is
+> recorded data elsewhere under the prefix, and names each directory. It looks
+> before it changes anything, and once more when it has stopped the services and
+> removed nothing, for what the runtime recorded until then. Before you move
+> anything, stop the runtime with `systemctl stop anolis-runtime`, and leave it
+> stopped: without its data it cannot record the open run, and it starts without
+> a latched stop. Then move the directories out of the prefix, or delete them,
+> and run the uninstall again.
+>
 > It looks at the directory that `runtime.data_dir` in
 > `<prefix>/config/runtime.yaml` names, where any file counts but an empty
-> `.anolis-store`, and everywhere under the prefix for a run journal
+> `.anolis-store` at its top, and everywhere under the prefix for a run journal
 > (`runs/index.jsonl`, `runs/*.events.jsonl`) or a latched stop
 > (`estop/*.json`), such as those of an earlier `data_dir`. A `data_dir` that is
 > a directory the install itself fills, such as `<prefix>/config`, counts only
-> with a file in its `runs/` or `estop/`. A `runtime.yaml` the installer cannot
-> read, such as one with its `runtime` block on one line, stops the uninstall
-> too. Write it as a block, or move the file out of the prefix: with no
-> `runtime.yaml`, only the search is made.
+> with a file in its `runs/` or `estop/`.
+>
+> A `runtime.yaml` the installer cannot read stops the uninstall too, and it says
+> which part and line: the installer has no YAML parser, so an alias, a quoted
+> key, a `runtime` block on one line, or a `data_dir` that is null, holds an
+> escape sequence or runs over two lines is refused. Write that part more
+> plainly, or move the file out of the prefix: with no `runtime.yaml`, only the
+> search is made.
 >
 > Another `anolis-*` unit, such as the workbench's `anolis-workbench.service`,
 > is kept, and the uninstall prints the commands that remove it.

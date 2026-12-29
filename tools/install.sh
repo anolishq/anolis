@@ -1219,7 +1219,7 @@ preflight_runtime_config() {
     # The reader is not a YAML parser: where it cannot read the http block as
     # the runtime does, refuse rather than guess (#530). An awk that fails has
     # read nothing, so that is refused too.
-    if ! reason=$(_http_config_check "${cfg}" "enabled bind port auth_enabled allow_insecure_bind"); then
+    if ! reason=$(_yaml_block_check "${cfg}" "enabled bind port auth_enabled allow_insecure_bind"); then
         die "config (runtime): cannot verify the http settings in ${cfg}: the installer's reader failed (awk); check it with: anolis-runtime --check-config ${cfg}"
     fi
     if [[ -n "${reason}" ]]; then
@@ -2502,7 +2502,7 @@ phase_start() {
 #   _yaml_block_value <file> <block> <key> present    "1" if the key is there
 #
 # The reader is not a YAML parser: it reads as yaml-cpp does only the subset
-# _http_config_check describes, and a caller that must not guess checks the
+# _yaml_block_check describes, and a caller that must not guess checks the
 # file with that first.
 _yaml_block_value() {
     local cfg="$1" block="$2" key="$3" mode="${4:-value}"
@@ -2624,13 +2624,19 @@ _yaml_block_value() {
 # key that is a name; of their lines only the indentation is checked, and
 # they must be indented past the key (under `- key: |`, past `key`).
 #
-#   _http_config_check <file> "<k1 k2 ...>"
-_http_config_check() {
-    local cfg="$1" keys="$2"
+# Every "http" above is <block> when one is given, and then the line of what was
+# found is printed too.
+#
+#   _yaml_block_check <file> "<k1 k2 ...>" [<block>]
+_yaml_block_check() {
+    local cfg="$1" keys="$2" block="${3:-http}"
     [[ -f "${cfg}" ]] || { printf 'a file that does not exist'; return 0; }
-    LC_ALL=C awk -v keys="${keys}" '
+    LC_ALL=C awk -v keys="${keys}" -v blk="${block}" -v lines="${3:+1}" '
         BEGIN { n = split(keys, kl, " "); for (i = 1; i <= n; i++) watched[kl[i]] = 1; reason = "" }
-        function bad(r) { if (reason == "") reason = r }
+        function bad(r, at) {
+            if (at == "") at = NR
+            if (reason == "") reason = r (lines && at > 0 ? " (line " at ")" : "")
+        }
         function indent_of(s) { match(s, /^ */); return RLENGTH }
         # Scan a line from `from`: leave it with no quote or bracket open, or
         # say it does. A quote opens a scalar only where a value starts.
@@ -2703,16 +2709,16 @@ _http_config_check() {
         }
         # A watched key: what its value must be.
         function watched_value(k, t,   e) {
-            if (t ~ /^[&!*]/) { bad("an anchor, alias or tag on http." k); return }
-            if (t ~ /^[|>]/) { bad("a block scalar for http." k); return }
-            if (t ~ /^[[{]/ || t ~ /^-([ \t]|$)/) { bad("http." k " written as other than a scalar"); return }
+            if (t ~ /^[&!*]/) { bad("an anchor, alias or tag on " blk "." k); return }
+            if (t ~ /^[|>]/) { bad("a block scalar for " blk "." k); return }
+            if (t ~ /^[[{]/ || t ~ /^-([ \t]|$)/) { bad(blk "." k " written as other than a scalar"); return }
             if (t ~ /^["\047]/) {
-                if (!closed_alone(t)) { bad("http." k " not quoted on one line, alone"); return }
-                if (t ~ /^"/) { e = t; gsub(/\\\\/, "", e); gsub(/\\"/, "", e); if (e ~ /\\/) bad("an escape sequence in http." k) }
+                if (!closed_alone(t)) { bad(blk "." k " not quoted on one line, alone"); return }
+                if (t ~ /^"/) { e = t; gsub(/\\\\/, "", e); gsub(/\\"/, "", e); if (e ~ /\\/) bad("an escape sequence in " blk "." k) }
                 return
             }
-            if (plain_of(t) ~ /:([ \t]|$)/) bad("http." k " written as other than a plain scalar")
-            if (k == "port" && plain_of(t) !~ /^([1-9][0-9]*|0)$/) bad("http." k " written as other than a plain decimal number")
+            if (plain_of(t) ~ /:([ \t]|$)/) bad(blk "." k " written as other than a plain scalar")
+            if (k == "port" && plain_of(t) !~ /^([1-9][0-9]*|0)$/) bad(blk "." k " written as other than a plain decimal number")
         }
         {
             sub(/\r$/, "")
@@ -2747,18 +2753,18 @@ _http_config_check() {
             line = substr($0, ind + 1)
             if (ind > 0 && !started) { bad("an indented first line"); next }
             # (A flow http is refused below, by name, whatever its lines hold.)
-            if (!(ind == 0 && line ~ /^http:[ \t]*[[{]/)) {
+            if (!(ind == 0 && line ~ ("^" blk ":[ \t]*[[{]"))) {
                 if (open_at_end(line, 1)) bad("a quoted value or a collection over several lines")
                 # An alias is refused at the end, so that one on http or on a
                 # key it reads is named for that key.
-                if (shape == "an alias (*)") alias = shape
+                if (shape == "an alias (*)") { if (alias == "") alias_at = NR; alias = shape }
                 else if (shape != "") bad(shape)
             }
             rest = line; sub(/^[^:]*:[ \t]*/, "", rest)
         }
         ind == 0 && line ~ /^-([ \t]|$)/ {
             started = 1
-            if (state == 1) { bad("a sequence under http"); state = 3; next }
+            if (state == 1) { bad("a sequence under " blk); state = 3; next }
             if (!seq_ok) { bad("a top-level line not written name: value"); next }
             seq_on = 1
             if (bs_header(line)) start_bs(line, 0)
@@ -2766,43 +2772,43 @@ _http_config_check() {
         }
         ind == 0 {
             started = 1
-            if (state == 1) { if (!children) bad("an empty http"); state = 3 }
+            if (state == 1) { if (!children) bad("an empty " blk); state = 3 }
             if (line !~ /^[A-Za-z_][A-Za-z0-9_-]*:([ \t]|$)/) { bad("a top-level line not written name: value"); next }
             k = line; sub(/:.*$/, "", k)
             # With nothing after its colon, its value may be a sequence written
             # at column 0 (http refuses that above, as state 1).
             seq_ok = (rest == "" || rest ~ /^#/); seq_on = 0
             if (bs_header(line)) start_bs(line, 0)
-            if (k != "http") next
-            if (++headers > 1) { bad("a second top-level http"); next }
-            if (rest ~ /^[[{]/) { bad("http in flow style (write http: in block style)"); state = 3; next }
+            if (k != blk) next
+            if (++headers > 1) { bad("a second top-level " blk); next }
+            if (rest ~ /^[[{]/) { bad(blk " in flow style (write " blk ": in block style)"); state = 3; next }
             if (rest == "" || rest ~ /^#/) { state = 1; cind = -1; children = 0; next }
-            if (rest ~ /^[&!*]/) bad("an anchor, alias or tag on http")
-            else bad("http written as other than a mapping")
+            if (rest ~ /^[&!*]/) bad("an anchor, alias or tag on " blk)
+            else bad(blk " written as other than a mapping")
             state = 3
             next
         }
         state == 1 {
             if (cind < 0) cind = ind
             if (ind == cind && line ~ /^-([ \t]|$)/) {
-                if (last in watched) bad("a value of http." last " on the next line")
-                else if (!hseq_ok) bad("a line in http not written name: value")
+                if (last in watched) bad("a value of " blk "." last " on the next line")
+                else if (!hseq_ok) bad("a line in " blk " not written name: value")
                 hseq_on = 1
                 if (bs_header(line)) start_bs(line, ind)
             } else if (ind == cind) {
                 children++
-                if (line !~ /^[A-Za-z_][A-Za-z0-9_-]*:([ \t]|$)/) { bad("a line in http not written name: value"); last = ""; next }
+                if (line !~ /^[A-Za-z_][A-Za-z0-9_-]*:([ \t]|$)/) { bad("a line in " blk " not written name: value"); last = ""; next }
                 k = line; sub(/:.*$/, "", k)
                 if (k in watched) watched_value(k, rest)
                 else if (bs_header(line)) start_bs(line, ind)
                 last = k
                 hseq_ok = (rest == "" || rest ~ /^#/); hseq_on = 0
             } else if (ind > cind) {
-                if (last in watched) bad("a value of http." last " on the next line")
+                if (last in watched) bad("a value of " blk "." last " on the next line")
                 if (!hseq_on) hseq_ok = 0
                 if (bs_header(line)) start_bs(line, ind)
             } else {
-                bad("an indentation in http the reader does not follow")
+                bad("an indentation in " blk " the reader does not follow")
             }
             next
         }
@@ -2810,9 +2816,9 @@ _http_config_check() {
         # and whether its key still takes a sequence at column 0.
         { if (!seq_on) seq_ok = 0; if (bs_header(line)) start_bs(line, ind) }
         END {
-            if (!started) bad("a file with no top-level key")
-            if (state == 1 && !children) bad("an empty http")
-            if (alias != "") bad(alias)
+            if (!started) bad("a file with no top-level key", 0)
+            if (state == 1 && !children) bad("an empty " blk, 0)
+            if (alias != "") bad(alias, alias_at)
             if (reason != "") print reason
         }
     ' "${cfg}"
@@ -3561,62 +3567,78 @@ _holds_files() {
 # and everywhere else under the prefix, a run journal or a latched stop counts.
 # The second look needs no config, so it also finds the data of an earlier
 # data_dir, and of a config that is gone.
+#
+# It runs before the units are stopped and again after, for what the runtime
+# wrote in between. $2 says what has been done so far, and $3, when given, how to
+# go back.
 _refuse_data_in_prefix() {
-    local prefix="$1" cfg="$1/config/runtime.yaml" dd="" reason="" dir real scan last=""
-    local -a dirs=()
-    local own='^(/(bin|config(/providers)?|projects(/[^/]+(/(config|behaviors))?)?|(\.prev|observability|telemetry-export)(/.*)?))?$'
+    local prefix="$1" state="$2" back="${3:-}"
+    local cfg="$1/config/runtime.yaml" dd="" reason="" dir real parent
+    local -a dirs=() found=() kept=()
+    local own='^(/(bin|config(/providers)?|projects(/[^/]+(/(config|behaviors))?)?|\.prev(/.*)?|observability(/grafana(/.*)?)?|telemetry-export(/venv(/.*)?)?))?$'
 
     if [[ -e "${cfg}" || -L "${cfg}" ]]; then
         if [[ ! -f "${cfg}" || ! -r "${cfg}" ]]; then
             reason="it is not a file that can be read"
-        elif ! reason=$(_http_config_check "${cfg}" ""); then
+        elif ! reason=$(_yaml_block_check "${cfg}" data_dir runtime); then
             reason="the installer's reader failed (awk)"
-        elif [[ -z "${reason}" ]]; then
+        elif [[ -z "${reason}" && -n "$(_yaml_block_value "${cfg}" runtime data_dir present)" ]]; then
             dd=$(_yaml_block_value "${cfg}" runtime data_dir)
-            if grep -qE '^runtime:[[:space:]]*[^[:space:]#]' "${cfg}"; then
-                reason="the runtime block is written on one line"
-            elif [[ "${dd}" == [\&\!\|\>\{\[]* ]] \
-                || [[ -z "${dd}" && -n "$(_yaml_block_value "${cfg}" runtime data_dir present)" ]]; then
-                reason="runtime.data_dir is not a plain value on its own line"
-            fi
+            # The runtime reads a null as the text "null", not as no data_dir.
+            case "${dd}" in
+                "" | "~" | null | Null | NULL) reason="runtime.data_dir is empty or null" ;;
+            esac
         fi
         if [[ -n "${reason}" ]]; then
-            log_err "uninstall: cannot tell from ${cfg} where the runtime keeps its data: ${reason}; nothing was changed"
-            log_info "Write runtime: as a block with data_dir on a line of its own, and run --uninstall again."
+            log_err "uninstall: cannot tell from ${cfg} where the runtime keeps its data: ${reason}; ${state}"
+            log_info "The installer has no YAML parser. Write that part more plainly, and run --uninstall again."
             log_info "Or move that file out of ${prefix}: without it, the uninstall looks for run journals and latched stops under ${prefix} itself."
+            [[ -z "${back}" ]] || log_info "${back}"
             exit 1
         fi
-        # As the runtime resolves it: beside the config when it is not absolute,
-        # and .. before any link.
+        # As the runtime resolves it: beside the config, or beside the file the
+        # config is a link to, when it is not absolute, and .. before any link.
         dd="${dd:-anolis-data}"
-        [[ "${dd}" == /* ]] || dd="${prefix}/config/${dd}"
+        [[ "${dd}" == /* ]] || dd="$(dirname -- "$(realpath -m -- "${cfg}")")/${dd}"
     fi
 
     # runs/ and estop/ too, for one that is a link to somewhere else.
     for dir in ${dd:+"${dd}" "${dd}/runs" "${dd}/estop"} "${prefix}"/anolis-data{,/runs,/estop}; do
-        real=$(realpath -mL -- "${dir}") || die "uninstall: cannot resolve ${dir}; nothing was changed"
+        real=$(realpath -mL -- "${dir}") || die "uninstall: cannot resolve ${dir}; ${state}"
         [[ -d "${real}" && "${real}/" == "${prefix}/"* && "${real}/" != "${prefix}/anolis-data/"* ]] || continue
         [[ "${dir##*/}" == @(runs|estop) || ! "${real#"${prefix}"}" =~ ${own} ]] || continue
         ! _holds_files "${real}" || dirs+=("${real}")
     done
 
-    # From inside the prefix, so that no pattern holds its name.
-    scan=$(cd -- "${prefix}" && find . -path ./anolis-data -prune -o ! -type d \
-        \( -path '*/runs/index.jsonl' -o -path '*/runs/*.events.jsonl' -o -path '*/estop/*.json' \) -printf '%h\n') \
-        || die "uninstall: could not search ${prefix} for run journals and latched stops; nothing was changed"
-    while IFS= read -r dir; do
-        [[ -z "${dir}" ]] || dirs+=("${prefix}${dir#.}")
-    done <<<"${scan}"
+    # From inside the prefix, so that no pattern holds its name. NUL-separated,
+    # with a last entry that says the search got to the end. In the C locale a
+    # pattern matches any byte.
+    mapfile -d '' -t found < <(cd -- "${prefix}" && LC_ALL=C find . -regextype posix-extended -path ./anolis-data -prune -o ! -type d \
+        -regex '.*/(estop/[^/]*\.json|runs/(index\.jsonl|[^/]*\.events\.jsonl))' -printf '%h\0' && printf 'end\0')
+    [[ ${#found[@]} -gt 0 && "${found[-1]}" == end ]] \
+        || die "uninstall: could not search ${prefix} for run journals and latched stops; ${state}"
+    unset 'found[-1]'
+    dirs+=("${found[@]/#./"${prefix}"}")
 
     [[ ${#dirs[@]} -gt 0 ]] || return 0
-    log_err "uninstall: ${prefix} holds recorded data outside ${prefix}/anolis-data, the one directory an uninstall keeps; nothing was changed"
-    log_info "Move this out of ${prefix} first, or delete it if you do not need it, and run --uninstall again:"
-    while IFS= read -r dir; do
+    log_err "uninstall: ${prefix} holds recorded data outside ${prefix}/anolis-data, the one directory an uninstall keeps; ${state}"
+    if [[ -z "${back}" ]]; then
+        log_info "Stop the runtime first, and leave it stopped: without its data it cannot record the open run, and it starts without a latched stop."
+        log_info "  systemctl stop anolis-runtime"
+    fi
+    log_info "Move this out of ${prefix}, or delete it if you do not need it, and run --uninstall again:"
+    mapfile -d '' -t dirs < <(printf '%s\0' "${dirs[@]}" | LC_ALL=C sort -zu)
+    for dir in "${dirs[@]}"; do
         # Moving a directory takes the runs/ and estop/ in it along.
-        [[ -n "${last}" && "${dir}" == "${last}"/* ]] && continue
+        for parent in "${kept[@]}"; do
+            [[ "${dir}" != "${parent}"/* ]] || continue 2
+        done
+        kept+=("${dir}")
+        # A name that does not print as it is, as the shell would take it.
+        [[ "${dir}" != *[[:cntrl:]]* ]] || dir=$(printf '%q' "${dir}")
         log_info "  ${dir}"
-        last="${dir}"
-    done < <(printf '%s\n' "${dirs[@]}" | LC_ALL=C sort -u)
+    done
+    [[ -z "${back}" ]] || log_info "${back}"
     exit 1
 }
 
@@ -3707,13 +3729,24 @@ do_uninstall() {
             || die "uninstall: ${name} runs the install at ${owner}, not ${PREFIX}; nothing was changed (to remove that install: --uninstall --prefix ${owner})"
     done
 
-    [[ -z "${real_prefix}" ]] || _refuse_data_in_prefix "${real_prefix}"
+    [[ -z "${real_prefix}" ]] || _refuse_data_in_prefix "${real_prefix}" "nothing was changed"
 
-    # Stop and disable services
+    # Stop every service, look again for what the runtime recorded until then
+    # (#1155), and only then remove anything.
+    local -a stopped=() running=()
+    for name in "${INSTALL_UNITS[@]}"; do
+        [[ -f "${SYSTEMD_DIR}/${name}" ]] || continue
+        if systemctl stop "${name}" 2>/dev/null; then stopped+=("${name}"); else running+=("${name}"); fi
+    done
+    if [[ -n "${real_prefix}" && ${#running[@]} -gt 0 ]]; then
+        _refuse_data_in_prefix "${real_prefix}" "could not stop ${running[*]}, and removed nothing"
+    elif [[ -n "${real_prefix}" && ${#stopped[@]} -gt 0 ]]; then
+        _refuse_data_in_prefix "${real_prefix}" "stopped ${stopped[*]}, and removed nothing" \
+            "To keep the install instead, leave the data where it is and start what was running again: systemctl start ${stopped[*]}"
+    fi
     for name in "${INSTALL_UNITS[@]}"; do
         unit="${SYSTEMD_DIR}/${name}"
         [[ -f "${unit}" ]] || continue
-        systemctl stop "${name}" 2>/dev/null || true
         systemctl disable "${name}" 2>/dev/null || true
         rm -f "${unit}"
     done
