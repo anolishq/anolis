@@ -289,6 +289,9 @@ def configs_from_snippets(root: Path) -> list[Path]:
     for name, block in blocks.items():
         config = root / "examples" / f"{name}.yaml"
         config.write_text(f"{before}\n{block}", encoding="utf-8")
-        assert yaml.safe_load(config.read_text(encoding="utf-8"))["automation"]["enabled"] is True
+        automation = yaml.safe_load(config.read_text(encoding="utf-8"))["automation"]
+        assert automation["enabled"] is True
+        setpoint = next(p for p in automation["parameters"] if p["name"] == "temp_setpoint")
+        assert setpoint["max"] <= 60, f"{name}: this tree heats, so its setpoint needs a limit"
         configs.append(config)
     return configs

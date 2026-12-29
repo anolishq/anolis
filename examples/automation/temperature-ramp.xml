@@ -21,17 +21,21 @@
 
   Every 5 s: a provider that dies leaves its last reading behind, still marked OK,
   so a tree that has nothing new to send would not notice. The repeat fails, and
-  three failures in a row put the runtime in FAULT. The FAULT hook cannot reach a
-  device whose provider is gone: only the device's own watchdog, or cutting its
-  power, turns that heat off. The repeat has a price: it must be harmless to the
-  device, and it closes the loop again if someone else opened it.
+  three failures in a row put the runtime in FAULT. The FAULT hook cannot turn the
+  heat off when the provider is gone or the device refuses the call: only the
+  device's own watchdog, or cutting its power, does. The repeat has a price: it
+  must be harmless to the device, and it closes the loop again if someone else
+  opened it.
 
   Before you add a restart_policy: with one, the runtime starts a dead provider
-  again and the repeat turns the heat back on, without asking anyone. This config
-  has none, so here a lost provider ends in FAULT, and an operator starts again.
+  again and this tree turns the heat back on, without asking anyone. Taking the
+  repeat out does not prevent that: the reading goes missing for a moment, and its
+  return is a change to send. This config has no restart_policy, so here a lost
+  provider ends in FAULT, and an operator starts again.
 
   Leaving AUTO for MANUAL stops the tree, not the heat: the device goes on holding
-  the last setpoint. FAULT and the software stop turn it off (anolis-runtime.yaml).
+  the last setpoint. FAULT and the software stop turn it off, if the device takes
+  the calls (anolis-runtime.yaml).
 -->
 <root BTCPP_format="4">
   <BehaviorTree ID="TemperatureRamp">

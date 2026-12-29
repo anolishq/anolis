@@ -105,6 +105,8 @@ automation:
     - name: temp_setpoint
       type: double
       default: 30.0
+      min: 20.0
+      max: 60.0
 ```
 
 The runtime refuses `AUTO` without a fault hook, and this tree heats `tempctl0`:

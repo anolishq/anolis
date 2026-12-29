@@ -295,6 +295,8 @@ automation:
     - name: temp_setpoint
       type: double
       default: 25.0
+      min: 20.0
+      max: 60.0
 ```
 
 Machines with actuating outputs must also declare safe-state
