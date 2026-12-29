@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration import (
+    authoring_guide_suite,
     http_auth_suite,
     process_cleanup_suite,
     provider_config_suite,
@@ -318,6 +319,44 @@ def test_snippets_that_name_the_example_tree_load(
         if result.returncode != 0:
             failures[config.name] = result.stdout.splitlines()[-1]
     assert not failures
+
+
+@pytest.fixture
+def guide_tree(
+    runtime_exe: Path, provider_exe: Path, unique_port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    simulator_example_suite.lay_out(tmp_path, provider_exe, unique_port)
+    monkeypatch.chdir(tmp_path)
+    runtime = authoring_guide_suite.GuideTree(runtime_exe, provider_exe, http_port=unique_port)
+    try:
+        yield runtime
+    finally:
+        runtime.cleanup()
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(180)
+@pytest.mark.parametrize(
+    ("name", "check"), [(name, check) for name, checks in authoring_guide_suite.CHECKS.items() for check in checks]
+)
+def test_authoring_guide_tree(
+    guide_tree: authoring_guide_suite.GuideTree, runtime_exe: Path, tmp_path: Path, name: str, check
+) -> None:
+    authoring_guide_suite.lay_out_page(tmp_path, authoring_guide_suite.PAGE.read_text(encoding="utf-8"), name)
+    command = [str(runtime_exe), "--check-config", str(simulator_example_suite.CONFIG)]
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout
+    check(guide_tree)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("extra", authoring_guide_suite.UNRECOGNISED)
+def test_authoring_guide_refuses_an_unrecognised_snippet(extra: str) -> None:
+    page = authoring_guide_suite.PAGE.read_text(encoding="utf-8")
+    authoring_guide_suite.trees(page)
+    snippet, reason = authoring_guide_suite.UNRECOGNISED[extra]
+    with pytest.raises(AssertionError, match=reason):
+        authoring_guide_suite.trees(f"{page}\n{snippet}\n")
 
 
 @pytest.mark.integration

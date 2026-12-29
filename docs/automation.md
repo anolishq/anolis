@@ -1,6 +1,8 @@
 # Automation
 
-Automation in Anolis is a behavior-tree layer above core runtime services.
+Automation in Anolis is a behavior-tree layer above core runtime services. To write
+a tree, start with [Write an automation tree](automation-authoring.md): this page is
+the reference for modes, parameters and what each node does.
 
 ## Contract and Build Context
 

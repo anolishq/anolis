@@ -206,6 +206,7 @@ comment. Change it, run `--check-config` again, and restart the runtime.
 
 ## Next
 
+- [Write an automation tree](automation-authoring.md): build one step by step on this simulator
 - [Automation](automation.md): modes, parameters, fault hooks and the nodes a tree can use
 - [HTTP API](http-api.md): every endpoint and the value encoding
 - [Configuration](configuration.md): the runtime config file
