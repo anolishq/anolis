@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <charconv>
+#include <format>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -43,6 +44,17 @@ std::string run_registry_unavailable(const std::string &why) {
     return why.empty() ? std::string("Run registry not enabled") : "Run registry unavailable: " + why;
 }
 
+// Before the value is copied, which recurses once for each level (#1182).
+bool refuse_deep_nesting(const nlohmann::json &body, const char *key, httplib::Response &res) {
+    if (!body.contains(key) || !runs::nested_deeper_than(body[key], runs::kMaxNesting)) {
+        return false;
+    }
+    send_json(res, StatusCode::INVALID_ARGUMENT,
+              make_error_response(StatusCode::INVALID_ARGUMENT,
+                                  std::format("'{}' is nested deeper than {} levels", key, runs::kMaxNesting)));
+    return true;
+}
+
 nlohmann::json run_envelope(const runs::Run &run) {
     return {{"status", make_status(StatusCode::OK)}, {"run", runs::to_json(run)}};
 }
@@ -71,6 +83,9 @@ void HttpServer::handle_post_runs(const httplib::Request &req, httplib::Response
     std::string label_error;
     if (!runs::label_from_open_request(body, spec.label, label_error)) {
         send_json(res, StatusCode::INVALID_ARGUMENT, make_error_response(StatusCode::INVALID_ARGUMENT, label_error));
+        return;
+    }
+    if (refuse_deep_nesting(body, "params", res)) {
         return;
     }
     if (body.contains("params") && body["params"].is_object()) {
@@ -219,6 +234,9 @@ void HttpServer::handle_post_run_events(const httplib::Request &req, httplib::Re
         return;
     }
     const std::string type = body["type"].get<std::string>();
+    if (refuse_deep_nesting(body, "payload", res)) {
+        return;
+    }
     nlohmann::json payload =
         (body.contains("payload") && body["payload"].is_object()) ? body["payload"] : nlohmann::json::object();
     uint64_t occurred_at = 0;

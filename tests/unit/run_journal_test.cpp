@@ -21,7 +21,9 @@
 namespace {
 
 using anolis::runs::CloseReason;
+using anolis::runs::kMaxNesting;
 using anolis::runs::label_from_open_request;
+using anolis::runs::nested_deeper_than;
 using anolis::runs::run_from_json;
 using anolis::runs::RunEvent;
 using anolis::runs::RunEventCategory;
@@ -296,6 +298,58 @@ TEST(RunJournalTest, ATornEventLineDoesNotSwallowTheNextEvent) {
     ASSERT_TRUE(appended.ok) << appended.error;
     EXPECT_EQ(count_category(journal.list_events(opened.run.run_id, 100, 0), RunEventCategory::Annotation), 1u)
         << "the event appended after the torn line was not listed";
+    std::filesystem::remove_all(dir);
+}
+
+// An object with `levels` levels, itself included.
+std::string nested_object(size_t levels) {
+    return R"({"a":)" + std::string(levels - 1, '[') + std::string(levels - 1, ']') + "}";
+}
+
+TEST(NestedDeeperThan, CountsEachObjectOrArrayInsideAnother) {
+    const auto deeper = [](const std::string& text, size_t levels) {
+        return nested_deeper_than(nlohmann::json::parse(text), levels);
+    };
+    EXPECT_FALSE(deeper("7", 0));
+    EXPECT_TRUE(deeper("{}", 0));
+    EXPECT_FALSE(deeper(R"({"a": 1, "b": "[[["})", 1));
+    EXPECT_TRUE(deeper(R"({"a": 1, "b": []})", 1));
+    // The deepest branch counts, wherever it is.
+    EXPECT_TRUE(deeper(R"([1, [2], {"a": {"b": [3]}}, [4]])", 3));
+    EXPECT_FALSE(deeper(R"([1, [2], {"a": {"b": [3]}}, [4]])", 4));
+    // Side by side is not nesting.
+    EXPECT_FALSE(deeper("[[],[],[],[],[]]", 2));
+    EXPECT_FALSE(deeper(nested_object(kMaxNesting), kMaxNesting));
+    EXPECT_TRUE(deeper(nested_object(kMaxNesting + 1), kMaxNesting));
+    EXPECT_TRUE(deeper(nested_object(1000000), kMaxNesting));
+}
+
+// A record too deep to copy is skipped, and the rest of the journal is read (#1182).
+TEST(RunJournalTest, ARecordNestedTooDeeplyIsSkippedAndItsSequenceStaysSpent) {
+    auto dir = unique_dir();
+    std::string id;
+    std::string err;
+    {
+        RunJournal journal(dir, "rt1", 1000);
+        ASSERT_TRUE(journal.initialize(err)) << err;
+        id = journal.open(RunOpenSpec{}, std::nullopt).run.run_id;
+    }
+    const std::string deep = nested_object(1000000);
+    append_torn(dir / "runs" / "index.jsonl", R"({"run_id":"rt1-DEEP","state":"open","params":)" + deep + "}\n");
+    // Of this run only one record is too deep: the other one still counts.
+    append_torn(dir / "runs" / "index.jsonl", R"({"run_id":")" + id + R"(","state":"closed","params":)" + deep + "}\n");
+    append_torn(dir / "runs" / (id + ".events.jsonl"),
+                R"({"run_id":")" + id + R"(","sequence":7,"category":"annotation","payload":)" + deep + "}\n");
+
+    RunJournal journal(dir, "rt1", 1000);
+    ASSERT_TRUE(journal.initialize(err)) << err;
+    EXPECT_FALSE(journal.get("rt1-DEEP").has_value());
+    ASSERT_EQ(journal.list(10, 0).size(), 1U);
+    EXPECT_EQ(journal.list(10, 0)[0].close_reason, CloseReason::Abandoned);
+    const auto events = journal.list_events(id, 100, 0);
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_EQ(events[1].category, RunEventCategory::RunClosed);
+    EXPECT_EQ(events[1].sequence, 8U);
     std::filesystem::remove_all(dir);
 }
 
