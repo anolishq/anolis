@@ -50,6 +50,32 @@
       "depNameTemplate": "anolishq/anolis-provider-sim",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump the anolis-protocol release the build fetches. The URL_HASH beside it is updated by hand from the release's SHA256SUMS, and CI fails until it is.",
+      "managerFilePatterns": [
+        "/^core/CMakeLists\\.txt$/"
+      ],
+      "matchStrings": [
+        "anolis-protocol/releases/download/v(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)/anolis-protocol-[0-9]+\\.[0-9]+\\.[0-9]+-source\\.tar\\.gz"
+      ],
+      "autoReplaceStringTemplate": "anolis-protocol/releases/download/v{{{newValue}}}/anolis-protocol-{{{newValue}}}-source.tar.gz",
+      "depNameTemplate": "anolishq/anolis-protocol",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump the anolis-telemetry-export version install.sh falls back to",
+      "managerFilePatterns": [
+        "/^tools/install\\.sh$/"
+      ],
+      "matchStrings": [
+        "\\nTELEMETRY_EXPORT_VERSION=\"\\$\\{TELEMETRY_EXPORT_VERSION:-(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\\}\"\\n"
+      ],
+      "depNameTemplate": "anolis-telemetry-export",
+      "datasourceTemplate": "pypi"
     }
   ]
 }
