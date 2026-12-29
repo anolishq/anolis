@@ -141,8 +141,9 @@ its lateness counted from the oldest tick passed over.
 
 - Leaving `AUTO` keeps the last run's numbers until `AUTO` is entered again.
   They are current while `execution_status` is `running` or `blocked`. Right after
-  `AUTO` is entered they can still be the last run's, for at most one period, and
-  then `tick_lateness` is `null` until the new run's first tick.
+  `AUTO` is entered they can still be the last run's, normally for at most one
+  period, or until a tick of the last run that still hangs returns. Then
+  `tick_lateness` is `null` until the new run's first tick.
 - When the last tick of a run holds up others and returns, or throws, while the
   mode is still `AUTO`, those due by then count in `missed_ticks` and
   `run_max_ms`. No later tick starts, so the window does not show it.
