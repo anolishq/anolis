@@ -126,9 +126,12 @@ def test_explicit_exemption_still_exempts_and_warns(runtime_path: Path, provider
         resp = requests.get(f"{fixture.base_url}{STATUS}", timeout=5.0)
         assert resp.status_code == 200, f"exempt loopback without a token: {resp.status_code} {resp.text}"
 
+        capture = fixture.get_output_capture()
+        assert capture is not None, "no output capture"
+        # A reply can arrive before the reader thread has taken the line.
+        warned = capture.wait_for_pattern(r"WARN.*auth_exempt_loopback")
         output = _output(fixture)
-        warn = [line for line in output.splitlines() if "WARN" in line and "auth_exempt_loopback" in line]
-        assert warn, "expected a startup WARN naming auth_exempt_loopback:\n" + output
+        assert warned, "expected a startup WARN naming auth_exempt_loopback:\n" + output
         assert FAKE_TOKEN not in output, "token leaked into the runtime log"
     finally:
         fixture.cleanup()

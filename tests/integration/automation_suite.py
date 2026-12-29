@@ -123,6 +123,12 @@ class AutomationTester:
     def cleanup(self) -> None:
         self.fixture.cleanup()
 
+    def assert_logged(self, marker: str) -> None:
+        capture = self.fixture.get_output_capture()
+        assert capture is not None
+        # A reply can arrive before the reader thread has taken the line.
+        assert capture.wait_for_marker(marker), f"'{marker}' not in the runtime log\n{capture.get_recent_output(40)}"
+
     def get_mode(self) -> Dict[str, Any]:
         try:
             resp = requests.get(f"{self.base_url}/v0/mode", timeout=2)
@@ -254,10 +260,8 @@ class AutomationTester:
         assert set(sources.values()) == {"default"}, f"Expected every source to be default, got {sources}"
 
         # The startup log names each parameter at its default.
-        capture = self.fixture.get_output_capture()
-        output = capture.get_all_output() if capture else ""
         for name in sources:
-            assert f"Parameter '{name}' at config default" in output, f"Startup log does not list {name}"
+            self.assert_logged(f"Parameter '{name}' at config default")
 
     def test_update_parameter_valid(self) -> None:
         try:
