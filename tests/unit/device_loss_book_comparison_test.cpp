@@ -11,10 +11,12 @@
 // - Threaded: reads from several threads at once, as the poll threads and
 //   post-call reads make them, with re-arms and restarts only when every read
 //   and re-assert has finished. Out-of-order delivery today can run fewer
-//   re-asserts than the book does (#1164), so this compares what today's code
+//   re-asserts than the book does (#1164), so this checks what today's code
 //   keeps on every schedule: the same transport-lost devices, the same latched
-//   devices under Release::OnAuto, and a re-assert after the newest edge of
-//   each latched device whose newest edge is a return.
+//   devices under Release::OnAuto, and, on each side, a re-assert after the
+//   newest return of each device latched with a return as its newest edge.
+//   Under Release::OnReturn a return releases the device, so the last holds
+//   trivially there.
 //
 // Until step 8's PR C, which replaces the latch and the worker with the book.
 
@@ -73,6 +75,10 @@ enum class Read { Ok, Unavailable, DeadlineExceeded, Internal, NoReply };
 // the read: the cache asks is_available() on the thread that read.
 thread_local bool read_had_no_reply = false;
 
+// When the reading thread's last good read returned, on the threaded test's
+// clock: before the cache decided any return edge from it.
+thread_local std::uint64_t last_good_read_at = 0;
+
 registry::RegisteredDevice polled_device(const std::string &device_id) {
     registry::RegisteredDevice device;
     device.provider_id = kProvider;
@@ -105,7 +111,9 @@ struct Rig {
     Rig(DeviceLossBook::Release release, std::function<Read(const std::string &)> next_read,
         std::function<void(const std::string &)> reissue)
         : latch(latch_release(release)), book(release), next_read_(std::move(next_read)) {
-        ON_CALL(*session, is_available()).WillByDefault(Invoke([] { return !read_had_no_reply; }));
+        ON_CALL(*session, is_available()).WillByDefault(Invoke([this] {
+            return provider_up.load() && !read_had_no_reply;
+        }));
         ON_CALL(*session, last_error()).WillByDefault(Return("read failed"));
         ON_CALL(*session, read_signals(_, _, _, _))
             .WillByDefault(Invoke([this](const std::string &device_id, const std::vector<std::string> &,
@@ -214,6 +222,7 @@ struct Rig {
     DeviceLossLatch latch;
     DeviceLossBook book;
     std::vector<std::string> published;
+    std::atomic<bool> provider_up{true};  // false: the poll loop finds the provider unavailable
     std::function<Read(const std::string &)> next_read_;
     std::unique_ptr<control::ReissueWorker> worker;
     std::unique_ptr<state::StateCache> cache;  // last: destroyed first
@@ -358,9 +367,14 @@ void run_serial(std::uint32_t seed, DeviceLossBook::Release release) {
             }
             what = "read " + device_id + " " + std::to_string(static_cast<int>(read));
             rig.read(device_id);
-        } else if (kind < 66) {
+        } else if (kind < 64) {
             what = "provider lost";
             rig.cache->mark_provider_lost(kProvider);
+        } else if (kind < 66) {
+            what = "poll finds the provider unavailable";
+            rig.provider_up.store(false);
+            rig.cache->poll_once(rig.providers);
+            rig.provider_up.store(true);
         } else if (kind < 72) {
             std::vector<std::string> listed;
             for (const auto &id : kDevices) {
@@ -451,20 +465,24 @@ TEST_P(DeviceLossBookComparisonTest, AcrossThreadsTheBookKeepsTodaysProperties) 
     const auto release = GetParam();
     const std::string kSentinel = "sentinel";
 
-    // Each run's order on one clock with the return edges delivered.
+    // Each re-assert's start on one clock with the good reads.
     std::atomic<std::uint64_t> clock{0};
     std::mutex runs_mutex;
     std::map<std::string, std::vector<std::uint64_t>> worker_runs;
+    std::map<std::string, std::vector<std::uint64_t>> book_runs_at;
     std::condition_variable sentinel_ran;
     bool sentinel_seen = false;
 
     Rig rig(
         release,
-        [](const std::string &) {
+        [&clock](const std::string &) {
             thread_local std::mt19937 rng(std::random_device{}());
             const int found = std::uniform_int_distribution<int>(0, 99)(rng);
-            return found < 45   ? Read::Ok
-                   : found < 65 ? Read::Unavailable
+            if (found < 45) {
+                last_good_read_at = ++clock;
+                return Read::Ok;
+            }
+            return found < 65   ? Read::Unavailable
                    : found < 75 ? Read::DeadlineExceeded
                    : found < 92 ? Read::Internal
                                 : Read::NoReply;
@@ -479,12 +497,13 @@ TEST_P(DeviceLossBookComparisonTest, AcrossThreadsTheBookKeepsTodaysProperties) 
             worker_runs[handle].push_back(++clock);
         });
 
-    // Today's newest edge per device, and when it was delivered, through a
-    // sink wrapped around the one Runtime installs.
+    // Today's newest edge per device, through a sink wrapped around the one
+    // Runtime installs, and for a return the read it came from: the cache
+    // decides and delivers it on the reading thread.
     struct Delivered {
         std::uint64_t seq = 0;
         bool reachable = false;
-        std::uint64_t at = 0;
+        std::uint64_t read_at = 0;
     };
     std::map<std::string, Delivered> newest;
     auto inner = control::make_reachability_sink(rig.latch, *rig.worker);
@@ -494,7 +513,7 @@ TEST_P(DeviceLossBookComparisonTest, AcrossThreadsTheBookKeepsTodaysProperties) 
                 std::lock_guard<std::mutex> lock(runs_mutex);
                 auto &edge = newest[handle];
                 if (seq > edge.seq) {
-                    edge = {seq, reachable, ++clock};
+                    edge = {seq, reachable, reachable ? last_good_read_at : 0};
                 }
             }
             inner(handle, reachable, status, seq);
@@ -507,6 +526,10 @@ TEST_P(DeviceLossBookComparisonTest, AcrossThreadsTheBookKeepsTodaysProperties) 
         while (!host_stopping.load()) {
             if (const auto handle = rig.book.take_due()) {
                 ++book_runs;
+                {
+                    std::lock_guard<std::mutex> lock(runs_mutex);
+                    book_runs_at[*handle].push_back(++clock);
+                }
                 rig.book.finished(*handle);
             } else {
                 std::this_thread::yield();
@@ -566,18 +589,25 @@ TEST_P(DeviceLossBookComparisonTest, AcrossThreadsTheBookKeepsTodaysProperties) 
             rig.expect_same_latched();
         }
         // A latched device whose newest edge is a return has had a re-assert
-        // since that return was delivered.
+        // started since the read it returned on, by the worker and by the book.
         {
             std::lock_guard<std::mutex> lock(runs_mutex);
+            const auto reasserted_since = [](const std::vector<std::uint64_t> &runs, std::uint64_t since) {
+                return std::any_of(runs.begin(), runs.end(), [since](std::uint64_t at) { return at > since; });
+            };
             for (const auto &[handle, edge] : newest) {
-                if (!edge.reachable || !rig.latch.is_latched(handle)) {
+                if (!edge.reachable) {
                     continue;
                 }
-                const auto &runs = worker_runs[handle];
-                const std::uint64_t returned_at = edge.at;
-                EXPECT_TRUE(
-                    std::any_of(runs.begin(), runs.end(), [returned_at](std::uint64_t at) { return at > returned_at; }))
-                    << handle << " is latched and back, and was not re-asserted after it came back";
+                EXPECT_GT(edge.read_at, 0U) << handle << ": a return with no good read before it";
+                if (rig.latch.is_latched(handle)) {
+                    EXPECT_TRUE(reasserted_since(worker_runs[handle], edge.read_at))
+                        << handle << " is latched and back, and the worker did not re-assert it after it came back";
+                }
+                if (rig.book.is_latched(handle)) {
+                    EXPECT_TRUE(reasserted_since(book_runs_at[handle], edge.read_at))
+                        << handle << " is latched and back, and the book did not re-assert it after it came back";
+                }
             }
         }
         if (HasFailure()) {

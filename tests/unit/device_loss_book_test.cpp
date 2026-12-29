@@ -3,6 +3,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -224,4 +229,119 @@ TEST(DeviceLossBookTest, ReassertsAreDueAsTheWorkerQueuesThem) {
     EXPECT_EQ(book.take_due(), "p0/b");
     EXPECT_EQ(book.take_due(), kDev);
     EXPECT_FALSE(book.take_due().has_value());
+}
+
+// What each input returns is what it changed: an availability event for each
+// change of `unavailable_emitted`, a removal for each device no longer listed,
+// `engaged` when the device latched, and `reassert` for the return of a
+// latched device, which is then due. Random inputs, a fixed seed each.
+TEST(DeviceLossBookTest, EachInputReturnsWhatItChanged) {
+    struct Seen {
+        std::optional<DeviceLossBook::Reach> reach;
+        bool latched = false;
+        bool due = false;
+    };
+    const std::vector<std::string> handles = {"p0/a", "p0/b", "p0/c"};
+    const std::vector<Status> failures = {Status::Unavailable, Status::DeadlineExceeded, Status::Internal};
+    int asked = 0;
+    for (std::uint32_t seed = 0; seed < 200; ++seed) {
+        SCOPED_TRACE(::testing::Message() << "seed " << seed);
+        std::mt19937 rng(seed);
+        const auto pick = [&rng](std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng); };
+        DeviceLossBook book(pick(2) == 0 ? DeviceLossBook::Release::OnAuto : DeviceLossBook::Release::OnReturn);
+        book.initialize(handles);
+        bool stopped = false;
+        bool shutting_down = false;
+        const auto seen = [&book](const std::string &handle) {
+            const auto due = book.due();
+            return Seen{book.reach(handle), book.is_latched(handle),
+                        std::find(due.begin(), due.end(), handle) != due.end()};
+        };
+        const auto expect_change = [&](const std::string &handle, const Seen &before,
+                                       const DeviceLossBook::Change &change, bool returned) {
+            const Seen after = seen(handle);
+            const bool listed = before.reach && after.reach;
+            EXPECT_EQ(change.unavailable,
+                      listed && !before.reach->unavailable_emitted && after.reach->unavailable_emitted)
+                << handle;
+            EXPECT_EQ(change.available,
+                      listed && before.reach->unavailable_emitted && !after.reach->unavailable_emitted)
+                << handle;
+            EXPECT_EQ(change.removed, before.reach.has_value() && !after.reach.has_value()) << handle;
+            EXPECT_EQ(change.engaged, !before.latched && after.latched) << handle;
+            const bool reassert = returned && before.reach && before.reach->loss_reported && before.latched;
+            EXPECT_EQ(change.reassert, reassert) << handle;
+            if (reassert) {
+                ++asked;
+                if (stopped) {
+                    EXPECT_EQ(after.due, before.due) << handle << ": queued after stop()";
+                } else {
+                    EXPECT_TRUE(after.due || book.is_running(handle)) << handle << " was asked for and is not due";
+                }
+            }
+        };
+        for (int step = 0; step < 60 && !::testing::Test::HasFailure(); ++step) {
+            const std::string handle = handles[pick(handles.size())];
+            const auto before = seen(handle);
+            switch (pick(10)) {
+                case 0:
+                case 1:
+                case 2:
+                    expect_change(handle, before, book.read_succeeded(handle), true);
+                    break;
+                case 3:
+                case 4:
+                case 5:
+                    expect_change(handle, before,
+                                  book.read_failed(handle, failures[pick(failures.size())], shutting_down), false);
+                    break;
+                case 6:
+                    expect_change(handle, before, book.provider_lost(handle, shutting_down), false);
+                    break;
+                case 7: {
+                    // A restart listing a random subset of the devices.
+                    std::vector<std::string> listed_now;
+                    std::map<std::string, Seen> was;
+                    for (const auto &h : handles) {
+                        was[h] = seen(h);
+                        if (pick(4) != 0) {
+                            book.listed(h);
+                            listed_now.push_back(h);
+                        }
+                    }
+                    std::set<std::string> reported;
+                    for (const auto &[h, change] : book.drop_unlisted("p0", listed_now, shutting_down)) {
+                        reported.insert(h);
+                        expect_change(h, was[h], change, false);
+                    }
+                    for (const auto &h : handles) {
+                        EXPECT_EQ(reported.count(h) != 0,
+                                  was[h].reach.has_value() &&
+                                      std::find(listed_now.begin(), listed_now.end(), h) == listed_now.end())
+                            << h;
+                    }
+                    break;
+                }
+                case 8: {
+                    const auto released = book.rearm();
+                    for (const auto &h : released) {
+                        EXPECT_FALSE(book.is_latched(h)) << h;
+                    }
+                    if (const auto due = book.take_due()) {
+                        book.finished(*due);
+                    }
+                    break;
+                }
+                default:
+                    if (pick(4) == 0) {
+                        book.stop();
+                        stopped = true;
+                    } else {
+                        shutting_down = !shutting_down;
+                    }
+                    break;
+            }
+        }
+    }
+    EXPECT_GT(asked, 0) << "no return of a latched device: the inputs tested nothing";
 }
