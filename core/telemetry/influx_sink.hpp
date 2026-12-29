@@ -85,25 +85,32 @@ struct InfluxConfig {
  * field strings.
  *
  * A backslash is written as it is: InfluxDB unescapes only `,`, `=` and space in
- * a tag, so a doubled one is stored doubled (#1029). One at the end would escape
- * the separator after it, doubled or not, and cost the batch, so
- * kTrailingBackslashGuard follows it: `dev\` is stored as `dev\_`.
+ * a tag, so a doubled one is stored doubled (#1029). One just before an escape,
+ * or at the end, would pair with the backslash or the separator after it when
+ * InfluxDB splits the line, and cost the batch. kBackslashGuard goes between
+ * them: `dev\` is stored as `dev\_`, and `a\ b` as `a\_ b`.
  *
  * Line protocol has no empty tag value, and one costs the whole batch (#578).
  * An id that is empty, or holds nothing but dropped bytes, becomes
  * kInvalidTagValue, so its row is kept.
  */
 inline constexpr const char *kInvalidTagValue = "(invalid)";
-inline constexpr char kTrailingBackslashGuard = '_';
+inline constexpr char kBackslashGuard = '_';
 
 inline std::string escape_tag(const std::string &s) {
     std::string result;
     result.reserve(s.size() + 10);  // Reserve extra for escapes
+    const auto guard = [&result] {
+        if (result.ends_with('\\')) {
+            result += kBackslashGuard;
+        }
+    };
     for (char c : s) {
         switch (c) {
             case ',':
             case '=':
             case ' ':
+                guard();
                 result += '\\';
                 result += c;
                 continue;
@@ -128,9 +135,7 @@ inline std::string escape_tag(const std::string &s) {
     if (result.empty()) {
         return kInvalidTagValue;
     }
-    if (result.back() == '\\') {
-        result += kTrailingBackslashGuard;
-    }
+    guard();
     return result;
 }
 

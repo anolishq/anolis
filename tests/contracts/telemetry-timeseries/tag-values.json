@@ -27,18 +27,33 @@
     },
     {
       "id": "a\\,b",
-      "written": "a\\\\,b",
-      "stored": "a\\,b"
+      "written": "a\\_\\,b",
+      "stored": "a\\_,b"
     },
     {
       "id": "a\\=b",
-      "written": "a\\\\=b",
-      "stored": "a\\=b"
+      "written": "a\\_\\=b",
+      "stored": "a\\_=b"
     },
     {
       "id": "a\\ b",
-      "written": "a\\\\ b",
-      "stored": "a\\ b"
+      "written": "a\\_\\ b",
+      "stored": "a\\_ b"
+    },
+    {
+      "id": "a\\\\ b",
+      "written": "a\\\\_\\ b",
+      "stored": "a\\\\_ b"
+    },
+    {
+      "id": "a\\ b\\=\"x",
+      "written": "a\\_\\ b\\_\\=\"x",
+      "stored": "a\\_ b\\_=\"x"
+    },
+    {
+      "id": "a\\ b\\,c",
+      "written": "a\\_\\ b\\_\\,c",
+      "stored": "a\\_ b\\_,c"
     },
     {
       "id": "a,b=c d",

@@ -69,17 +69,18 @@ TEST(InfluxEscapeTest, EscapeTagHandlesAllSpecialChars) {
 }
 
 // #1029: a backslash is written as it is, since InfluxDB unescapes only `,`, `=`
-// and space, and one at the end gets a character after it. The table is what
-// tests/observability writes to a real InfluxDB.
+// and space. One just before an escape or the end gets a character after it.
+// The table is what tests/observability writes to a real InfluxDB.
 TEST(InfluxEscapeTest, EscapeTagWritesWhatInfluxStores) {
     std::ifstream in(std::filesystem::path(ANOLIS_SOURCE_DIR) / "tests/contracts/telemetry-timeseries/tag-values.json");
     const auto cases = nlohmann::json::parse(in).at("cases");
-    ASSERT_GE(cases.size(), 11u);
+    ASSERT_GE(cases.size(), 14u);
     for (const auto &c : cases) {
         EXPECT_EQ(escape_tag(c.at("id").get<std::string>()), c.at("written").get<std::string>()) << c.at("id");
     }
-    // The backslash can become the last character once a control byte is dropped.
+    // It can come to stand there once a control byte is dropped.
     EXPECT_EQ(escape_tag("dev\\\x01"), "dev\\_");
+    EXPECT_EQ(escape_tag("a\\\x01 b"), "a\\_\\ b");
 }
 
 // #578: line protocol has no empty tag value; one such line loses its batch.

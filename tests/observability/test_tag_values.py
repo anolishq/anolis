@@ -29,16 +29,21 @@ def _write(influx: Influx, lines: list[str]) -> requests.Response:
 
 
 def test_every_tag_value_the_runtime_writes_is_stored(influx: Influx, now_ms: int) -> None:
-    """First in the tag set and last, where a comma and a space end the value."""
+    """First in the tag set and last, where a comma and a space end the value.
+
+    A string field with an `=` follows: a line split at the wrong space fails there.
+    """
     influx.clear()
     lines = [
-        f"tag_values,device_id={c['written']},signal_id={c['written']} n={i}i {now_ms}" for i, c in enumerate(CASES)
+        f"""tag_values,device_id={c["written"]},signal_id={c["written"]} n={i}i,value_string="x=1" {now_ms}"""
+        for i, c in enumerate(CASES)
     ]
     response = _write(influx, lines)
     assert response.status_code == 204, response.text
 
     flux = (
-        f'from(bucket: "{influx.bucket}") |> range(start: -1h) |> filter(fn: (r) => r._measurement == "tag_values")'
+        f'from(bucket: "{influx.bucket}") |> range(start: -1h)'
+        ' |> filter(fn: (r) => r._measurement == "tag_values" and r._field == "n")'
         ' |> group() |> keep(columns: ["device_id", "signal_id", "_value"])'
     )
     result = influx.session.post(

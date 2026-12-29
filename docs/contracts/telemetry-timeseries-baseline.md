@@ -43,11 +43,11 @@ own companion baseline: `telemetry-health-timeseries-baseline.md`.
 All required tags are non-empty strings. An id that is empty, or has
 nothing left after escaping, is written as `(invalid)`. Escaping drops control
 characters, except `\n`, `\r` and `\t`, which become two visible characters.
-An id that ends in a backslash gets an `_` after it (`dev\` is stored as
-`dev\_`), because InfluxDB refuses such a tag value and the whole batch with it.
-Two ids that differ only in what is rewritten, such as `dev\` and `dev\_`, share
-one series. An id with a backslash and a space, then `\=`, then a `"` still costs
-its batch: InfluxDB reads that sequence as the start of a quoted string.
+A backslash at the end of an id, or just before a comma, an equals sign or a
+space in it, gets an `_` after it: `dev\` is stored as `dev\_`, and `a\ b` as
+`a\_ b`. Without it InfluxDB can split the line in the wrong place and refuse the
+whole batch. Two ids that differ only in what is rewritten, such as `dev\` and
+`dev\_`, share one series.
 
 ## Required fields
 
