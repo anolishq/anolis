@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -118,6 +119,17 @@ nlohmann::json to_json(const RunEvent& event);
 /// Parse a durable record (index-rebuild path). Returns nullopt on a malformed line.
 std::optional<Run> run_from_json(const nlohmann::json& j);
 std::optional<RunEvent> run_event_from_json(const nlohmann::json& j);
+
+/// The most levels a run's params or an event's payload may be nested. Copying a
+/// JSON value or writing one out recurses once for each level, so a deep enough
+/// one overflows the stack (#1182). Parsing and freeing one do not.
+constexpr size_t kMaxNesting = 64;
+/// A run or event record holds its params or payload one level down.
+constexpr size_t kMaxRecordNesting = kMaxNesting + 1;
+
+/// True when `value` is nested deeper than `levels`. An object or array is one
+/// level, and each object or array inside another adds one. Does not recurse.
+bool nested_deeper_than(const nlohmann::json& value, size_t levels);
 
 /// The label from a POST /v0/runs body: `label`. False, with `error` set, when
 /// the body sends `experiment_label`, which is no longer accepted; a non-string

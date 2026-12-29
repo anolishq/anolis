@@ -114,8 +114,9 @@ as a fault.
   writer that owns all writes: `runs/index.jsonl` for run records and
   `runs/<run_id>.events.jsonl` for each run's events. Every record carries a
   `schema_version`. Run open and close are written before the HTTP call
-  returns. On restart, a torn or malformed line is skipped and a run left open
-  is closed as `abandoned`.
+  returns. On restart, a torn or malformed line, or one nested too deeply to
+  read back safely (#1182), is skipped and a run left open is closed as
+  `abandoned`.
 - Rejected: SQLite. It would be a new dependency, and it is more than a
   low-rate append-only log needs.
 - Faults and mode changes reach the journal through a bounded queue, in the

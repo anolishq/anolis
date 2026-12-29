@@ -197,6 +197,14 @@ commit messages only.
   do. It also stops on a `runtime.yaml` the installer cannot read, such as one
   with an alias, a quoted key or its `runtime` block on one line, and names the
   part: write it more plainly, or move the file out of the prefix.
+- **Breaking:** a run's `params` and a marker's `payload` nested deeper than 64
+  levels are refused with `400` (#1182). The object itself is the first level. A
+  release build crashed on a depth of about 65,000 to 75,000, without running a
+  hook or a safe state, so an output could stay on. A value just below that was
+  stored, and could then crash the runtime at each start. A record that an older
+  release stored deeper than 64 levels is now skipped. A run with no record left
+  to read is not listed, and an event is left out of its run's events. The log
+  names the run, and the record stays in its file.
 
 ### Fixed
 
