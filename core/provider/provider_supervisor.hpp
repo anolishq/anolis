@@ -21,7 +21,7 @@ namespace provider {
  * @brief Thread-safe supervisor for provider restart policy state.
  *
  * ProviderSupervisor does not spawn or restart processes itself. It tracks
- * crash streaks, restart backoff timing, health heartbeats, and circuit-breaker
+ * crash streaks, restart backoff timing, when each was last seen, and circuit-breaker
  * state so the runtime loop can decide when a restart attempt is allowed.
  *
  * Threading:
@@ -46,8 +46,8 @@ public:
         bool crash_detected = false;
         bool circuit_open = false;
         std::optional<int64_t> next_restart_in_ms;  // nullopt: healthy or circuit-open (see circuit_open)
-        std::optional<int64_t> last_seen_ago_ms;    // nullopt if no healthy heartbeat yet
-        int64_t uptime_seconds = 0;                 // 0 before first heartbeat or when unavailable
+        std::optional<int64_t> last_seen_ago_ms;    // nullopt if not seen available yet
+        int64_t uptime_seconds = 0;                 // 0 before it was first seen or when unavailable
     };
 
     /**

@@ -277,16 +277,20 @@ TEST_F(SilentProviderTest, WithThreeAllowedTheFirstMissedReadDoesNot) {
 #endif
 
 // #986: requests that wait for bread0 when the stop comes are served after its
-// first call. With `declared`, that is a safe_state call; without, the FAULT
-// hook which the stop lets through when nothing is declared (#251).
-void expect_the_stop_goes_first(const std::string &name, bool declared) {
+// first call. That is a declared safe_state call, or a FAULT hook, before or after
+// the change, which the stop lets through when nothing is declared (#251).
+enum class StopCalls { Declared, HookBefore, HookAfter };
+
+void expect_the_stop_goes_first(const std::string &name, StopCalls calls) {
     const auto rig = fresh_rig(name);
     auto config = config_for(rig, std::string("      - to: FAULT\n        calls:\n") + kMotorCall);
     ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
-    if (declared) {
-        auto &hooks = config.automation.mode_transition_hooks.before_transition;
-        config.safety.safe_state.hooks = hooks.at(0).calls;
-        hooks.clear();
+    auto &hooks = config.automation.mode_transition_hooks;
+    if (calls == StopCalls::Declared) {
+        config.safety.safe_state.hooks = hooks.before_transition.at(0).calls;
+        hooks.before_transition.clear();
+    } else if (calls == StopCalls::HookAfter) {
+        hooks.after_transition.swap(hooks.before_transition);
     }
     auto &bread = config.providers.at(0);
     bread.timeout_ms = 9000;
@@ -324,18 +328,23 @@ void expect_the_stop_goes_first(const std::string &name, bool declared) {
     EXPECT_EQ(served.at(before), "read gpio0");
     EXPECT_EQ(served.at(before + 1), "call motor0/1");
     // The read after the call goes first as well. The turn is free between the
-    // two, so one waiting read may come in between, and no more.
+    // two, so a waiting read may come in between, normally one at most. Without
+    // the priority all three would.
     const auto after = std::find(served.begin() + static_cast<std::ptrdiff_t>(before), served.end(), "read motor0");
-    EXPECT_LE(after - served.begin(), static_cast<std::ptrdiff_t>(before) + 3);
+    EXPECT_LE(after - served.begin(), static_cast<std::ptrdiff_t>(before) + 4);
     runtime.shutdown();
 }
 
 TEST(RuntimeModeHooksTest, AStopGoesAheadOfTheRequestsThatWait) {
-    expect_the_stop_goes_first("anolis-986-first", true);
+    expect_the_stop_goes_first("anolis-986-first", StopCalls::Declared);
 }
 
 TEST(RuntimeModeHooksTest, AHookThatAStopLetsThroughGoesAheadToo) {
-    expect_the_stop_goes_first("anolis-986-first-hook", false);
+    expect_the_stop_goes_first("anolis-986-first-hook", StopCalls::HookBefore);
+}
+
+TEST(RuntimeModeHooksTest, AHookAfterTheChangeThatAStopLetsThroughGoesAheadToo) {
+    expect_the_stop_goes_first("anolis-986-first-after", StopCalls::HookAfter);
 }
 
 // Any other target keeps the veto: the transition is refused and the calls

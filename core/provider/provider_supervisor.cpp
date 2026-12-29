@@ -65,7 +65,7 @@ bool ProviderSupervisor::record_crash(const std::string &provider_id) {
     }
 
     state.attempt_count++;
-    // Crash ends the current process uptime window. The next healthy heartbeat
+    // Crash ends the current process uptime window. The next time it is seen
     // after restart will establish a fresh process_start_time.
     state.process_start_time = std::chrono::steady_clock::time_point{};
 
@@ -231,7 +231,7 @@ void ProviderSupervisor::record_seen(const std::string &provider_id) {
     auto &state = state_it->second;
     auto now = std::chrono::steady_clock::now();
 
-    // Set process_start_time on the first heartbeat after initial start or after a crash/restart.
+    // Set process_start_time when it is first seen after initial start or after a crash/restart.
     if (state.process_start_time == std::chrono::steady_clock::time_point{}) {
         state.process_start_time = now;
     }
@@ -270,7 +270,7 @@ std::optional<ProviderSupervisor::ProviderSupervisionSnapshot> ProviderSuperviso
             std::chrono::duration_cast<std::chrono::milliseconds>(state.next_restart_time - now).count();
     }
 
-    // last_seen_ago_ms: nullopt if this provider has never had a healthy heartbeat
+    // last_seen_ago_ms: nullopt if this provider was never seen available
     if (state.last_healthy_time == std::chrono::steady_clock::time_point{}) {
         snap.last_seen_ago_ms = std::nullopt;
     } else {
@@ -278,7 +278,7 @@ std::optional<ProviderSupervisor::ProviderSupervisionSnapshot> ProviderSuperviso
             std::chrono::duration_cast<std::chrono::milliseconds>(now - state.last_healthy_time).count();
     }
 
-    // uptime_seconds: 0 before first heartbeat; computed from process_start_time otherwise.
+    // uptime_seconds: 0 before it was first seen; computed from process_start_time otherwise.
     // The HTTP handler additionally forces this to 0 when the provider is UNAVAILABLE.
     if (state.process_start_time == std::chrono::steady_clock::time_point{}) {
         snap.uptime_seconds = 0;

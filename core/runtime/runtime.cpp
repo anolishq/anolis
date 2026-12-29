@@ -1282,7 +1282,7 @@ void Runtime::run() {
                     start_restart(id, provider_config, false);
                 }
             } else {
-                // Provider is healthy: record heartbeat for timing/observability.
+                // Provider is healthy: record it as seen, for timing/observability.
                 supervisor_->record_seen(id);
                 // Reset attempts only after the provider has remained healthy for the
                 // configured stability window (avoids clearing crash streak too early).

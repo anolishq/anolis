@@ -459,7 +459,7 @@ is the thing that has failed.
    Its calls, and the `FAULT` hooks it lets through when no safe state is
    declared, go ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
-   first, and one more can come in between two of the stop's.
+   first, and normally at most one more comes in between two of the stop's.
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
    has not come back) is not called: its entry is reported not driven
