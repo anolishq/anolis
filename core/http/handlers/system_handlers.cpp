@@ -453,10 +453,12 @@ void HttpServer::handle_post_parameters(const httplib::Request &req, httplib::Re
             }
             new_value = body["value"].get<double>();
         } else if (def.type == automation::ParameterType::INT64) {
-            if (!body["value"].is_number_integer()) {
-                throw std::runtime_error("Expected integer for int64 parameter");
+            int64_t whole = 0;
+            std::string refusal;
+            if (!decode_integer(body["value"], "value", whole, refusal)) {
+                throw std::runtime_error(refusal);
             }
-            new_value = body["value"].get<int64_t>();
+            new_value = whole;
         } else if (def.type == automation::ParameterType::BOOL) {
             if (!body["value"].is_boolean()) {
                 throw std::runtime_error("Expected boolean for bool parameter");

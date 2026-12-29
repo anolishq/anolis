@@ -21,7 +21,7 @@ namespace provider {
  * @brief Thread-safe supervisor for provider restart policy state.
  *
  * ProviderSupervisor does not spawn or restart processes itself. It tracks
- * crash streaks, restart backoff timing, health heartbeats, and circuit-breaker
+ * crash streaks, restart backoff timing, when each was last seen, and circuit-breaker
  * state so the runtime loop can decide when a restart attempt is allowed.
  *
  * Threading:
@@ -46,8 +46,8 @@ public:
         bool crash_detected = false;
         bool circuit_open = false;
         std::optional<int64_t> next_restart_in_ms;  // nullopt: healthy or circuit-open (see circuit_open)
-        std::optional<int64_t> last_seen_ago_ms;    // nullopt if no healthy heartbeat yet
-        int64_t uptime_seconds = 0;                 // 0 before first heartbeat or when unavailable
+        std::optional<int64_t> last_seen_ago_ms;    // nullopt if not seen available yet
+        int64_t uptime_seconds = 0;                 // 0 before it was first seen or when unavailable
     };
 
     /**
@@ -134,12 +134,12 @@ public:
     void clear_crash_detected(const std::string &provider_id);
 
     /**
-     * @brief Record a healthy heartbeat from the runtime loop.
+     * @brief Record that the runtime loop saw the provider available.
      *
-     * The first heartbeat after startup or crash establishes the current
+     * The first time after startup or crash establishes the current
      * process start time used for uptime and recovery-window calculations.
      */
-    void record_heartbeat(const std::string &provider_id);
+    void record_seen(const std::string &provider_id);
 
     /**
      * @brief Get an immutable supervision snapshot for one provider.
@@ -157,9 +157,9 @@ private:
         bool circuit_open = false;                                // True when max attempts exceeded
         bool crash_detected = false;                              // True if we're currently handling a crash
         std::chrono::steady_clock::time_point next_restart_time;  // Earliest next restart, or probe when open
-        // Set on first record_heartbeat after start/restart; reset to {} by record_crash.
+        // Set on first record_seen after start/restart; reset to {} by record_crash.
         std::chrono::steady_clock::time_point process_start_time;
-        // Updated by record_heartbeat every healthy loop iteration.
+        // Updated by record_seen every healthy loop iteration.
         std::chrono::steady_clock::time_point last_healthy_time;
     };
 

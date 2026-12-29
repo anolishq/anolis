@@ -103,6 +103,12 @@ commit messages only.
   calls wait no longer for a provider that stops answering than they did (#986).
   One that had stopped answering before, and was already unavailable by then, can
   now hold them up for one timeout.
+- A software stop's calls go ahead of every other request that waits for the
+  same provider (#986). They waited behind the polls, the tree's calls and other
+  clients' calls that had come before them. A request in progress is still
+  finished first. The same goes for the `FAULT` hooks that a stop lets through
+  when no safe state is declared. The startup safe state, and the one sent again
+  when a device returns, wait their turn as before.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading
@@ -264,6 +270,18 @@ commit messages only.
   x86-64) and succeeded, so the call was made with it. The refusal fails the node
   and is not a counted call failure: a `Sequence` stops there, and the runtime
   stays in `AUTO`.
+- A wrong whole number in a request is refused with `400`, and the message names
+  the field (#1178). It was changed to another number and used, and the reply was
+  `200`. In `POST /v0/call`, a `function_id` of 4294967303 ran function 7 and
+  `true` ran function 1; a `uint64` of -1 was sent as 18446744073709551615, an
+  `int64` of 2^63 as -9223372036854775808, and 10.9 for an argument limited to 10
+  as 10. An `int64` parameter in `POST /v0/parameters` took a number above
+  2^63 - 1 as a negative one. Refused are a value that is not a number, has a
+  fraction or does not fit. The OpenAPI file's `integer`, and the minimum of 0
+  for a `uint64`, already ruled out some of these; the rest ran something other
+  than what was sent, which is unsafe. That file now gives the ranges too. A `function_id` of 0 was refused before, as
+  a missing one. `7.0` is still a whole number, and an `int64` parameter now takes
+  it as a call does; it was refused there.
 
 ## [0.20.0] - 2026-12-28
 

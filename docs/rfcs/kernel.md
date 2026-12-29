@@ -240,7 +240,7 @@ for its own lock.
 
 I rejected a thread per provider that owns all its exchanges. It would remove
 more code, but it replaces concurrency that works just before controller-loss
-builds on it, and #986 needs only the turn, to which it adds priorities. I also
+builds on it, and #986 needed only the turn, to which it added priorities. I also
 rejected a kernel of pure events and effects, which would turn the stop sequence
 and the hooks into hand-written state machines.
 

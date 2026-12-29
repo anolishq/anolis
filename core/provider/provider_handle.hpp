@@ -96,7 +96,8 @@ public:
     /** @brief Issue `DescribeDevice` for one provider-local device ID, converted. */
     Result<DescribedDevice> describe_device(const std::string &device_id) override;
     /** @brief Issue `ReadSignals` for one device and requested signal subset, with this read's own error (#950). */
-    Result<std::vector<Sample>> read(const std::string &device_id, const std::vector<std::string> &signal_ids) override;
+    Result<std::vector<Sample>> read(const std::string &device_id, const std::vector<std::string> &signal_ids,
+                                     Priority priority = Priority::Rest) override;
     /**
      * @brief Issue `Call`, asking `may_dispatch` with the session held (#1004), with its own error (#950).
      *
@@ -105,7 +106,8 @@ public:
      * so such a reply is a failure that says the call was sent (#1059).
      */
     Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
-                      const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) override;
+                      const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch,
+                      Priority priority = Priority::Rest) override;
 
     /** @brief The turn this handle's exchanges take (#1117). */
     const std::shared_ptr<ProviderTurn> &turn() const { return turn_; }
@@ -213,7 +215,8 @@ private:
                       anolis::deviceprovider::v1::Status_Code &status,
                       std::optional<std::chrono::milliseconds> lock_wait = std::nullopt,
                       std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr,
-                      const DispatchCheck *may_dispatch = nullptr, Trace *trace = nullptr);
+                      const DispatchCheck *may_dispatch = nullptr, Trace *trace = nullptr,
+                      Priority priority = Priority::Rest);
 
     /** @brief The body of send_request(), run with the turn held; a failure's message goes to `message`. */
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,

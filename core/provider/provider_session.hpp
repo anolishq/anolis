@@ -18,6 +18,7 @@
 
 #include "provider/provider_lifecycle.hpp"
 #include "provider/provider_report.hpp"
+#include "provider/provider_turn.hpp"
 #include "values/device.hpp"
 #include "values/value.hpp"
 
@@ -65,8 +66,8 @@ public:
      * On failure the error's code is the provider's when it answered with one,
      * or a transport code (Unavailable, DeadlineExceeded) when it did not.
      */
-    virtual Result<std::vector<Sample>> read(const std::string &device_id,
-                                             const std::vector<std::string> &signal_ids) = 0;
+    virtual Result<std::vector<Sample>> read(const std::string &device_id, const std::vector<std::string> &signal_ids,
+                                             Priority priority = Priority::Rest) = 0;
 
     /**
      * @brief Call a device function, asking `may_dispatch` last (#1004).
@@ -81,9 +82,13 @@ public:
      * reached the provider; an implementation that cannot tell leaves it true,
      * since a call that makes outputs safe is sent again only when it is false
      * (#1131).
+     *
+     * With Priority::Stop it goes ahead of every request that waits with another,
+     * not of one in progress (#986).
      */
     virtual Result<Done> call(const std::string &device_id, const values::FunctionSpec &function,
-                              const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) = 0;
+                              const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch,
+                              Priority priority = Priority::Rest) = 0;
 
     /**
      * @brief The provider's own report of its health and its devices'.

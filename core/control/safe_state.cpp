@@ -403,10 +403,12 @@ FailureCause cause_of(const CallResult &res) {
     return FailureCause::Run;
 }
 
-CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfig &call) {
+CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfig &call, bool stop) {
     // Once more if its provider was published again while it waited and
     // nothing of it was written (#1131), checked against the new inventory.
-    const auto res = call_router_.execute_making_safe(to_call_request(call), provider_registry_);
+    auto request = to_call_request(call);
+    request.stop = stop;
+    const auto res = call_router_.execute_making_safe(request, provider_registry_);
 
     CallOutcome outcome;
     outcome.device_handle = call.device_handle;
@@ -419,7 +421,8 @@ CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfi
     return outcome;
 }
 
-CallOutcome SafeStateController::run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec) {
+CallOutcome SafeStateController::run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec,
+                                               bool stop) {
     CallOutcome outcome;
     outcome.device_handle = device_handle;
     outcome.function = spec.function_name.empty() ? std::to_string(spec.function_id) : spec.function_name;
@@ -430,6 +433,7 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
     request.function_name = spec.function_name;
     request.is_automated = false;
     request.safe_state = true;
+    request.stop = stop;
     if (auto why = build_zero_args(spec, request.args); !why.empty()) {
         outcome.success = false;
         outcome.error = std::move(why);
@@ -479,8 +483,8 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
     return outcome;
 }
 
-EstopResult SafeStateController::run_ladder(const std::string *only_device, const AbsentDevices *absent,
-                                            bool skip_lost) {
+EstopResult SafeStateController::run_ladder(const std::string *only_device, const AbsentDevices *absent, bool skip_lost,
+                                            bool stop) {
     std::optional<provider::MakingSafe::Scope> making_safe;
     if (provider_turns_ != nullptr) {
         making_safe.emplace(provider_turns_->make_safe());
@@ -526,10 +530,10 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
         }
         switch (step.kind) {
             case PlanStep::Kind::Call:
-                result.actions.push_back(run_call(*step.call));
+                result.actions.push_back(run_call(*step.call, stop));
                 break;
             case PlanStep::Kind::Zero:
-                result.actions.push_back(run_zero_call(handle, step.spec));
+                result.actions.push_back(run_zero_call(handle, step.spec, stop));
                 break;
             case PlanStep::Kind::NotDriven:
                 result.actions.push_back({handle, function, false, step.why, FailureCause::Config, false});
@@ -598,7 +602,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         }
     }
 
-    EstopResult result = run_ladder();
+    EstopResult result = run_ladder(nullptr, nullptr, true, true);
 
     // A skipped zero-rung call never reaches the CallRouter, so this is the
     // only place it is reported. Same shape as the re-assert path's warning.
