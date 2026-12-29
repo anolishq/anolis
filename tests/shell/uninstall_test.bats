@@ -203,6 +203,13 @@ _assert_kept() {
     [ "$(cat "${P}/anolis-data/.anolis-store")" = 'disk 3, spring run' ]
 }
 
+@test "1147: only a regular file is the marker" {
+    mkdir -p "${P}/anolis-data/runs"
+    mkfifo "${P}/anolis-data/.anolis-store"
+    _assert_kept
+    [ -p "${P}/anolis-data/.anolis-store" ]
+}
+
 @test "1147: a prefix with glob characters does not widen what the marker is" {
     P="${FIX}/opt/a*"
     mkdir -p "${P}/bin" "${P}/anolis-data/anolis-data"
