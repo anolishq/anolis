@@ -411,17 +411,41 @@ paths:
               schema:
                 $ref: '#/components/schemas/CallResponse'
         "400":
-          $ref: '#/components/responses/BadRequest'
+          description: Malformed request, unknown argument or refused value
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallErrorResponse'
         "404":
-          $ref: '#/components/responses/NotFound'
+          description: Provider, device or function not found, or the provider answered so
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallErrorResponse'
         "409":
-          $ref: '#/components/responses/FailedPrecondition'
+          description: Refused in this mode, while the stop is latched, too soon after the last call, or by the provider
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallErrorResponse'
         "503":
-          $ref: '#/components/responses/Unavailable'
+          description: Provider unavailable, or lost during the call
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallErrorResponse'
         "504":
-          $ref: '#/components/responses/DeadlineExceeded'
+          description: The provider did not answer in time
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallErrorResponse'
         "500":
-          $ref: '#/components/responses/InternalError'
+          description: The provider's answer was an error or unusable, or the runtime failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CallErrorResponse'
   /v0/mode:
     get:
       tags: [automation]
@@ -791,12 +815,6 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     Unavailable:
       description: Service or provider unavailable
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    DeadlineExceeded:
-      description: Request exceeded timeout
       content:
         application/json:
           schema:
@@ -1526,6 +1544,23 @@ components:
             oneOf:
               - $ref: '#/components/schemas/TypedValue'
               - type: "null"
+    CallErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/Status'
+        may_have_run:
+          type: boolean
+          description: >-
+            Whether the provider may have run the call. False only when the
+            runtime knows that the call did not reach the provider. True does
+            not say that it ran: read the device's state before calling again.
+            It speaks for this request only: a false does not cancel an earlier
+            true for the same command. Take a reply without this field as true. The runtime sends it with
+            every error reply to a call it has read; it is not in `required` so
+            that replies recorded before it existed still validate.
     ModeResponse:
       type: object
       additionalProperties: false
@@ -1819,6 +1854,7 @@ components:
         - last_evaluation_at_epoch_ms
         - engine_diagnostics
         - run_id
+        - preflight
         - call_failures
       properties:
         status:
@@ -1883,6 +1919,7 @@ components:
             - type: string
             - type: "null"
           description: Last automation error message, or null when none is recorded.
+        preflight: { $ref: '#/components/schemas/AutomationPreflight' }
         call_failures:
           type: array
           items:
@@ -1893,6 +1930,96 @@ components:
             none did. Entering AUTO or loading a definition starts a new run
             and clears it. Each refused or failed call also emits an
             automation_call_failed event.
+    AutomationPreflight:
+      type: object
+      additionalProperties: false
+      description: >-
+        The devices, functions, signals and call arguments the loaded
+        automation definition names, checked against what the providers
+        reported. It covers the automation definition only, not the
+        mode-transition hooks or safety.safe_state, whose calls the runtime
+        checks at startup and logs. Report only: AUTO is not refused on a
+        finding, and a finding does not say that a run will fail, since the
+        definition may never reach that use. Always worked out from the
+        inventory in force, so it changes when a restarted provider reports
+        other devices.
+      required: [finding_count, findings, checked, not_checked]
+      properties:
+        finding_count:
+          type: integer
+          minimum: 0
+          description: All findings, also those past the 64 listed.
+        findings:
+          type: array
+          maxItems: 64
+          items: { $ref: '#/components/schemas/AutomationPreflightFinding' }
+          description: >-
+            The first 64, in order of device, function and signal. The same
+            finding from several places in the definition is listed once.
+            The runtime log lists all of them.
+        checked:
+          $ref: '#/components/schemas/AutomationPreflightCounts'
+          description: Uses for which the machine was found to have the name, or to lack it.
+        not_checked:
+          $ref: '#/components/schemas/AutomationPreflightCounts'
+          description: >-
+            Uses that could not be checked: the name or the arguments are only
+            set while automation runs, the definition gives no name, or the
+            device is absent or unverified.
+            Arguments of a call whose device or function is missing count here
+            too. The runtime log says which.
+    AutomationPreflightCounts:
+      type: object
+      additionalProperties: false
+      description: Counted once for each place the definition makes a call or reads a signal.
+      required: [calls, call_arguments, signals]
+      properties:
+        calls: { type: integer, minimum: 0 }
+        call_arguments: { type: integer, minimum: 0 }
+        signals: { type: integer, minimum: 0 }
+    AutomationPreflightFinding:
+      type: object
+      additionalProperties: false
+      required: [device_handle, function, signal_id, cause, message]
+      properties:
+        device_handle:
+          type: string
+          description: provider/device
+        function:
+          oneOf:
+            - type: string
+            - type: "null"
+          description: >-
+            The function called. Null for a signal read, and when the
+            definition gives no name or it is only set while automation runs.
+        signal_id:
+          oneOf:
+            - type: string
+            - type: "null"
+          description: >-
+            The signal read. Null for a call, and when the definition gives no
+            name or it is only set while automation runs.
+        cause:
+          type: string
+          enum: [unknown_device, device_absent, device_unverified, unknown_function, not_allowed_in_auto, invalid_arguments, unknown_signal]
+          description: >-
+            unknown_device: the provider lists no such device. device_absent:
+            the provider reports the device unreachable, such as one on a bus
+            without power; a fault of the machine, not a wrong name.
+            device_unverified: the provider lists the device but the runtime
+            could not register it, or the provider does not list it and its
+            health is not known, so it may be absent or misspelt; message says
+            which. A provider's health is read for this when it has started,
+            and what it said stands until it restarts. If that read failed, it
+            is read again when any provider restarts.
+            unknown_function, unknown_signal: the device has no such function
+            or signal. not_allowed_in_auto: the function's allowed_modes leaves
+            out AUTO, so the runtime refuses every call automation makes to it.
+            invalid_arguments: the function does not take the
+            arguments given.
+        message:
+          type: string
+          description: The reason in words. Read cause, not this, in a program.
     AutomationCallFailure:
       type: object
       additionalProperties: false

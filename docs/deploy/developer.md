@@ -57,7 +57,9 @@ two of them matter here — the `mode_transition_hooks` half runs only when
 fails to start. It also validates *dispatchability*, not that a call will run:
 runtime gating such as the actuation latch is deliberately not simulated, which is
 exactly why a declared `-> FAULT` hook can pass preflight and still be refused
-during a software stop whose ladder runs a rung.
+during a software stop whose ladder runs a rung. The names a behavior tree uses
+are checked separately
+([automation.md](../automation.md#names-checked-against-the-machine)).
 
 ## Iterating against a rig
 

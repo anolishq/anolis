@@ -57,6 +57,8 @@ struct PublishedProvider {
     // published again. Its stopped session and its devices stay, so status and
     // supervision still find them.
     bool withdrawn = false;
+    // Devices it listed that could not be registered, by device id, with why.
+    std::map<std::string, std::string> unregistered;
 };
 
 /**

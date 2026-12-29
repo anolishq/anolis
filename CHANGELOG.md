@@ -38,6 +38,23 @@ commit messages only.
   returned for the call, keyed by name and encoded as in `GET /v0/state`; `{}`
   when it returned none (#722). They were dropped. A client that validates
   responses against an older copy of the OpenAPI file refuses the new key.
+- An error reply of `POST /v0/call` has `may_have_run`: `false` when the call
+  did not reach the provider, `true` when it may have run (#1170). The status
+  code does not tell: a `503` can mean either, and a client that called again
+  could dose or move twice. When it is `true`, read the device's state before
+  calling again. It speaks for that request only, not for an earlier try. A
+  client that validates responses against an older copy of the OpenAPI file
+  refuses the new key.
+
+- At startup, and after it restarts a provider, the runtime checks the devices,
+  functions and signals the behavior tree names, and the literal `args` of its
+  calls, against what the providers reported (#824). It also finds a call to a
+  function whose `allowed_modes` leaves out `AUTO`. It logs each finding and
+  lists it in the new `preflight` of
+  `GET /v0/automation/status`, which also counts what was not checked. Nothing
+  is refused: such a tree still enters `AUTO`. A client that validates this
+  response against a copy of the OpenAPI schema needs the new schema, which
+  allows and requires the field.
 
 ### Changed
 

@@ -108,7 +108,12 @@ examples:
     path: /v0/call
     status: "400"
     content_type: application/json
-    file: error.400.json
+    file: call.400.json
+  - method: POST
+    path: /v0/call
+    status: "504"
+    content_type: application/json
+    file: call.504.json
   - method: GET
     path: /v0/mode
     status: "200"

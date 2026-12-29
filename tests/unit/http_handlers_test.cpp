@@ -157,7 +157,7 @@ protected:
     /**
      * @brief Register a mock device with the registry
      */
-    void RegisterMockDevice(const std::string& device_id = "test_device") {
+    void RegisterMockDevice(const std::string& device_id = "test_device", bool polled = false) {
         EXPECT_CALL(*mock_provider, list_devices(_)).WillOnce(Invoke([device_id](std::vector<Device>& devices) {
             Device dev;
             dev.set_device_id(device_id);
@@ -166,7 +166,7 @@ protected:
         }));
 
         EXPECT_CALL(*mock_provider, describe_device(device_id, _))
-            .WillOnce(Invoke([device_id](const std::string&, DescribeDeviceResponse& response) {
+            .WillOnce(Invoke([device_id, polled](const std::string&, DescribeDeviceResponse& response) {
                 auto* device = response.mutable_device();
                 device->set_device_id(device_id);
 
@@ -177,6 +177,9 @@ protected:
                 signal->set_signal_id("1");  // Signal ID as string
                 signal->set_name("temperature");
                 signal->set_value_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+                if (polled) {
+                    signal->set_poll_hint_hz(1.0);
+                }
 
                 // Add a function
                 auto* fn = caps->add_functions();
@@ -954,6 +957,47 @@ TEST_F(HttpHandlersTest, PostCallFunctionNotFound) {
     auto json = nlohmann::json::parse(res->body);
     EXPECT_EQ("NOT_FOUND", json["status"]["code"]);
     EXPECT_TRUE(json["status"]["message"].get<std::string>().find("Function ID not found") != std::string::npos);
+}
+
+// What an error reply says of a call that never left the handler, that the
+// session failed before it sent it, and that it failed without saying (#1170).
+TEST_F(HttpHandlersTest, AFailedPostCallSaysWhetherItMayHaveRun) {
+    RegisterMockDevice();
+    const std::string call = R"({"provider_id": "test_provider", "device_id": "test_device", "function_id": 100})";
+    const auto may_have_run = [&](const std::string& body) {
+        auto res = client->Post("/v0/call", body, "application/json");
+        return res ? nlohmann::json::parse(res->body).value("may_have_run", nlohmann::json()) : nlohmann::json();
+    };
+
+    EXPECT_EQ(nlohmann::json(false), may_have_run("{invalid json"));
+    EXPECT_EQ(nlohmann::json(false), may_have_run("{}"));
+
+    mock_provider->fails_before_dispatch =
+        provider::ExchangeError{anolis::values::Status::Unavailable, "Provider session not healthy", false};
+    EXPECT_EQ(nlohmann::json(false), may_have_run(call));
+    mock_provider->fails_before_dispatch.reset();
+
+    EXPECT_CALL(*mock_provider, call("test_device", _, "reset", _, _)).WillOnce(Return(false));
+    mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::Unavailable, "no reason given"};
+    EXPECT_EQ(nlohmann::json(true), may_have_run(call));
+}
+
+// The provider ran the call, and the poll that follows it threw (#1170).
+TEST_F(HttpHandlersTest, AnExceptionAfterTheCallWasSentSaysItMayHaveRun) {
+    RegisterMockDevice("test_device", true);
+    ASSERT_TRUE(state_cache->initialize());
+    EXPECT_CALL(*mock_provider, call("test_device", _, "reset", _, _)).WillOnce(Return(true));
+    EXPECT_CALL(*mock_provider, read_signals(_, _, _, _)).WillOnce(Throw(std::runtime_error("the poll threw")));
+
+    auto res =
+        client->Post("/v0/call", R"({"provider_id": "test_provider", "device_id": "test_device", "function_id": 100})",
+                     "application/json");
+
+    ASSERT_TRUE(res);
+    ASSERT_EQ(500, res->status) << res->body;
+    const auto json = nlohmann::json::parse(res->body);
+    EXPECT_EQ("Exception: the poll threw", json["status"]["message"]);
+    EXPECT_EQ(nlohmann::json(true), json.value("may_have_run", nlohmann::json()));
 }
 
 TEST_F(HttpHandlersTest, ProvidersHealthMergesReportedIntoRegisteredDevice) {
@@ -3138,6 +3182,7 @@ protected:
         HttpServerDependencies dependencies(*registry, *state_cache, *call_router, *provider_registry);
         dependencies.mode_manager = mode_manager.get();
         dependencies.bt_runtime = bt_runtime.get();
+        dependencies.definition_check = [this] { return definition_check; };
         server = std::make_unique<HttpServer>(http_config, 100, std::move(dependencies));
         std::string error;
         ASSERT_TRUE(server->start(error)) << "Failed to start HTTP server: " << error;
@@ -3180,6 +3225,7 @@ protected:
         EXPECT_EQ(sha256_hex(tree), status_digest()) << when;
     }
 
+    automation::DefinitionCheck definition_check;  // set between requests only
     std::unique_ptr<registry::DeviceRegistry> registry;
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
@@ -3214,6 +3260,57 @@ TEST_F(HttpAutomationTreeTest, NoLoadedDefinitionIsNotFound) {
     const auto body = nlohmann::json::parse(res->body);
     EXPECT_EQ(body["status"]["code"], "NOT_FOUND");
     EXPECT_EQ(body["status"]["message"], "No behavior tree loaded");
+}
+
+// #824: the findings on the wire. Where in the tree each one is stays in the log.
+TEST_F(HttpAutomationTreeTest, StatusListsWhatTheDefinitionNamesAndTheMachineLacks) {
+    const auto preflight = [&] {
+        auto res = client->Get("/v0/automation/status");
+        EXPECT_TRUE(res && res->status == 200);
+        return res ? nlohmann::json::parse(res->body)["preflight"] : nlohmann::json();
+    };
+    const auto counts = [](int calls, int arguments, int signals) {
+        return nlohmann::json{{"calls", calls}, {"call_arguments", arguments}, {"signals", signals}};
+    };
+    EXPECT_EQ((nlohmann::json{{"finding_count", 0},
+                              {"findings", nlohmann::json::array()},
+                              {"checked", counts(0, 0, 0)},
+                              {"not_checked", counts(0, 0, 0)}}),
+              preflight());
+
+    using Finding = automation::DefinitionFinding;
+    definition_check.checked = {4, 3, 2};
+    definition_check.not_checked = {1, 2, 5};
+    definition_check.unchecked = {"the arguments of p0/dev1/set"};
+    definition_check.findings = {
+        Finding{Finding::Cause::UnknownFunction, "p0/dev1", "sett", std::nullopt, "no sett", {"node 'x' (CallDevice)"}},
+        Finding{Finding::Cause::UnknownSignal, "p0/dev1", std::nullopt, "tmep", "no tmep", {"node 'y' (ReadSignal)"}},
+        Finding{Finding::Cause::DeviceAbsent, "p0/dev2", std::nullopt, std::nullopt, "gone", {}}};
+    EXPECT_EQ((nlohmann::json{{"finding_count", 3},
+                              {"findings",
+                               {{{"device_handle", "p0/dev1"},
+                                 {"function", "sett"},
+                                 {"signal_id", nullptr},
+                                 {"cause", "unknown_function"},
+                                 {"message", "no sett"}},
+                                {{"device_handle", "p0/dev1"},
+                                 {"function", nullptr},
+                                 {"signal_id", "tmep"},
+                                 {"cause", "unknown_signal"},
+                                 {"message", "no tmep"}},
+                                {{"device_handle", "p0/dev2"},
+                                 {"function", nullptr},
+                                 {"signal_id", nullptr},
+                                 {"cause", "device_absent"},
+                                 {"message", "gone"}}}},
+                              {"checked", counts(4, 3, 2)},
+                              {"not_checked", counts(1, 2, 5)}}),
+              preflight());
+
+    definition_check.findings.assign(65, definition_check.findings[0]);
+    const auto many = preflight();
+    EXPECT_EQ(65, many["finding_count"]);
+    EXPECT_EQ(64U, many["findings"].size());
 }
 
 // #575: both end as `failed`; the reason says whether the engine faulted or the

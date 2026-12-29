@@ -1,6 +1,8 @@
 # Automation
 
-Automation in Anolis is a behavior-tree layer above core runtime services.
+Automation in Anolis is a behavior-tree layer above core runtime services. To write
+a tree, start with [Write an automation tree](automation-authoring.md): this page is
+the reference for modes, parameters and what each node does.
 
 ## Contract and Build Context
 
@@ -61,6 +63,57 @@ pulse windows wait out their startup delay again, and blackboard entries the
 last run wrote are gone. So every entry to `AUTO` re-sends the tree's gated
 commands and restarts its schedules. A run ended by a tick exception already
 restarted from the root (#387); leaving `AUTO` any other way now does too.
+
+Stopping the runtime is not a change of mode. Ctrl+C, `systemctl stop`, a crash or a
+hang in `AUTO` runs no transition hook and no safe state, so an output the tree left on can
+stay on: what happens then is up to
+[each provider](rfcs/controller-loss.md#the-problem). Go to `MANUAL` or `FAULT`, with
+a hook that makes the outputs safe, and check the outputs before you stop it.
+
+## Names checked against the machine
+
+At startup, once the providers have reported their devices, the runtime checks
+the devices, functions and signals the tree names (#824), and again after it
+restarts a provider. The tree still loads, and `AUTO` is not refused:
+a finding says that the machine lacks something, not that the run will fail.
+
+| Node | Checked |
+| --- | --- |
+| `CallDevice` | the device, the function, whether the function may be called in `AUTO` at all, and literal `args`: names, types, ranges and allowed values |
+| `ReadSignal`, `CheckQuality` | the device and the signal |
+
+Each finding is logged and listed in `preflight` of
+`GET /v0/automation/status`, with its `cause`:
+
+| `cause` | Meaning | Log |
+| --- | --- | --- |
+| `unknown_device` | the provider lists no such device | ERROR |
+| `device_absent` | the provider reports the device unreachable, for instance on a bus that is powered off | WARN |
+| `device_unverified` | the provider lists the device, but the runtime could not register it, for instance as `DescribeDevice` failed. Or the provider does not list it and its health is not known: it could not be read, or not yet since a restart began | WARN |
+| `unknown_function`, `unknown_signal` | the device has no such function or signal | ERROR |
+| `not_allowed_in_auto` | the function's [`allowed_modes`](#provider-declared-function-policy) leaves out `AUTO`, so every call from the tree is refused | ERROR |
+| `invalid_arguments` | the function does not take these `args` | ERROR |
+
+- A value from the blackboard (`{key}`) is only known while the tree runs, so
+  it is not checked. That includes a literal on a `SubTree` element that a node
+  inside reads through a port. `not_checked` in the reply counts these, and one
+  INFO line in the log names them. If `args` comes from the blackboard, the
+  device and the function are still checked.
+- Every node of the loaded tree is checked, also one behind a condition or in a
+  branch that never runs. **A tree that probes for an optional board gets the
+  ERROR line at each start of a machine without it**, or a WARN when the
+  provider reports the board unreachable.
+- A tree in the file that nothing references is not checked, as it cannot run.
+- A node that leaves out `device_handle`, `function_name` or `signal_id` names
+  nothing to look up. It fails at each tick; the check counts it as not
+  checked and the INFO line says that none is given.
+- What a provider says of its missing devices is read when that provider has
+  started, and stands until it has restarted, also if the board comes up: only
+  a restart registers it. If that read failed, the device stays
+  `device_unverified` until the health is next read, when any provider
+  restarts.
+- A signal can exist and still have no reading: the runtime polls only signals
+  their provider gives a poll hint. The check does not report that.
 
 ## Manual Gating Policy in AUTO
 
@@ -179,7 +232,9 @@ automation:
 the transition: the runtime issues none of the remaining calls and stays in the
 current mode. On entry to `FAULT` it has no effect. FAULT cannot be vetoed, so
 every call in every matching hook is attempted, each failure is logged at error
-level, and the mode still changes to FAULT.
+level, and the mode still changes to FAULT. `POST /v0/mode` then answers `200 OK` all
+the same, so check the outputs after going to `FAULT`: one whose call failed can
+still be on.
 
 Supported types:
 
@@ -510,7 +565,9 @@ curl -s http://127.0.0.1:8080/v0/automation/tree | jq
      (`GetParameter` reads double or int64, `GetParameterBool` bool,
      `GetParameterInt64` int64), a provider missing from `providers[]`, or
      a `device_handle` that is not `provider_id/device_id`.
-     A name passed into a `SubTree` through a port is not checked. A script
+     A name passed into a `SubTree` through a port is not checked. A device,
+     function or signal the machine lacks does not stop the load (see
+     [Names checked against the machine](#names-checked-against-the-machine)). A script
      or condition that reads a name nothing in the tree sets is refused too
      (see [Scripts and conditions](#scripts-and-conditions)).
      `anolis-runtime --check-config` loads the tree and reports these before

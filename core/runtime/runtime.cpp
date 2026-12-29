@@ -315,11 +315,12 @@ bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std
         // Discover devices, then publish them with the session (#1131).
         LOG_INFO("[Registry] Discovering provider: " << provider_config.id);
         std::vector<registry::RegisteredDevice> devices;
-        if (!registry_->inspect_provider_devices(provider_config.id, *provider, devices)) {
+        std::map<std::string, std::string> unregistered;
+        if (!registry_->inspect_provider_devices(provider_config.id, *provider, devices, &unregistered)) {
             error = "Discovery failed for provider '" + provider_config.id + "': " + registry_->last_error();
             return false;
         }
-        registry_->publish_provider(provider_config.id, provider, std::move(devices));
+        registry_->publish_provider(provider_config.id, provider, std::move(devices), std::move(unregistered));
     }
 
     const auto all_devices = registry_->get_all_devices();
@@ -404,8 +405,17 @@ void Runtime::refresh_poll_gap_limits() {
 // `unreadable`, when given, gets each provider whose health could not be read,
 // with why: whether its devices are missing is then unknown (#995).
 control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, std::string> *unreadable) const {
+    return devices_reported_missing(*registry_->inventory(), unreadable);
+}
+
+control::AbsentDevices Runtime::devices_reported_missing(const registry::Inventory &inventory,
+                                                         std::map<std::string, std::string> *unreadable) {
     control::AbsentDevices absent;
-    for (const auto &[provider_id, provider] : provider_registry_.get_all_providers()) {
+    for (const auto &[provider_id, published] : inventory.providers()) {
+        const auto &provider = published.session;
+        if (provider == nullptr) {
+            continue;
+        }
         if (!provider->is_available()) {
             if (unreadable != nullptr) {
                 (*unreadable)[provider_id] = "the provider is unavailable";
@@ -423,7 +433,7 @@ control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, s
         }
         for (const auto &device : health.value().devices) {
             if (device.state != provider::DeviceState::Unreachable ||
-                registry_->get_device_copy(provider_id, device.device_id).has_value()) {
+                inventory.find_device(provider_id, device.device_id) != nullptr) {
                 continue;
             }
             absent[provider_id + "/" + device.device_id] =
@@ -432,6 +442,60 @@ control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, s
     }
     return absent;
 }
+
+#if ANOLIS_ENABLE_AUTOMATION
+automation::DefinitionCheck Runtime::check_automation_definition() const {
+    return check_definition_uses(declared_uses_);
+}
+
+automation::DefinitionCheck Runtime::check_definition_uses(const std::vector<automation::DeclaredUse> &uses) const {
+    // The reports first: one read under a later generation than the inventory
+    // below would only make a missing device read as unverified.
+    automation::MissingReports missing;
+    {
+        std::lock_guard<std::mutex> lock(missing_reports_mutex_);
+        missing = missing_reports_;
+    }
+    return automation::check_definition(*registry_->inventory(), *call_router_, uses, missing);
+}
+
+void Runtime::preflight_automation_definition(const std::string &provider_id) const {
+    std::vector<automation::DeclaredUse> uses = declared_uses_;
+    if (!provider_id.empty()) {
+        std::erase_if(uses, [&](const auto &use) {
+            return !use.device_handle || !use.device_handle->starts_with(provider_id + "/");
+        });
+    }
+    if (uses.empty()) {
+        return;
+    }
+
+    const auto check = check_definition_uses(uses);
+    const auto joined = [](const std::vector<std::string> &parts) {
+        std::string out;
+        for (const auto &part : parts) {
+            out += (out.empty() ? "" : ", ") + part;
+        }
+        return out;
+    };
+    using Cause = automation::DefinitionFinding::Cause;
+    for (const auto &finding : check.findings) {
+        const std::string line = "[Runtime] preflight: automation.behavior_tree: " + finding.device_handle +
+                                 (finding.function ? "/" + *finding.function : "") +
+                                 (finding.signal_id ? "/" + *finding.signal_id : "") + ": " + finding.message + " (" +
+                                 joined(finding.where) + ")";
+        if (finding.cause == Cause::DeviceAbsent || finding.cause == Cause::DeviceUnverified) {
+            LOG_WARN(line);
+        } else {
+            LOG_ERROR(line);
+        }
+    }
+    LOG_INFO("[Runtime] preflight: automation.behavior_tree: checked "
+             << check.checked.calls << " call(s), the arguments of " << check.checked.call_arguments << ", and "
+             << check.checked.signals << " signal read(s) against the devices; not checked: "
+             << (check.unchecked.empty() ? "nothing" : joined(check.unchecked)));
+}
+#endif
 
 std::vector<std::string> Runtime::preflight_min_rates(const std::string &provider_id) const {
     std::vector<MinRateConfig> min_rates = config_.polling.min_rates;
@@ -467,7 +531,7 @@ std::vector<std::string> Runtime::preflight_min_rates(const std::string &provide
     return unsampled;
 }
 
-std::vector<std::string> Runtime::preflight_declared_calls() const {
+std::vector<std::string> Runtime::preflight_declared_calls() {
     // Every call the config declares is dispatched at a moment when nobody is
     // watching a terminal: a mode transition, or an operator pulling the e-stop.
     // A call that cannot resolve or type-check stays invisible until then. This
@@ -504,7 +568,28 @@ std::vector<std::string> Runtime::preflight_declared_calls() const {
     // A call to a device its provider reports missing is expected not to
     // dispatch until the device comes up: a warning, not an error (#461).
     std::map<std::string, std::string> unreadable;
-    const control::AbsentDevices absent = devices_reported_missing(&unreadable);
+    const auto inventory = registry_->inventory();
+    const control::AbsentDevices absent = devices_reported_missing(*inventory, &unreadable);
+#if ANOLIS_ENABLE_AUTOMATION
+    {
+        std::lock_guard<std::mutex> lock(missing_reports_mutex_);
+        for (const auto &[provider_id, published] : inventory->providers()) {
+            auto &report = missing_reports_[provider_id];
+            // What this start of the provider said stands: a later read finds one
+            // that has died since unreadable. Only a failed read is replaced.
+            if (report.generation == published.generation && report.unreadable.empty()) {
+                continue;
+            }
+            const auto down = unreadable.find(provider_id);
+            report = {published.generation, {}, down == unreadable.end() ? std::string() : down->second};
+            for (const auto &[handle, why] : absent) {
+                if (handle.starts_with(provider_id + "/")) {
+                    report.absent.emplace(handle, why);
+                }
+            }
+        }
+    }
+#endif
 
     // What `POST /v0/estop` would do. Declared hooks are the whole plan, so a
     // broken setpoint beside them is worth a warning but is not the emergency
@@ -998,6 +1083,7 @@ bool Runtime::init_automation(std::string &error) {
         }
 
         LOG_INFO("[Runtime] Behavior tree loaded: " << config_.automation.behavior_tree);
+        declared_uses_ = bt_runtime_->declared_uses();
     } else {
         LOG_INFO("[Runtime] Automation disabled in config");
     }
@@ -1014,6 +1100,7 @@ bool Runtime::init_automation(std::string &error) {
         safe_state_controller_->hold("emergency stop " + state + ": " + snapshot.reason);
     }
 
+    preflight_automation_definition();
     return true;
 #else
     (void)error;
@@ -1040,6 +1127,7 @@ bool Runtime::init_http(std::string &error) {
         dependencies.mode_manager = mode_manager_.get();            // optional: automation mode
         dependencies.parameter_manager = parameter_manager_.get();  // optional: runtime parameters
         dependencies.bt_runtime = bt_runtime_.get();                // optional: automation runtime
+        dependencies.definition_check = [this] { return check_automation_definition(); };
 #endif
         // Expose the e-stop controller to the HTTP surface (POST /v0/estop and
         // the status snapshot) regardless of automation.
@@ -1682,7 +1770,8 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     LOG_INFO("[Runtime] Provider " << provider_id << " process started");
 
     std::vector<registry::RegisteredDevice> replacement_devices;
-    if (!registry_->inspect_provider_devices(provider_id, *provider, replacement_devices)) {
+    std::map<std::string, std::string> unregistered;
+    if (!registry_->inspect_provider_devices(provider_id, *provider, replacement_devices, &unregistered)) {
         LOG_ERROR("[Runtime] Discovery failed for provider '" << provider_id << "': " << registry_->last_error());
         return false;
     }
@@ -1715,7 +1804,7 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
         const auto held = provider_turns_.for_id(provider_id)->take();
         state_cache_->mark_provider_lost(provider_id);
         state_cache_->rebuild_poll_configs(provider_id, replacement_devices);
-        registry_->publish_provider(provider_id, provider, std::move(replacement_devices));
+        registry_->publish_provider(provider_id, provider, std::move(replacement_devices), std::move(unregistered));
     }
     // The stop's plan for the new inventory now, so a stop does not wait for it.
     if (safe_state_controller_) {
@@ -1750,6 +1839,7 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
         enforce_hookless_gate_in_auto(*registry_, *call_router_, config_.automation, config_.safety, *mode_manager_,
                                       "provider '" + provider_id + "' restart");
     }
+    preflight_automation_definition(provider_id);
 #endif
 
     return true;

@@ -18,6 +18,9 @@
 #include <vector>
 
 #include "anolis_build_config.hpp"
+#if ANOLIS_ENABLE_AUTOMATION
+#include "automation/definition_check.hpp"
+#endif
 #include "control/stop_chain.hpp"
 #include "events/event_types.hpp"
 #include "health/health_snapshot.hpp"
@@ -96,6 +99,9 @@ struct HttpServerDependencies {
     std::function<std::vector<std::string>()> fault_uncovered_functions;
 #if ANOLIS_ENABLE_AUTOMATION
     automation::BTRuntime *bt_runtime = nullptr;
+    // Optional (#824): the names the definition uses, checked against the
+    // inventory in force. Must not wait for a provider.
+    std::function<automation::DefinitionCheck()> definition_check;
 #endif
 };
 
@@ -206,7 +212,8 @@ private:
     health::StalenessPolicy staleness_policy_;          // #220: device-liveness thresholds
     std::function<std::vector<std::string>()> fault_uncovered_functions_;  // optional (#698)
 #if ANOLIS_ENABLE_AUTOMATION
-    automation::BTRuntime *bt_runtime_;  // optional
+    automation::BTRuntime *bt_runtime_;                              // optional
+    std::function<automation::DefinitionCheck()> definition_check_;  // optional (#824)
 #endif
 
     // SSE client tracking
