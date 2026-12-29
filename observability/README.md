@@ -135,6 +135,8 @@ The runtime writes these measurements:
   `value_string`).
 - `anolis_device_health` and `anolis_provider_health`, the periodic health
   snapshots.
+- `anolis_automation_health`, tagged `runtime_name`: how late automation's ticks
+  start, with each health snapshot. No dashboard here reads it.
 - `mode_change` and `parameter_change`, tagged `runtime_name`, which the
   annotations read.
 
@@ -153,10 +155,13 @@ To change retention on an existing bucket, select it by id. In
 ```bash
 influx bucket update \
   --id "$(influx bucket list --name anolis --hide-headers | cut -f1)" \
-  --retention 30d
+  --retention 30d --shard-group-duration 0
 ```
 
-`--retention 0` keeps data forever.
+`--retention 0` keeps data forever. `--shard-group-duration 0` has InfluxDB work
+out how long a shard group is for the new retention. InfluxDB deletes whole
+groups, and without it the bucket keeps the 7 days of one that keeps everything:
+30 days would hold up to 37, and less than 7 days is refused.
 
 How much disk a retention period takes, and how to estimate it, is in
 [Telemetry storage](https://github.com/anolishq/anolis/blob/main/docs/telemetry-storage.md).

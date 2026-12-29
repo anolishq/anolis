@@ -17,10 +17,11 @@ commit messages only.
 
 - `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
   runtime writes in a day, and what InfluxDB keeps of it for a retention period,
-  from a runtime config and the machine's signals (#442). It prints what it
-  assumed, and takes a measured rate in place of its assumption. It is in the
-  repository only. [Telemetry storage](docs/telemetry-storage.md) has the formula,
-  what a real InfluxDB kept on disk, and how to plan for it.
+  from a runtime config, the machine's signals and how often devices are called
+  (#442). It prints what it assumed, and takes a measured rate in place of its
+  assumption. It is in the repository only. [Telemetry
+  storage](docs/telemetry-storage.md) has the formula, what a real InfluxDB kept
+  on disk, and how to plan for it.
 - `examples/automation/`: a provider config, a runtime config and a behavior tree
   that run on the simulator (#820). The tree brings the temperature to a parameter
   you can change. Each release carries them as
@@ -61,6 +62,19 @@ commit messages only.
   is refused: such a tree still enters `AUTO`. A client that validates this
   response against a copy of the OpenAPI schema needs the new schema, which
   allows and requires the field.
+- `GET /v0/automation/status` gives `tick_lateness`, how late the behaviour
+  tree's ticks started (#1106): the median, 99th percentile and largest over the
+  last 60 s' worth of ticks, the ticks, missed ticks and largest of the current
+  run, and how long the oldest tick not started is overdue now. A tick is missed
+  if it had not started when the next was due: one a stall held up still runs,
+  late, and one due while a refused transition out of AUTO waited for its hooks
+  never does. If AUTO is left while a tick hangs, that shows only in
+  `overdue_ms`, while it lasts. A client that validates this response against a
+  copy of the OpenAPI schema needs the new schema, which allows and requires the
+  field.
+- With telemetry on, each health snapshot also writes the same numbers to
+  InfluxDB as `anolis_automation_health`, with `execution_status`, which says
+  whether they are current or the last run's (#1106).
 
 ### Changed
 

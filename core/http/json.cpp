@@ -134,6 +134,18 @@ nlohmann::json encode_device_state(const state::DeviceState &state, const std::s
     return {{"provider_id", provider_id}, {"device_id", device_id}, {"quality", device_quality}, {"values", values}};
 }
 
+nlohmann::json encode_tick_lateness(const automation::TickLatenessView &lateness) {
+    return {{"period_ms", lateness.period_ms},
+            {"window_ticks", lateness.window_ticks},
+            {"p50_ms", lateness.p50_ms},
+            {"p99_ms", lateness.p99_ms},
+            {"max_ms", lateness.max_ms},
+            {"ticks", lateness.ticks},
+            {"missed_ticks", lateness.missed_ticks},
+            {"run_max_ms", lateness.run_max_ms},
+            {"overdue_ms", lateness.overdue_ms}};
+}
+
 nlohmann::json encode_device_info(const registry::RegisteredDevice &device) {
     // display_name and type from the provider's description, if it gave them
     std::string display_name = device.capabilities.description.label;

@@ -5,11 +5,13 @@ Status: Locked (`v1`), additive companion to the telemetry timeseries baseline.
 ## Purpose
 
 Freeze the row contracts for runtime health ingestion into InfluxDB
-(anolishq/anolis#203): the `anolis_provider_health` and `anolis_device_health`
-measurements written by the runtime's health snapshot task. This is the
-retained/dashboardable form of the same view `GET /v0/providers/health`
-serves; both derive from one collector (`core/health/health_snapshot.cpp`)
-so they cannot drift.
+(anolishq/anolis#203): the `anolis_provider_health`, `anolis_device_health` and
+`anolis_automation_health` measurements written by the runtime's health
+snapshot task. The first two are the retained/dashboardable form of the same
+view `GET /v0/providers/health` serves; both derive from one collector
+(`core/health/health_snapshot.cpp`) so they cannot drift. The third is
+`tick_lateness` of `GET /v0/automation/status` (#1106), from the same snapshot
+of the automation engine.
 
 ## Canonical Artifacts
 
@@ -91,6 +93,43 @@ so they cannot drift.
    with nothing left after that is written as `(invalid)`, since an empty one
    would cost the batch too, and a string field with nothing left is omitted.
 
+### `anolis_automation_health`
+
+1. Tag (exactly): `runtime_name`, a non-empty string.
+2. Required fields:
+   - `execution_status` (string), as in `GET /v0/automation/status`
+   - integers: `period_ms`, `window_ticks`, `ticks`, `missed_ticks`
+   - floats, in milliseconds: `p50_ms`, `p99_ms`, `max_ms`, `run_max_ms`,
+     `overdue_ms`
+3. Lateness is how far a tick started after its nominal time. `p50_ms`,
+   `p99_ms` and `max_ms` are over the run's latest `window_ticks` ticks, at most
+   60 s' worth; `ticks`, `missed_ticks` and `run_max_ms` are over the run, one
+   entry to AUTO.
+4. `missed_ticks` counts the ticks that had not started when the next was due.
+   Those a stall held up still ran, late. Those due while a transition out of
+   AUTO waited for its before-hooks, and was then refused, never ran. It can
+   exceed `ticks`.
+5. **Live or stale.** The numbers are current while `execution_status` is
+   `running` or `blocked`. In any other row they are the last run's, repeated
+   until AUTO is entered again: filter those rows out to chart lateness. The
+   first row after AUTO is entered can still carry them, if it was sampled
+   before the new run's first tick, normally at most one `period_ms`. The
+   exception is `overdue_ms`, which is measured at each row. On a healthy
+   runtime it can be a fraction of a millisecond, more often at a high tick
+   rate. With `execution_status` `idle`, a value that grows from row to row
+   means that AUTO was left and its last tick still hangs. One row with a high
+   value does not: for up to one period after a transition out of AUTO that
+   waited for its hooks, it still gives the time they took.
+6. No row is written before the first tick, or without automation.
+7. A stall in the run's last tick is in `run_max_ms` and `missed_ticks` once
+   that tick returns or throws, not in `max_ms`, but only if the mode was still
+   AUTO then. If AUTO was left while the tick hung, the stall is in `overdue_ms`
+   only, and only if a row was sampled while it lasted; `mode_change` marks the
+   end of the run. The same holds for ticks passed over during a transition out
+   of AUTO that went through.
+8. On Linux, time the machine spends suspended is in no field: the clock used,
+   `CLOCK_MONOTONIC`, does not count it (`clock_gettime(2)`).
+
 ### Allowlist rule
 
 Provider metrics arrive as an untyped string-to-string map. Only allowlisted
@@ -109,8 +148,10 @@ The tag key-sets are closed (`additionalProperties: false`): adding any tag
 
 ### Timestamp
 
-One snapshot timestamp (epoch milliseconds) is applied to every row of a
-snapshot.
+One snapshot timestamp (epoch milliseconds) is applied to every provider and
+device row of a snapshot. The automation row is sampled and queued before the
+provider round-trips, which a hung provider can delay, and has its own, earlier
+timestamp.
 
 ### Cadence
 
