@@ -242,6 +242,7 @@ add_library(anolis_control STATIC
     control/call_router.cpp
     control/device_loss_latch.cpp
     control/latch_store.cpp
+    control/latch_writer.cpp
     control/mode_manager.cpp
     control/reissue_worker.cpp
     control/safe_state.cpp

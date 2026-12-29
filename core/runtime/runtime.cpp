@@ -1129,6 +1129,10 @@ void Runtime::run() {
 
     LOG_INFO("[Runtime] State cache polling active");
 
+    // The loop below holds for an observed stop, and must not wait for the
+    // disk while the latch is written (#910).
+    safe_state_controller_->start_latch_writer();
+
     // Start BT tick loop if automation enabled
 #if ANOLIS_ENABLE_AUTOMATION
     if (bt_runtime_) {

@@ -31,6 +31,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,8 +56,16 @@ struct PersistedLatch {
 
 class LatchStore {
 public:
-    /** @brief The store for the runtime whose config file lives in `config_dir`. */
-    LatchStore(const std::filesystem::path &data_dir, std::string config_dir);
+    /// Flushes a file, or with `directory` set a directory, to storage; true on success.
+    using SyncFn = std::function<bool(const std::filesystem::path &path, bool directory)>;
+
+    /**
+     * @brief The store for the runtime whose config file lives in `config_dir`.
+     *
+     * `sync` stands in for the platform sync, for tests; left empty, the
+     * platform sync is used.
+     */
+    LatchStore(const std::filesystem::path &data_dir, std::string config_dir, SyncFn sync = {});
 
     /** @brief `<data_dir>/estop/<16 hex digits of FNV-1a over config_dir>.json`. */
     static std::filesystem::path path_for(const std::filesystem::path &data_dir, const std::string &config_dir);
@@ -103,6 +112,7 @@ private:
 
     std::filesystem::path file_;
     std::string config_dir_;
+    SyncFn sync_;
     std::vector<Other> others_;
     bool others_uncleared_ = false;           // others_ holds one that no clear has noted yet
     std::string others_unread_;               // why the directory could not be listed, if it could not

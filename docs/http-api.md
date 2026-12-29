@@ -218,6 +218,15 @@ Notes:
    project it names was deleted. If that project was moved or renamed, or its
    disk is not mounted, the file is what keeps it stopped.
 
+   `POST /v0/estop` writes the file before it runs the safe state, and
+   `POST /v0/estop/clear` answers once the file is removed; a write that fails
+   is logged. A stop observed through `safety.stop_chain` latches at once and
+   writes the file in the background, so that a slow disk does not hold up the
+   runtime (#910). `estop.latched` is then `true` before the file is on disk,
+   and a runtime that crashes or loses power before the write has finished
+   comes back unlatched. A clear sent meanwhile waits for that write, and the
+   latch holds until then.
+
    The same goes for a file that is not a latch record, or whose directory
    cannot be checked or is this one under another name. A stop found and not
    applied is logged: one whose directory exists and is not this one, which is

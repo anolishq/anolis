@@ -204,7 +204,7 @@ send is covered by tests, not by this.
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop | a whole stop or clear; for a hold, only the latch and its save | first |
+| Stop | a whole stop or clear; for a hold, only the latch and queueing its save (#910) | first |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 

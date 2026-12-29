@@ -40,6 +40,15 @@ commit messages only.
 
 ### Fixed
 
+- A slow disk no longer holds up the runtime when it observes an emergency stop
+  (#910). It wrote the software stop's latch to disk on its main loop, and until
+  the disk had answered it raised no "Stop not reaching" alarm for a device the
+  stop had not reached, restarted no provider that had crashed, entered `FAULT`
+  late and did not act on `SIGTERM`. Actuating calls were refused throughout.
+  The latch still engages at once, and is now written in the background. A
+  runtime that crashes before the write has finished comes back unlatched, as
+  before. `POST /v0/estop` still waits for its own write before it drives the
+  safe state.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

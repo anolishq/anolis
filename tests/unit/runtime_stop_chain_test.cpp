@@ -21,8 +21,15 @@
 #include <variant>
 #include <vector>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "anolis_build_config.hpp"
 #include "control/device_loss_latch.hpp"
+#include "control/latch_store.hpp"
 #include "control/mode_manager.hpp"
 #include "events/event_types.hpp"
 #include "runtime/config.hpp"
@@ -739,6 +746,76 @@ TEST(RuntimeStopChainExpectTest, ReadingsWithoutOkQualityRaiseOnlyForPowerLoss) 
             }
         }
     }
+}
+
+// #910: a stop writes its latch to disk, and a disk can take seconds to sync.
+// The mismatch must not wait for it. A pipe in place of the latch's temporary
+// file holds the write until the test opens the other end.
+TEST(RuntimeStopChainExpectTest, AMismatchIsRaisedWhileTheLatchIsStillBeingWritten) {
+#ifdef _WIN32
+    GTEST_SKIP() << "holds the latch write with a named pipe in the file system";
+#else
+    const auto rig = fresh_rig("anolis-910-slow-latch-write");
+    set_chain(rig, "0");
+    set_file(rig, "estop", "0");
+    anolis::runtime::Runtime runtime(config_for(rig, kPowerLoss, kEstopArgs));
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+    const auto latch_file =
+        anolis::control::LatchStore::path_for(rig.root / "data", (rig.root / "config").string()).string();
+    const auto pipe = latch_file + ".tmp";
+    std::filesystem::create_directories(rig.root / "data" / "estop");
+    ASSERT_EQ(::mkfifo(pipe.c_str(), 0600), 0);
+
+    std::string written;
+    int fd = -1;
+    {
+        MainLoop loop(runtime);
+        press_the_stop(rig, runtime);
+        EXPECT_TRUE(eventually([&] { return !runtime.get_stop_chain().mismatches().empty(); }))
+            << "the mismatch waited for the latch write";
+        EXPECT_TRUE(runtime.get_safe_state().is_engaged());
+
+        // Let the write go, and check that it was the latch's.
+        fd = ::open(pipe.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        EXPECT_GE(fd, 0);
+        EXPECT_TRUE(eventually([&] {
+            char buffer[512];
+            const auto count = ::read(fd, buffer, sizeof(buffer));
+            if (count > 0) {
+                written.append(buffer, static_cast<size_t>(count));
+            }
+            return written.find("\"latched\":true") != std::string::npos;
+        })) << "the latch write was not held";
+    }
+    ::close(fd);
+#endif
+}
+
+// #910: shutting down writes a hold's latch before it ends, however soon after.
+TEST(RuntimeStopChainTest, AStopObservedWhileRunningComesBackLatched) {
+    const auto rig = fresh_rig("anolis-910-restart");
+    set_chain(rig, "0");
+    std::string error;
+    std::string log;
+    {
+        anolis::runtime::Runtime runtime(config_for(rig));
+        ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+        ASSERT_FALSE(runtime.get_safe_state().is_engaged());
+        MainLoop loop(runtime);
+        set_chain(rig, "1");
+        ASSERT_TRUE(eventually([&] { return runtime.get_safe_state().is_engaged(); }));
+    }
+
+    set_chain(rig, "0");  // released, so only the file can hold the next start
+    anolis::runtime::Runtime restarted(config_for(rig));
+    ASSERT_TRUE(initialize_capturing_log(restarted, error, log)) << error;
+    EXPECT_EQ(restarted.get_stop_chain().snapshot().state, StopChainState::Clear);
+    const auto cap = restarted.get_safe_state().capability();
+    EXPECT_TRUE(cap.latched);
+    ASSERT_TRUE(cap.restored_reason.has_value());
+    EXPECT_NE(cap.restored_reason->find("emergency stop in_force"), std::string::npos) << *cap.restored_reason;
 }
 
 TEST(RuntimeStopChainExpectTest, ADeviceWithNoExpectationNeverRaises) {

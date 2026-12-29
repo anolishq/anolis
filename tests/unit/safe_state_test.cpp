@@ -3,11 +3,16 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -1559,4 +1564,223 @@ TEST_F(SafeStateTest, AMissingStoreStartsLatchedRefusesTheClearAndCreatesNothing
     EXPECT_NE(refusal->find("the data store is not there"), std::string::npos) << *refusal;
     EXPECT_TRUE(controller->is_engaged());
     EXPECT_FALSE(std::filesystem::exists(data_dir));
+}
+
+// #910: a disk can take seconds to sync. These run a controller on a store
+// whose syncs wait while the disk is stalled, or fail when told to.
+class SlowDiskTest : public SafeStateTest {
+protected:
+    void SetUp() override {
+        SafeStateTest::SetUp();
+        data_dir = std::filesystem::path(::testing::TempDir()) / "anolis-910-slow-disk";
+        std::filesystem::remove_all(data_dir);
+        controller = make_controller();
+        controller->set_mode_manager(&mode);
+    }
+
+    void TearDown() override {
+        stall(false);
+        controller.reset();
+    }
+
+    void attach() {
+        controller->attach_latch_store(std::make_unique<control::LatchStore>(
+            data_dir, "cfg", [this](const std::filesystem::path&, bool) { return sync(); }));
+        controller->start_latch_writer();
+    }
+
+    bool sync() {
+        std::unique_lock<std::mutex> lock(mutex);
+        ++syncs;
+        changed.notify_all();
+        changed.wait(lock, [this] { return !stalled; });
+        if (failures == 0) {
+            return true;
+        }
+        --failures;
+        return false;
+    }
+
+    void stall(bool on) {
+        std::lock_guard<std::mutex> lock(mutex);
+        stalled = on;
+        changed.notify_all();
+    }
+
+    // Waits until a write has reached the stalled disk.
+    bool write_is_stalled(int after) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(5), [&] { return syncs > after; });
+    }
+
+    int writes_reaching_disk() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return syncs;
+    }
+
+    // Whether `step` returns while the disk is stalled. If not, the disk is let go.
+    bool returns_while_stalled(const std::function<void()>& step) {
+        auto done = std::async(std::launch::async, step);
+        const bool returned = done.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+        if (!returned) {
+            stall(false);
+        }
+        done.get();
+        return returned;
+    }
+
+    std::string latch_file() const {
+        std::ifstream in(control::LatchStore::path_for(data_dir, "cfg"));
+        std::stringstream out;
+        out << in.rdbuf();
+        return out.str();
+    }
+
+    std::filesystem::path data_dir;
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool stalled = false;
+    int failures = 0;  // this many syncs fail
+    int syncs = 0;
+    automation::ModeManager mode{automation::RuntimeMode::MANUAL};
+    std::unique_ptr<control::SafeStateController> controller;
+};
+
+TEST_F(SlowDiskTest, AHoldNeitherWaitsForTheDiskNorMakesAnotherHoldOrAStatusReadWait) {
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("first"); })) << "a hold waited for the disk";
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+    ASSERT_TRUE(write_is_stalled(0));
+
+    std::optional<int64_t> latched_at;
+    ASSERT_TRUE(returns_while_stalled([&] { latched_at = controller->capability().latched_at_epoch_ms; }))
+        << "a status read waited for the disk";
+    EXPECT_TRUE(latched_at.has_value());
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("second"); })) << "a second hold waited for the disk";
+    EXPECT_EQ(controller->capability().latched_at_epoch_ms, latched_at);
+    EXPECT_EQ(latch_file(), "");
+
+    stall(false);
+    controller.reset();
+    EXPECT_THAT(latch_file(), HasSubstr("first"));
+}
+
+TEST_F(SlowDiskTest, AClearWaitsForTheSaveOfAHoldAndErasesAfterIt) {
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("stop chain"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+
+    auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
+    EXPECT_EQ(cleared.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    EXPECT_TRUE(controller->is_engaged()) << "cleared with the save still pending";
+    stall(false);
+    EXPECT_FALSE(cleared.get().has_value());
+    EXPECT_FALSE(controller->is_engaged());
+    EXPECT_EQ(latch_file(), "") << "the clear answered before its erase";
+    controller.reset();
+    EXPECT_EQ(latch_file(), "") << "a save landed after the clear that followed it";
+}
+
+TEST_F(SlowDiskTest, AHoldDuringAClearLatchesAtOnceAndIsSavedAfterTheErase) {
+    attach();
+    controller->hold("before");
+    controller->clear();
+    controller->hold("before");
+    controller->trigger("operator");  // so that nothing of the hold is pending
+    const int before = writes_reaching_disk();
+    stall(true);
+    auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
+    ASSERT_TRUE(write_is_stalled(before));
+
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("after"); })) << "a hold waited for the erase";
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_EQ(cleared.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout)
+        << "the clear answered before its erase had finished";
+    EXPECT_EQ(writes_reaching_disk(), before + 1) << "the hold's save did not wait for the erase";
+    stall(false);
+    EXPECT_FALSE(cleared.get().has_value());
+    controller.reset();
+    EXPECT_THAT(latch_file(), HasSubstr("after"));
+}
+
+TEST_F(SlowDiskTest, AStopSavesAfterAPendingHoldAndBeforeItsLadder) {
+    RegisterActuator();
+    safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
+    std::atomic<bool> called{false};
+    std::string file_at_call;
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(InvokeWithoutArgs([&] {
+        file_at_call = latch_file();
+        called = true;
+        return true;
+    }));
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("stop chain"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+
+    auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
+    EXPECT_EQ(stopped.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    EXPECT_FALSE(called) << "the ladder ran before its save";
+    EXPECT_EQ(writes_reaching_disk(), 1) << "the stop's save did not wait for the hold's";
+    stall(false);
+    stopped.get();
+    EXPECT_THAT(file_at_call, HasSubstr("operator"));
+    controller.reset();
+    EXPECT_THAT(latch_file(), HasSubstr("operator")) << "the hold's save landed after the stop's";
+}
+
+TEST_F(SlowDiskTest, AHoldWhoseSaveFailedIsLoggedAndSavedByTheNext) {
+    // Latched for a project that is gone, so its own file says only that.
+    std::string error;
+    ASSERT_TRUE(control::LatchStore(data_dir, (data_dir / "gone").string()).save(1, "operator", error)) << error;
+    attach();
+    ASSERT_TRUE(control::LatchStore(data_dir, "cfg").load().found_only);
+
+    std::ostringstream captured;
+    std::streambuf* old = std::cerr.rdbuf(captured.rdbuf());
+    const int before = writes_reaching_disk();
+    failures = 1;
+    stall(true);
+    const bool reached = returns_while_stalled([this] { controller->hold("first"); }) && write_is_stalled(before);
+    const auto latched_at = controller->capability().latched_at_epoch_ms;
+    controller->hold("second");  // while the save that will fail is pending
+    controller->hold("third");
+    stall(false);
+    controller.reset();
+    std::cerr.rdbuf(old);
+
+    ASSERT_TRUE(reached);
+    EXPECT_THAT(captured.str(), HasSubstr("E-stop latch not persisted (cannot sync"));
+    EXPECT_THAT(captured.str(), HasSubstr("; a restart would come back unlatched"));
+    const auto loaded = control::LatchStore(data_dir, "cfg").load();
+    EXPECT_FALSE(loaded.found_only) << "the next hold did not save the stop";
+    EXPECT_EQ(loaded.latched_at_epoch_ms, latched_at);
+    EXPECT_THAT(latch_file(), HasSubstr("second")) << "saved again once it was on disk";
+}
+
+TEST_F(SlowDiskTest, AClearWhoseEraseFailedSaysSo) {
+    attach();
+    controller->trigger("operator");
+    std::ostringstream captured;
+    std::streambuf* old = std::cerr.rdbuf(captured.rdbuf());
+    failures = 1;
+    const auto refusal = controller->clear();
+    std::cerr.rdbuf(old);
+    EXPECT_FALSE(refusal.has_value());
+    EXPECT_THAT(captured.str(), HasSubstr("E-stop clear not stored (removed "));
+}
+
+TEST_F(SlowDiskTest, DestroyingTheControllerFinishesAPendingSave) {
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("stop chain"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+    auto destroyed = std::async(std::launch::async, [this] { controller.reset(); });
+    EXPECT_EQ(destroyed.wait_for(std::chrono::milliseconds(200)), std::future_status::timeout);
+    stall(false);
+    destroyed.get();
+    EXPECT_THAT(latch_file(), HasSubstr("stop chain"));
 }
