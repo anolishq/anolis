@@ -165,10 +165,10 @@ class StartupSafeStateTester(EstopTester):
     def log_index(self, marker: str) -> int:
         capture = self.fixture.get_output_capture()
         assert capture is not None
+        # A reply can arrive before the reader thread has taken the line.
+        assert capture.wait_for_marker(marker), f"'{marker}' not in the runtime log"
         lines = capture.get_all_output().splitlines()
-        hits = [i for i, line in enumerate(lines) if marker in line]
-        assert hits, f"'{marker}' not in the runtime log"
-        return hits[0]
+        return next(i for i, line in enumerate(lines) if marker in line)
 
     def startup_status(self) -> Dict[str, Any]:
         status = self.http_get("/v0/runtime/status")
@@ -341,7 +341,7 @@ def check_estop_runs_fault_hooks_without_a_rung(tester: FaultHookEstopTester) ->
         assert time.time() < deadline, "the -> FAULT hook did not run on the e-stop (relay 1 still open)"
         time.sleep(0.1)
     assert requests.get(f"{tester.base_url}/v0/runtime/status", timeout=5).json()["estop"]["latched"] is True
-    assert "Before-transition hook (MANUAL -> FAULT): sim0/relayio0 set_relay_ch1 OK" in tester.runtime_log()
+    tester.assert_logged("Before-transition hook (MANUAL -> FAULT): sim0/relayio0 set_relay_ch1 OK")
 
 
 def check_estop_runs_after_transition_fault_hooks_without_a_rung(tester: FaultHookEstopTester) -> None:
@@ -358,7 +358,7 @@ def check_estop_runs_after_transition_fault_hooks_without_a_rung(tester: FaultHo
     while not tester.relay_ch1_closed():
         assert time.time() < deadline, "the after_transition -> FAULT hook did not run on the e-stop"
         time.sleep(0.1)
-    assert "After-transition hook (MANUAL -> FAULT): sim0/relayio0 set_relay_ch1 OK" in tester.runtime_log()
+    tester.assert_logged("After-transition hook (MANUAL -> FAULT): sim0/relayio0 set_relay_ch1 OK")
 
 
 def _check_fault_hooks_held_under_a_rung(tester: FaultHookEstopTester, site: str) -> None:
@@ -375,10 +375,10 @@ def _check_fault_hooks_held_under_a_rung(tester: FaultHookEstopTester, site: str
 
     time.sleep(1.5)  # three poll intervals
     assert tester.relay_ch1_closed() is False, "the -> FAULT hook ran through the latch under rung hooks"
+    tester.assert_logged(f"[INFO]  [Runtime] 1 {site} hook call(s) (MANUAL -> FAULT) not made: the e-stop latch")
     log = tester.runtime_log()
     assert f"{site.capitalize()} hook failed" not in log, log[-2000:]
     assert "Actuation latched by e-stop" not in log, log[-2000:]
-    assert f"[INFO]  [Runtime] 1 {site} hook call(s) (MANUAL -> FAULT) not made: the e-stop latch" in log, log[-2000:]
 
 
 def check_estop_refuses_fault_hooks_under_a_rung(tester: FaultHookEstopTester) -> None:
@@ -397,8 +397,7 @@ def check_estop_reports_fault_hook_not_driven(tester: FaultHookEstopTester) -> N
     body = tester.estop()
     assert body["software_safe_state"] == "none", body
     assert body["safe_state_achieved"] is False, body
-    log = tester.runtime_log()
-    assert "[WARN]  [SafeState] E-stop did not drive sim0/relayio0/no_such_function: " in log, log[-2000:]
+    tester.assert_logged("[WARN]  [SafeState] E-stop did not drive sim0/relayio0/no_such_function: ")
 
 
 def check_ordinary_fault_entry_runs_fault_hooks(tester: FaultHookEstopTester) -> None:
