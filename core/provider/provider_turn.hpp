@@ -34,9 +34,9 @@ namespace provider {
  * @brief Whether calls that make the machine safe are being sent (#986).
  *
  * That is a stop's or a re-assert's safe-state calls, the hooks of a mode
- * change, or startup up to its safe state. A provider that lets one request time out in that time is given up, in
- * an exchange already in progress too, so that the calls to the other providers
- * do not wait for it again.
+ * change, or startup up to its safe state. A provider that lets one request
+ * time out in that time is given up, in an exchange already in progress too, so
+ * that the calls to the other providers do not wait for it again.
  */
 class MakingSafe {
 public:
