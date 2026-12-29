@@ -15,6 +15,11 @@ commit messages only.
 
 ### Added
 
+- `examples/automation/`: a provider config, a runtime config and a behavior tree
+  that run on the simulator (#820). The tree brings the temperature to a parameter
+  you can change. Each release carries them as
+  `anolis-<version>-simulator-automation.tar.gz`, and the simulator quickstart
+  uses them to end in `AUTO`.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.

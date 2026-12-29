@@ -61,6 +61,7 @@ telemetry:
 
 automation:
   enabled: false
-  # Uncomment to enable behavior tree automation:
-  # behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  # automation/ beside this file has a complete example, with the fault hook that
+  # AUTO needs. To enable a behavior tree here:
+  # behavior_tree: automation/temperature-ramp.xml
   # tick_rate_hz: 10

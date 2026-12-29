@@ -92,15 +92,15 @@ FAULT mode is _policy_, not a certified safety mechanism.
 
 ## Demo & Documentation
 
-Demo behavior tree available at: `tests/integration/fixtures/behaviors/demo.xml`
+Example behavior tree and configs: `examples/automation/`
 Full documentation: `docs/automation.md`
 
-Enable automation in `anolis-runtime.yaml`:
+Enable automation in `examples/anolis-runtime.yaml`:
 
 ```yaml
 automation:
   enabled: true
-  behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  behavior_tree: automation/temperature-ramp.xml
 ```
 
 ## References

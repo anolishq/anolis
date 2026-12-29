@@ -2,7 +2,7 @@
 
 Run the runtime and the simulation provider on a Linux computer, without any
 hardware, and control a simulated device over the HTTP API. This takes about
-five minutes and installs nothing system-wide.
+ten minutes and installs nothing system-wide.
 
 You need a Linux x86_64 or arm64 machine with `curl`, `tar` and
 `sha256sum`, running Debian 13, Raspberry Pi OS based on it, Ubuntu 24.04, or
@@ -128,10 +128,73 @@ The reply carries `"code": "OK"`. Read the state again and `relay1_state` is
 This runtime has automation off, so it has no mode machine:
 `/v0/runtime/status` reports `MANUAL`, `/v0/mode` answers `503`, and calls are
 accepted straight away. With automation on, it starts in `IDLE` and refuses calls until
-you switch modes; see [Automation](automation.md).
+you switch modes, as the next step does.
+
+## 5. Let a behavior tree control it
+
+Each release after 0.20.0 also carries a small automation example: a config for
+the provider, one for the runtime, and a behavior tree that brings the
+temperature to a parameter you can change. Stop the runtime from step 3 with
+Ctrl+C, since this one uses the same port, and download the example into
+`anolis-try`:
+
+```bash
+curl -fsSLO https://github.com/anolishq/anolis/releases/download/v$ANOLIS/anolis-$ANOLIS-simulator-automation.tar.gz
+sha256sum -c --ignore-missing anolis.SHA256SUMS
+tar -xzf anolis-$ANOLIS-simulator-automation.tar.gz
+```
+
+That adds `examples/automation/`. Check it and start it, again from inside
+`anolis-try`:
+
+```bash
+./bin/anolis-runtime --check-config examples/automation/anolis-runtime.yaml
+./bin/anolis-runtime --config examples/automation/anolis-runtime.yaml
+```
+
+At start it logs a `WARN` about poll hints and one for each `chaos_control`
+function, which no fault hook needs to undo. In the second terminal, go from
+`IDLE` through `MANUAL` to `AUTO`:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/v0/mode \
+  -H 'Content-Type: application/json' -d '{"mode": "MANUAL"}'
+curl -s -X POST http://127.0.0.1:8080/v0/mode \
+  -H 'Content-Type: application/json' -d '{"mode": "AUTO"}'
+```
+
+Each reply names the new mode. The tree is now running. Read the state a few
+times:
+
+```bash
+curl -s http://127.0.0.1:8080/v0/state/sim0/tempctl0 | python3 -m json.tool
+```
+
+`control_mode` is `closed`, `setpoint` is 30, and `tc1_temp` climbs from 23 and
+then swings a few degrees around 30. Ask for more heat:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/v0/parameters \
+  -H 'Content-Type: application/json' -d '{"name": "temp_setpoint", "value": 45}'
+```
+
+`setpoint` goes up in steps, 10 °C above the reading at most, and `tc1_temp`
+reaches 45 within about ten seconds.
+
+The tree sets the controller to `closed` because a setpoint does nothing on this
+device otherwise. It starts in `open` mode, where `set_setpoint` is accepted and
+stored but only `set_relay` turns the heat on or off. In `closed` mode the
+device switches the relays itself to hold the setpoint, and refuses `set_relay`.
+
+To stop, go back to `MANUAL`: the tree stops, and the device goes on holding the
+last setpoint. `FAULT` instead of `MANUAL` also turns the heat off.
+
+`examples/automation/temperature-ramp.xml` explains the tree in its first
+comment. Change it, run `--check-config` again, and restart the runtime.
 
 ## Next
 
+- [Automation](automation.md): modes, parameters, fault hooks and the nodes a tree can use
 - [HTTP API](http-api.md): every endpoint and the value encoding
 - [Configuration](configuration.md): the runtime config file
 - [Simulated devices](https://github.com/anolishq/anolis-provider-sim/blob/main/docs/configuration.md):

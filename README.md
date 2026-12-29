@@ -281,14 +281,16 @@ See [docs/http-api.md](docs/http-api.md) for full API reference.
 
 ## Automation Quickstart
 
-Enable automation and parameters in your runtime config:
+[`examples/automation/`](examples/automation) is a complete example on the
+simulator, and [the simulator quickstart](docs/quickstart-simulator.md) runs it. To
+enable automation and parameters in `examples/anolis-runtime.yaml` instead:
 
 <!-- validate: runtime-config fragment -->
 
 ```yaml
 automation:
   enabled: true
-  behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  behavior_tree: automation/temperature-ramp.xml
   parameters:
     - name: temp_setpoint
       type: double
@@ -297,7 +299,8 @@ automation:
 
 Machines with actuating outputs must also declare safe-state
 `mode_transition_hooks` or the runtime refuses `MANUAL -> AUTO` (see
-[docs/safety.md](docs/safety.md#manual-to-auto)).
+[docs/safety.md](docs/safety.md#manual-to-auto)). This tree heats `tempctl0`, so
+copy the hook and the `safety` block from `examples/automation/anolis-runtime.yaml`.
 
 ```bash
 curl -s -X POST http://127.0.0.1:8080/v0/parameters \
