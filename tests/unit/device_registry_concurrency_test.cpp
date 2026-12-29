@@ -393,14 +393,13 @@ TEST_F(DeviceRegistryConcurrencyTest, MultiProviderIsolation) {
     const size_t reads_at_clear = sim1_reads.load();
     EXPECT_TRUE(wait_for([&] { return sim1_reads.load() >= reads_at_clear + 2; }))
         << "the reader stopped reading sim1 once sim0 was cleared";
+    stop_reading.store(true);
+    reader.join();
 
     // Verify sim1 devices still accessible
     auto device = registry->get_device_copy("sim1", "device0");
     ASSERT_TRUE(device.has_value());
     EXPECT_EQ(device->provider_id, "sim1");
-
-    stop_reading.store(true);
-    reader.join();
 }
 
 // Test: get_device_by_handle_copy concurrency
