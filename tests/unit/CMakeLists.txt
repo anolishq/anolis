@@ -28,6 +28,7 @@ set(ANOLIS_UNIT_TEST_SOURCES
     provider_supervisor_test.cpp
     device_registry_concurrency_test.cpp
     device_registry_test.cpp
+    kept_per_inventory_test.cpp
     runtime_preflight_test.cpp
     latch_store_test.cpp
     runtime_latch_persistence_test.cpp
