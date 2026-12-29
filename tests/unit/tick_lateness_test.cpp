@@ -11,6 +11,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -136,9 +137,63 @@ TEST(TickLatenessTest, OverdueGrowsUntilTheNextTickStartsOrNoneIsOwed) {
     EXPECT_DOUBLE_EQ(view_at(lateness, kStart + 350ms).overdue_ms, 250.0);
     lateness.started(kStart + 100ms, kStart + 350ms);
     EXPECT_DOUBLE_EQ(view_at(lateness, kStart + 350ms).overdue_ms, 150.0) << "the loop is still behind";
-    lateness.nothing_due();
+    lateness.end_run();
     EXPECT_DOUBLE_EQ(view_at(lateness, kStart + 10s).overdue_ms, 0.0);
     EXPECT_EQ(view_at(lateness, kStart + 10s).ticks, 2u) << "the run's numbers stay";
+}
+
+// The loop held off the ticks due at 100 to 2000 ms and starts the one due at
+// 2100: twenty never run, the oldest of them waited 2 s for a tick.
+TEST(TickLatenessTest, TicksPassedOverAreMissedAndLatenessCountsFromTheOldest) {
+    for (const auto own : {70us, 150070us}) {
+        TickLateness lateness;
+        lateness.configure(100ms);
+        lateness.started(kStart, kStart);
+        lateness.returned(kStart + 1s);  // the hold began with a hang; not counted twice
+        lateness.started(kStart + 2100ms, kStart + 2100ms + own);
+        const auto view = view_at(lateness, kStart + 2100ms + own);
+        EXPECT_EQ(view.ticks, 2u);
+        EXPECT_EQ(view.missed_ticks, own < 100ms ? 20u : 21u);
+        EXPECT_DOUBLE_EQ(view.max_ms, own < 100ms ? 2000.07 : 2150.07);
+        EXPECT_DOUBLE_EQ(view.run_max_ms, view.max_ms);
+    }
+}
+
+TEST(TickLatenessTest, TicksPassedOverBeforeARunsFirstAreMissed) {
+    TickLateness lateness;
+    lateness.configure(100ms);
+    lateness.started(kStart, kStart + 5s);
+    lateness.begin_run(kStart + 6s);
+    EXPECT_FALSE(lateness.snapshot(kStart + 6s).has_value()) << "the last run's numbers are gone";
+    lateness.started(kStart + 6500ms, kStart + 6500ms);
+    const auto view = view_at(lateness, kStart + 6500ms);
+    EXPECT_EQ(view.ticks, 1u);
+    EXPECT_EQ(view.missed_ticks, 5u);
+    EXPECT_DOUBLE_EQ(view.run_max_ms, 500.0);
+}
+
+// The last tick ran 1.4 s. The thirteen due from 100 to 1300 ms had not started
+// when the next was due.
+TEST(TickLatenessTest, WhatTheLastTickHeldUpIsCountedOnlyIfItsRunWentOn) {
+    TickLateness lateness;
+    lateness.configure(100ms);
+    lateness.started(kStart, kStart);
+    lateness.returned(kStart + 1400ms);
+    lateness.end_run();
+    lateness.end_run();
+    auto view = view_at(lateness, kStart + 5s);
+    EXPECT_EQ(view.ticks, 1u);
+    EXPECT_EQ(view.missed_ticks, 13u);
+    EXPECT_DOUBLE_EQ(view.run_max_ms, 1300.0);
+    EXPECT_DOUBLE_EQ(view.max_ms, 0.0) << "the window holds started ticks only";
+    EXPECT_DOUBLE_EQ(view.overdue_ms, 0.0);
+
+    lateness.begin_run(kStart + 5s);
+    lateness.started(kStart + 5s, kStart + 5s);
+    lateness.end_run();
+    view = view_at(lateness, kStart + 9s);
+    EXPECT_EQ(view.missed_ticks, 0u);
+    EXPECT_DOUBLE_EQ(view.run_max_ms, 0.0);
 }
 
 // 60 ticks at 1 Hz fill the window. The run's largest and its counts outlive
@@ -343,11 +398,10 @@ TEST_F(TickLatenessLoopTest, TheNumbersBelongToARun) {
     EXPECT_GE(left.run_max_ms, 300.0);
     EXPECT_EQ(runtime.status().status, AutomationStatus::Idle) << "what tells a reader the numbers are the last run's";
 
+    // Held in its first tick, so the new run stays at one however slow this is.
+    gate.close();
     enter(RuntimeMode::AUTO);
-    EXPECT_TRUE(wait_until([&] {
-        const auto now = lateness();
-        return now.ticks > 0 && now.ticks < left.ticks;
-    })) << "a new run counts from the start";
+    EXPECT_TRUE(wait_until([&] { return lateness().ticks == 1; })) << "a new run counts from the start";
 }
 
 // The FAULT hooks run on the tick thread, where no tick is owed.
@@ -387,25 +441,128 @@ TEST_F(TickLatenessLoopTest, NoTickIsOwedOnceTheLoopHasStopped) {
     expect_no_tick_owed();
 }
 
-// A hook that takes its time before AUTO is left: the mode still reads AUTO,
-// and the loop waits the transition out.
-TEST_F(TickLatenessLoopTest, NoTickIsOwedWhileAutoIsBeingLeft) {
+// A before-hook holds the exit from AUTO, on its own or after the last tick
+// hung, and then lets it through or vetoes it. The loop passes ticks over while
+// it is held. Vetoed, the run goes on and they were missed, never run. Let
+// through, they were never owed, but what the hung tick held up was.
+struct HeldExit {
+    bool after_a_hang;
+    bool vetoed;
+};
+class TickLatenessHeldExitTest : public TickLatenessLoopTest, public ::testing::WithParamInterface<HeldExit> {};
+
+TEST_P(TickLatenessHeldExitTest, CountsWhatTheRunWasOwed) {
+    Gate hook;
+    hook.close();
     mode.on_before_mode_change([&](RuntimeMode, RuntimeMode next, std::string&) {
-        if (next == RuntimeMode::MANUAL) {
-            gate.pass();
+        if (next != RuntimeMode::MANUAL) {
+            return true;
         }
-        return true;
+        hook.pass();
+        return !GetParam().vetoed;
     });
-    start("<AlwaysSuccess/>");
+    start();
+    enter(RuntimeMode::AUTO);
+    ASSERT_TRUE(wait_until([&] { return lateness().ticks >= 2; }));
+    if (GetParam().after_a_hang) {
+        gate.close();
+        ASSERT_TRUE(wait_until([&] { return gate.holding(); }));
+    }
+    std::thread leaving([&] {
+        std::string error;
+        EXPECT_EQ(mode.set_mode(RuntimeMode::MANUAL, error), !GetParam().vetoed) << error;
+    });
+    EXPECT_TRUE(wait_until([&] { return hook.holding(); }));
+    TickLatenessView hung;
+    if (GetParam().after_a_hang) {
+        EXPECT_TRUE(wait_until([&] { return lateness().overdue_ms > 300.0; }));
+        hung = lateness();
+        gate.open();
+    }
+    EXPECT_TRUE(wait_until([&] { return lateness().overdue_ms > hung.overdue_ms + 600.0; }))
+        << "the ticks passed over do not show";
+    EXPECT_TRUE(mode.is_leaving_auto()) << "control: the hook must still hold the exit";
+    EXPECT_EQ(runtime.status().status, AutomationStatus::Running);
+    const auto held = lateness();
+    hook.open();
+    leaving.join();
+
+    // Nothing started since the tick `held` is overdue from, so these bounds do
+    // not depend on when anything ran.
+    if (GetParam().vetoed) {
+        ASSERT_TRUE(wait_until([&] { return lateness().ticks > held.ticks; }));
+        const auto after = lateness();
+        EXPECT_GE(after.run_max_ms, held.overdue_ms);
+        EXPECT_GE(after.max_ms, held.overdue_ms);
+        EXPECT_GE(after.missed_ticks, held.missed_ticks + static_cast<uint64_t>(held.overdue_ms / 100.0));
+        return;
+    }
+    expect_no_tick_owed();
+    const auto after = lateness();
+    EXPECT_EQ(after.ticks, held.ticks);
+    EXPECT_LT(after.run_max_ms, std::max(held.run_max_ms + 1.0, held.overdue_ms)) << "the held exit was counted";
+    if (GetParam().after_a_hang) {
+        EXPECT_GE(after.run_max_ms, hung.overdue_ms) << "the hang was not";
+        EXPECT_GE(after.missed_ticks, held.missed_ticks + static_cast<uint64_t>(hung.overdue_ms / 100.0));
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(HungOrNotVetoedOrNot, TickLatenessHeldExitTest,
+                         ::testing::Values(HeldExit{false, false}, HeldExit{false, true}, HeldExit{true, false},
+                                           HeldExit{true, true}),
+                         [](const auto& param_info) {
+                             return std::string(param_info.param.after_a_hang ? "AfterAHang" : "SlowHook") +
+                                    (param_info.param.vetoed ? "Vetoed" : "LetThrough");
+                         });
+
+// No other tick starts to show what the last one held up, so it is counted when
+// that tick returns.
+TEST_F(TickLatenessLoopTest, ALastTickThatHangsAndEndsTheTreeIsCounted) {
+    runtime.set_stop_on_terminal(true);
+    gate.close();
+    start();
+    enter(RuntimeMode::AUTO);
+    ASSERT_TRUE(wait_until([&] { return lateness().overdue_ms > 300.0; }));
+    const auto hung = lateness();
+    gate.open();
+    ASSERT_TRUE(wait_until([&] { return runtime.status().status == AutomationStatus::Completed; }));
+    const auto after = lateness();
+    EXPECT_EQ(after.ticks, 1u);
+    EXPECT_GE(after.run_max_ms, hung.overdue_ms);
+    EXPECT_GE(after.missed_ticks, static_cast<uint64_t>(hung.overdue_ms / 100.0));
+    EXPECT_EQ(after.overdue_ms, 0.0);
+}
+
+TEST_F(TickLatenessLoopTest, ALastTickThatHangsAndThrowsIsCounted) {
+    gate.close();
+    start(R"(<Sequence><CallDevice device_handle="sim0/dev1" function_name="step"/>)"
+          R"(<SetBlackboard output_key="anolis.bt_service_context" value="no"/></Sequence>)");
+    enter(RuntimeMode::AUTO);
+    ASSERT_TRUE(wait_until([&] { return lateness().overdue_ms > 300.0; }));
+    const auto hung = lateness();
+    gate.open();
+    ASSERT_TRUE(wait_until([&] { return mode.current_mode() == RuntimeMode::FAULT; }));
+    const auto after = lateness();
+    EXPECT_GE(after.run_max_ms, hung.overdue_ms);
+    EXPECT_GE(after.missed_ticks, static_cast<uint64_t>(hung.overdue_ms / 100.0));
+}
+
+// When it was left is not known, so none of the hang is put down to the run.
+TEST_F(TickLatenessLoopTest, ATickStillHangingWhenAutoIsLeftIsNotCounted) {
+    start();
     enter(RuntimeMode::AUTO);
     ASSERT_TRUE(wait_until([&] { return lateness().ticks >= 2; }));
     gate.close();
-    std::thread leaving([&] { enter(RuntimeMode::MANUAL); });
-    EXPECT_TRUE(wait_until([&] { return gate.holding(); }));
-    expect_no_tick_owed();
-    EXPECT_TRUE(mode.is_leaving_auto()) << "control: the hook must still hold the transition";
+    ASSERT_TRUE(wait_until([&] { return gate.holding(); }));
+    enter(RuntimeMode::MANUAL);
+    ASSERT_TRUE(wait_until([&] { return lateness().overdue_ms > 300.0; })) << "it shows while it hangs";
+    const auto hung = lateness();
     gate.open();
-    leaving.join();
+    expect_no_tick_owed();
+    const auto after = lateness();
+    EXPECT_EQ(after.ticks, hung.ticks);
+    EXPECT_EQ(after.missed_ticks, hung.missed_ticks);
+    EXPECT_EQ(after.run_max_ms, hung.run_max_ms);
 }
 
 // Every read here copies the window the loop is writing, 1000 times a second.

@@ -1904,11 +1904,15 @@ components:
         - overdue_ms
       description: >-
         How far each tick started after its nominal time. Nominal times are one
-        period apart, and a late tick does not move the next one's. The runtime
-        drops no tick: those a stall held up run late, one after the other.
-        "Run" is one entry to AUTO, not a run of /v0/runs. If a run ends while
-        its last tick hangs, or by that tick's exception, no later tick starts,
-        so that stall is only ever in overdue_ms, while it lasts.
+        period apart, and a late tick does not move the next one's. Ticks a
+        stall held up run late, one after the other. Ticks due while a
+        transition out of AUTO waits for its before-hooks are passed over and
+        never run; if the transition is refused, the next tick's lateness counts
+        from the oldest of them. "Run" is one entry to AUTO, not a run of
+        /v0/runs. If AUTO is left while a tick hangs, that stall is only ever in
+        overdue_ms, while it lasts, and so are ticks passed over during a
+        transition that goes through. On Linux, time the machine spends
+        suspended is not seen: the clock does not count it.
       properties:
         period_ms:
           type: integer
@@ -1927,21 +1931,25 @@ components:
           minimum: 0
           description: >-
             Largest lateness over the window. After a stall longer than 60 s the
-            ticks that catch up push it out at once; run_max_ms keeps it.
+            ticks that catch up push it out at once; run_max_ms keeps it. A
+            stall in the run's last tick is in run_max_ms only.
         ticks: { type: integer, minimum: 1, description: Ticks started this run. }
         missed_ticks:
           type: integer
           minimum: 0
           description: >-
-            Of ticks, those that had not started when the next was due, so a
-            period or more late. The runtime still ran them, late.
+            Ticks this run that had not started when the next was due: those a
+            stall held up, which still ran, late, and those passed over, which
+            never ran. It can exceed ticks.
         run_max_ms: { type: number, minimum: 0, description: Largest lateness this run. }
         overdue_ms:
           type: number
           minimum: 0
           description: >-
-            How long the next tick has been due without starting, at the time of
-            the request; 0 when none is owed. It grows while a tick hangs.
+            How long the oldest tick not started has been due, at the time of
+            the request; 0 when none is owed. It grows while a tick hangs or a
+            transition out of AUTO waits. On a healthy runtime it can be a
+            fraction of a millisecond, more often at a high tick rate.
     AutomationCallFailure:
       type: object
       additionalProperties: false

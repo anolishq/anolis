@@ -106,18 +106,27 @@ of the automation engine.
    60 s' worth; `ticks`, `missed_ticks` and `run_max_ms` are over the run, one
    entry to AUTO.
 4. `missed_ticks` counts the ticks that had not started when the next was due.
-   The runtime still runs those ticks, late: none is dropped.
+   Those a stall held up still ran, late. Those due while a transition out of
+   AUTO waited for its before-hooks, and was then refused, never ran. It can
+   exceed `ticks`.
 5. **Live or stale.** The numbers are current while `execution_status` is
    `running` or `blocked`. In any other row they are the last run's, repeated
    until AUTO is entered again: filter those rows out to chart lateness. The
    first row after AUTO is entered can still carry them, if it was sampled
    before the new run's first tick, normally at most one `period_ms`. The
-   exception is `overdue_ms`, which is measured at each row: above 0 with
-   `execution_status` `idle`, AUTO was left and its last tick still hangs.
+   exception is `overdue_ms`, which is measured at each row. On a healthy
+   runtime it can be a fraction of a millisecond, more often at a high tick
+   rate. A period or more with `execution_status` `idle` means that AUTO was
+   left and its last tick still hangs.
 6. No row is written before the first tick, or without automation.
-7. A stall that ends its run is not in `max_ms`, `run_max_ms` or
-   `missed_ticks`, because no later tick starts. It is in `overdue_ms` only if a
-   row was sampled while it lasted; `mode_change` marks the end of the run.
+7. A stall in the run's last tick is in `run_max_ms` and `missed_ticks` once
+   that tick returns or throws, not in `max_ms`, but only if the mode was still
+   AUTO then. If AUTO was left while the tick hung, the stall is in `overdue_ms`
+   only, and only if a row was sampled while it lasted; `mode_change` marks the
+   end of the run. The same holds for ticks passed over during a transition out
+   of AUTO that went through.
+8. On Linux, time the machine spends suspended is in no field: the clock used,
+   `CLOCK_MONOTONIC`, does not count it (`clock_gettime(2)`).
 
 ### Allowlist rule
 

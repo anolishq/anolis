@@ -5,8 +5,9 @@
  * @brief How late the automation tick loop starts its ticks (#1106).
  *
  * Lateness is the time from a tick's nominal time to its start. A tick is
- * missed if it had not started when the next was due; the loop still runs it,
- * late, so a missed tick is not a dropped one.
+ * missed if it had not started when the next was due. After a stall the loop
+ * still runs it, late. While a transition out of AUTO is pending the loop
+ * passes ticks over instead, and never runs them.
  */
 
 #include <algorithm>
@@ -28,9 +29,9 @@ struct TickLatenessView {
     double p99_ms = 0.0;
     double max_ms = 0.0;
     uint64_t ticks = 0;         ///< Ticks started this run.
-    uint64_t missed_ticks = 0;  ///< Of those, started a period or more late.
+    uint64_t missed_ticks = 0;  ///< Not started when the next was due: run late, or never.
     double run_max_ms = 0.0;
-    double overdue_ms = 0.0;  ///< How long the next tick has been due; 0 when none is owed.
+    double overdue_ms = 0.0;  ///< How long the oldest tick not started has been due; 0 when none is owed.
 };
 
 /// Not thread-safe: the owner locks around every method except summarize().
@@ -65,12 +66,21 @@ public:
         missed_ = 0;
         run_max_us_ = 0;
         due_.reset();
+        returned_.reset();
+    }
+
+    /// A new run, whose first tick has this nominal time.
+    void begin_run(Clock::time_point nominal) {
+        reset();
+        due_ = nominal;
     }
 
     /// A tick with this nominal time starts now. The next is due a period after
-    /// the nominal time, however late this one is.
+    /// the nominal time, however late this one is. If ticks due before it were
+    /// passed over, its lateness counts from the oldest of them.
     void started(Clock::time_point nominal, Clock::time_point now) {
-        const auto late = std::max(now - nominal, Clock::duration::zero());
+        const auto owed_since = due_ ? std::min(*due_, nominal) : nominal;
+        const auto late = std::max(now - owed_since, Clock::duration::zero());
         const int64_t late_us = std::chrono::duration_cast<std::chrono::microseconds>(late).count();
         const auto sample = static_cast<uint32_t>(std::min<int64_t>(late_us, std::numeric_limits<uint32_t>::max()));
         if (window_us_.size() < capacity()) {
@@ -80,15 +90,31 @@ public:
             next_slot_ = (next_slot_ + 1) % window_us_.size();
         }
         ++ticks_;
-        if (late >= period_) {
+        missed_ += static_cast<uint64_t>((nominal - owed_since) / period_);
+        if (now - nominal >= period_) {
             ++missed_;
         }
         run_max_us_ = std::max(run_max_us_, late_us);
         due_ = nominal + period_;
+        returned_.reset();
     }
 
-    /// The loop owes no tick: the run has ended or is ending.
-    void nothing_due() { due_.reset(); }
+    /// The tick has returned and its run goes on. Counted by end_run() if no
+    /// other tick starts.
+    void returned(Clock::time_point now) { returned_ = now; }
+
+    /// No tick is owed any more. The ones the last tick held up while the run
+    /// went on were missed.
+    void end_run() {
+        if (due_ && returned_ && *returned_ - *due_ >= period_) {
+            const auto stall = *returned_ - *due_;
+            missed_ += static_cast<uint64_t>(stall / period_);
+            run_max_us_ =
+                std::max<int64_t>(run_max_us_, std::chrono::duration_cast<std::chrono::microseconds>(stall).count());
+        }
+        due_.reset();
+        returned_.reset();
+    }
 
     /// Nothing until the run has ticked.
     std::optional<Snapshot> snapshot(Clock::time_point now) const {
@@ -133,7 +159,8 @@ private:
     uint64_t ticks_ = 0;
     uint64_t missed_ = 0;
     int64_t run_max_us_ = 0;
-    std::optional<Clock::time_point> due_;
+    std::optional<Clock::time_point> due_;       ///< The oldest tick not started.
+    std::optional<Clock::time_point> returned_;  ///< The last tick, if its run went on.
 };
 
 }  // namespace automation

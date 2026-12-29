@@ -267,9 +267,9 @@ private:
 
     /**
      * Clear the tick status, error count, stall count and last error that
-     * make status() report `failed` or `blocked`, and the tick lateness, so
-     * they belong to the run they happened in. Called on load() and on
-     * entering AUTO. Caller holds health_mutex_.
+     * make status() report `failed` or `blocked`, so they belong to the run
+     * they happened in. Called on load() and on entering AUTO. Caller holds
+     * health_mutex_.
      */
     void reset_run_status_locked();
 

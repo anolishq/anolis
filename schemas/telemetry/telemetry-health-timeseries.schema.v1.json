@@ -360,7 +360,7 @@
             "missed_ticks": {
               "type": "integer",
               "minimum": 0,
-              "description": "Of ticks, those that had not started when the next was due. The runtime still ran them, late."
+              "description": "Ticks this run that had not started when the next was due: held up by a stall, and run late, or passed over during a refused transition out of AUTO, and never run. Can exceed ticks."
             },
             "run_max_ms": {
               "type": "number",
@@ -370,7 +370,7 @@
             "overdue_ms": {
               "type": "number",
               "minimum": 0,
-              "description": "How long the next tick had been due without starting when the row was sampled; 0 when none was owed."
+              "description": "How long the oldest tick not started had been due when the row was sampled; 0 when none was owed. Can be a fraction of a millisecond on a healthy runtime."
             }
           }
         }

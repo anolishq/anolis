@@ -3,6 +3,7 @@
 #include <chrono>
 #include <nlohmann/json.hpp>
 
+#include "automation/tick_lateness.hpp"
 #include "registry/device_registry.hpp"
 #include "state/state_cache.hpp"
 #include "values/value.hpp"
@@ -33,6 +34,7 @@ nlohmann::json encode_device_info(const registry::RegisteredDevice& device);
 nlohmann::json encode_capabilities(const registry::DeviceCapabilitySet& caps);
 nlohmann::json encode_signal_spec(const registry::SignalSpec& spec);
 nlohmann::json encode_function_spec(const registry::FunctionSpec& spec);
+nlohmann::json encode_tick_lateness(const automation::TickLatenessView& lateness);
 
 // Standard base64 with padding, as a `bytes` value carries it in JSON
 std::string base64_encode(const std::string& bytes);

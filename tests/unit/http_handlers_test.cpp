@@ -3210,6 +3210,21 @@ TEST_F(HttpAutomationTreeTest, AFailedStatusSaysWhetherTheEngineFaultedOrTheTree
     bt_runtime->stop();
 }
 
+// #1106: each field of the reply carries its own number, none scaled.
+TEST(TickLatenessJsonTest, EachFieldCarriesItsOwnNumber) {
+    EXPECT_EQ(encode_tick_lateness({.period_ms = 100,
+                                    .window_ticks = 600,
+                                    .p50_ms = 0.068,
+                                    .p99_ms = 40.15,
+                                    .max_ms = 640.141,
+                                    .ticks = 987,
+                                    .missed_ticks = 26,
+                                    .run_max_ms = 2000.07,
+                                    .overdue_ms = 0.021}),
+              nlohmann::json::parse(R"({"period_ms": 100, "window_ticks": 600, "p50_ms": 0.068, "p99_ms": 40.15,
+                  "max_ms": 640.141, "ticks": 987, "missed_ticks": 26, "run_max_ms": 2000.07, "overdue_ms": 0.021})"));
+}
+
 // #1106: how late the ticks start, null until the run has ticked, and answered
 // while a tick hangs in a device call.
 TEST_F(HttpAutomationTreeTest, StatusReportsTickLatenessWhileATickHangs) {

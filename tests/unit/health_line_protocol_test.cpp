@@ -492,14 +492,14 @@ TEST(HealthLineProtocolTest, AutomationLineCarriesTheStatusAndTheTickLateness) {
     row.tick_lateness = {.period_ms = 100,
                          .window_ticks = 600,
                          .p50_ms = 0.071,
-                         .p99_ms = 640.141,
+                         .p99_ms = 40.15,
                          .max_ms = 640.141,
                          .ticks = 1200,
-                         .missed_ticks = 6,
+                         .missed_ticks = 80,
                          .run_max_ms = 7300.0,
-                         .overdue_ms = 0.0};
+                         .overdue_ms = 0.021};
     EXPECT_EQ(format_automation_health_line(row, "rig 1", 1710000000000),
               "anolis_automation_health,runtime_name=rig\\ 1 execution_status=\"running\",period_ms=100i,"
-              "window_ticks=600i,p50_ms=0.071,p99_ms=640.141,max_ms=640.141,ticks=1200i,missed_ticks=6i,"
-              "run_max_ms=7300,overdue_ms=0 1710000000000");
+              "window_ticks=600i,p50_ms=0.071,p99_ms=40.15,max_ms=640.141,ticks=1200i,missed_ticks=80i,"
+              "run_max_ms=7300,overdue_ms=0.021 1710000000000");
 }

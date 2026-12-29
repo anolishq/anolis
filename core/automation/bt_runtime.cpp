@@ -545,6 +545,7 @@ LoadOutcome BTRuntime::load(const AutomationDefinitionRef &ref) {
         // must not outlive it (#378).
         std::lock_guard<std::mutex> health_lock(health_mutex_);
         reset_run_status_locked();
+        tick_lateness_.reset();
     }
 
     outcome.ok = true;
@@ -681,27 +682,34 @@ void BTRuntime::tick_loop() {
     // run for each (#378), also when the mode left AUTO and came back between
     // two looks at it, or while a tick exception was being handled (#752).
     std::uint64_t run = 0;
+    std::uint64_t lateness_run = 0;  // the same for tick_lateness_, whose run starts sooner
 
-    const auto no_tick_owed = [this] {
+    const auto end_lateness_run = [this] {
         std::lock_guard<std::mutex> lock(health_mutex_);
-        tick_lateness_.nothing_due();
+        tick_lateness_.end_run();
     };
 
     while (running_) {
         // Check if we're in AUTO mode
         if (mode_manager_.current_mode() != RuntimeMode::AUTO) {
             // Not in AUTO mode, skip tick
-            no_tick_owed();
+            end_lateness_run();
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
         }
 
+        // The run's ticks are owed from here, before any the next check passes over.
+        if (const auto entry = mode_manager_.auto_entries(); entry != lateness_run) {
+            std::lock_guard<std::mutex> lock(health_mutex_);
+            tick_lateness_.begin_run(next_tick - tick_period);
+            lateness_run = entry;
+        }
+
         // A transition out of AUTO has begun and the router will refuse this
         // run's calls (#762). Wait it out: if it is vetoed, this is still the
-        // same run.
+        // same run, and the ticks passed over here were missed (#1106).
         if (mode_manager_.is_leaving_auto()) {
-            no_tick_owed();
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
@@ -743,7 +751,6 @@ void BTRuntime::tick_loop() {
             run_ended = run_ended_;
         }
         if (run_ended) {
-            no_tick_owed();
             std::this_thread::sleep_until(next_tick);
             next_tick += tick_period;
             continue;
@@ -751,6 +758,10 @@ void BTRuntime::tick_loop() {
 
         // Execute single BT tick
         BT::NodeStatus status = BT::NodeStatus::IDLE;
+        // Whether AUTO still lasts, so the ticks this one held up were owed.
+        const auto run_goes_on = [&] {
+            return mode_manager_.current_mode() == RuntimeMode::AUTO && mode_manager_.auto_entries() == run;
+        };
         try {
             tick_saw_automation_stopped_.store(false);
             {
@@ -764,8 +775,12 @@ void BTRuntime::tick_loop() {
 
             // Update health tracking
             bool status_changed = false;
+            const bool goes_on = run_goes_on();
             {
                 std::lock_guard<std::mutex> lock(health_mutex_);
+                if (goes_on) {
+                    tick_lateness_.returned(steady_clock::now());
+                }
                 last_tick_ms_ = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
                 status_changed = status != last_tick_status_;
                 last_tick_status_ = status;
@@ -775,6 +790,7 @@ void BTRuntime::tick_loop() {
                 if ((status == BT::NodeStatus::SUCCESS || status == BT::NodeStatus::FAILURE) &&
                     stop_on_terminal_.load(std::memory_order_acquire) && !tick_saw_automation_stopped_.load()) {
                     run_ended_ = true;
+                    tick_lateness_.end_run();
                 }
                 total_ticks_++;
 
@@ -803,6 +819,7 @@ void BTRuntime::tick_loop() {
             LOG_ERROR("[BTRuntime] Error during tick: " << e.what());
 
             const int64_t fault_ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+            const bool goes_on = run_goes_on();
             {
                 // Update error tracking
                 std::lock_guard<std::mutex> lock(health_mutex_);
@@ -810,7 +827,10 @@ void BTRuntime::tick_loop() {
                 error_count_++;
                 last_tick_status_ = BT::NodeStatus::FAILURE;
                 // The FAULT below ends the run, and its hooks run on this thread.
-                tick_lateness_.nothing_due();
+                if (goes_on) {
+                    tick_lateness_.returned(steady_clock::now());
+                }
+                tick_lateness_.end_run();
             }
 
             // A tick exception IS an engine fault. Emit the canonical neutral
@@ -868,7 +888,7 @@ void BTRuntime::tick_loop() {
         next_tick += tick_period;
     }
 
-    no_tick_owed();
+    end_lateness_run();
     tick_thread_id_.store(std::thread::id{}, std::memory_order_release);
     LOG_INFO("[BTRuntime] Tick loop exiting");
 }
@@ -880,7 +900,6 @@ void BTRuntime::reset_run_status_locked() {
     ticks_since_progress_ = 0;
     last_error_.clear();
     call_failures_.clear();
-    tick_lateness_.reset();
 }
 
 void BTRuntime::populate_blackboard(BT::Tree &tree) {

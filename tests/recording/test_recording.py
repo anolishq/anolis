@@ -24,6 +24,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -438,7 +439,7 @@ def recording(request: pytest.FixtureRequest, runtime_exe: Path, unique_port: in
     home = tmp_path_factory.mktemp("anolis-recording")
     script, log = Script(home / "script.json"), home / "requests.jsonl"
 
-    def start(**options: bool) -> RuntimeFixture:
+    def start(**options: Any) -> RuntimeFixture:
         settings = config(beside, script.path, log, unique_port, home / "data", **options)
         fixture = RuntimeFixture(runtime_exe, beside, http_port=unique_port, config_dict=settings)
         started.append(fixture)
@@ -525,6 +526,42 @@ def test_the_runtime_behaves_as_recorded(request: pytest.FixtureRequest, recordi
             before.splitlines(), _text(phase).splitlines(), f"golden/{name}.json", f"{name}, now", lineterm="", n=2
         )
     assert not changed, "the runtime no longer behaves as recorded:\n" + "\n".join(changed)
+
+
+def test_health_snapshots_carry_the_tick_lateness(recording: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runtime writes status's tick_lateness as an anolis_automation_health row (#1106)."""
+    lines: list[str] = []
+
+    class Influx(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            lines.extend(self.rfile.read(int(self.headers["Content-Length"])).decode().splitlines())
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    monkeypatch.setenv("INFLUXDB_TOKEN", "unused")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Influx)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        _, _, start = recording
+        base_url = start(influx_url=f"http://127.0.0.1:{server.server_port}").base_url
+        for mode in ("MANUAL", "AUTO"):
+            requests.post(f"{base_url}/v0/mode", json={"mode": mode}, timeout=30).raise_for_status()
+        head = 'anolis_automation_health,runtime_name=recording execution_status="running",'
+        deadline = time.monotonic() + 30
+        while not (rows := [line for line in list(lines) if line.startswith(head)]):
+            assert time.monotonic() < deadline, f"no automation row in 30 s among {len(lines)}"
+            time.sleep(0.05)
+        fields = dict(field.split("=") for field in rows[0].removeprefix(head).split(" ")[0].split(","))
+        assert fields["period_ms"] == "50i"
+        assert (
+            fields.keys() == requests.get(f"{base_url}/v0/automation/status", timeout=30).json()["tick_lateness"].keys()
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def _text(phase: dict[str, Any]) -> str:
