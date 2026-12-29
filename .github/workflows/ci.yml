@@ -147,7 +147,7 @@ jobs:
   changelog:
     # Adding the label starts no run of its own: a run for `labeled` would cancel
     # this one and build everything again, or skip the builds and report a green
-    # `ok` without them. "Re-run failed jobs" runs only this job and `ok`, and
+    # `ok` without them. "Re-run failed jobs" runs only what failed and `ok`, and
     # the script reads the labels as they are then.
     name: Changelog entry
     # A merge group and a push to main have no pull request to judge.

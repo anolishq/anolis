@@ -137,8 +137,8 @@ one; the suite is never skipped.
 
 1. Create a branch from `main`
 2. Make your changes
-3. Add an entry to `CHANGELOG.md` under `[Unreleased]`, or the `no-changelog`
-   label if nothing a user can see changes
+3. Add an entry to `CHANGELOG.md` under `[Unreleased]`. If nothing a user can see
+   changes, add the `no-changelog` label instead, or ask a maintainer for it
    ([the rule](docs/dependencies.md#version-numbering-policy-cross-repo))
 4. Ensure all tests pass locally
 5. Push and create a PR

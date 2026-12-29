@@ -47,15 +47,18 @@ Rules:
   features bump MINOR and fixes bump PATCH.
 - Each release's upgrade notes name what changed for existing users, new
   refusals included.
+- Releases 0.2.0 to 0.18.0 used a broader rule without those exceptions. The
+  changelog entries that cite this document mean that rule.
 - The changelog entry comes in the same pull request as the change. CI fails a
   pull request that touches `core/`, `tools/` or `schemas/` and not
   `CHANGELOG.md`. If nothing a user can see changes (a refactor, a comment, a
-  test), add the `no-changelog` label. If the check has already failed, add the
-  label, wait for the run to finish and choose "Re-run failed jobs": that runs
-  only this check and `ok`. The check does not read the entry, so whether it is
-  complete is for review. Renovate's pull requests are exempt.
-- Releases 0.2.0 to 0.18.0 used a broader rule without those exceptions. The
-  changelog entries that cite this document mean that rule.
+  test), add the `no-changelog` label, or ask a maintainer for it. If the check
+  has already failed, add the label, wait for the run to finish and choose
+  "Re-run failed jobs": that runs only the jobs that failed and `ok`. The check
+  does not read the entry, so whether it is complete is for review. It passes
+  every pull request Renovate opens. When Renovate updates something a user can
+  notice, such as the anolis-telemetry-export version that `install.sh` installs,
+  add the entry by hand.
 
 ### What anolis 1.0.0 requires
 

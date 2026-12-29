@@ -51,5 +51,5 @@ fi
 
 echo "Changed without a changelog entry:"
 printf '  %s\n' "${files//$'\n'/$'\n'  }"
-echo "::error::This pull request changes core/, tools/ or schemas/ but not CHANGELOG.md. Add an entry under [Unreleased]. If nothing a user can see changes, add the ${label} label instead, wait for the run to finish and choose 'Re-run failed jobs'."
+echo "::error::This pull request changes core/, tools/ or schemas/ but not CHANGELOG.md. Add an entry under [Unreleased]. If nothing a user can see changes, add the ${label} label instead (or ask a maintainer for it), wait for the run to finish and choose 'Re-run failed jobs'."
 exit 1
