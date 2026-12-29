@@ -25,6 +25,7 @@
 #include "control/i_actuation_latch.hpp"
 #include "control/latch_store.hpp"
 #include "control/safety_config.hpp"
+#include "provider/provider_turn.hpp"
 #include "registry/device_registry.hpp"
 
 namespace anolis {
@@ -157,8 +158,6 @@ struct CallOutcome {
     // False for an entry no call was made for: an output the plan cannot
     // drive, or a zero it could not build. Such an entry is never a success.
     bool sent = true;
-    // True when its provider did not answer in time (#986).
-    bool no_reply = false;
 };
 
 /**
@@ -284,6 +283,9 @@ public:
     /** @brief Consulted by clear(): a reason to refuse it, or nullopt. Set once at startup. */
     void set_clear_guard(std::function<std::optional<std::string>()> guard);
 
+    /** @brief The runtime's turns, told while a ladder runs that one timeout is enough (#986). Set once at startup. */
+    void set_provider_turns(provider::ProviderTurns *turns) { provider_turns_ = turns; }
+
     /**
      * @brief Consulted by the ladder: true for a device to leave out.
      *
@@ -379,6 +381,7 @@ private:
     bool found_only_ = false;                                  // latched for another project's stop; guarded by mutex_
     std::function<std::optional<std::string>()> clear_guard_;  // set once at startup
     std::function<bool(const std::string &)> unreachable_;     // set once at startup
+    provider::ProviderTurns *provider_turns_ = nullptr;        // set once at startup
     StartupSafeStateReport startup_report_;                    // guarded by mutex_
 };
 

@@ -15,6 +15,7 @@
  * as a mutex, so deadlock detection checks this order.
  */
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -24,9 +25,44 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace anolis {
 namespace provider {
+
+/**
+ * @brief Whether calls that make the machine safe are being sent (#986).
+ *
+ * That is a stop's or a re-assert's safe-state calls, or the hooks of a mode
+ * change. A provider that lets one request time out in that time is given up, in
+ * an exchange already in progress too, so that the calls to the other providers
+ * do not wait for it again.
+ */
+class MakingSafe {
+public:
+    /** @brief From its construction until it goes. They may overlap. Movable, not copyable. */
+    class Scope {
+    public:
+        explicit Scope(std::shared_ptr<MakingSafe> of) : of_(std::move(of)) { ++of_->scopes_; }
+        Scope(Scope &&other) noexcept = default;
+        Scope &operator=(Scope &&) = delete;
+        ~Scope() {
+            if (of_ != nullptr) {
+                --of_->scopes_;
+            }
+        }
+        Scope(const Scope &) = delete;
+        Scope &operator=(const Scope &) = delete;
+
+    private:
+        std::shared_ptr<MakingSafe> of_;
+    };
+
+    bool active() const { return scopes_ > 0; }
+
+private:
+    std::atomic<int> scopes_{0};
+};
 
 class ProviderTurn {
 public:
@@ -48,7 +84,8 @@ public:
         ProviderTurn *turn_ = nullptr;
     };
 
-    ProviderTurn();
+    /** @brief `making_safe` is shared by all of a runtime's turns; without one it is never active. */
+    explicit ProviderTurn(std::shared_ptr<const MakingSafe> making_safe = nullptr);
     ~ProviderTurn();
     ProviderTurn(const ProviderTurn &) = delete;
     ProviderTurn &operator=(const ProviderTurn &) = delete;
@@ -65,6 +102,9 @@ public:
      */
     Held take_within(std::chrono::milliseconds max_wait);
 
+    /** @brief Whether calls that make the machine safe are being sent, to this provider or another (#986). */
+    bool making_safe() const { return making_safe_ != nullptr && making_safe_->active(); }
+
     /** @brief How many wait for the turn now, not counting its holder. For tests. */
     std::size_t waiting() const;
 
@@ -76,6 +116,7 @@ private:
     // Moves serving_ past tickets whose waiters gave up. Under mutex_.
     void skip_abandoned();
 
+    const std::shared_ptr<const MakingSafe> making_safe_;
     mutable std::mutex mutex_;
     std::condition_variable served_cv_;
     std::uint64_t next_ticket_ = 0;
@@ -103,12 +144,16 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         auto &turn = turns_[provider_id];
         if (!turn) {
-            turn = std::make_shared<ProviderTurn>();
+            turn = std::make_shared<ProviderTurn>(making_safe_);
         }
         return turn;
     }
 
+    /** @brief While the result lives, one timeout ends any provider's session (#986). */
+    MakingSafe::Scope make_safe() { return MakingSafe::Scope(making_safe_); }
+
 private:
+    const std::shared_ptr<MakingSafe> making_safe_ = std::make_shared<MakingSafe>();
     std::mutex mutex_;
     std::map<std::string, std::shared_ptr<ProviderTurn>> turns_;
 };

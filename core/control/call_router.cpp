@@ -397,7 +397,6 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
         result.error_message = "Provider call failed: " + failure.message;
         result.status_code = failure.code;
         result.may_have_been_written = failure.may_have_been_written;
-        result.no_reply = failure.no_reply;
         log_call_record(request, resolved_function_name, args, values::status_name(result.status_code));
         LOG_ERROR("[CallRouter] Call failed: " << result.error_message
                                                << " (Code: " << static_cast<int>(result.status_code) << ")");

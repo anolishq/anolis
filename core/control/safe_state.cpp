@@ -8,7 +8,6 @@
 
 #include "control/call_router.hpp"
 #include "control/mode_manager.hpp"
-#include "control/silent_last.hpp"
 #include "logging/logger.hpp"
 #include "registry/kept_per_inventory.hpp"
 #include "registry/provider_registry.hpp"
@@ -415,7 +414,6 @@ CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfi
     if (!res.success) {
         outcome.error = res.error_message;
         outcome.cause = cause_of(res);
-        outcome.no_reply = res.no_reply;
     }
     return outcome;
 }
@@ -476,13 +474,16 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
     if (!res.success) {
         outcome.error = res.error_message;
         outcome.cause = cause_of(res);
-        outcome.no_reply = res.no_reply;
     }
     return outcome;
 }
 
 EstopResult SafeStateController::run_ladder(const std::string *only_device, const AbsentDevices *absent,
                                             bool skip_lost) {
+    std::optional<provider::MakingSafe::Scope> making_safe;
+    if (provider_turns_ != nullptr) {
+        making_safe.emplace(provider_turns_->make_safe());
+    }
     const auto wanted = [only_device](const std::string &handle) {
         return only_device == nullptr || handle == *only_device;
     };
@@ -493,14 +494,10 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
     const WorkedPlan &plan = *kept_plan;
     result.kind = plan.summary.kind;
     result.drives_no_output = plan.summary.drives_no_output();
-    const auto handle_of = [](const PlanStep &step) -> const std::string & {
-        return step.kind == PlanStep::Kind::Call ? step.call->device_handle : step.handle;
-    };
-    // Returns whether the step's provider did not answer.
-    const auto run_step = [&](const PlanStep &step) {
-        const std::string &handle = handle_of(step);
+    for (const auto &step : plan.steps) {
+        const std::string &handle = step.kind == PlanStep::Kind::Call ? step.call->device_handle : step.handle;
         if (!wanted(handle)) {
-            return false;
+            continue;
         }
         const std::string function =
             step.kind == PlanStep::Kind::Call
@@ -513,7 +510,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
         if (absent != nullptr) {
             if (const auto it = absent->find(handle); it != absent->end()) {
                 result.skipped.push_back({handle, function, it->second});
-                return false;
+                continue;
             }
         }
         // A device held for a transport loss is not called: each call to it
@@ -524,7 +521,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
             result.actions.push_back({handle, function, false,
                                       "not called: " + handle + " is unreachable; its return re-asserts the safe state",
                                       FailureCause::Run, false});
-            return false;
+            continue;
         }
         switch (step.kind) {
             case PlanStep::Kind::Call:
@@ -537,14 +534,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
                 result.actions.push_back({handle, function, false, step.why, FailureCause::Config, false});
                 break;
         }
-        return result.actions.back().no_reply;
-    };
-    run_silent_last(
-        plan.steps,
-        [&](const PlanStep &step) {
-            return step.kind == PlanStep::Kind::NotDriven ? std::string() : provider_of_handle(handle_of(step));
-        },
-        run_step);
+    }
     // No fall-through at run time: a call that failed then mostly failed on
     // transport, and another call would go to the same device. The verdict
     // says so instead.

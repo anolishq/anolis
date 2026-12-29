@@ -9,6 +9,7 @@
 
 #include "provider_handle.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <iostream>
@@ -447,7 +448,10 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     // Wait for response with request_id validation. On failure it has already
     // set the message and the transport-class status.
     const bool starting = request.has_hello() || request.has_wait_ready();
-    if (!wait_for_response(response, request_id, timeout_to_use, starting, status, message, trace)) {
+    const std::string device = request.has_call()           ? request.call().device_id()
+                               : request.has_read_signals() ? request.read_signals().device_id()
+                                                            : "";
+    if (!wait_for_response(response, request_id, timeout_to_use, starting, device, status, message, trace)) {
         return false;
     }
 
@@ -464,8 +468,9 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 }
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
-                                       int timeout_ms, bool starting, anolis::deviceprovider::v1::Status_Code &status,
-                                       std::string &message, Trace *trace) {
+                                       int timeout_ms, bool starting, const std::string &device,
+                                       anolis::deviceprovider::v1::Status_Code &status, std::string &message,
+                                       Trace *trace) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
@@ -477,7 +482,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
         if (elapsed_ms >= timeout_ms) {
-            reply_overdue(expected_request_id, timeout_ms, starting, status, message, trace);
+            reply_overdue(expected_request_id, timeout_ms, starting, device, status, message, trace);
             return false;
         }
 
@@ -531,7 +536,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                     return false;
                 }
 
-                timeouts_in_a_row_ = 0;
+                answered(device);
                 return true;
             }
 
@@ -563,7 +568,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
     }
 }
 
-void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool starting,
+void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool starting, const std::string &device,
                                    anolis::deviceprovider::v1::Status_Code &status, std::string &message,
                                    Trace *trace) {
     status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
@@ -572,15 +577,26 @@ void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool sta
         trace->no_reply = true;
     }
     overdue_.insert(request_id);
-    ++timeouts_in_a_row_;
-    if (starting || timeouts_in_a_row_ >= timeouts_to_end_) {
+    int in_a_row = ++timeouts_by_device_[device];
+    if (!device.empty()) {
+        in_a_row = std::max(in_a_row, ++device_timeouts_);
+    }
+    const bool making_safe = turn_->making_safe();
+    if (starting || making_safe || in_a_row >= timeouts_to_end_) {
         session_healthy_.store(false, std::memory_order_release);
-        LOG_ERROR("[" << process_.provider_id() << "] " << message << ", " << timeouts_in_a_row_
-                      << " in a row: ending the session");
+        LOG_ERROR("[" << process_.provider_id() << "] " << message << ", " << in_a_row << " in a row"
+                      << (making_safe ? ", while outputs are being made safe" : "") << ": ending the session");
         return;
     }
-    LOG_WARN("[" << process_.provider_id() << "] " << message << ", " << timeouts_in_a_row_ << " of "
-                 << timeouts_to_end_ << " in a row that end the session");
+    LOG_WARN("[" << process_.provider_id() << "] " << message << ", " << in_a_row << " of " << timeouts_to_end_
+                 << " in a row that end the session");
+}
+
+void ProviderHandle::answered(const std::string &device) {
+    timeouts_by_device_.erase(device);
+    if (!device.empty()) {
+        device_timeouts_ = 0;
+    }
 }
 
 }  // namespace provider

@@ -87,8 +87,6 @@ struct CallResult {
     // Whether the request may have reached the provider: true once it
     // succeeded, or when the session's error says so (#1131).
     bool may_have_been_written = false;
-    // True when it was sent and its provider did not answer in time (#986).
-    bool no_reply = false;
 };
 
 /**

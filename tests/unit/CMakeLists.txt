@@ -25,7 +25,6 @@ set(ANOLIS_UNIT_TEST_SOURCES
     provider_handle_test.cpp
     provider_registry_test.cpp
     provider_turn_test.cpp
-    silent_last_test.cpp
     replacement_test.cpp
     provider_supervisor_test.cpp
     device_registry_concurrency_test.cpp

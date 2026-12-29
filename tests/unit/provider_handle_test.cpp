@@ -723,15 +723,86 @@ TEST_F(ProviderTimeoutTest, LateRepliesDoNotStartTheCountAgain) {
     handle_.stop();
 }
 
-TEST_F(ProviderTimeoutTest, AHealthReportCountsAsWell) {
+// A provider that answers for one device and not for another is still given up.
+TEST_F(ProviderTimeoutTest, AnotherDevicesRepliesDoNotHideOneThatIsStuck) {
+    ASSERT_TRUE(started(handle_));
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(handle_.is_available()) << "read " << i;
+        EXPECT_TRUE(handle_.read("dev1", {"answer"}).ok());
+        EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    }
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, TimeoutsOfSeveralDevicesCountTogether) {
+    ASSERT_TRUE(started(handle_));
+    EXPECT_FALSE(handle_.read("dev1", {}).ok());
+    EXPECT_FALSE(handle_.read("dev2", {}).ok());
+    EXPECT_TRUE(handle_.is_available());
+    EXPECT_FALSE(handle_.read("dev3", {}).ok());
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+// #986: a provider that answers for itself while its devices' requests do not
+// come back is still given up (controller-loss RFC, position 13).
+TEST_F(ProviderTimeoutTest, HealthRepliesDoNotStartTheDevicesCountAgain) {
+    ASSERT_TRUE(started(handle_));
+    for (int i = 0; i < 3; ++i) {
+        const auto report = handle_.health(std::nullopt);
+        EXPECT_TRUE(report.ok()) << "health " << i;
+        EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    }
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, HealthRequestsAloneCountToo) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000, 1000,
                                             nullptr, 2);
     ASSERT_TRUE(started(handle));
+    EXPECT_TRUE(failed_read(handle, {"late:1200"}).no_reply);
     // The helper sleeps through both.
-    EXPECT_TRUE(failed_read(handle, {"late:900"}).no_reply);
+    EXPECT_FALSE(handle.health(std::nullopt).ok());
+    EXPECT_TRUE(handle.is_available()) << "a health request was counted for the device";
     EXPECT_FALSE(handle.health(std::nullopt).ok());
     EXPECT_FALSE(handle.is_available());
     handle.stop();
+}
+
+class ProviderMakingSafeTest : public ProviderTimeoutTest {
+protected:
+    anolis::provider::ProviderTurns turns_;
+    anolis::provider::ProviderHandle in_runtime_{"stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000,
+                                                 1000,      turns_.for_id("stalled"), 3};
+};
+
+// While outputs are being made safe, the calls to other providers wait for this
+// one: the first timeout ends the session, as before #986.
+TEST_F(ProviderMakingSafeTest, OneTimeoutEndsTheSession) {
+    ASSERT_TRUE(started(in_runtime_));
+    {
+        const auto making_safe = turns_.make_safe();
+        EXPECT_TRUE(in_runtime_.read("dev0", {"answer"}).ok());
+    }
+    EXPECT_TRUE(failed_read(in_runtime_, {}).no_reply);
+    EXPECT_TRUE(in_runtime_.is_available()) << "after the scope, one is not enough";
+    EXPECT_TRUE(in_runtime_.read("dev0", {"answer"}).ok());
+    const auto making_safe = turns_.make_safe();
+    EXPECT_TRUE(failed_read(in_runtime_, {}).no_reply);
+    EXPECT_FALSE(in_runtime_.is_available());
+    in_runtime_.stop();
+}
+
+TEST_F(ProviderMakingSafeTest, AnExchangeAlreadyInProgressIsIncluded) {
+    ASSERT_TRUE(started(in_runtime_));
+    std::thread poll([&] { EXPECT_TRUE(failed_read(in_runtime_, {}).no_reply); });
+    std::this_thread::sleep_for(100ms);
+    const auto making_safe = turns_.make_safe();
+    poll.join();
+    EXPECT_FALSE(in_runtime_.is_available());
+    in_runtime_.stop();
 }
 
 TEST_F(ProviderTimeoutTest, WithOneAllowedTheFirstEndsTheSession) {

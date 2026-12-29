@@ -23,7 +23,6 @@
 #include "automation/bt_runtime.hpp"
 #include "automation/parameter_manager.hpp"
 #include "control/mode_manager.hpp"
-#include "control/silent_last.hpp"
 #include "values/parameter_types.hpp"
 #endif
 #include "health/health_snapshot.hpp"
@@ -221,6 +220,7 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     safe_state_controller_ =
         std::make_unique<control::SafeStateController>(*registry_, *call_router_, provider_registry_, config_.safety);
     call_router_->set_actuation_latch(safe_state_controller_.get());
+    safe_state_controller_->set_provider_turns(&provider_turns_);
     // The ladder leaves out a device the device-loss latch holds for a
     // transport loss: its return re-asserts the safe state (#679).
     safe_state_controller_->set_unreachable_probe([this](const std::string &handle) {
@@ -779,93 +779,65 @@ bool Runtime::init_automation(std::string &error) {
         }
     };
 
-    // The calls of the hooks a transition matches, in their order.
-    struct HookCall {
-        const ModeTransitionHookConfig *hook;
-        const ModeTransitionCallConfig *call;
-    };
-    const auto hook_calls = [hook_mode_matches](const std::vector<ModeTransitionHookConfig> &hooks,
-                                                automation::RuntimeMode prev, automation::RuntimeMode next) {
-        std::vector<HookCall> calls;
-        for (const auto &hook : hooks) {
-            if (hook_mode_matches(hook.from, prev) && hook_mode_matches(hook.to, next)) {
-                for (const auto &call : hook.calls) {
-                    calls.push_back({&hook, &call});
-                }
-            }
-        }
-        return calls;
-    };
-    const auto hook_call_provider = [](const HookCall &hook_call) {
-        return control::provider_of_handle(hook_call.call->device_handle);
-    };
-
     // Register transition hooks when configured.
     if (mode_manager_ != nullptr) {
         const auto before_hooks = config_.automation.mode_transition_hooks.before_transition;
         const auto after_hooks = config_.automation.mode_transition_hooks.after_transition;
 
         if (!before_hooks.empty()) {
-            mode_manager_->on_before_mode_change([this, before_hooks, hook_calls, hook_call_provider,
-                                                  warn_estop_hook_not_driven](automation::RuntimeMode prev,
-                                                                              automation::RuntimeMode next,
-                                                                              std::string &hook_error) {
+            mode_manager_->on_before_mode_change([this, before_hooks, hook_mode_matches, warn_estop_hook_not_driven](
+                                                     automation::RuntimeMode prev, automation::RuntimeMode next,
+                                                     std::string &hook_error) {
+                // The others' hooks wait for a provider that does not answer once (#986).
+                const auto making_safe = provider_turns_.make_safe();
                 std::size_t held = 0;
-                bool vetoed = false;
-                // Returns whether the call's provider did not answer.
-                const auto run_call = [&](const HookCall &hook_call) {
-                    const auto &call = *hook_call.call;
-                    const auto request = mode_hook_request(call, prev, next, *mode_manager_);
-                    // Under a rung the latch holds a FAULT entry's actuating
-                    // hooks on purpose: the ladder is the safe-state authority
-                    // (#251). Not made, so not reported as failures (#648).
-                    if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
-                        ++held;
-                        return false;
+                for (const auto &hook : before_hooks) {
+                    if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
+                        continue;
                     }
-                    // A hook on an entry to FAULT makes outputs safe, so it
-                    // is sent once more if its provider was published again
-                    // while it waited and nothing of it was written (#1131).
-                    const auto result = call_router_->execute_making_safe(request, provider_registry_);
-                    if (!result.success) {
-                        warn_estop_hook_not_driven(request, call, result);
-                        std::stringstream hook_msg;
-                        hook_msg << "Before-transition hook failed (" << automation::mode_to_string(prev) << " -> "
-                                 << automation::mode_to_string(next) << "): " << call.device_handle << " "
-                                 << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name)
-                                 << " - " << result.error_message;
-                        // FAULT cannot be vetoed (ModeManager commits it
-                        // anyway), so returning here would only drop the
-                        // safe-state calls after this one (#542).
-                        if (next == automation::RuntimeMode::FAULT) {
-                            LOG_ERROR("[Runtime] " << hook_msg.str());
-                            return result.no_reply;
+
+                    for (const auto &call : hook.calls) {
+                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        // Under a rung the latch holds a FAULT entry's actuating
+                        // hooks on purpose: the ladder is the safe-state authority
+                        // (#251). Not made, so not reported as failures (#648).
+                        if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
+                            ++held;
+                            continue;
                         }
-                        if (hook_call.hook->fail_on_error) {
-                            hook_error = hook_msg.str();
-                            vetoed = true;
-                            return false;
-                        }
-                        LOG_WARN("[Runtime] " << hook_msg.str());
-                    } else {
-                        // Safe-state hooks are load-bearing during operator sessions:
-                        // success must leave evidence, not just failures (#188).
-                        LOG_INFO("[Runtime] Before-transition hook ("
-                                 << automation::mode_to_string(prev) << " -> " << automation::mode_to_string(next)
-                                 << "): " << call.device_handle << " "
-                                 << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name)
-                                 << " OK");
-                    }
-                    return result.no_reply;
-                };
-                const auto calls = hook_calls(before_hooks, prev, next);
-                if (next == automation::RuntimeMode::FAULT) {
-                    control::run_silent_last(calls, hook_call_provider, run_call);
-                } else {
-                    for (const auto &hook_call : calls) {
-                        (void)run_call(hook_call);
-                        if (vetoed) {
-                            return false;
+                        // A hook on an entry to FAULT makes outputs safe, so it
+                        // is sent once more if its provider was published again
+                        // while it waited and nothing of it was written (#1131).
+                        const auto result = call_router_->execute_making_safe(request, provider_registry_);
+                        if (!result.success) {
+                            warn_estop_hook_not_driven(request, call, result);
+                            std::stringstream hook_msg;
+                            hook_msg << "Before-transition hook failed (" << automation::mode_to_string(prev) << " -> "
+                                     << automation::mode_to_string(next) << "): " << call.device_handle << " "
+                                     << (call.function_name.empty() ? std::to_string(call.function_id)
+                                                                    : call.function_name)
+                                     << " - " << result.error_message;
+                            // FAULT cannot be vetoed (ModeManager commits it
+                            // anyway), so returning here would only drop the
+                            // safe-state calls after this one (#542).
+                            if (next == automation::RuntimeMode::FAULT) {
+                                LOG_ERROR("[Runtime] " << hook_msg.str());
+                                continue;
+                            }
+                            if (hook.fail_on_error) {
+                                hook_error = hook_msg.str();
+                                return false;
+                            }
+                            LOG_WARN("[Runtime] " << hook_msg.str());
+                        } else {
+                            // Safe-state hooks are load-bearing during operator sessions:
+                            // success must leave evidence, not just failures (#188).
+                            LOG_INFO(
+                                "[Runtime] Before-transition hook ("
+                                << automation::mode_to_string(prev) << " -> " << automation::mode_to_string(next)
+                                << "): " << call.device_handle << " "
+                                << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name)
+                                << " OK");
                         }
                     }
                 }
@@ -875,49 +847,47 @@ bool Runtime::init_automation(std::string &error) {
         }
 
         if (!after_hooks.empty()) {
-            mode_manager_->on_mode_change([this, after_hooks, hook_calls, hook_call_provider,
-                                           warn_estop_hook_not_driven](automation::RuntimeMode prev,
-                                                                       automation::RuntimeMode next) {
+            mode_manager_->on_mode_change([this, after_hooks, hook_mode_matches, warn_estop_hook_not_driven](
+                                              automation::RuntimeMode prev, automation::RuntimeMode next) {
+                // The others' hooks wait for a provider that does not answer once (#986).
+                const auto making_safe = provider_turns_.make_safe();
                 std::size_t held = 0;
-                // Returns whether the call's provider did not answer.
-                const auto run_call = [&](const HookCall &hook_call) {
-                    const auto &call = *hook_call.call;
-                    const auto request = mode_hook_request(call, prev, next, *mode_manager_);
-                    if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
-                        ++held;
-                        return false;
+                for (const auto &hook : after_hooks) {
+                    if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
+                        continue;
                     }
-                    // A hook on an entry to FAULT makes outputs safe, so it
-                    // is sent once more if its provider was published again
-                    // while it waited and nothing of it was written (#1131).
-                    const auto result = call_router_->execute_making_safe(request, provider_registry_);
-                    if (!result.success) {
-                        warn_estop_hook_not_driven(request, call, result);
-                        std::stringstream hook_msg;
-                        hook_msg << "After-transition hook failed (" << automation::mode_to_string(prev) << " -> "
-                                 << automation::mode_to_string(next) << "): " << call.device_handle << " "
-                                 << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name)
-                                 << " - " << result.error_message;
-                        if (hook_call.hook->fail_on_error) {
-                            LOG_ERROR("[Runtime] " << hook_msg.str());
-                        } else {
-                            LOG_WARN("[Runtime] " << hook_msg.str());
+
+                    for (const auto &call : hook.calls) {
+                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
+                            ++held;
+                            continue;
                         }
-                    } else {
-                        LOG_INFO("[Runtime] After-transition hook ("
-                                 << automation::mode_to_string(prev) << " -> " << automation::mode_to_string(next)
-                                 << "): " << call.device_handle << " "
-                                 << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name)
-                                 << " OK");
-                    }
-                    return result.no_reply;
-                };
-                const auto calls = hook_calls(after_hooks, prev, next);
-                if (next == automation::RuntimeMode::FAULT) {
-                    control::run_silent_last(calls, hook_call_provider, run_call);
-                } else {
-                    for (const auto &hook_call : calls) {
-                        (void)run_call(hook_call);
+                        // A hook on an entry to FAULT makes outputs safe, so it
+                        // is sent once more if its provider was published again
+                        // while it waited and nothing of it was written (#1131).
+                        const auto result = call_router_->execute_making_safe(request, provider_registry_);
+                        if (!result.success) {
+                            warn_estop_hook_not_driven(request, call, result);
+                            std::stringstream hook_msg;
+                            hook_msg << "After-transition hook failed (" << automation::mode_to_string(prev) << " -> "
+                                     << automation::mode_to_string(next) << "): " << call.device_handle << " "
+                                     << (call.function_name.empty() ? std::to_string(call.function_id)
+                                                                    : call.function_name)
+                                     << " - " << result.error_message;
+                            if (hook.fail_on_error) {
+                                LOG_ERROR("[Runtime] " << hook_msg.str());
+                            } else {
+                                LOG_WARN("[Runtime] " << hook_msg.str());
+                            }
+                        } else {
+                            LOG_INFO(
+                                "[Runtime] After-transition hook ("
+                                << automation::mode_to_string(prev) << " -> " << automation::mode_to_string(next)
+                                << "): " << call.device_handle << " "
+                                << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name)
+                                << " OK");
+                        }
                     }
                 }
                 log_held_fault_hooks("after-transition", held, prev, next);

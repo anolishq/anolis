@@ -718,8 +718,12 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   interrupted; polling cannot starve either. Queued state-changing work whose
   runtime deadline has passed is refused at dispatch. After a reply times out
   with the framing intact, the scheduler keeps the session and discards the
-  late reply by request id. That is new: today a timeout marks the session
-  unhealthy for good, and a reply with the wrong id is a hard error. A session whose framing it no longer trusts (a
+  late reply by request id. #986 built this: until then a timeout marked the
+  session unhealthy for good. `executor_failures` in a row end it, over all
+  devices or for one of them, and a reply to a request that did not time out is
+  still a hard error. While a stop, a re-assert or a mode change's hooks send
+  their calls, one timeout is enough, so that the calls to the other providers do
+  not wait for it again. A session whose framing it no longer trusts (a
   partial write, a partial or malformed frame) gets nothing more: the
   scheduler closes stdin, an unplanned end (position 13). There is no second
   write path. The existing `ProviderSupervisor::record_heartbeat` names a
