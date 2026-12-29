@@ -219,9 +219,11 @@ Notes:
    not reach the provider or none was made (#1179). On an automation machine
    it also drives `FAULT`. When the stop drives no output itself, that runs the
    `FAULT` hooks, and `failed_actions` lists their calls that did not succeed, as
-   in the reply of `POST /v0/mode` (#1193). It is empty when the stop drives the
-   outputs, and also when another change to `FAULT` came first, so an empty list
-   does not show that they are off
+   in the reply of `POST /v0/mode` (#1193). It is empty when the stop's own plan
+   drives any output: the latch then holds the `FAULT` hooks, also those for outputs
+   the plan leaves alone, which `uncovered_functions` in `GET /v0/runtime/status`
+   names. It is empty too when another change to `FAULT` came first. So an empty
+   list does not show that the outputs are off
    ([safety.md](safety.md#emergency-response)). The response
    carries `safe_state_achieved`: `true` only when there is at least one
    action and every action succeeded, `false` when any call failed, when an

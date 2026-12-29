@@ -56,7 +56,7 @@ commit messages only.
   hooks that the stop let run and that did not succeed (#1193). On a machine
   whose safe state drives no output, those hooks are all that turns the outputs
   off, and the reply was the same whether they worked or not. It is `[]` when the
-  stop drives the outputs itself. A client that validates responses against an
+  stop's own plan drives any output, since the latch then holds the hooks. A client that validates responses against an
   older copy of the OpenAPI file refuses the new key.
 - A failed action of `POST /v0/estop`, and of `startup_safe_state` in
   `GET /v0/runtime/status`, has `may_have_run`, with the meaning it has in an

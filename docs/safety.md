@@ -499,7 +499,14 @@ turns off may still be on, so check it on the machine and cut its power if it is
 `may_have_run` says whether the call may have reached the device. **An empty list
 does not show that the outputs are off.** It is empty when the hooks worked, and
 also when no hook matched or when another change to `FAULT` came first, since this
-stop then runs none.
+stop then runs none. The latch also holds the calls which that change had still to
+make. The reply is the same in each case, so check the outputs.
+
+**A declared `safety.safe_state` has to cover every output.** Once it drives any, the
+latch holds the actuating `FAULT` hooks, also those for outputs it leaves alone. With
+`safe_state.hooks` the stop can then report `safe_state_achieved: true` while such an
+output is still on. `uncovered_functions` in `GET /v0/runtime/status` names them, so
+look at it before you run the machine.
 
 ## Common Risks and Mitigations
 
