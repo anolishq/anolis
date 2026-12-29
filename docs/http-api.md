@@ -470,7 +470,8 @@ ADPP value payload format:
 
 In `POST /v0/call` and `POST /v0/parameters`, a whole number is refused with
 `400` when it is not a number, has a fraction or does not fit. `status.message`
-names the field, the range and what was sent. The ranges are:
+names the field, the range and what was sent (of a string, array or object only
+the type). The ranges are:
 
 - `function_id`: 1 to 4294967295.
 - `int64`, here and as the value of an `int64` parameter: -2^63 to 2^63 - 1.
