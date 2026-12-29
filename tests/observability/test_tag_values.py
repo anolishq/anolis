@@ -29,14 +29,17 @@ def _write(influx: Influx, lines: list[str]) -> requests.Response:
 
 
 def test_every_tag_value_the_runtime_writes_is_stored(influx: Influx, now_ms: int) -> None:
-    """First in the tag set and last, where a comma and a space end the value.
+    """Alone in the first tag and alone in the last, where a comma and a space end the value.
 
-    A string field with an `=` follows: a line split at the wrong space fails there.
+    A string field with an `=` follows: a line split at the wrong space fails
+    there. With the value in both tags, the second copy can hide such a split.
     """
     influx.clear()
+    written = [pair for c in CASES for pair in ((c["written"], "plain"), ("plain", c["written"]))]
+    stored = [pair for c in CASES for pair in ((c["stored"], "plain"), ("plain", c["stored"]))]
     lines = [
-        f"""tag_values,device_id={c["written"]},signal_id={c["written"]} n={i}i,value_string="x=1" {now_ms}"""
-        for i, c in enumerate(CASES)
+        f'tag_values,device_id={device},signal_id={signal} n={i}i,value_string="x=1" {now_ms}'
+        for i, (device, signal) in enumerate(written)
     ]
     response = _write(influx, lines)
     assert response.status_code == 204, response.text
@@ -54,14 +57,21 @@ def test_every_tag_value_the_runtime_writes_is_stored(influx: Influx, now_ms: in
         timeout=10,
     )
     assert result.status_code == 200, result.text
-    stored = {int(r["_value"]): (r["device_id"], r["signal_id"]) for r in csv.DictReader(result.text.splitlines())}
-    assert stored == {i: (c["stored"], c["stored"]) for i, c in enumerate(CASES)}
+    rows = {int(r["_value"]): (r["device_id"], r["signal_id"]) for r in csv.DictReader(result.text.splitlines())}
+    assert rows == dict(enumerate(stored))
 
 
-def test_a_tag_value_cannot_end_in_a_backslash(influx: Influx, now_ms: int) -> None:
-    """Why the runtime adds a character: both ways to write one lose the whole batch."""
-    for written in ("dev\\", "dev\\\\"):
+def test_a_backslash_the_runtime_guards_costs_the_batch_without_it(influx: Influx, now_ms: int) -> None:
+    """Why the runtime adds a character: at the end of a name, doubled or not, and before an escape.
+
+    The plain row comes second: before an escape, it is the next row that is misread.
+    """
+    for written in ("dev\\", "dev\\\\", "a\\\\ b\\\\,c"):
         response = _write(
-            influx, [f"tag_values,device_id=plain n=1i {now_ms}", f"tag_values,device_id={written} n=2i {now_ms}"]
+            influx,
+            [
+                f'tag_values,device_id={written},signal_id=plain n=1i,value_string="x=1" {now_ms}',
+                f"tag_values,device_id=plain,signal_id=plain n=2i {now_ms}",
+            ],
         )
         assert response.status_code == 400, f"{written!r}: {response.status_code} {response.text}"

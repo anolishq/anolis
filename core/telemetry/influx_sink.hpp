@@ -85,10 +85,11 @@ struct InfluxConfig {
  * field strings.
  *
  * A backslash is written as it is: InfluxDB unescapes only `,`, `=` and space in
- * a tag, so a doubled one is stored doubled (#1029). One just before an escape,
- * or at the end, would pair with the backslash or the separator after it when
- * InfluxDB splits the line, and cost the batch. kBackslashGuard goes between
- * them: `dev\` is stored as `dev\_`, and `a\ b` as `a\_ b`.
+ * a tag, so a doubled one is stored doubled (#1029). When InfluxDB splits the
+ * line, one at the end pairs with the separator after it, which costs the batch,
+ * and one just before an escape pairs with that escape, which can.
+ * kBackslashGuard goes between them: `dev\` is stored as `dev\_`, and `a\ b`
+ * as `a\_ b`.
  *
  * Line protocol has no empty tag value, and one costs the whole batch (#578).
  * An id that is empty, or holds nothing but dropped bytes, becomes
