@@ -1,0 +1,270 @@
+----------------------------- MODULE DeviceLoss -----------------------------
+(***************************************************************************)
+(* A bounded model of how a device's loss is noticed, latched and its safe *)
+(* state re-asserted in the anolis runtime (#794): the state cache's reads *)
+(* deciding reachability edges, their delivery to the device-loss latch,   *)
+(* the re-assert worker, a provider restart that drops and re-adds the     *)
+(* device, and an operator's MANUAL -> AUTO re-arm.                        *)
+(*                                                                         *)
+(* It is a model of a design, not of the code, and a passing check says    *)
+(* nothing about the C++. See README.md for what is and is not modelled.   *)
+(***************************************************************************)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS
+    Delivery,  \* "inorder": edges reach the latch in the order they were
+               \* decided; "any": in any order, as two threads can (#403)
+    Release,   \* "auto": a re-arm releases (automation on); "return": a
+               \* return releases (no automation, #565)
+    MaxReads   \* bound on reads, so the model is finite
+
+Outcomes == {"ok", "transport", "internal", "noreply"}
+NoRecord == [rep |-> FALSE, t |-> FALSE, valid |-> FALSE]
+Edge(s, r, t) == [s |-> s, r |-> r, t |-> t]
+Never == Edge(0, TRUE, FALSE)  \* before any edge: the device is reachable
+
+VARIABLES
+    reads,         \* reads decided so far
+    present,       \* the device is in the provider's published inventory
+    dropsLeft,     \* restarts that may still drop it
+    avail,         \* the cache: the device answered its last read
+    lossRep,       \* the cache: a loss edge was sent since the last return
+    lossT,         \* the cache: that outage included a transport failure
+    departed,      \* the cache: what it kept of a device dropped while lost (#424)
+    seq,           \* the number of the newest edge decided
+    pending,       \* edges decided and not yet delivered
+    lastDecided,   \* the newest edge decided
+    latched,       \* the device-loss latch holds the device
+    applied,       \* the newest edge the latch applied
+    queued,        \* the worker has a re-assert waiting for the device
+    running,       \* the worker is running one
+    darkT,         \* history: a read failed at the transport since the last good one
+    owed,          \* history: the device came back from a transport loss and no
+                   \* re-assert has started since
+    droppedDark,   \* history: a restart dropped the device while it was not answering
+    treeToLatched  \* history: the tree sent a call to the device while latched
+
+vars == <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
+          pending, lastDecided, latched, applied, queued, running, darkT, owed,
+          droppedDark, treeToLatched>>
+
+-----------------------------------------------------------------------------
+(* The guards under test. Each is replaced in a regression configuration   *)
+(* by the behaviour of a past or suspected bug.                            *)
+
+\* Whether a failed read sends a loss edge (state_cache.cpp, poll_device): the
+\* first failure since the device was last back, and again if the outage
+\* worsens to a transport failure (#764).
+SendsLoss(t) == ~lossRep \/ (t /\ ~lossT)
+\* #764: one edge per outage, whatever its status.
+SendsLossOncePerOutage(t) == ~lossRep
+
+\* Whether a restart that drops a device not answering sends it a transport
+\* loss (#801).
+DropSendsLoss == ~avail /\ ~(lossRep /\ lossT)
+\* #801: a dropped device is never latched.
+DropSendsNothing == FALSE
+
+\* What the cache keeps of a device a restart drops while lost (#424).
+KeepOnDrop(rep, t) == [rep |-> rep, t |-> t, valid |-> rep]
+\* #424: nothing is kept, so the device returns with no return edge.
+KeepNothing(rep, t) == NoRecord
+
+\* The latch engages on a transport loss only.
+LatchesOn(e) == e.t
+\* A latch that never engages.
+LatchesOnNothing(e) == FALSE
+
+\* An edge older than the newest applied is stale (#403).
+IsStale(e) == e.s <= applied.s
+\* #403: every edge is applied as it arrives.
+NeverStale(e) == FALSE
+
+\* A re-arm releases a device whose newest applied edge is not a transport
+\* loss (#765).
+RearmReleases == ~(~applied.r /\ applied.t)
+\* #765: a re-arm releases every latched device.
+RearmReleasesAll == TRUE
+
+\* The router refuses the tree's call to a latched device (#285).
+TreeMayDispatch == ~latched
+\* Without that refusal.
+TreeDispatchUnchecked == TRUE
+
+-----------------------------------------------------------------------------
+
+TypeOK ==
+    /\ reads \in 0..MaxReads
+    /\ present \in BOOLEAN /\ dropsLeft \in 0..1
+    /\ avail \in BOOLEAN /\ lossRep \in BOOLEAN /\ lossT \in BOOLEAN
+    /\ departed \in [rep : BOOLEAN, t : BOOLEAN, valid : BOOLEAN]
+    /\ seq \in Nat
+    /\ latched \in BOOLEAN /\ queued \in BOOLEAN /\ running \in BOOLEAN
+    /\ darkT \in BOOLEAN /\ owed \in BOOLEAN /\ droppedDark \in BOOLEAN
+    /\ treeToLatched \in BOOLEAN
+
+Init ==
+    /\ reads = 0 /\ present = TRUE /\ dropsLeft = 1
+    /\ avail = TRUE /\ lossRep = FALSE /\ lossT = FALSE /\ departed = NoRecord
+    /\ seq = 0 /\ pending = {} /\ lastDecided = Never
+    /\ latched = FALSE /\ applied = Never
+    /\ queued = FALSE /\ running = FALSE
+    /\ darkT = FALSE /\ owed = FALSE /\ droppedDark = FALSE /\ treeToLatched = FALSE
+
+\* Decide an edge: numbered under the cache's lock, delivered later.
+Decide(r, t) ==
+    /\ seq' = seq + 1
+    /\ pending' = pending \cup {Edge(seq + 1, r, t)}
+    /\ lastDecided' = Edge(seq + 1, r, t)
+
+NoEdge == UNCHANGED <<seq, pending, lastDecided>>
+
+\* One read of the device, by the poll loop or a post-call read.
+Read(o) ==
+    /\ present /\ reads < MaxReads
+    /\ reads' = reads + 1
+    /\ IF o = "ok"
+       THEN /\ avail' = TRUE
+            /\ IF lossRep THEN Decide(TRUE, FALSE) ELSE NoEdge
+            /\ lossRep' = FALSE /\ lossT' = FALSE
+            /\ owed' = (owed \/ darkT) /\ darkT' = FALSE
+            /\ droppedDark' = FALSE
+       ELSE IF o = "noreply"
+       \* The provider did not answer: provider loss, not device loss (#301).
+       THEN /\ avail' = FALSE
+            /\ NoEdge /\ UNCHANGED <<lossRep, lossT, owed, darkT, droppedDark>>
+       ELSE LET t == o = "transport" IN
+            /\ avail' = FALSE
+            /\ IF SendsLoss(t)
+               THEN Decide(FALSE, t) /\ lossRep' = TRUE /\ lossT' = t
+               ELSE NoEdge /\ UNCHANGED <<lossRep, lossT>>
+            /\ darkT' = (darkT \/ t)
+            /\ UNCHANGED <<owed, droppedDark>>
+    /\ UNCHANGED <<present, dropsLeft, departed, latched, applied, queued,
+                   running, treeToLatched>>
+
+\* A restart that no longer lists the device (#801, #424).
+Drop ==
+    /\ present /\ dropsLeft > 0
+    /\ present' = FALSE /\ dropsLeft' = dropsLeft - 1
+    /\ IF DropSendsLoss
+       THEN /\ Decide(FALSE, TRUE)
+            /\ departed' = KeepOnDrop(TRUE, TRUE)
+       ELSE /\ NoEdge
+            /\ departed' = KeepOnDrop(lossRep, lossT)
+    /\ droppedDark' = ~avail
+    /\ UNCHANGED <<reads, avail, lossRep, lossT, latched, applied, queued,
+                   running, darkT, owed, treeToLatched>>
+
+\* A later restart that lists it again.
+ReAdd ==
+    /\ ~present
+    /\ present' = TRUE
+    /\ IF departed.valid
+       THEN avail' = FALSE /\ lossRep' = departed.rep /\ lossT' = departed.t
+       ELSE avail' = TRUE /\ lossRep' = FALSE /\ lossT' = FALSE
+    /\ departed' = NoRecord
+    /\ UNCHANGED <<reads, dropsLeft, seq, pending, lastDecided, latched, applied,
+                   queued, running, darkT, owed, droppedDark, treeToLatched>>
+
+\* The latch applies one edge (device_loss_latch.cpp, apply_reachability_edge).
+\* `ask` says whether it asks for a re-assert; the worker queues it once.
+Applies(e) ==
+    IF IsStale(e)
+    THEN IF e.r \/ ~e.t
+         THEN UNCHANGED <<latched, applied, queued>>
+         \* A stale transport loss fails closed, and asks for the re-assert
+         \* the return it lost the race to did not ask for.
+         ELSE LET ask == ~latched /\ applied.r IN
+              /\ latched' = IF ask /\ Release = "return" THEN FALSE ELSE TRUE
+              /\ queued' = (queued \/ ask)
+              /\ UNCHANGED applied
+    ELSE /\ applied' = e
+         /\ IF e.r
+            THEN /\ queued' = (queued \/ latched)
+                 /\ latched' = IF Release = "return" THEN FALSE ELSE latched
+            ELSE /\ latched' = (latched \/ LatchesOn(e))
+                 /\ UNCHANGED queued
+
+\* Deliver a decided edge to the latch, outside the cache's lock.
+Deliver ==
+    \E e \in pending :
+        /\ Delivery = "any" \/ \A f \in pending : e.s <= f.s
+        /\ pending' = pending \ {e}
+        /\ Applies(e)
+        /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed,
+                       seq, lastDecided, running, darkT, owed, droppedDark,
+                       treeToLatched>>
+
+\* The re-assert worker (reissue_worker.cpp): one at a time, in order.
+StartReassert ==
+    /\ queued /\ ~running
+    /\ queued' = FALSE /\ running' = TRUE /\ owed' = FALSE
+    /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
+                   pending, lastDecided, latched, applied, darkT, droppedDark,
+                   treeToLatched>>
+
+FinishReassert ==
+    /\ running
+    /\ running' = FALSE
+    /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
+                   pending, lastDecided, latched, applied, queued, darkT, owed,
+                   droppedDark, treeToLatched>>
+
+\* An operator's MANUAL -> AUTO, at any moment. Without automation there is
+\* no AUTO to enter, and it changes nothing.
+Rearm ==
+    /\ latched' = IF Release = "auto" /\ latched /\ RearmReleases THEN FALSE ELSE latched
+    /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
+                   pending, lastDecided, applied, queued, running, darkT, owed,
+                   droppedDark, treeToLatched>>
+
+\* The tree sends a call to the device, if the router lets it.
+TreeCall ==
+    /\ TreeMayDispatch
+    /\ treeToLatched' = (treeToLatched \/ latched)
+    /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
+                   pending, lastDecided, latched, applied, queued, running, darkT,
+                   owed, droppedDark>>
+
+Next ==
+    \/ \E o \in Outcomes : Read(o)
+    \/ Drop \/ ReAdd \/ Deliver
+    \/ StartReassert \/ FinishReassert
+    \/ Rearm \/ TreeCall
+
+Spec == Init /\ [][Next]_vars
+
+-----------------------------------------------------------------------------
+(* Properties, from #794. "At rest" is every decided edge delivered.       *)
+
+AtRest == pending = {}
+
+\* 1. If the newest edge decided is a transport loss, the device is latched
+\*    once every edge has been delivered, in any order. A re-arm in between
+\*    does not release it (#765).
+LatchedAfterTransportLoss ==
+    (AtRest /\ ~lastDecided.r /\ lastDecided.t) => latched
+
+\* At rest the latch has applied the newest edge decided, so it agrees with
+\* the cache about the device (#403).
+LatchAgreesAtRest == AtRest => applied = lastDecided
+
+\* 2. A device that came back from a transport loss has its safe state
+\*    re-asserted at least once after it came back, unless it has since been
+\*    lost at the transport again: it is latched then, and its next return
+\*    asks for the re-assert.
+ReassertAfterReturn ==
+    (AtRest /\ ~queued /\ ~running /\ ~(~lastDecided.r /\ lastDecided.t)) => ~owed
+
+\* 3. No tree call reaches a latched device.
+NoTreeCallToLatched == ~treeToLatched
+
+\* 5. A device a restart drops while it is not answering is latched (#801).
+DroppedDarkLatched == (AtRest /\ droppedDark) => latched
+
+\* Reachability witnesses: each must fail, or the model is vacuous.
+NeverLatched == ~latched
+NeverReasserted == ~running
+NeverDropped == present
+=============================================================================
