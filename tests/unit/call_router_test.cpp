@@ -21,7 +21,6 @@
 #include <vector>
 
 #include "control/i_actuation_latch.hpp"
-#include "control/i_device_loss_latch.hpp"
 #include "control/mode_manager.hpp"
 #include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
@@ -30,6 +29,7 @@
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
 #include "runtime/config.hpp"
+#include "state/i_device_loss_latch.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -44,7 +44,7 @@ struct StubLatch : anolis::control::IActuationLatch {
 };
 
 // Test double for the per-device loss latch (#285).
-struct StubDeviceLossLatch : anolis::control::IDeviceLossLatch {
+struct StubDeviceLossLatch : anolis::state::IDeviceLossLatch {
     std::set<std::string> handles;
     bool is_latched(const std::string& device_handle) const override { return handles.count(device_handle) != 0; }
     std::vector<std::string> latched() const override { return {handles.begin(), handles.end()}; }

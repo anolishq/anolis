@@ -69,10 +69,10 @@ automation:
 - **If the device refuses the calls, the change to `MANUAL` is refused too.** The
   tree goes on running and can go on heating. Go to `FAULT` or use the software stop.
 - **`FAULT` answers `200 OK` even when the device refused the calls or never answered.**
-  The tree stops, but a relay can still be on, with nothing to turn it off. So look at
-  the relays afterwards. If one is still on, or the device shows no reading, cut
-  its power. The software stop makes the same calls and does say when they failed, with
-  `safe_state_achieved: false`.
+  The tree stops, but a relay can still be on, with nothing to turn it off. The reply
+  lists the calls that failed in `failed_actions`, but look at the relays in any case.
+  If one is still on, or the device shows no reading, cut its power. The software stop
+  makes the same calls and says when they failed with `safe_state_achieved: false`.
 - **`from: MANUAL`** makes every run start from a known state: open mode, both relays
   off. It also runs on the way from `MANUAL` to `IDLE` and `FAULT`.
 - **The `safety` block** is what the software stop uses. The hooks do not replace it,

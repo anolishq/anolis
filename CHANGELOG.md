@@ -45,6 +45,13 @@ commit messages only.
   calling again. It speaks for that request only, not for an earlier try. A
   client that validates responses against an older copy of the OpenAPI file
   refuses the new key.
+- The `200` response of `POST /v0/mode` has `failed_actions`, the mode-transition
+  hook calls of that change that did not succeed, each with `device_handle`,
+  `function`, `error`, `cause` and `may_have_run` (#1184). A change to `FAULT`
+  answered `200` with nothing else when the calls that turn the outputs off had
+  failed, so only the log said that an output may still be on. A call the e-stop
+  latch holds is listed too, with `may_have_run: false`. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
 
 - At startup, and after it restarts a provider, the runtime checks the devices,
   functions and signals the behavior tree names, and the literal `args` of its
@@ -197,6 +204,14 @@ commit messages only.
   do. It also stops on a `runtime.yaml` the installer cannot read, such as one
   with an alias, a quoted key or its `runtime` block on one line, and names the
   part: write it more plainly, or move the file out of the prefix.
+- **Breaking:** a run's `params` and a marker's `payload` nested deeper than 64
+  levels are refused with `400` (#1182). The object itself is the first level. A
+  release build crashed on a depth of about 65,000 to 75,000, without running a
+  hook or a safe state, so an output could stay on. A value just below that was
+  stored, and could then crash the runtime at each start. A record that an older
+  release stored deeper than 64 levels is now skipped. A run with no record left
+  to read is not listed, and an event is left out of its run's events. The log
+  names the run, and the record stays in its file.
 - **Breaking:** a `CallDevice` node whose calls are refused or fail
   `automation.max_consecutive_call_failures` times in a row, 3 by default, puts
   the runtime in `FAULT`, whatever other nodes do (#1177). Failures were counted
@@ -210,6 +225,12 @@ commit messages only.
 
 ### Fixed
 
+- A device that comes back from a transport loss has its safe state re-asserted
+  (#1164). When a read the device answered with an error followed its return,
+  and the poll thread and a call's own read handled the three, the re-assert
+  could be skipped, and `MANUAL -> AUTO` then released a device that might still
+  be running its last command. Each device's loss is now kept in one place, told
+  of each read in the order the reads were decided (#1165).
 - Telemetry with a device, signal, provider, parameter or runtime name that ends
   in a backslash is stored (#1029). InfluxDB refused the whole batch it was in.
   In InfluxDB a backslash at the end of a name, or just before a comma, an equals

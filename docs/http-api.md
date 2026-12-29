@@ -342,7 +342,9 @@ Notes:
 ### Automation and parameters
 
 1. `GET /v0/mode`
-2. `POST /v0/mode`
+2. `POST /v0/mode` - the reply lists the hook calls that did not succeed in
+   `failed_actions` (see [automation.md](automation.md)). `200` does not say
+   that a hook's calls worked.
 3. `GET /v0/parameters`
 4. `POST /v0/parameters`
 5. `GET /v0/automation/tree` - the definition the runtime loaded, not a
@@ -382,6 +384,13 @@ tied to a run by its time window.
 6. `POST /v0/runs/{run_id}/events` - add an operator marker: `type` (required,
    your own vocabulary, such as `feed` or `sample`), optional `payload` object
    and `occurred_at_epoch_ms`. Returns `409` on a closed run.
+
+A run's `params` and a marker's `payload` may be nested 64 levels deep. The
+object itself is the first level, and each object or array inside another adds
+one. A deeper one is refused with `400`. An older release may have stored one:
+that record is skipped. A run with no record left to read is not listed, and an
+event is left out of its run's events, which shows as a gap in `sequence`. The log
+names the run, and the record stays in its file.
 
 Without a run journal, every `/v0/runs` route answers `503` UNAVAILABLE.
 `status.message` is `Run registry unavailable: <reason>` when the runtime knows

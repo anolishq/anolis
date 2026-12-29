@@ -50,6 +50,32 @@ std::string join_refusals(const std::vector<std::string> &refusals) {
     }
     return joined;
 }
+
+// Gives a hook call that did not succeed to the client that asked for this mode
+// change, if one did (#1184). Never throws: that would end the hook callback, and
+// FAULT's remaining calls with it. The caller logs the failure in any case.
+void note_failed_hook(const ModeTransitionCallConfig &call, const control::CallResult &result) noexcept {
+    try {
+        if (auto *failed = automation::ModeManager::failed_hook_calls(); failed != nullptr) {
+            failed->push_back({call.device_handle,
+                               call.function_name.empty() ? std::to_string(call.function_id) : call.function_name,
+                               result.error_message, control::cause_of(result), result.may_have_been_written});
+        }
+    } catch (...) {
+        return;  // out of memory: the list is one short
+    }
+}
+
+// The same for a FAULT-entry call the e-stop latch holds, which is not made.
+void note_held_hook(const ModeTransitionCallConfig &call) noexcept {
+    try {
+        control::CallResult not_made{};
+        not_made.error_message = "Not made: the e-stop latch holds actuation (POST /v0/estop/clear releases it)";
+        note_failed_hook(call, not_made);
+    } catch (...) {
+        return;  // as above
+    }
+}
 #endif
 
 // One line for the FAULT-entry hook calls the e-stop latch held, in place of a
@@ -213,6 +239,20 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     state_cache_ = std::make_unique<state::StateCache>(*registry_, config_.polling.interval_ms,
                                                        &SignalHandler::is_shutdown_requested);
 
+    // Each device's loss and its latch (#285, #1165), which the cache tells
+    // under its lock. The latch blocks the behaviour tree from re-commanding a
+    // device that went unreachable, until an operator deliberately re-enters
+    // AUTO. Without automation nothing can enter AUTO, so a return releases it
+    // (#565).
+#if ANOLIS_ENABLE_AUTOMATION
+    const bool has_auto = config_.automation.enabled;
+#else
+    const bool has_auto = false;
+#endif
+    device_loss_book_ = std::make_unique<state::DeviceLossBook>(has_auto ? state::DeviceLossBook::Release::OnAuto
+                                                                         : state::DeviceLossBook::Release::OnReturn);
+    state_cache_->set_device_loss_book(device_loss_book_.get());
+
     // Wire event emitter to state cache
     state_cache_->set_event_emitter(event_emitter_);
 
@@ -227,9 +267,8 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     safe_state_controller_->set_provider_turns(&provider_turns_);
     // The ladder leaves out a device the device-loss latch holds for a
     // transport loss: its return re-asserts the safe state (#679).
-    safe_state_controller_->set_unreachable_probe([this](const std::string &handle) {
-        return device_loss_latch_ != nullptr && device_loss_latch_->is_transport_lost(handle);
-    });
+    safe_state_controller_->set_unreachable_probe(
+        [this](const std::string &handle) { return device_loss_book_->is_transport_lost(handle); });
     // The latch survives a restart: one file per machine under data_dir, keyed
     // by the config file's directory (#482). Restored here, before providers
     // start and long before HTTP opens.
@@ -252,21 +291,8 @@ bool Runtime::init_core_services(std::string & /*error*/) {
         safe_state_controller_->attach_latch_store(std::move(store));
     }
 
-    // Per-device loss latch (#285). Blocks the behaviour tree from re-commanding
-    // a device that went unreachable, until an operator deliberately re-enters
-    // AUTO. Owned here rather than by StateCache because `anolis_control` links
-    // `anolis_state` and not the reverse; StateCache reaches it through the
-    // reachability sink wired below.
-    // Without automation nothing can enter AUTO, so a return releases it (#565).
-#if ANOLIS_ENABLE_AUTOMATION
-    const bool has_auto = config_.automation.enabled;
-#else
-    const bool has_auto = false;
-#endif
-    device_loss_latch_ = std::make_unique<control::DeviceLossLatch>(
-        has_auto ? control::DeviceLossLatch::Release::OnAuto : control::DeviceLossLatch::Release::OnReturn);
-    call_router_->set_device_loss_latch(device_loss_latch_.get());
-    wire_device_loss_latch();
+    call_router_->set_device_loss_latch(device_loss_book_.get());
+    wire_device_loss_book();
     wire_stop_chain();
 
     // Create provider supervisor
@@ -841,11 +867,11 @@ bool Runtime::init_automation(std::string &error) {
             if (prev != automation::RuntimeMode::MANUAL || next != automation::RuntimeMode::AUTO) {
                 return;
             }
-            const auto released = device_loss_latch_->release_reachable();
+            const auto released = device_loss_book_->rearm();
             for (const auto &handle : released) {
                 LOG_WARN("[Runtime] re-armed " << handle << " for automation (MANUAL -> AUTO)");
             }
-            for (const auto &handle : device_loss_latch_->latched()) {
+            for (const auto &handle : device_loss_book_->latched()) {
                 LOG_WARN("[Runtime] " << handle << " stays latched: still unreachable at MANUAL -> AUTO");
             }
             if (!released.empty()) {
@@ -894,6 +920,7 @@ bool Runtime::init_automation(std::string &error) {
                         // (#251). Not made, so not reported as failures (#648).
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
+                            note_held_hook(call);
                             continue;
                         }
                         // A hook on an entry to FAULT makes outputs safe, so it
@@ -901,6 +928,7 @@ bool Runtime::init_automation(std::string &error) {
                         // while it waited and nothing of it was written (#1131).
                         const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
+                            note_failed_hook(call, result);
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
                             hook_msg << "Before-transition hook failed (" << automation::mode_to_string(prev) << " -> "
@@ -953,6 +981,7 @@ bool Runtime::init_automation(std::string &error) {
                         request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
+                            note_held_hook(call);
                             continue;
                         }
                         // A hook on an entry to FAULT makes outputs safe, so it
@@ -960,6 +989,7 @@ bool Runtime::init_automation(std::string &error) {
                         // while it waited and nothing of it was written (#1131).
                         const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
+                            note_failed_hook(call, result);
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
                             hook_msg << "After-transition hook failed (" << automation::mode_to_string(prev) << " -> "
@@ -1136,7 +1166,7 @@ bool Runtime::init_http(std::string &error) {
         // the status snapshot) regardless of automation.
         dependencies.safe_state = safe_state_controller_.get();
         // Latched devices are reported on GET /v0/runtime/status (#285).
-        dependencies.device_loss_latch = device_loss_latch_.get();
+        dependencies.device_loss_latch = device_loss_book_.get();
         dependencies.stop_chain = stop_chain_.get();
         if (config_.automation.enabled) {
             // Worked out once per published inventory, not per request (#1131).
@@ -1437,36 +1467,51 @@ void Runtime::shutdown() {
         state_cache_->stop_polling();
     }
 
-    // After everything that delivers reachability edges has stopped, and
-    // while the providers are still up: re-asserts still queued run now.
-    if (reissue_worker_) {
-        reissue_worker_->stop();
+    // After polling, which tells the book of returns, has stopped, and while
+    // the providers are still up: re-asserts still due run now.
+    if (device_loss_book_) {
+        device_loss_book_->stop();
+    }
+    if (reassert_thread_.joinable()) {
+        reassert_thread_.join();
     }
 
     // Provider cleanup handled by ProviderRegistry destructor
     provider_registry_.clear();
 }
 
-void Runtime::wire_device_loss_latch() {
-    // The latch applies each edge by its number (#403) and asks for a
-    // re-issue of the device's declared safe state when a latched device
-    // returns; it is re-asserted ONCE, in whatever mode we are in.
+void Runtime::wire_device_loss_book() {
+    // Logged outside the cache's lock: whether a loss was expected is asked of
+    // the stop chain (#483). The latch engages either way.
+    state_cache_->set_latch_engaged_sink([this](const std::string &device_handle) {
+        const auto expected = expected_loss_ ? expected_loss_(device_handle) : std::nullopt;
+        const auto line = state::latch_engaged_line(device_handle, device_loss_book_->release(), expected);
+        if (expected) {
+            LOG_INFO(line);
+        } else {
+            LOG_WARN(line);
+        }
+    });
+
+    // A latched device's return makes the re-issue of its declared safe state
+    // due in the book; it is re-asserted ONCE, in whatever mode we are in.
     //
-    // A device that rebooted is already at its power-on default and
-    // these calls are harmless. A device that returned WITHOUT
-    // rebooting -- a bus outage shorter than the firmware watchdog --
-    // is still running its last command, and the latch now refuses the
-    // tree's next command to it, including a stop. Leaving that running
-    // would be worse than the behaviour this latch replaces.
+    // A device that rebooted is already at its power-on default and these
+    // calls are harmless. A device that returned WITHOUT rebooting -- a bus
+    // outage shorter than the firmware watchdog -- is still running its last
+    // command, and the latch now refuses the tree's next command to it,
+    // including a stop. Leaving that running would be worse than the behaviour
+    // this latch replaces.
     //
-    // The re-assert never runs on the thread that delivered the edge (#427).
-    // That can be CallRouter's post-call read, which held the router's lock
-    // for the provider until #1117, and the re-assert goes back through
-    // CallRouter to the same provider. No thread starts a re-assert while it
-    // holds a turn (kernel RFC, D6); the worker holds none when it starts one.
-    reissue_worker_ = std::make_unique<control::ReissueWorker>(
-        [this](const std::string &device_handle) { reissue_safe_state_for(device_handle); });
-    state_cache_->set_device_reachability_sink(control::make_reachability_sink(*device_loss_latch_, *reissue_worker_));
+    // The re-assert never runs on the thread that read the return (#427).
+    // That can be CallRouter's post-call read, and the re-assert goes back
+    // through CallRouter to the same provider. No thread starts a re-assert
+    // while it holds a turn (kernel RFC, D6); this one holds none when it
+    // starts one.
+    reassert_thread_ = std::thread([this] {
+        state::run_reasserts(*device_loss_book_,
+                             [this](const std::string &device_handle) { reissue_safe_state_for(device_handle); });
+    });
 }
 
 void Runtime::wire_stop_chain() {
@@ -1481,14 +1526,14 @@ void Runtime::wire_stop_chain() {
         return;
     }
     safe_state_controller_->set_clear_guard([this] { return stop_chain_->clear_refusal(); });
-    device_loss_latch_->set_expected_loss([this, signal = config_.safety.stop_chain.status->signal](
-                                              const std::string &device_handle) -> std::optional<std::string> {
+    expected_loss_ = [this, signal = config_.safety.stop_chain.status->signal](
+                         const std::string &device_handle) -> std::optional<std::string> {
         if (stop_chain_->snapshot().state != control::StopChainState::InForce ||
             !stop_chain_->in_scope(device_handle)) {
             return std::nullopt;
         }
         return "the emergency stop in force (" + signal + ")";
-    });
+    };
 }
 
 void Runtime::warn_stop_chain_config() const {
@@ -1637,7 +1682,7 @@ void Runtime::reissue_safe_state_for(const std::string &device_handle) {
                               << control::safe_state_kind_to_string(result.kind)
                               << " safe-state call(s), safe_state_achieved="
                               << (result.safe_state_achieved ? "true" : "false")
-                              << (device_loss_latch_->release() == control::DeviceLossLatch::Release::OnAuto
+                              << (device_loss_book_->release() == state::DeviceLossBook::Release::OnAuto
                                       ? ". It stays latched until MANUAL -> AUTO."
                                       : ""));
     } else {

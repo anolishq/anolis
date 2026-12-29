@@ -240,7 +240,7 @@ TEST(RuntimeZeroDevicesTest, ARestartThatDropsAPolledDeviceLatchesItWithoutAPoll
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    const auto latched = runtime.get_device_loss_latch().latched();
+    const auto latched = runtime.get_device_loss_book().latched();
     std::raise(SIGTERM);
     loop.join();
     runtime.shutdown();

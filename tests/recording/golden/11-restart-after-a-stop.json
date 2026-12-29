@@ -235,6 +235,7 @@
     "mode": "MANUAL"
    },
    "reply": {
+    "failed_actions": [],
     "mode": "MANUAL",
     "status": {
      "code": "OK",
