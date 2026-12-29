@@ -1202,9 +1202,22 @@ bool Runtime::init_telemetry(std::string & /*error*/) {
                                                       config_.health.staleness.warn_after_ms,
                                                       config_.health.staleness.stale_after_ms};
                 health_policy.excluded_signals = config_.health.excluded_signals;
+                telemetry::HealthSnapshotTask::AutomationHealthSource automation_health;
+#if ANOLIS_ENABLE_AUTOMATION
+                if (bt_runtime_) {
+                    automation_health = [engine =
+                                             bt_runtime_.get()]() -> std::optional<telemetry::AutomationHealthRow> {
+                        const auto view = engine->status();
+                        if (!view.tick_lateness) {
+                            return std::nullopt;
+                        }
+                        return telemetry::AutomationHealthRow{automation::to_string(view.status), *view.tick_lateness};
+                    };
+                }
+#endif
                 health_snapshot_task_ = std::make_unique<telemetry::HealthSnapshotTask>(
                     config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *state_cache_,
-                    supervisor_.get(), *telemetry_sink_, std::move(health_policy));
+                    supervisor_.get(), *telemetry_sink_, std::move(health_policy), std::move(automation_health));
                 health_snapshot_task_->start();
             }
         }

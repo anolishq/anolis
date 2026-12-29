@@ -40,7 +40,7 @@ Welcome to the Anolis documentation! Use this file as the canonical documentatio
 11. [rfcs/derived-signals.md](rfcs/derived-signals.md) - Accepted for a first version, whose signals are read and not acted on: signals computed from other signals. Nothing implemented.
 12. [rfcs/controller-loss.md](rfcs/controller-loss.md) - Accepted: what a provider does when it loses its controller, and who may actuate until an operator recovers. Stage 1's provider side is implemented in the C++ SDK and the sim provider; tracked under #985.
 13. [rfcs/kernel.md](rfcs/kernel.md) - Accepted: the part of the runtime that decides whether a command may reach a device, as a library that knows nothing of protobuf, files, HTTP or processes. Steps 0 to 5 are done; tracked under #1009.
-14. [rfcs/control-placement.md](rfcs/control-placement.md) - Accepted, not implemented: which layer executes a function and which owns its policy or knowledge, from the timing it needs and the failures it must survive. Tracked under #1090.
+14. [rfcs/control-placement.md](rfcs/control-placement.md) - Accepted, not implemented except its tick lateness metric: which layer executes a function and which owns its policy or knowledge, from the timing it needs and the failures it must survive. Tracked under #1090.
 
 ## Contributor Reference
 

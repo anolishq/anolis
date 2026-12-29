@@ -4,7 +4,8 @@
  * @file health_line_protocol.hpp
  * @brief InfluxDB line-protocol formatting for health snapshots (#203).
  *
- * Formats `health::ProviderHealthSnapshot` into two measurements:
+ * Formats `health::ProviderHealthSnapshot` into two measurements,
+ * and the automation status into a third:
  *
  * - anolis_provider_health
  *   Tags: runtime_name, provider_id
@@ -19,6 +20,11 @@
  *           fault_signal_count (only once the device has been polled), plus
  *           allowlisted provider-reported metrics.
  *
+ * - anolis_automation_health
+ *   Tags: runtime_name
+ *   Fields: execution_status and the tick lateness fields of
+ *           `GET /v0/automation/status` (#1106).
+ *
  * Provider-reported metrics arrive as an untyped string->string map. Only
  * keys in the allowlists below are written, parsed strictly to their declared
  * type; unknown keys and unparseable values are skipped so schema and series
@@ -30,11 +36,13 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "../automation/tick_lateness.hpp"
 #include "../health/health_metrics.hpp"
 #include "../health/health_snapshot.hpp"
 #include "influx_sink.hpp"  // escape_tag / escape_field_string
@@ -225,6 +233,23 @@ inline std::vector<std::string> format_health_lines(const health::ProviderHealth
     }
 
     return lines;
+}
+
+/// The automation status as the anolis_automation_health row carries it (#1106).
+struct AutomationHealthRow {
+    std::string execution_status;
+    automation::TickLatenessView tick_lateness;
+};
+
+inline std::string format_automation_health_line(const AutomationHealthRow &row, const std::string &runtime_name,
+                                                 int64_t timestamp_ms) {
+    const auto &late = row.tick_lateness;
+    return std::format(
+        "anolis_automation_health,runtime_name={} execution_status=\"{}\",period_ms={}i,window_ticks={}i,p50_ms={},"
+        "p99_ms={},max_ms={},ticks={}i,missed_ticks={}i,run_max_ms={},overdue_ms={} {}",
+        escape_tag(runtime_name), escape_field_string(row.execution_status), late.period_ms, late.window_ticks,
+        late.p50_ms, late.p99_ms, late.max_ms, late.ticks, late.missed_ticks, late.run_max_ms, late.overdue_ms,
+        timestamp_ms);
 }
 
 }  // namespace telemetry

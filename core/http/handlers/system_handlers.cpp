@@ -647,6 +647,9 @@ void HttpServer::handle_get_automation_status(const httplib::Request &, httplib:
     }
     response["call_failures"] = call_failures;
 
+    // How late this run's ticks started (#1106), null until it has ticked.
+    response["tick_lateness"] = view.tick_lateness ? encode_tick_lateness(*view.tick_lateness) : nullptr;
+
     if (!execution_reason.empty()) {
         response["execution_reason"] = execution_reason;
     }

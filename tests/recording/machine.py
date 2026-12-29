@@ -183,7 +183,15 @@ STOP_CHAIN = {"status": {"signal": f"{PROVIDER_ID}/estop0/open"}, "devices": [f"
 
 
 def config(
-    provider: Path, script: Path, log: Path, port: int, data_dir: Path, *, stop_chain: bool = False, hooks: bool = True
+    provider: Path,
+    script: Path,
+    log: Path,
+    port: int,
+    data_dir: Path,
+    *,
+    stop_chain: bool = False,
+    hooks: bool = True,
+    influx_url: str = "",
 ) -> dict[str, Any]:
     settings: dict[str, Any] = {
         "runtime": {"name": "recording", "data_dir": data_dir.as_posix()},
@@ -239,6 +247,12 @@ def config(
     }
     if not hooks:
         del settings["automation"]["mode_transition_hooks"]
+    if influx_url:
+        settings["telemetry"] = {
+            "enabled": True,
+            "health_interval_ms": 100,
+            "influxdb": {"url": influx_url, "org": "test", "bucket": "test", "flush_interval_ms": 100},
+        }
     if stop_chain:
         settings["safety"]["stop_chain"] = STOP_CHAIN
     return settings
