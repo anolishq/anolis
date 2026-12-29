@@ -28,7 +28,11 @@ namespace state {
 
 namespace {
 constexpr auto kOutageLogInterval = std::chrono::seconds(30);
-}
+constexpr auto kReadFailureLogInterval = std::chrono::seconds(60);
+// Different messages one device can have logged at once within an interval. A
+// message with a value in it differs on every read, and must not defeat the limit.
+constexpr size_t kMaxReadFailureMessages = 4;
+}  // namespace
 
 // CachedSignalValue methods
 bool CachedSignalValue::is_stale(std::chrono::milliseconds timeout, std::chrono::system_clock::time_point now) const {
@@ -50,14 +54,16 @@ std::chrono::milliseconds CachedSignalValue::age(std::chrono::system_clock::time
 }
 
 // StateCache implementation
-StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms, bool (*shutting_down)())
+StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms, bool (*shutting_down)(),
+                       std::chrono::steady_clock::time_point (*read_log_clock)())
     : registry_(registry),
       event_emitter_(nullptr),
       polling_active_(false),
       initialized_(false),
       preinit_poll_warning_emitted_(false),
       poll_interval_(poll_interval_ms),
-      shutting_down_(shutting_down != nullptr ? shutting_down : [] { return false; }) {}
+      shutting_down_(shutting_down != nullptr ? shutting_down : [] { return false; }),
+      read_log_clock_(read_log_clock != nullptr ? read_log_clock : [] { return std::chrono::steady_clock::now(); }) {}
 
 StateCache::~StateCache() { stop_polling(); }
 
@@ -551,7 +557,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         if (shutting_down) {
             LOG_DEBUG("[StateCache] ReadSignals failed for " << device_id << " during shutdown: " << failure.message);
         } else {
-            LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << failure.message);
+            log_read_failure(provider_id, device_id, failure.message);
         }
 
         // In-band or out-of-band? An in-band failure means the PROVIDER
@@ -614,10 +620,81 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         return false;
     }
 
+    log_read_recovery(device_handle);
+
     // Update cache (with change detection and event emission)
     update_device_state(device_handle, provider_id, device_id, read.value());
 
     return true;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void StateCache::log_read_failure(const std::string &provider_id, const std::string &device_id,
+                                  const std::string &message) {
+    const std::string device_handle = provider_id + "/" + device_id;
+    const auto now = read_log_clock_();
+    bool is_new = false;
+    std::uint64_t failed_since_log = 0;
+    std::chrono::duration<double> since_log{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto &state = read_failure_log_state_[device_handle];
+        const bool starts_outage = state.failed_reads == 0;
+        if (starts_outage) {
+            state.first_failure = now;
+        }
+        ++state.failed_reads;
+        ++state.failed_since_log;
+
+        // One not seen for an interval is new again, unless this outage is
+        // still failing with it: polls can be further apart than that.
+        std::erase_if(state.messages, [&](const auto &entry) {
+            return (starts_outage || entry.first != message) && now - entry.second >= kReadFailureLogInterval;
+        });
+        if (const auto known = state.messages.find(message); known != state.messages.end()) {
+            known->second = now;
+        } else if (state.messages.size() < kMaxReadFailureMessages) {
+            state.messages.emplace(message, now);
+            is_new = true;
+        }
+
+        if (!is_new && now - state.last_log_time < kReadFailureLogInterval) {
+            return;
+        }
+        failed_since_log = state.failed_since_log;
+        since_log = now - state.last_log_time;
+        state.last_log_time = now;
+        state.failed_since_log = 0;
+        state.logged = true;
+    }
+
+    if (is_new) {
+        LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << message);
+    } else {
+        LOG_ERROR(
+            std::format("[StateCache] ReadSignals failed again for {}: {} ({} failed read(s) in the last {:.1f} s)",
+                        device_handle, message, failed_since_log, since_log.count()));
+    }
+}
+
+void StateCache::log_read_recovery(const std::string &device_handle) {
+    std::uint64_t failed_reads = 0;
+    std::chrono::duration<double> gone{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = read_failure_log_state_.find(device_handle);
+        if (it == read_failure_log_state_.end()) {
+            return;
+        }
+        auto &state = it->second;
+        failed_reads = std::exchange(state.failed_reads, 0);
+        if (!std::exchange(state.logged, false)) {
+            return;
+        }
+        gone = read_log_clock_() - state.first_failure;
+    }
+    LOG_INFO(std::format("[StateCache] {} is read again after {:.1f} s and {} failed read(s)", device_handle,
+                         gone.count(), failed_reads));
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

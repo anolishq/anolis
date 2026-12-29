@@ -40,6 +40,14 @@ commit messages only.
 
 ### Fixed
 
+- A device that stays unreachable, or fails every other read, no longer fills
+  the log (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600
+  lines an hour at one poll a second. Now a failure is logged at once if its
+  message is new or not seen for a minute, and repeats become one ERROR line a
+  minute with the number of failed reads. The first good read after a logged
+  failure logs how long the device was gone and how many reads failed. At most
+  four different messages from a device count as new within a minute, so
+  messages that carry a changing value are limited too.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

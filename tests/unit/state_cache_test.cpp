@@ -635,6 +635,270 @@ TEST_F(StateCacheShutdownTest, ReadFailureAfterShutdownIsNotAnErrorOrALoss) {
 }
 
 //=============================================================================
+// Repeated read failures in the log (#1144)
+//
+// A device that stays unreachable is polled for as long as it is gone. Its
+// first failure, a changed message and its return are logged when they happen;
+// the repeats in between are counted into one line a minute. Time is a clock
+// the test moves, given to StateCache at construction.
+//=============================================================================
+
+namespace {
+
+std::chrono::steady_clock::time_point read_log_now;
+std::chrono::steady_clock::time_point test_read_log_clock() { return read_log_now; }
+
+std::vector<std::string> lines_with(const std::string &log, const std::string &text) {
+    std::vector<std::string> found;
+    std::istringstream in(log);
+    for (std::string line; std::getline(in, line);) {
+        if (line.find(text) != std::string::npos) {
+            found.push_back(line);
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+class StateCacheReadFailureLogTest : public StateCacheShutdownTest {
+protected:
+    void SetUp() override {
+        StateCacheShutdownTest::SetUp();
+        read_log_now = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+        state_cache = std::make_unique<state::StateCache>(*registry, 100, &test_shutting_down, &test_read_log_clock);
+        ASSERT_TRUE(state_cache->initialize());
+        EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([this] { return provider_up; }));
+        EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+            .WillRepeatedly(Invoke([this](const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
+                                          anolis::deviceprovider::v1::Status_Code &status) {
+                status = mock_provider->own_failure ? anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE
+                                                    : anolis::deviceprovider::v1::Status_Code_CODE_OK;
+                return !mock_provider->own_failure;
+            }));
+    }
+
+    // One poll, whose read fails with `message`, or succeeds when it is empty.
+    // The clock then moves on, so consecutive polls are `step` apart.
+    std::string poll(const std::string &message, std::chrono::milliseconds step = std::chrono::seconds(1)) {
+        mock_provider->own_failure.reset();
+        if (!message.empty()) {
+            mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::Unavailable, message};
+        }
+        const std::string log = poll_once_capturing_log(*state_cache, *provider_registry);
+        read_log_now += step;
+        return log;
+    }
+
+    bool provider_up = true;
+};
+
+TEST_F(StateCacheReadFailureLogTest, AnHourUnreachableLogsALineAMinuteAndTheReturn) {
+    std::string log = poll("no ack");
+    EXPECT_EQ(lines_with(log, "[ERROR] [StateCache] ReadSignals failed for dev1: no ack").size(), 1U) << log;
+
+    std::string repeats;
+    for (int i = 1; i < 60; ++i) {
+        repeats += poll("no ack");
+    }
+    EXPECT_EQ(repeats, "") << "a repeat was logged within the minute";
+
+    for (int i = 60; i < 3600; ++i) {
+        log += poll("no ack");
+    }
+    EXPECT_EQ(lines_with(log, "dev1").size(), 60U) << log;
+    // Every summary covers the 60 reads since the line before it.
+    EXPECT_EQ(lines_with(log,
+                         "[ERROR] [StateCache] ReadSignals failed again for sim0/dev1: no ack (60 failed read(s) "
+                         "in the last 60.0 s)")
+                  .size(),
+              59U)
+        << log;
+
+    const std::string back = poll("");
+    EXPECT_EQ(
+        lines_with(back, "[INFO]  [StateCache] sim0/dev1 is read again after 3600.0 s and 3600 failed read(s)").size(),
+        1U)
+        << back;
+    EXPECT_EQ(poll(""), "") << "the return is logged once";
+}
+
+TEST_F(StateCacheReadFailureLogTest, ADifferentMessageIsLoggedAtOnce) {
+    poll("no ack");
+    poll("no ack");
+    std::string log = poll("bus timeout");
+    EXPECT_EQ(lines_with(log, "[ERROR] [StateCache] ReadSignals failed for dev1: bus timeout").size(), 1U) << log;
+
+    // One not seen for a minute is news again.
+    for (int i = 0; i < 90; ++i) {
+        poll("bus timeout");
+    }
+    log = poll("no ack");
+    EXPECT_EQ(lines_with(log, "ReadSignals failed for dev1: no ack").size(), 1U) << log;
+
+    log = poll("");
+    EXPECT_EQ(lines_with(log, "after 94.0 s and 94 failed read(s)").size(), 1U) << log;
+}
+
+// A flaky bus fails every other read. A good read in between does not make the
+// same failure news, so this logs less than a line for each failed read.
+TEST_F(StateCacheReadFailureLogTest, ADeviceThatFailsEveryOtherReadIsLimited) {
+    std::string log;
+    for (int i = 0; i < 1800; ++i) {
+        log += poll("no ack");
+        log += poll("");
+    }
+    const size_t lines = lines_with(log, "dev1").size();
+    RecordProperty("lines_in_an_hour", static_cast<int>(lines));
+    EXPECT_EQ(lines, 120U) << "1800 reads failed";
+    // Only a failure that was logged has a return.
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 1.0 s and 1 failed read(s)").size(), 60U);
+    EXPECT_EQ(lines_with(log, "failed again for sim0/dev1: no ack (30 failed read(s) in the last 60.0 s)").size(), 59U);
+}
+
+TEST_F(StateCacheReadFailureLogTest, AFailureAfterAQuietMinuteIsLoggedAtOnce) {
+    poll("no ack");
+    poll("");
+    EXPECT_EQ(poll("no ack"), "") << "the same failure within the minute was logged";
+    for (int i = 0; i < 60; ++i) {
+        EXPECT_EQ(poll(""), "") << "a return was logged for a failure that was not";
+    }
+    std::string log = poll("no ack");
+    EXPECT_EQ(lines_with(log, "[ERROR] [StateCache] ReadSignals failed for dev1: no ack").size(), 1U) << log;
+    log = poll("");
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 1.0 s and 1 failed read(s)").size(), 1U) << log;
+}
+
+TEST_F(StateCacheReadFailureLogTest, ANewMessageSoonAfterAReturnIsLoggedAtOnce) {
+    poll("no ack");
+    poll("");
+    std::string log = poll("bus timeout");
+    EXPECT_EQ(lines_with(log, "ReadSignals failed for dev1: bus timeout").size(), 1U) << log;
+    log = poll("");
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 1.0 s and 1 failed read(s)").size(), 1U) << log;
+}
+
+// An outage that starts as a repeat has no line of its own yet. It gets the
+// summary when the minute is up, and its return speaks of it alone.
+TEST_F(StateCacheReadFailureLogTest, ALongOutageSoonAfterAnotherGetsItsSummaryAndItsOwnReturn) {
+    poll("no ack");  // 0 s
+    poll("no ack");
+    poll("no ack");
+    poll("");  // 3 s
+    std::string log;
+    for (int i = 4; i < 60; ++i) {
+        log += poll("no ack");
+    }
+    EXPECT_EQ(log, "");
+    log = poll("no ack");  // 60 s
+    EXPECT_EQ(lines_with(log, "failed again for sim0/dev1: no ack (59 failed read(s) in the last 60.0 s)").size(), 1U)
+        << log;
+    for (int i = 61; i < 104; ++i) {
+        poll("no ack");
+    }
+    log = poll("");  // 104 s
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 100.0 s and 100 failed read(s)").size(), 1U) << log;
+}
+
+// A provider's message can depend on the step that failed, so one outage can
+// alternate between two. Each is new once.
+TEST_F(StateCacheReadFailureLogTest, AlternatingMessagesAreLoggedOnceEachThenCounted) {
+    std::string log;
+    for (int i = 0; i < 3600; ++i) {
+        log += poll(i % 2 == 0 ? "write failed" : "read timed out");
+    }
+    EXPECT_EQ(lines_with(log, "ReadSignals failed for dev1: write failed").size(), 1U) << log;
+    EXPECT_EQ(lines_with(log, "ReadSignals failed for dev1: read timed out").size(), 1U) << log;
+    EXPECT_LE(lines_with(log, "dev1").size(), 61U) << log;
+}
+
+// A message with a value in it is a different one each time. It gets a few
+// lines a minute, not one a read.
+TEST_F(StateCacheReadFailureLogTest, AMessageThatChangesOnEveryReadIsStillLimited) {
+    std::string log;
+    for (int i = 0; i < 3600; ++i) {
+        log += poll("register reads " + std::to_string(i));
+    }
+    EXPECT_GE(lines_with(log, "dev1").size(), 60U) << log;
+    EXPECT_LE(lines_with(log, "dev1").size(), 300U) << log;
+}
+
+// Polls further apart than the minute: each read is a line, and none claims a
+// message is new.
+TEST_F(StateCacheReadFailureLogTest, PollsSlowerThanTheLimitStillSummarise) {
+    poll("no ack", std::chrono::minutes(2));
+    const std::string log = poll("no ack", std::chrono::minutes(2));
+    EXPECT_EQ(lines_with(log, "failed again for sim0/dev1: no ack (1 failed read(s) in the last 120.0 s)").size(), 1U)
+        << log;
+}
+
+TEST_F(StateCacheReadFailureLogTest, AFailureDuringShutdownIsNotCountedAndHasNoReturn) {
+    request_shutdown();
+    EXPECT_EQ(poll("provider exited"), "");
+    host_shutting_down.store(false);
+    EXPECT_EQ(poll(""), "") << "a return was logged for a failure never reported";
+}
+
+TEST_F(StateCacheReadFailureLogTest, AHealthyDeviceLogsNoReturn) {
+    EXPECT_EQ(poll(""), "");
+    EXPECT_EQ(poll(""), "");
+}
+
+// A restart rebuilds the device's state. The device has been gone since before
+// it, so its return says so, and its repeats stay repeats.
+TEST_F(StateCacheReadFailureLogTest, AProviderRestartDoesNotEndTheOutage) {
+    poll("no ack");
+    provider_up = false;
+    poll("no ack");
+    provider_up = true;
+    state_cache->rebuild_poll_configs("sim0");
+    std::string log = poll("no ack");
+    EXPECT_EQ(lines_with(log, "ReadSignals").size(), 0U) << log;
+    log = poll("");
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 3.0 s and 2 failed read(s)").size(), 1U) << log;
+}
+
+// A device dropped by a restart logs nothing while it is away. Lost before it
+// went, its return ends that outage; healthy, it comes back as a new device.
+TEST_F(StateCacheReadFailureLogTest, ARemovedDeviceThatComesBackEndsOnlyAnOutageThatWasLogged) {
+    const auto remove_and_return = [this] {
+        registry->commit_provider_devices("sim0", {}, true);
+        state_cache->rebuild_poll_configs("sim0");
+        EXPECT_EQ(poll(""), "");
+        RegisterMockDevice();
+        state_cache->rebuild_poll_configs("sim0");
+    };
+    poll("no ack");
+    remove_and_return();
+    const std::string log = poll("");
+    EXPECT_EQ(lines_with(log, "sim0/dev1 is read again after 2.0 s and 1 failed read(s)").size(), 1U) << log;
+
+    remove_and_return();
+    EXPECT_EQ(poll(""), "") << "a return was logged for a device that had not failed";
+}
+
+// The poll loop and a read after a call count into one record.
+TEST_F(StateCacheReadFailureLogTest, ReadsOnTwoThreadsShareTheLimit) {
+    mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::Unavailable, "no ack"};
+    std::ostringstream captured;
+    std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
+    std::thread after_call([this] {
+        for (int i = 0; i < 500; ++i) {
+            state_cache->poll_device_now("sim0/dev1", *provider_registry);
+        }
+    });
+    for (int i = 0; i < 500; ++i) {
+        state_cache->poll_once(*provider_registry);
+    }
+    after_call.join();
+    std::cerr.rdbuf(old);
+    EXPECT_EQ(lines_with(captured.str(), "ReadSignals").size(), 1U) << captured.str();
+
+    const std::string log = poll("");
+    EXPECT_EQ(lines_with(log, "and 1000 failed read(s)").size(), 1U) << log;
+}
+
+//=============================================================================
 // device_availability events (#300)
 //
 // The event mirrors provider_available: one `available: false` on the first
