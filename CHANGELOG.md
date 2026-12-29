@@ -15,6 +15,13 @@ commit messages only.
 
 ### Added
 
+- `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
+  runtime writes in a day, and what InfluxDB keeps of it for a retention period,
+  from a runtime config, the machine's signals and how often devices are called
+  (#442). It prints what it assumed, and takes a measured rate in place of its
+  assumption. It is in the repository only. [Telemetry
+  storage](docs/telemetry-storage.md) has the formula, what a real InfluxDB kept
+  on disk, and how to plan for it.
 - `examples/automation/`: a provider config, a runtime config and a behavior tree
   that run on the simulator (#820). The tree brings the temperature to a parameter
   you can change. Each release carries them as
