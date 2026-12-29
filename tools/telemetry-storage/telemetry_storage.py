@@ -31,14 +31,13 @@ DAY_MS = 86_400_000
 DAY_S = 86_400
 
 # Bytes InfluxDB keeps per row in a compacted shard's data file, as measured by
-# tests/observability/measure_storage.py (docs/telemetry-storage.md has the run),
-# and what a shard group takes besides, most of it index. A signal row's depends
-# on its values and on how regularly it changes: the least and the most a double
-# took. None: not measured yet, so no disk size is given unless
-# --disk-bytes-per-row is.
-SIGNAL_DISK_BYTES: tuple[float, float] | None = None
-HEALTH_DISK_BYTES: dict[str, float] | None = None  # device, device with every metric, provider, automation
-SHARD_GROUP_BYTES = 0.0
+# tests/observability/measure_storage.py on 2026-12-29 (docs/telemetry-storage.md
+# has the run), and the most a shard group took besides, most of it index. A signal
+# row's depends on its values and on how regularly it changes: the least and the
+# most a double took.
+SIGNAL_DISK_BYTES = (4.1, 12.3)
+HEALTH_DISK_BYTES = {"device": 14.4, "device_all_metrics": 53.0, "provider": 28.5, "automation": 28.5}
+SHARD_GROUP_BYTES = 103_000
 
 # The runtime's defaults (docs/configuration-schema.md).
 DEFAULT_POLLING_MS = 500
@@ -440,6 +439,13 @@ def parse_duration(text: str) -> int:
     return sum(int(n) * unit[u] for n, u in re.findall(r"([0-9]+)([wdhms])", text))
 
 
+def parse_shard_group(text: str) -> int:
+    """Seconds, from what a bucket shows: 168h0m0s in the CLI, 604800 in the API; n/a or 0 for InfluxDB's default."""
+    if text == "n/a":
+        return 0
+    return parse_duration(text if text == "0" or not text.isdecimal() else f"{text}s")
+
+
 def shard_group_s(retention_s: int) -> int:
     """InfluxDB's default shard group duration for a bucket's retention."""
     if retention_s == 0 or retention_s >= 180 * DAY_S:
@@ -447,12 +453,10 @@ def shard_group_s(retention_s: int) -> int:
     return DAY_S if retention_s >= 2 * DAY_S else 3600
 
 
-def disk_bytes_a_day(case: Case, given: tuple[float, float] | None, group_s: int) -> tuple[float, float] | None:
+def disk_bytes_a_day(case: Case, given: tuple[float, float] | None, group_s: int) -> tuple[float, float]:
     """What a day of rows takes on disk once compacted: the low and the high end."""
     if given:
         return case.rows * given[0], case.rows * given[1]
-    if SIGNAL_DISK_BYTES is None or HEALTH_DISK_BYTES is None:
-        return None
     rest = SHARD_GROUP_BYTES * DAY_S / group_s
     rest += sum(rows * HEALTH_DISK_BYTES[kind] for kind, rows in case.health_kinds.items())
     return case.signal_rows * SIGNAL_DISK_BYTES[0] + rest, case.signal_rows * SIGNAL_DISK_BYTES[1] + rest
@@ -487,23 +491,17 @@ def report(
     table.append(["line protocol/day", *(size_text(c.bytes) for c in cases)])
     default_s = shard_group_s(retention_s or 0)
     group = group_s or default_s
-    daily = [disk_bytes_a_day(c, given, group) for c in cases]
-    disks = [d for d in daily if d is not None]
+    disks = [disk_bytes_a_day(c, given, group) for c in cases]
     notes = []
-    if len(disks) == len(cases):
-        table.append(["on disk/day", *(size_text(*d) for d in disks)])
-        if retention_s:
-            days = (retention_s + group) / DAY_S
-            table.append([f"on disk, {days:.4g} days", *(size_text(d[0] * days, d[1] * days) for d in disks)])
-        elif retention_s == 0:
-            notes.append(
-                "retention 0 deletes nothing: the size on disk grows by the daily figure until the disk is full"
-            )
-        else:
-            notes.append("no --retention, so no total")
-        notes.append("on disk is after compaction. The newest shard group takes more until then")
+    table.append(["on disk/day", *(size_text(*d) for d in disks)])
+    if retention_s:
+        days = (retention_s + group) / DAY_S
+        table.append([f"on disk, {days:.4g} days", *(size_text(d[0] * days, d[1] * days) for d in disks)])
+    elif retention_s == 0:
+        notes.append("retention 0 deletes nothing: the size on disk grows by the daily figure until the disk is full")
     else:
-        notes.append("no size on disk: it is not measured yet. Give --disk-bytes-per-row LOW HIGH")
+        notes.append("no --retention, so no total")
+    notes.append("on disk is after compaction. The newest shard group takes more until then")
     if retention_s:
         source = "as given" if group_s else "InfluxDB's default for a bucket made with that retention (--shard-group)"
         notes.append(
@@ -574,7 +572,10 @@ def main(argv: list[str] | None = None) -> int:
         "second times the calls it makes at a tick. May be repeated",
     )
     parser.add_argument(
-        "--shard-group", type=parse_duration, help="the bucket's shard group duration, if not InfluxDB's default"
+        "--shard-group",
+        type=parse_shard_group,
+        help="the bucket's shard group duration, as `influx bucket list` shows it (default: InfluxDB's for a bucket "
+        "made with that retention)",
     )
     parser.add_argument("--retention", type=parse_duration, help="the bucket's, such as 30d; 0 keeps everything")
     parser.add_argument(

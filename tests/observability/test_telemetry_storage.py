@@ -147,7 +147,7 @@ def test_every_missing_input_is_named(capsys: pytest.CaptureFixture[str], config
         "every signal is a polled double",
         "has changed at 50% of its reads (--change)",
         "no device is called (--calls-per-second)",
-        "no size on disk: it is not measured yet",
+        "no --retention, so no total",
     ):
         assert assumed in out, assumed
     _, out, _ = run(capsys, "--config", config, "--inventory", SIM)
@@ -222,10 +222,17 @@ def test_the_size_held_includes_a_shard_group(
     assert f"in shard groups of {group}, InfluxDB's default" in out
 
 
-def test_a_bucket_can_have_shard_groups_of_its_own(capsys: pytest.CaptureFixture[str]) -> None:
-    args = ("--signals", 10, "--retention", "30d", "--shard-group", "7d", "--disk-bytes-per-row", 10, 10)
+@pytest.mark.parametrize("shown", ["7d", "168h0m0s", "604800"])
+def test_a_bucket_can_have_shard_groups_of_its_own(capsys: pytest.CaptureFixture[str], shown: str) -> None:
+    args = ("--signals", 10, "--retention", "30d", "--shard-group", shown, "--disk-bytes-per-row", 10, 10)
     _, out, _ = run(capsys, *args)
     assert "on disk, 37 days" in out and "in shard groups of 7 days, as given" in out
+
+
+@pytest.mark.parametrize("shown", ["0", "n/a"])
+def test_a_bucket_that_shows_no_shard_group_has_the_default(capsys: pytest.CaptureFixture[str], shown: str) -> None:
+    _, out, _ = run(capsys, "--signals", 10, "--retention", "30d", "--shard-group", shown)
+    assert "on disk, 31 days" in out and "in shard groups of 1 days, InfluxDB's default" in out
 
 
 def test_no_retention_limit_has_no_total(capsys: pytest.CaptureFixture[str]) -> None:
@@ -406,5 +413,4 @@ def test_the_workloads_are_rows_the_runtime_writes() -> None:
 def test_every_figure_the_estimator_needs_is_measured() -> None:
     names = {work.name for work in measure.workloads()}
     assert names >= {*measure.HEALTH_KINDS, *measure.DOUBLE_WORKLOADS, "quiet", "mix"}
-    if storage.HEALTH_DISK_BYTES is not None:
-        assert set(storage.HEALTH_DISK_BYTES) == set(measure.HEALTH_KINDS)
+    assert set(storage.HEALTH_DISK_BYTES) == set(measure.HEALTH_KINDS)

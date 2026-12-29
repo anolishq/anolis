@@ -119,11 +119,14 @@ held on disk      = on disk/day × (retention + one shard group)
   held. A bucket gets groups of an hour if it is made to keep less than 2 days, of a
   day for less than 180 days, and of 7 days for more or for everything.
 - **Changing the retention later does not change the groups.** A bucket made to keep
-  everything, as the Docker Compose stack's is, still has groups of 7 days after
-  `influx bucket update --retention 30d`, so it holds 37 days and not 31. Add
-  `--shard-group-duration 0`, which has InfluxDB work out the length for the new
-  retention. Groups that exist keep their length until they expire. Give the tool a
-  bucket's own length with `--shard-group`; `influx bucket list` shows it.
+  everything, as the Docker Compose stack's is, keeps its groups of 7 days after
+  `influx bucket update --retention 30d`, so it holds 37 days and not 31. Give the
+  length as well, `--shard-group-duration 1d` here, or that of the rule above for
+  another retention. It must not be longer than the retention. By InfluxDB's sources
+  it holds for new groups only: a group that exists keeps its length, takes new rows
+  until its 7 days end, and goes once those are past the retention.
+- **For a bucket with groups of its own**, give the tool what `influx bucket list`
+  shows as the shard group duration, as `--shard-group`.
 
 One data point for the share of reads: 4 devices of the simulator with 23 polled
 signals, 11 of them doubles, at 500 ms (2026-12-29). At rest 6 signals had changed
@@ -133,28 +136,41 @@ changed too until they had settled.
 
 ## What InfluxDB keeps
 
-Measured on **[GAP: date]** with InfluxDB **[GAP: version]** on a GitHub-hosted Ubuntu
-26.04 runner (**[GAP: run]**), by `tests/observability/measure_storage.py`, which
-`just measure-storage` runs. A poll is every 500 ms and a health snapshot every 15 s:
+Measured on 29 December 2026 with InfluxDB 2.10.3 on a GitHub-hosted Ubuntu 26.04
+runner ([CI run 52624404944](https://github.com/anolishq/anolis/actions/runs/52624404944)),
+by `tests/observability/measure_storage.py`, which `just measure-storage` runs. A poll
+is every 500 ms and a health snapshot every 15 s:
 
 | Workload | Rows | Line protocol, B/row | Just written, B/row | Compacted, B/row | Of it data, B/row |
 | --- | --- | --- | --- | --- | --- |
-| **[GAP: table]** | | | | | |
+| 6 doubles with 1% noise, 1 day | 1,036,800 | 162.9 | 19.4 | 9.48 | 9.39 |
+| the same readings rounded to 2 decimals | 974,362 | 149.4 | 12.1 | 9.49 | 9.40 |
+| 6 doubles that move by 0.01 to 0.03, 1 day | 1,036,800 | 149.7 | 11.9 | 9.65 | 9.56 |
+| 6 doubles that move by 1/16 to 3/16, 1 day | 1,036,800 | 151.7 | 11.8 | 4.26 | 4.18 |
+| 6 doubles with noise around zero, new at half the polls, 1 day | 518,720 | 166.0 | 21.6 | 11.79 | 11.62 |
+| 60 doubles with 1% noise, new about once a minute, 1 day | 86,365 | 157.5 | 24.7 | 13.47 | 12.28 |
+| 4 bools, a string and an integer, new each second, 1 day | 518,400 | 148.0 | 10.2 | 3.22 | 3.05 |
+| health of 5 devices, 7 days | 201,600 | 212.0 | 41.2 | 16.38 | 14.36 |
+| health of 5 devices with all 17 metrics, 7 days | 201,600 | 596.8 | 163.7 | 54.92 | 52.91 |
+| health of a provider, 7 days | 40,320 | 373.8 | 112.2 | 36.37 | 28.44 |
+| health of automation, 7 days | 40,320 | 232.8 | 93.0 | 36.37 | 28.44 |
+| 3 noisy doubles, 4 in sixteenths, and health, 1 day | 1,249,920 | 159.8 | 9.0 | 6.89 | 6.82 |
 
-- **The estimator** takes the data figures: **[GAP]** to **[GAP]** bytes for a signal
-  row, the least and the most a double took, and for health rows **[GAP]** for a
-  device, **[GAP]** for one with all 17 metrics, **[GAP]** for a provider and
-  **[GAP]** for automation. It adds **[GAP]** bytes for each shard group, the most
-  any of these took besides its data, which is mostly index.
+- **The estimator** takes the data figures: 4.1 to 12.3 bytes for a signal row, the
+  least and the most a double took, and for health rows 14.4 for a device, 53.0 for
+  one with all 17 metrics, and 28.5 for a provider and for automation.
+- **A shard group takes 46 to 102 kB besides its data**, most of it index: the least
+  for one signal, the most for 60. The estimator adds 103 kB for each. At a group a
+  day that is little, at one an hour it is 2.5 MB a day.
 - **Regular changes are cheap, rare ones are not.** Each row keeps its time twice, for
   the value and for the quality, and a time compresses by how regular the steps are.
   A signal that changes once a minute costs more a row than one that changes at
   every poll, though far less in all.
-- **Observed error:** the mix, predicted from the figures of the others, came out
-  **[GAP]**. That checks that they add up. It says nothing about values unlike these.
-- **Rounding** the noisy readings to 2 decimals changed a row's size by **[GAP]**, as
-  0.01 has no exact binary form, and saved **[GAP]** of the rows, those where the
-  rounded reading had not changed.
+- **Observed error:** the last workload took 0.8% more than the figures of the others
+  predict. That checks that they add up. It says nothing about values unlike these.
+- **Rounding** the noisy readings to 2 decimals did not change a row's data, as 0.01
+  has no exact binary form. It saved 6% of the rows, those where the rounded reading
+  had not changed.
 
 The measurement writes whole days of rows with past timestamps, then waits until
 InfluxDB has compacted each shard into one file. It needs two settings an install does
@@ -164,7 +180,7 @@ and compacted a shard fully after 10 s without one instead of 4 hours.
 ### The newest rows take more
 
 "Just written" is right after a day or a week of rows was written in one go, most of
-them still in the write-ahead log: **[GAP]** to **[GAP]** times the compacted size. An
+them still in the write-ahead log: 1.2 to 3.2 times the compacted size. An
 install writes a row at a time and InfluxDB compacts in part meanwhile, so I expect
 less there, but have not measured it.
 
@@ -186,11 +202,11 @@ python3 tools/telemetry-storage/telemetry_storage.py \
 | --- | --- |
 | Rows a day | 1,077,120, of which 40,320 health |
 | Line protocol a day | 170 MB |
-| On disk a day | **[GAP]** |
-| On disk, 30 days kept | **[GAP]** |
+| On disk a day | 5.1 to 13.6 MB |
+| On disk, 30 days kept | 158 to 422 MB |
 
-Its values have 1% noise and change regularly, for which the measured figure is
-**[GAP]** bytes a row, or **[GAP]** a day.
+Its values have 1% noise and change regularly, for which the measured figure is 9.4
+bytes a row: about 10.6 MB a day, and 330 MB for 30 days.
 
 ### What the figures do not say
 
@@ -221,8 +237,9 @@ measured rate at the busiest the machine gets. For a machine whose strings are l
 change often, measure the size too, as below.
 
 The middle term covers the newest group while it is not compacted, and the room that
-compacting needs. It is several times what the measurement saw. Then leave free space
-on top: a fifth of the disk is a rule of thumb, not a measurement.
+compacting needs. It is generous: just written, signal rows took 7 to 16% of their line
+protocol, and health rows 19 to 40%. Then leave free space on top: a fifth of the disk
+is a rule of thumb, not a measurement.
 
 `install.sh --with-observability` keeps 30 days in groups of one day. The Docker
 Compose stack keeps everything, in groups of 7 days.
