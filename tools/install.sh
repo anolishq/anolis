@@ -4525,7 +4525,7 @@ for rc in rts:
     # produce a bundle whose checksums pass but whose runtime crash-loops.
     try:
         doc = yaml.safe_load(text) or {}
-    except yaml.YAMLError:  # its message quotes the file
+    except (yaml.YAMLError, ValueError):  # the message quotes the file
         sys.exit(f"{rc.name}: not a runtime config: it holds a tag or a value that cannot be loaded")
     if not isinstance(doc, dict):
         sys.exit(f"{rc.name}: not a runtime config: it holds no top-level keys")
@@ -4596,7 +4596,7 @@ PY
             log_err "machine-profile.yaml: the install cannot read runtime_profiles.${variants[i]}, which names config/${variants[i + 1]}"
             log_info "Write it as a plain line under runtime_profiles:, two spaces in, with LF line ends:"
             log_info "    ${variants[i]}: config/${variants[i + 1]}"
-            log_info "with no space in the key or the path (rename a file that has one), and no quotes around the key, anchor or alias."
+            log_info "with no space or quote in the key or the path (rename a file that has one), and no anchor or alias."
             die "no bundle was made: the install could not select variant '${variants[i]}'"
         fi
     done

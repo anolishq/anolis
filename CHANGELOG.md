@@ -52,10 +52,10 @@ commit messages only.
     of its own.
   - is one the install cannot read, or is given twice, as is a second
     `runtime_profiles`. The install reads only plain `<key>: config/<file>`
-    lines, two spaces in, with LF line ends. A map on one line, a quoted key, an
-    anchor or alias as the value, or a space in the path is refused, and so are
-    CRLF line ends. Write the entry as such a line, once, and rename a file whose
-    name has a space.
+    lines, two spaces in, with LF line ends. A map on one line, an anchor or alias
+    as the value, an entry from a merge key, a quoted key, or a space or quote in
+    the key or the path is refused, and so are CRLF line ends. Write the entry as
+    such a line, once, and rename a file whose name has a space or a quote.
   - names a file outside the pattern that fails a check. It holds a token, a
     provider command that `components.providers` does not pin, or a path to a file
     the project does not have; its `http` settings are ones the install would

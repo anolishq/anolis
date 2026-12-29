@@ -578,6 +578,12 @@ HOW
         "rename a file that has one"
 }
 
+@test "#1047 a name with a quote in it is refused, and the message says why" {
+    _named_variant telemetry "config/it's.yaml" "it's.yaml"
+    _refuses "the install cannot read runtime_profiles.telemetry, which names config/it's.yaml" \
+        "no space or quote in the key or the path (rename a file that has one)"
+}
+
 @test "#1047 a profile the install reads as the parser does stages: quoted section, comment, YAML 1.1 key" {
     local how
     while IFS='|' read -r variant how; do
@@ -593,6 +599,7 @@ telemetry|s/^(  telemetry: .*)/\1  # note/
 telemetry|s/^  telemetry: (.*)/  telemetry: '\1'/
 on|s/^  telemetry:/  on:/
 tele.v2|s/^  telemetry:/  tele.v2:/
+telemetry|s/^runtime_profiles:/x: \&b\n  telemetry: config\/anolis-runtime.manual.yaml\nruntime_profiles:\n  <<: *b/
 HOW
 }
 
@@ -624,6 +631,9 @@ HOW
     printf 'providers: {a: b}\n' > "${PROJECT_DIR}/config/tele.yaml"
     _refuses "tele.yaml: not a runtime config: providers is not a list of mappings"
     printf 'mqtt:\n  password: !vault hunter2\n' > "${PROJECT_DIR}/config/tele.yaml"
+    _refuses "tele.yaml: not a runtime config: "
+    [[ "${output}" != *hunter2* ]]
+    printf 'mqtt:\n  password: !!int hunter2\n' > "${PROJECT_DIR}/config/tele.yaml"
     _refuses "tele.yaml: not a runtime config: "
     [[ "${output}" != *hunter2* ]]
     [ "$(id -u)" -ne 0 ] || skip "root reads every file"
