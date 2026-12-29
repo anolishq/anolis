@@ -133,6 +133,18 @@ commit messages only.
   sign or a space, gets an `_` after it: `dev\` is `dev\_`. Any other backslash
   is stored once, as the API gives it, not twice. Rows already written keep the
   doubled name, so a query over both needs both names.
+- A device that stays unreachable, or fails every other read, no longer fills
+  the log (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600
+  lines an hour at one poll a second. Now a failure is logged at once if its
+  message is new or not seen for a minute, and repeats become one ERROR line a
+  minute. Either line gives the number of failed reads it stands for when there
+  is more than one. The first good read after a logged failure, or after 10 s or
+  more of failures, logs how long the device was gone and how many reads failed.
+  At most four different messages from a device count as new within a minute, so
+  messages that carry a changing value are limited too. The failed reads of an
+  outage under 10 s that had no line of its own are counted by the next failure
+  that is logged, and by no line if none follows. The return is logged at INFO, so with `logging.level` at `warn`
+  or `error` neither it nor its count shows.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

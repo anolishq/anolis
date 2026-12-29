@@ -126,8 +126,11 @@ public:
      * @param poll_interval_ms Period between poll cycles
      * @param shutting_down Says whether the host is shutting down, when a failed
      *        read is the shutdown and not a loss (#350). Never, when null.
+     * @param read_log_clock Times the lines about failed reads (#1144). The
+     *        steady clock, when null; a test passes its own.
      */
-    StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms = 500, bool (*shutting_down)() = nullptr);
+    StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms = 500, bool (*shutting_down)() = nullptr,
+               std::chrono::steady_clock::time_point (*read_log_clock)() = nullptr);
 
     /** @brief Stop polling on destruction if the background thread is active. */
     ~StateCache();
@@ -339,7 +342,8 @@ private:
     std::atomic<bool> preinit_poll_warning_emitted_;
     std::vector<std::thread> polling_threads_;
     std::chrono::milliseconds poll_interval_;
-    bool (*shutting_down_)();  // set once, at construction
+    bool (*shutting_down_)();                                    // set once, at construction
+    std::chrono::steady_clock::time_point (*read_log_clock_)();  // set once, at construction
     // Longest gap between two successful reads of a provider's device before
     // a warning, by provider; when each device was last read successfully; and
     // when each provider last warned (#831). Guarded by `mutex_`.
@@ -354,6 +358,30 @@ private:
     };
     std::unordered_map<std::string, ProviderOutageLogState> provider_outage_log_state_;
 
+    // What the log has said about a device whose reads fail, by handle (#1144).
+    // A good read ends the outage but keeps the messages and when a line was
+    // last logged, so a device that fails every other read is limited too. Kept
+    // across a provider rebuild, which does not end the device's outage, and for
+    // a device a rebuild drops, whose return does. Never erased: one entry for
+    // each handle that has failed, with at most kMaxReadFailureMessages messages.
+    // Guarded by `mutex_`.
+    struct ReadFailureLogState {
+        // This outage, from its first failed read to the next good one.
+        std::uint64_t failed_reads = 0;
+        std::chrono::steady_clock::time_point first_failure{};
+        bool logged = false;  // it has a line, so its end gets one
+
+        // Across outages.
+        std::chrono::steady_clock::time_point last_log_time{};
+        // Failed reads the next line that logs a failure counts, and since when.
+        std::uint64_t uncounted = 0;
+        std::chrono::steady_clock::time_point uncounted_since{};
+        // Messages already logged, and when each was last seen. More than one,
+        // so an outage that alternates between two does not log every read.
+        std::unordered_map<std::string, std::chrono::steady_clock::time_point> messages;
+    };
+    std::unordered_map<std::string, ReadFailureLogState> read_failure_log_state_;
+
     // Helper: One poll of one provider's devices, with its availability and
     // outage logging. `configs` holds only that provider's poll targets.
     void poll_provider(const std::string &provider_id, const std::vector<const PollConfig *> &configs,
@@ -366,6 +394,14 @@ private:
     // Helper: Poll single device
     bool poll_device(const std::string &provider_id, const std::string &device_id,
                      const std::vector<std::string> &signal_ids, provider::ProviderSession &provider);
+
+    // Helper: Log a failed read, or count it into a summary once a minute if
+    // its message was already logged (#1144).
+    void log_read_failure(const std::string &provider_id, const std::string &device_id, const std::string &message);
+
+    // Helper: End a device's outage at a good read, and log that if the outage
+    // had a line or was long.
+    void log_read_recovery(const std::string &device_handle);
 
     // Helper: Update cached values from ReadSignalsResponse (emits events on change)
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
