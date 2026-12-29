@@ -197,6 +197,16 @@ commit messages only.
   do. It also stops on a `runtime.yaml` the installer cannot read, such as one
   with an alias, a quoted key or its `runtime` block on one line, and names the
   part: write it more plainly, or move the file out of the prefix.
+- **Breaking:** a `CallDevice` node whose calls are refused or fail
+  `automation.max_consecutive_call_failures` times in a row, 3 by default, puts
+  the runtime in `FAULT`, whatever other nodes do (#1177). Failures were counted
+  only by device and function. When one function drives several outputs, such as
+  the simulator's `set_relay`, a call that worked for one relay set the count back
+  for another that never answered, and the machine stayed in `AUTO` and said
+  `running`. That count stays, and either one is enough. A tree that lives with a
+  node that always fails now goes to `FAULT`: correct or remove the call, or raise
+  the limit. The log line and the `FAULT` reason name the node and the arguments.
+  `docs/providers.md` now asks for one function per output.
 
 ### Fixed
 

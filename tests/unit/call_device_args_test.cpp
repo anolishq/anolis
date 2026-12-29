@@ -41,9 +41,8 @@ protected:
         services.state_cache = &state_cache_;
         services.call_router = &call_router_;
         services.provider_registry = &provider_registry_;
-        services.on_call_result = [this](const std::string &, const std::string &, bool success,
-                                         const std::string &error) {
-            reported_.push_back({success, error});
+        services.on_call_result = [this](const anolis::automation::DeviceCallOutcome &call) {
+            reported_.push_back({call.success, call.error});
             return std::string();
         };
         blackboard_->set(anolis::automation::kBTServiceContextKey, services);
@@ -214,10 +213,9 @@ std::string outcome_of(const std::string &attribute, const std::function<void(BT
     services.state_cache = &state_cache;
     services.call_router = &call_router;
     services.provider_registry = &provider_registry;
-    services.on_call_result = [&outcome](const std::string &, const std::string &, bool success,
-                                         const std::string &error) {
-        if (!success) {
-            outcome = error;
+    services.on_call_result = [&outcome](const anolis::automation::DeviceCallOutcome &call) {
+        if (!call.success) {
+            outcome = call.error;
         }
         return std::string();
     };

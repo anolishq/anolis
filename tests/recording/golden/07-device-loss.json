@@ -25,7 +25,7 @@
   ],
   "automation_fault": [
    {
-    "error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row; last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row (node CallDevice::4, args {\"rpm\":150.0}); last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
     "locus": "tick",
     "timestamp_ms": "<now>"
    }
@@ -216,7 +216,7 @@
     },
     "execution_reason": "engine_fault",
     "execution_status": "failed",
-    "last_error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row; last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
+    "last_error": "Exception in node 'CallDevice::4' [CallDevice]: automation call rig/pump0 set_speed failed 3 times in a row (node CallDevice::4, args {\"rpm\":150.0}); last error: Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume automation",
     "last_evaluation_at_epoch_ms": "<now>",
     "preflight": {
      "checked": {

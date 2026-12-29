@@ -775,7 +775,7 @@
         },
         "max_consecutive_call_failures": {
           "title": "Consecutive call failures",
-          "description": "How many times in a row the same device call (device and function) may be refused or fail in one run before the runtime enters FAULT, which runs the AUTO -> FAULT hooks. A success resets the count, and so does entering AUTO.",
+          "description": "How many calls in a row may be refused or fail in one run before the runtime enters FAULT, which runs the AUTO -> FAULT hooks. Counted for each device and function, and for each CallDevice node of the tree: either count at the limit is enough. A success resets the counts it belongs to, and entering AUTO resets all.",
           "type": "integer",
           "minimum": 1,
           "default": 3

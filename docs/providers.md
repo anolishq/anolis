@@ -164,6 +164,7 @@ Whatever it is built on, a provider must:
    state from what it polled, so a signal with no hint never appears in
    `/v0/state`.
 4. Map hardware errors to meaningful status and quality outputs.
+5. Give [each output its own function](#one-function-per-output).
 
 Recommended quality bar:
 
@@ -171,6 +172,33 @@ Recommended quality bar:
 2. Clear error propagation (no silent failure).
 3. Bounded operation timeouts.
 4. Predictable behavior under reconnect/restart.
+
+### One function per output
+
+An output that can fail on its own gets its own function, such as `set_relay_1`
+and `set_relay_2`. Or one function sets all of a device's outputs in one call, such
+as `set_duties(duty1, duty2)`. No argument picks which output a call is for, as
+`relay_index` in `set_relay(relay_index, state)` does.
+
+The runtime takes one function as one output, or as all of them at once, and
+nothing in a function's description lets it notice an argument that picks one. With such a
+function:
+
+- **The failure count** goes by device and function
+  (`automation.max_consecutive_call_failures`). A call that works for relay 2 sets
+  it back for relay 1, which may never answer. A second count, by the tree's node,
+  catches that only when each output has a node of its own
+  ([automation](automation.md#failed-calls)).
+- **The software stop's zero** (`safety.safe_state.zero_is_safe`) sends 0 for every
+  required number, the index too. That is refused, or it drives only the output
+  with index 0.
+- **The software stop's coverage** also goes by device and function. A setpoint or
+  hook for relay 1 counts for the whole function: relay 2 is not listed as
+  uncovered, and the stop can report `safe_state_achieved: true` while relay 2 is
+  still on. Declare a call for each output.
+
+The simulator's `set_relay` on `tempctl` and `set_motor_duty` on `motorctl` do not
+follow this rule. Do not copy them.
 
 ## Testing a Provider
 
