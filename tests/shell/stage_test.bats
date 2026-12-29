@@ -347,6 +347,303 @@ YAML
     rm -rf "${PROJECT_DIR}"
 }
 
+# --- #1047: the files runtime_profiles names are staged like the pattern's ----
+
+# A copy of the fixture whose runtime_profiles.<key> names <path>, with a copy of
+# that key's file at config/<file>, when one is given.
+_named_variant() {  # <key> <path> [<file>]
+    PROJECT_DIR="$(_copy_fixture)"
+    [ -z "${3:-}" ] || cp "${PROJECT_DIR}/config/anolis-runtime.$1.yaml" "${PROJECT_DIR}/config/$3"
+    sed -i "s#  $1: config/.*#  $1: $2#" "${PROJECT_DIR}/machine-profile.yaml"
+    grep -qxF "  $1: $2" "${PROJECT_DIR}/machine-profile.yaml"
+}
+
+# The bundle at <bundle> lets the install select <variant>, and it is <file>.
+_selects() {  # <bundle> <variant> <file>
+    local BUNDLE_DIR="$1" PREFIX="${OUT}/no-install" RUNTIME_VARIANT="$2"
+    preflight_variant_selection || return 1
+    [ "${RESOLVED_VARIANT_SRC}" = "$1/projects/stage-project/config/$3" ]
+}
+
+_refuses() {  # <text>...: staging fails and says each text, without a traceback
+    local text dest
+    dest="$(mktemp -d "${OUT}/refused.XXXXXX")"
+    run assemble_bundle "${dest}" x86_64
+    [ "$status" -ne 0 ] || { echo "staged"; return 1; }
+    for text in "$@"; do
+        [[ "$output" == *"${text}"* ]] || { echo "no '${text}' in: ${output}"; return 1; }
+    done
+    [[ "$output" != *Traceback* ]] || { echo "${output}"; return 1; }
+}
+
+@test "#1047 a manual variant outside anolis-runtime.*.yaml is shipped, and the install selects it" {
+    local name b
+    for name in manual-runtime.yaml anolis-runtime.manual.yml; do
+        _named_variant manual "config/${name}" "${name}"
+        b="${OUT}/${name}"
+        run assemble_bundle "${b}" x86_64
+        [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+        cmp "${b}/config/runtime.yaml" "${b}/projects/stage-project/config/${name}"
+        grep -q '/opt/anolis/bin/anolis-provider-bar' "${b}/config/runtime.yaml"
+        _selects "${b}" "" "${name}"
+        _selects "${b}" manual "${name}"
+        _selects "${b}" telemetry anolis-runtime.telemetry.yaml
+    done
+}
+
+@test "#1047 another variant outside the pattern is shipped rendered, and --variant selects it" {
+    _named_variant telemetry config/tele.yaml tele.yaml
+    printf 'http:\n  bind: 127.0.0.1\n' >> "${PROJECT_DIR}/config/tele.yaml"
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    _selects "${OUT}/b" telemetry tele.yaml
+    _selects "${OUT}/b" manual anolis-runtime.manual.yaml
+    local shipped="${OUT}/b/projects/stage-project/config/tele.yaml"
+    grep -q '/opt/anolis/bin/anolis-provider-bar' "${shipped}"
+    grep -q '/opt/anolis/projects/stage-project/config/provider-bar.yaml' "${shipped}"
+    grep -qx '  bind: 0.0.0.0' "${shipped}"
+    grep -qF 'projects/stage-project/config/tele.yaml' "${OUT}/b/checksums.sha256"
+}
+
+@test "#1047 a config that no variant names and the pattern does not match is not shipped" {
+    _named_variant telemetry config/tele.yaml tele.yaml
+    cp "${PROJECT_DIR}/config/tele.yaml" "${PROJECT_DIR}/config/draft.yaml"
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    [ -f "${OUT}/b/projects/stage-project/config/tele.yaml" ]
+    [ ! -e "${OUT}/b/projects/stage-project/config/draft.yaml" ]
+}
+
+@test "#1047 a provider command in a named file must be pinned" {
+    local key command
+    for key in manual telemetry; do
+        for command in ../anolis-provider-baz/build/dev-release/anolis-provider-baz /usr/bin/env; do
+            _named_variant "${key}" config/named.yaml named.yaml
+            sed -i "s#command: .*anolis-provider-bar#command: ${command}#" "${PROJECT_DIR}/config/named.yaml"
+            _refuses "named.yaml: provider " "${command##*/}' does not resolve to a pinned provider binary"
+        done
+    done
+}
+
+@test "#1047 a provider that only a named file runs is not reported as unreferenced" {
+    _named_variant manual config/named.yaml named.yaml
+    sed -i 's#anolis-provider-bar#anolis-provider-foo#g' "${PROJECT_DIR}"/config/anolis-runtime.*.yaml
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"referenced by no runtime config"* ]]
+    # With bar gone from it as well, the warning is there.
+    sed -i 's#anolis-provider-bar#anolis-provider-foo#g' "${PROJECT_DIR}/config/named.yaml"
+    run assemble_bundle "${OUT}/b2" x86_64
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"pinned provider 'bar' is referenced by no runtime config"* ]]
+}
+
+# Point config/tele.yaml at a file outside the project.
+_symlink_tele() {
+    mv "${PROJECT_DIR}/config/tele.yaml" "${PROJECT_DIR%/*}/shared.yaml"
+    ln -s ../../shared.yaml "${PROJECT_DIR}/config/tele.yaml"
+}
+
+@test "#1047 a token in a named file of any variant fails staging, a symlinked file too" {
+    local form link
+    while IFS= read -r form; do
+        for link in "" yes; do
+            _named_variant telemetry config/tele.yaml tele.yaml
+            [ -z "${link}" ] || _symlink_tele
+            printf "${form}\n" "${TOKEN}" >> "${PROJECT_DIR}/config/tele.yaml"
+            _refuses "tele.yaml: " "token" || { echo "form: ${form} ${link}"; return 1; }
+            [[ "$output" != *"${TOKEN}"* ]]
+            ! grep -rqF -- "${TOKEN}" "${OUT}" || { echo "in the bundle: ${form} ${link}"; return 1; }
+        done
+    done <<'FORMS'
+http:\n  auth_token: %s
+# auth_token: %s
+telemetry:\n  influxdb:\n    token: %s
+# influx_token: %s
+FORMS
+}
+
+@test "#1047 a named file that is a symlink ships as the content it points at" {
+    _named_variant telemetry config/tele.yaml tele.yaml
+    _symlink_tele
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    [ ! -L "${OUT}/b/projects/stage-project/config/tele.yaml" ]
+    _selects "${OUT}/b" telemetry tele.yaml
+}
+
+@test "#1047 a named file that does not exist fails staging, naming the entry and the place" {
+    local key path
+    for key in manual telemetry; do
+        for path in config/gone.yaml sub/gone.yaml /elsewhere/gone.yaml ../other/config/gone.yaml; do
+            _named_variant "${key}" "${path}"
+            _refuses "runtime_profiles.${key} names '${path}'" "put the file at config/gone.yaml"
+        done
+    done
+    # One that is there, but not in config/, is where the install cannot find it.
+    _named_variant telemetry runtime/tele.yaml
+    mkdir "${PROJECT_DIR}/runtime"
+    cp "${PROJECT_DIR}/config/anolis-runtime.telemetry.yaml" "${PROJECT_DIR}/runtime/tele.yaml"
+    _refuses "runtime_profiles.telemetry names 'runtime/tele.yaml'" "put the file at config/tele.yaml"
+    _named_variant telemetry config
+    _refuses "runtime_profiles.telemetry names 'config'"
+    _named_variant telemetry "~"
+    _refuses "runtime_profiles.telemetry names no file"
+}
+
+@test "#1047 a path outside config/ stages while config/ holds a file of that name" {
+    local path b
+    for path in anolis-runtime.telemetry.yaml sub/anolis-runtime.telemetry.yaml \
+        /elsewhere/anolis-runtime.telemetry.yaml ../other/config/anolis-runtime.telemetry.yaml; do
+        _named_variant telemetry "${path}"
+        b="$(mktemp -d "${OUT}/b.XXXXXX")"
+        run assemble_bundle "${b}" x86_64
+        [ "$status" -eq 0 ] || { echo "${path}: ${output}"; return 1; }
+        _selects "${b}" telemetry anolis-runtime.telemetry.yaml
+    done
+}
+
+# The install takes config/anolis-runtime.telemetry.yaml, whatever is in sub/.
+@test "#1047 a named file that differs from the config/ file of the same name fails staging" {
+    _named_variant telemetry sub/anolis-runtime.telemetry.yaml
+    mkdir "${PROJECT_DIR}/sub"
+    cp "${PROJECT_DIR}/config/anolis-runtime.telemetry.yaml" "${PROJECT_DIR}/sub/"
+    # With the same content there is nothing to mistake.
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    printf '# changed\n' >> "${PROJECT_DIR}/sub/anolis-runtime.telemetry.yaml"
+    _refuses "runtime_profiles.telemetry names 'sub/anolis-runtime.telemetry.yaml'" \
+        "the install would use config/anolis-runtime.telemetry.yaml, which is different"
+}
+
+@test "#1047 two entries that name one file stage it once" {
+    _named_variant telemetry config/named.yaml named.yaml
+    sed -i 's#  manual: .*#  manual: config/named.yaml#' "${PROJECT_DIR}/machine-profile.yaml"
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    _selects "${OUT}/b" manual named.yaml
+    _selects "${OUT}/b" telemetry named.yaml
+    [ "$(grep -c 'config/named.yaml$' "${OUT}/b/checksums.sha256")" -eq 1 ]
+}
+
+@test "#1047 a runtime config named provider-*.yaml ships as a runtime config" {
+    _named_variant manual config/provider-lab.yaml provider-lab.yaml
+    printf 'http:\n  bind: 127.0.0.1\n' >> "${PROJECT_DIR}/config/provider-lab.yaml"
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ]
+    cmp "${OUT}/b/config/runtime.yaml" "${OUT}/b/projects/stage-project/config/provider-lab.yaml"
+    grep -qx '  bind: 0.0.0.0' "${OUT}/b/config/runtime.yaml"
+}
+
+@test "#1047 a named file the install would refuse, or cannot find, fails staging" {
+    _named_variant telemetry config/tele.yaml tele.yaml
+    printf 'http: {port: 1}\n' >> "${PROJECT_DIR}/config/tele.yaml"
+    _refuses "the install would refuse projects/stage-project/config/tele.yaml"
+    _named_variant telemetry config/tele.yaml tele.yaml
+    printf -- '- a\n' > "${PROJECT_DIR}/config/tele.yaml"
+    _refuses "tele.yaml: not a runtime config"
+    # The install's reader ends a name at a space.
+    _named_variant telemetry "config/my tele.yaml" "my tele.yaml"
+    _refuses "the install cannot read runtime_profiles.telemetry" "could not select variant 'telemetry'"
+}
+
+# Rewrite the fixture profile's runtime_profiles lines with a sed script.
+_profile() {
+    PROJECT_DIR="$(_copy_fixture)"
+    sed -i -E "$1" "${PROJECT_DIR}/machine-profile.yaml"
+    ! cmp -s "${PROJECT}/machine-profile.yaml" "${PROJECT_DIR}/machine-profile.yaml"
+}
+
+@test "#1047 an entry the install cannot read fails staging, and says how to write it" {
+    local how
+    while IFS='|' read -r variant how; do
+        _profile "${how}"
+        _refuses "the install cannot read runtime_profiles.${variant}, which names config/anolis-runtime." \
+            "Write it as a plain line" "    ${variant}: config/anolis-runtime." || { echo "how: ${how}"; return 1; }
+        [[ "${output}" != *"missing file"* ]]
+    done <<'HOW'
+manual|s/$/\r/
+manual|s/^  (manual|telemetry):/    \1:/
+manual|/^  (manual|telemetry): c/d; s%^runtime_profiles:%runtime_profiles: {manual: config/anolis-runtime.manual.yaml}%
+telemetry|s/^  telemetry:/  "telemetry":/
+telemetry|s/^  telemetry: /  telemetry: \&t /
+telemetry|s/^  manual: /  manual: \&m /; s/^  telemetry: .*/  telemetry: *m/; s/^  manual: &m (.*)/  manual: \1/; s/^runtime_profiles:/x: \&m config\/anolis-runtime.manual.yaml\nruntime_profiles:/
+telemetry|s%^  telemetry: .*%  telemetry: "../my dir/config/anolis-runtime.telemetry.yaml"%
+HOW
+}
+
+@test "#1047 a name with a space whose first word is another file is refused, not mistaken for it" {
+    _named_variant telemetry '"config/anolis-runtime.manual.yaml new.yaml"' "anolis-runtime.manual.yaml new.yaml"
+    _refuses "the install cannot read runtime_profiles.telemetry, which names config/anolis-runtime.manual.yaml new.yaml" \
+        "rename a file that has one"
+}
+
+@test "#1047 a name with a quote in it is refused, and the message says why" {
+    _named_variant telemetry "config/it's.yaml" "it's.yaml"
+    _refuses "the install cannot read runtime_profiles.telemetry, which names config/it's.yaml" \
+        "no space or quote in the key or the path (rename a file that has one)"
+}
+
+@test "#1047 a profile the install reads as the parser does stages: quoted section, comment, YAML 1.1 key" {
+    local how
+    while IFS='|' read -r variant how; do
+        _profile "${how}"
+        local b; b="$(mktemp -d "${OUT}/b.XXXXXX")"
+        run assemble_bundle "${b}" x86_64
+        [ "$status" -eq 0 ] || { echo "how: ${how}: ${output}"; return 1; }
+        _selects "${b}" manual anolis-runtime.manual.yaml
+        _selects "${b}" "${variant}" anolis-runtime.telemetry.yaml
+    done <<'HOW'
+telemetry|s/^components:/"components":/
+telemetry|s/^(  telemetry: .*)/\1  # note/
+telemetry|s/^  telemetry: (.*)/  telemetry: '\1'/
+on|s/^  telemetry:/  on:/
+tele.v2|s/^  telemetry:/  tele.v2:/
+telemetry|s/^(  telemetry: .*)/\1\n  <<: *b/; s/^runtime_profiles:/x: \&b\n  telemetry: config\/anolis-runtime.manual.yaml\nruntime_profiles:/
+HOW
+}
+
+@test "#1047 a runtime_profiles or an entry given twice fails staging" {
+    _profile 's/^(  )telemetry: .*/\1manual: config\/anolis-runtime.telemetry.yaml/'
+    _refuses "sets runtime_profiles.manual more than once"
+    _profile 's/^components:/runtime_profiles:\n  manual: config\/anolis-runtime.telemetry.yaml\ncomponents:/'
+    _refuses "sets runtime_profiles more than once"
+}
+
+@test "#1047 a config whose name holds a newline or is not UTF-8 stages" {
+    PROJECT_DIR="$(_copy_fixture)"
+    local name
+    for name in $'anolis-runtime.a\nb.yaml' $'anolis-runtime.\xff.yaml'; do
+        cp "${PROJECT_DIR}/config/anolis-runtime.telemetry.yaml" "${PROJECT_DIR}/config/${name}"
+    done
+    run assemble_bundle "${OUT}/b" x86_64
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    for name in $'anolis-runtime.a\nb.yaml' $'anolis-runtime.\xff.yaml'; do
+        grep -q '/opt/anolis/bin/anolis-provider-bar' "${OUT}/b/projects/stage-project/config/${name}"
+    done
+    # Each is checked as the install would.
+    printf 'http: {port: 1}\n' >> "${PROJECT_DIR}/config/${name}"
+    _refuses "the install would refuse projects/stage-project/config/"
+}
+
+@test "#1047 a named file that cannot be loaded or compared is named, without its text" {
+    _named_variant telemetry config/tele.yaml
+    printf 'providers: {a: b}\n' > "${PROJECT_DIR}/config/tele.yaml"
+    _refuses "tele.yaml: not a runtime config: providers is not a list of mappings"
+    local tag
+    for tag in '!vault' '!!int' '!!bool' '!!timestamp'; do
+        printf 'mqtt:\n  password: %s hunter2\n' "${tag}" > "${PROJECT_DIR}/config/tele.yaml"
+        _refuses "tele.yaml: not a runtime config: "
+        [[ "${output}" != *hunter2* ]]
+    done
+    [ "$(id -u)" -ne 0 ] || skip "root reads every file"
+    _named_variant telemetry sub/anolis-runtime.telemetry.yaml
+    mkdir "${PROJECT_DIR}/sub"
+    cp "${PROJECT_DIR}/config/anolis-runtime.telemetry.yaml" "${PROJECT_DIR}/sub/"
+    chmod 000 "${PROJECT_DIR}/sub/anolis-runtime.telemetry.yaml"
+    _refuses "cannot compare what runtime_profiles.telemetry names with config/anolis-runtime.telemetry.yaml"
+}
+
 # --- #268: the sidecar must be consumable by sha256sum -c ---------------------
 
 @test "#268 the .sha256 sidecar verifies with sha256sum -c" {

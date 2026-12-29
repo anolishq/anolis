@@ -1,0 +1,75 @@
+<?xml version="1.0"?>
+<!--
+  Warms tempctl0 to the temp_setpoint parameter without asking for it all at once.
+
+  The runtime ticks the whole tree again and again while the mode is AUTO. Each
+  tick:
+
+    Decide     With a good reading, ask for temp_setpoint, but for no more than
+               10 C above the reading: the request climbs as the device warms.
+               Without one, ask for the heat to be off.
+    Changed?   Send when the request changed, at most once a second. Send again
+               after a failure, and every 5 s in any case.
+    Send       Either the setpoint and closed mode, or heat off.
+
+  Closed mode: the device regulates, and only there. In open mode, the one it
+  starts in, it stores a setpoint and does nothing with it. The setpoint goes
+  first, because closed mode acts at once on whatever setpoint the device holds.
+
+  Heat off is open mode and both relays off, not a low setpoint: in closed mode
+  the device would go on regulating from the sensor this tree has just rejected.
+
+  Every 5 s: a provider that dies leaves its last reading behind, still marked OK,
+  so a tree that has nothing new to send would not notice. The repeat fails, and
+  three failures in a row put the runtime in FAULT. The FAULT hook cannot turn the
+  heat off when the provider is gone or the device refuses the call: only the
+  device's own watchdog, or cutting its power, does. The repeat has a price: it
+  must be harmless to the device, and it closes the loop again if someone else
+  opened it.
+
+  Before you add a restart_policy: with one, the runtime starts a dead provider
+  again and this tree turns the heat back on, without asking anyone. Taking the
+  repeat out does not prevent that: the reading goes missing for a moment, and its
+  return is a change to send. This config has no restart_policy, so here a lost
+  provider ends in FAULT, and an operator starts again.
+
+  Leaving AUTO for MANUAL stops the tree, not the heat: the device goes on holding
+  the last setpoint. FAULT and the software stop turn it off, if the device takes
+  the calls (anolis-runtime.yaml).
+-->
+<root BTCPP_format="4">
+  <BehaviorTree ID="TemperatureRamp">
+    <Sequence>
+      <Fallback name="Decide">
+        <Sequence name="FromReading">
+          <CheckQuality device_handle="sim0/tempctl0" signal_id="tc1_temp" expected_quality="OK"/>
+          <ReadSignal device_handle="sim0/tempctl0" signal_id="tc1_temp" value="{temp}"/>
+          <GetParameter param="temp_setpoint" value="{target}"/>
+          <Script code="heat := true; request := (target - temp > 10) ? (temp + 10) : target"/>
+        </Sequence>
+        <!-- -999 is never sent. It differs from every setpoint, so the gate sees a change. -->
+        <Script name="NoReading" code="heat := false; request := -999.0"/>
+      </Fallback>
+
+      <BuildArgsJson arg1_name="value" arg1_type="double" arg1_num="{request}" json="{setpoint_args}"/>
+      <!-- sent is the result of the last call in either branch below. -->
+      <EmitOnChangeOrInterval name="Changed" key="{setpoint_args}" keepalive_s="5" min_spacing_ms="1000"
+                              sent="{sent}" emit="{changed}"/>
+
+      <Sequence name="Send" _skipIf="!changed">
+        <Sequence name="Heat" _skipIf="!heat">
+          <CallDevice device_handle="sim0/tempctl0" function_name="set_setpoint" args="{setpoint_args}"/>
+          <CallDevice device_handle="sim0/tempctl0" function_name="set_mode" args='json:{"mode":"closed"}'
+                      success="{sent}"/>
+        </Sequence>
+        <Sequence name="HeatOff" _skipIf="heat">
+          <CallDevice device_handle="sim0/tempctl0" function_name="set_mode" args='json:{"mode":"open"}'/>
+          <CallDevice device_handle="sim0/tempctl0" function_name="set_relay"
+                      args='json:{"relay_index":1,"state":false}'/>
+          <CallDevice device_handle="sim0/tempctl0" function_name="set_relay"
+                      args='json:{"relay_index":2,"state":false}' success="{sent}"/>
+        </Sequence>
+      </Sequence>
+    </Sequence>
+  </BehaviorTree>
+</root>

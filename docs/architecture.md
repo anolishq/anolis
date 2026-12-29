@@ -123,7 +123,7 @@ Key: BTs never bypass CallRouter or StateCache.
 ## Key Invariants
 
 1. **Only providers talk to hardware** - No direct GPIO/serial/network from runtime
-2. **Registry changes only on provider restart** - A provider's devices are replaced as a whole on rediscovery; no hot-plug
+2. **Registry changes only on provider restart** - A provider's devices are replaced as a whole on rediscovery; no hot-plug. The provider is withdrawn under its turn before the old process stops, and the new session is published with its devices in one step under the turn; a call checked against the old provider is refused once its turn comes, or, if it makes outputs safe and nothing of it was written, sent once more to the new one
 3. **All signal reads go through State Cache** - Never query provider directly for signals (external layers, BTs, HTTP); provider health (`GetHealth`) is fetched from providers on demand
 4. **All writes go through Call Router** - No bypass allowed (manual or automated, all use same path)
 5. **Providers are isolated processes** - No shared memory, crash-safe

@@ -153,16 +153,20 @@ struct Provider : provider::Provider {
 // try_emplace, and threw it away when the provider already had one.
 // execute_call and refused_call fell by 78 when the router began reading one
 // published inventory (#1131): each copied the called device, its description
-// and both maps, and now finds it in place.
+// and both maps, and now finds it in place. execute_call fell to 111 with
+// either size, and poll_once by 8 with 1 device and 449 with 64, when the
+// poll targets were kept per inventory (#1131): each copied every device's
+// targets, a vector and per device its signal ids, 6 of them too long for the
+// short-string buffer; the read after a call now finds its device's in place.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 119}, Expected{"refused_call", 1, 11},   Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 99},     Expected{"execute_call", 64, 560}, Expected{"refused_call", 64, 11},
-    Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 6090},
+    Expected{"execute_call", 1, 111}, Expected{"refused_call", 1, 11},   Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 91},     Expected{"execute_call", 64, 111}, Expected{"refused_call", 64, 11},
+    Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 5641},
 };
 
 class Bench {

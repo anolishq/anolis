@@ -112,6 +112,15 @@ public:
                           std::vector<RegisteredDevice> discovered_devices);
 
     /**
+     * @brief Withdraw a provider before it is restarted, keeping its session
+     *        and devices (#1131).
+     *
+     * A new generation, so a call checked against the provider before this is
+     * refused once its turn comes. The caller holds the provider's turn.
+     */
+    void withdraw_provider(const std::string &provider_id);
+
+    /**
      * @brief Publish a session for a provider, keeping its devices.
      *
      * Null publishes the provider without one.

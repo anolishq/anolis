@@ -247,6 +247,15 @@ void DeviceRegistry::publish_provider(const std::string &provider_id, std::share
         reindex(devices, next.by_handle_);
         auto &published = next.providers_[provider_id];
         published.session = std::move(session);
+        published.withdrawn = false;
+        ++published.generation;
+    });
+}
+
+void DeviceRegistry::withdraw_provider(const std::string &provider_id) {
+    publish([&](Inventory &next) {
+        auto &published = next.providers_[provider_id];
+        published.withdrawn = true;
         ++published.generation;
     });
 }

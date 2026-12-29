@@ -15,11 +15,38 @@ commit messages only.
 
 ### Added
 
+- `examples/automation/`: a provider config, a runtime config and a behavior tree
+  that run on the simulator (#820). The tree brings the temperature to a parameter
+  you can change. Each release carries them as
+  `anolis-<version>-simulator-automation.tar.gz`, and the simulator quickstart
+  uses them to end in `AUTO`.
 - `GET /v0/devices/{provider_id}/{device_id}/capabilities` gives each signal's
   `stale_after_ms` and `poll_hint_hz` when its provider declares them (#498), so
   a client can tell when a value is past the age its provider allows.
+- `ANOLIS_CHECK_INVENTORY`, a CMake option for test builds (#1131). The stop's
+  plan, the AUTO gate, the fault-hook coverage in status and the poll targets
+  are worked out once per published inventory; with the option on, every read
+  that finds one kept also works it out again and aborts on a difference. The
+  ThreadSanitizer and compatibility presets turn it on.
 
 ### Changed
+
+- A provider is withdrawn for a restart before its old process stops, and
+  published again with its new session and devices in one step (#1131). A call
+  that arrives while it is withdrawn is refused with `Provider not available`,
+  as during a restart before. A call checked against the old provider and
+  served on its session after the withdraw is refused as `UNAVAILABLE`,
+  "Provider <id> was withdrawn for a restart while this call waited; nothing
+  was sent", with no call record, where it failed as "Provider call failed:
+  Provider process not running"; under supervision that is a call whose
+  provider crashed while it waited. The tree still counts it as a failed call.
+- A call that makes outputs safe (the stop's calls, the startup safe state, a
+  re-assert, a hook on an entry to FAULT) that fails with nothing of it written
+  is sent once more if its provider was published again while it waited,
+  worked out from the new inventory: a zero is built from the new device's
+  function, and a function the new inventory lacks is a config failure (#1131).
+  A provider still down when the call fails is not retried, so 0.20.0's advice
+  stands: send the stop again once the provider is back.
 
 - **Breaking:** `GET /v0/automation/status` gives `execution_reason:
   engine_fault` when a tick throws, or when the same device call has failed
@@ -42,6 +69,32 @@ commit messages only.
   and its health `STALE` (#524). The device read `OK` in both while the signal
   read `UNAVAILABLE`. The provider protocol does not allow an unset quality, and
   the provider SDKs set `OK` unless told otherwise.
+- **Breaking:** `install.sh` puts every file that `runtime_profiles` names into
+  the bundle, whatever it is called, and checks it like the files that match the
+  pattern `config/anolis-runtime.*.yaml` (#1047). A file with another name was
+  left out without a word, so `--variant` could not select it, and with such a
+  `manual` file a bundle could not be installed by default. `--stage` and
+  `--project` now stop, naming the file or the entry, on a profile that staged
+  before when an entry:
+  - names a file that is not in `config/`, or no file. Put it there, or correct or
+    remove the entry.
+  - names a file outside `config/` that differs from the `config/` file of the
+    same name, which is the one the install would use, or cannot be read to
+    compare them. Name the one in `config/`, or move the other there under a name
+    of its own.
+  - is one the install cannot read, or is given twice, as is a second
+    `runtime_profiles`. The install reads only plain `<key>: config/<file>`
+    lines, two spaces in, with LF line ends. A map on one line, an anchor or alias
+    as the value, an entry from a merge key, a quoted key, a space in the key or
+    the path, or a quote in the file name is refused, and so are CRLF line ends.
+    Write the entry as such a line, once, and rename a file whose name has a space
+    or a quote.
+  - names a file outside the pattern that fails a check. It holds a token, a
+    provider command that `components.providers` does not pin, or a path to a file
+    the project does not have; its `http` settings are ones the install would
+    refuse, conflict with `network: loopback`, or cannot be opened to the network
+    as written; or it is not a YAML mapping in UTF-8. Correct the file, or remove
+    the entry if the variant is not in use.
 - **Breaking:** `install.sh --uninstall` stops when the prefix holds recorded data
   outside `<prefix>/anolis-data`, the one directory it keeps (#1155). It deleted
   a run journal and a latched stop there and said only that it had removed the
