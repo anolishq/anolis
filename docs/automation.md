@@ -99,9 +99,11 @@ Each finding is logged and listed in `preflight` of
 - A node that leaves out `device_handle`, `function_name` or `signal_id` names
   nothing to look up. It fails at each tick; the check counts it as not
   checked and the INFO line says that none is given.
-- The runtime reads each provider's health for this once, when that provider has
-  started, and not again until it restarts. Until then a missing device keeps
-  its `cause`, also if the board comes up: only a restart registers it.
+- What a provider says of its missing devices is read when that provider has
+  started, and stands until it has restarted, also if the board comes up: only
+  a restart registers it. If that read failed, the device stays
+  `device_unverified` until the health is next read, when any provider
+  restarts.
 - A signal can exist and still have no reading: the runtime polls only signals
   their provider gives a poll hint. The check does not report that.
 

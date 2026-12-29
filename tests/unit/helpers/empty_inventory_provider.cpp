@@ -57,7 +57,8 @@
 // `--slow-health-when <path>`, a GetHealth that finds that file creates
 // <path>.waiting and answers once the file is gone, or after 10 s (#824). With
 // `--count-health <path>` it appends a line to <path> for each GetHealth, and
-// with `--undescribed` it lists broken0, whose DescribeDevice fails.
+// with `--undescribed` it lists broken0, whose DescribeDevice fails. With
+// `--fail-health-when <path>`, every GetHealth fails while that file exists.
 
 #include <array>
 #include <chrono>
@@ -235,6 +236,7 @@ int main(int argc, char **argv) {
     std::string slow_health_when;
     std::string count_health;
     bool undescribed = false;
+    std::string fail_health_when;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
             exit_when = argv[i + 1];
@@ -295,6 +297,8 @@ int main(int argc, char **argv) {
             fail_health = true;
         } else if (std::string(argv[i]) == "--count-health" && i + 1 < argc) {
             count_health = argv[i + 1];
+        } else if (std::string(argv[i]) == "--fail-health-when" && i + 1 < argc) {
+            fail_health_when = argv[i + 1];
         } else if (std::string(argv[i]) == "--undescribed") {
             undescribed = true;
         } else if (std::string(argv[i]) == "--slow-health-when" && i + 1 < argc) {
@@ -376,7 +380,8 @@ int main(int argc, char **argv) {
             std::error_code ec;
             std::filesystem::remove(waiting, ec);
         }
-        if (fail_health && request.has_get_health()) {
+        if (request.has_get_health() &&
+            (fail_health || (!fail_health_when.empty() && marker_present(fail_health_when)))) {
             // Every health read fails, as one that times out does (#995).
             response.mutable_status()->set_code(adpp::Status_Code_CODE_UNAVAILABLE);
             response.mutable_status()->set_message("health is not available");

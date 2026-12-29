@@ -114,7 +114,7 @@ public:
      *
      * For `preflight` in `GET /v0/automation/status`. Talks to no provider and
      * waits for none: a missing device is judged by the health
-     * preflight_declared_calls() read once its provider had started.
+     * preflight_declared_calls() read when its provider had started.
      */
     automation::DefinitionCheck check_automation_definition() const;
 #endif

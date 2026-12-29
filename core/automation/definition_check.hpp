@@ -79,7 +79,8 @@ struct DefinitionCheck {
 /**
  * @brief What one provider's health said of its missing devices.
  *
- * Read once for each start of the provider. It speaks only for the generation
+ * Kept from the first read that succeeds after each start of the provider. It
+ * speaks only for the generation
  * it was read under: once the provider is withdrawn or published again, a
  * missing device is unverified until the next is read.
  */

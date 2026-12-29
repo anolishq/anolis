@@ -79,7 +79,8 @@ protected:
 
     // `nodes` in one Sequence. The helper leaves out sensor0 once `no-sensor`
     // exists, and motor0's set_pwm once `no-set-pwm` does, as of its next start.
-    void initialize(const std::string &nodes, const std::string &more_args = "", bool second_provider = false) {
+    void initialize(const std::string &nodes, const std::string &more_args = "",
+                    const std::string &second_provider_args = "") {
         std::ofstream(dir_ / "tree.xml") << R"(<root BTCPP_format="4"><BehaviorTree ID="Main"><Sequence>)" << nodes
                                          << "</Sequence></BehaviorTree></root>";
         const auto file = [&](const char *name) { return "\"" + (dir_ / name).generic_string() + "\""; };
@@ -106,9 +107,10 @@ providers:
       timeout_ms: 20000
       success_reset_ms: 100
 )"
-            << (second_provider ? std::string("  - id: other0\n    command: \"") +
-                                      PROVIDER_EMPTY_INVENTORY_HELPER_PATH + "\"\n    args: [\"--allowed-values\"]\n"
-                                : "")
+            << (second_provider_args.empty()
+                    ? std::string()
+                    : std::string("  - id: other0\n    command: \"") + PROVIDER_EMPTY_INVENTORY_HELPER_PATH +
+                          "\"\n    args: [" + second_provider_args + "]\n")
             << R"(polling:
   interval_ms: 100
 telemetry:
@@ -143,6 +145,19 @@ automation:
         return runtime_->get_registry().inventory()->find_provider("bread0")->generation;
     }
 
+    // Restarts bread0 and waits until the restart has read every provider's health.
+    void restart_and_read_health() {
+        const auto before = generation();
+        crash_provider();
+        ASSERT_TRUE(wait_for([&] {
+            return generation() >= before + 2 &&
+                   causes(runtime_->check_automation_definition()).at("bread0/rlht0/go") == "device_absent";
+        }));
+    }
+    std::string second_with_file(const std::string &flag, const char *name) const {
+        return "\"" + flag + "\", \"" + (dir_ / name).generic_string() + "\"";
+    }
+
     // Whether the line holding `text` is at `level`.
     bool logged(const std::string &level, const std::string &text) const {
         std::istringstream in(log_);
@@ -159,6 +174,9 @@ automation:
     std::unique_ptr<anolis::runtime::Runtime> runtime_;
     std::thread loop_;
 };
+
+const char *kAbsentOnBoth = R"(<CallDevice device_handle="bread0/rlht0" function_name="go"/>
+                                <CallDevice device_handle="other0/rlht0" function_name="go"/>)";
 
 const char *kAllThree = R"(
     <CallDevice name="pump" device_handle="bread0/motor0" function_name="set_pwm" args='json:{"pwm":1}'/>
@@ -234,7 +252,7 @@ TEST_F(RuntimeDefinitionCheckTest, AMissingDeviceCostsNoHealthRead) {
 TEST_F(RuntimeDefinitionCheckTest, ARestartLogsOnlyItsOwnProvider) {
     initialize(R"(<CallDevice device_handle="bread0/motor0" function_name="nope"/>
                   <CallDevice device_handle="other0/dcmt3" function_name="nope"/>)",
-               "", true);
+               "", "\"--allowed-values\"");
     std::ostringstream captured;
     std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
     run();
@@ -276,6 +294,32 @@ TEST_F(RuntimeDefinitionCheckTest, ARestartChangesTheFindings) {
     fs::remove(dir_ / "no-set-pwm");
     crash_provider();
     EXPECT_TRUE(becomes(complete));
+}
+
+// other0 dies and is not restarted. The restart of bread0 finds its health
+// unreadable, which says nothing new of its missing device.
+TEST_F(RuntimeDefinitionCheckTest, AnotherProvidersRestartKeepsWhatADeadOneSaid) {
+    const Causes both{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_absent"}};
+    ASSERT_NO_FATAL_FAILURE(initialize(kAbsentOnBoth, "", second_with_file("--exit-when", "other-exit")));
+    ASSERT_EQ(both, causes(runtime_->check_automation_definition()));
+    run();
+    touch("other-exit");
+    ASSERT_TRUE(wait_for([&] { return !runtime_->get_provider_registry().get_provider("other0")->is_available(); }));
+    restart_and_read_health();
+    EXPECT_EQ(both, causes(runtime_->check_automation_definition()));
+}
+
+// A first read that failed is no answer: the next that succeeds is taken.
+TEST_F(RuntimeDefinitionCheckTest, AFailedHealthReadIsReplacedByTheNextGoodOne) {
+    touch("other-fails");
+    ASSERT_NO_FATAL_FAILURE(initialize(kAbsentOnBoth, "", second_with_file("--fail-health-when", "other-fails")));
+    ASSERT_EQ((Causes{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_unverified"}}),
+              causes(runtime_->check_automation_definition()));
+    fs::remove(dir_ / "other-fails");
+    run();
+    restart_and_read_health();
+    EXPECT_EQ((Causes{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_absent"}}),
+              causes(runtime_->check_automation_definition()));
 }
 
 // The provider is published, and its health read takes as long as the test

@@ -567,11 +567,13 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
         std::lock_guard<std::mutex> lock(missing_reports_mutex_);
         for (const auto &[provider_id, published] : inventory->providers()) {
             auto &report = missing_reports_[provider_id];
-            if (report.generation == published.generation) {
-                continue;  // read once for each start of the provider
+            // What this start of the provider said stands: a later read finds one
+            // that has died since unreadable. Only a failed read is replaced.
+            if (report.generation == published.generation && report.unreadable.empty()) {
+                continue;
             }
-            const auto failed = unreadable.find(provider_id);
-            report = {published.generation, {}, failed == unreadable.end() ? std::string() : failed->second};
+            const auto down = unreadable.find(provider_id);
+            report = {published.generation, {}, down == unreadable.end() ? std::string() : down->second};
             for (const auto &[handle, why] : absent) {
                 if (handle.starts_with(provider_id + "/")) {
                     report.absent.emplace(handle, why);

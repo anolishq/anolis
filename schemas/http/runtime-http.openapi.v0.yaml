@@ -1960,8 +1960,9 @@ components:
             device_unverified: the provider lists the device but the runtime
             could not register it, or the provider does not list it and its
             health is not known, so it may be absent or misspelt; message says
-            which. A provider's health is read once for this, when it has
-            started, and not again until it restarts.
+            which. A provider's health is read for this when it has started,
+            and what it said stands until it restarts. If that read failed, it
+            is read again when any provider restarts.
             unknown_function, unknown_signal: the device has no such function
             or signal. not_allowed_in_auto: the function's allowed_modes leaves
             out AUTO, so the runtime refuses every call automation makes to it.
