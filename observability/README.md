@@ -1,6 +1,6 @@
 # Anolis Observability Stack
 
-A Docker Compose stack of InfluxDB 2.9 and Grafana 13.3.0 with the Anolis
+A Docker Compose stack of InfluxDB 2.10 and Grafana 13.4.1 with the Anolis
 dashboards provisioned. Use it for development, or on a separate monitoring
 host. It ships as the release asset `anolis-<version>-observability.tar.gz`
 and lives in `observability/` in the anolis repository.
