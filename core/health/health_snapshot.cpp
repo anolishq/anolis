@@ -294,7 +294,7 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
             const auto &snap = snap_it->second;
             ps.lifecycle_state = derive_lifecycle_state(is_available, snap);
 
-            // last_seen_ago_ms stays unset before the first heartbeat.
+            // last_seen_ago_ms stays unset before it was first seen available.
             ps.last_seen_ago_ms = snap.last_seen_ago_ms;
 
             // uptime_seconds forced to 0 when UNAVAILABLE (process may have crashed).

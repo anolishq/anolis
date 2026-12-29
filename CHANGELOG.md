@@ -96,6 +96,12 @@ commit messages only.
   calls wait no longer for a provider that stops answering than they did (#986).
   One that had stopped answering before, and was already unavailable by then, can
   now hold them up for one timeout.
+- A software stop's calls go ahead of every other request that waits for the
+  same provider (#986). They waited behind the polls, the tree's calls and other
+  clients' calls that had come before them. A request in progress is still
+  finished first. The same goes for the `FAULT` hooks that a stop lets through
+  when no safe state is declared. The startup safe state, and the one sent again
+  when a device returns, wait their turn as before.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading

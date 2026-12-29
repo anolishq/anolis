@@ -170,6 +170,32 @@ TEST_F(SafeStateTest, TheLadderTellsTheProvidersTurns) {
     EXPECT_FALSE(turn->making_safe());
 }
 
+// #986: only a stop's own calls go ahead of the other requests that wait, with
+// the read after each. The startup safe state and a re-assert do not.
+TEST_F(SafeStateTest, OnlyAStopsCallsGoFirst) {
+    using provider::Priority;
+    RegisterActuator();
+    safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillRepeatedly(Return(true));
+
+    controller->drive_safe_state({});
+    controller->reassert_for("sim0/heater");
+    EXPECT_EQ(mock_provider->priorities, (std::vector<Priority>{Priority::Rest, Priority::Rest}));
+    mock_provider->priorities.clear();
+    controller->trigger("test");
+    EXPECT_EQ(mock_provider->priorities, std::vector<Priority>{Priority::Stop});
+}
+
+TEST_F(SafeStateTest, AStopsZeroGoesFirstToo) {
+    RegisterActuator();
+    safety.safe_state.zero_is_safe = true;
+    auto controller = make_controller();
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    controller->trigger("test");
+    EXPECT_EQ(mock_provider->priorities, std::vector<provider::Priority>{provider::Priority::Stop});
+}
+
 // One verdict for the whole rung (#256): a single failed call means the safe
 // state was not achieved, even though the other calls landed.
 TEST_F(SafeStateTest, OneFailedRungCallMeansSafeStateNotAchieved) {

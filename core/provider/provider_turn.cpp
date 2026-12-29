@@ -63,14 +63,21 @@ ProviderTurn::ProviderTurn(std::shared_ptr<const MakingSafe> making_safe) : maki
 
 ProviderTurn::~ProviderTurn() { annotate_destroy(&tsan_tag_); }
 
-ProviderTurn::Held ProviderTurn::take() {
+ProviderTurn::Ticket ProviderTurn::join(Priority priority) { return *waiting_.emplace(priority, next_ticket_++).first; }
+
+void ProviderTurn::hold(const Ticket &ticket) {
+    waiting_.erase(ticket);
+    held_ = true;
+    ++taken_;
+}
+
+ProviderTurn::Held ProviderTurn::take(Priority priority) {
     annotate_pre_lock(&tsan_tag_, 0);
     {
         std::unique_lock<std::mutex> lock(mutex_);
-        const std::uint64_t ticket = next_ticket_++;
-        served_cv_.wait(lock, [&] { return serving_ == ticket; });
-        held_ = true;
-        ++taken_;
+        const Ticket ticket = join(priority);
+        served_cv_.wait(lock, [&] { return is_next(ticket); });
+        hold(ticket);
     }
     annotate_post_lock(&tsan_tag_, 0);
     return Held(this);
@@ -81,15 +88,14 @@ ProviderTurn::Held ProviderTurn::take_within(std::chrono::milliseconds max_wait)
     bool served = false;
     {
         std::unique_lock<std::mutex> lock(mutex_);
-        const std::uint64_t ticket = next_ticket_++;
-        served = served_cv_.wait_for(lock, max_wait, [&] { return serving_ == ticket; });
+        const Ticket ticket = join(Priority::Rest);
+        served = served_cv_.wait_for(lock, max_wait, [&] { return is_next(ticket); });
         if (served) {
-            held_ = true;
-            ++taken_;
+            hold(ticket);
         } else {
-            // Gave up: the ticket is passed over when its time comes, so the
-            // waiters after it are not held up.
-            abandoned_.insert(ticket);
+            // Gave up while another holds the turn or is to be served before it,
+            // so nobody waits for this one.
+            waiting_.erase(ticket);
         }
     }
     if (!served) {
@@ -105,23 +111,14 @@ void ProviderTurn::give_back() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         held_ = false;
-        ++serving_;
-        skip_abandoned();
     }
     served_cv_.notify_all();
     annotate_post_unlock(&tsan_tag_);
 }
 
-void ProviderTurn::skip_abandoned() {
-    for (auto it = abandoned_.find(serving_); it != abandoned_.end(); it = abandoned_.find(serving_)) {
-        abandoned_.erase(it);
-        ++serving_;
-    }
-}
-
 std::size_t ProviderTurn::waiting() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<std::size_t>(next_ticket_ - serving_) - (held_ ? 1U : 0U) - abandoned_.size();
+    return waiting_.size();
 }
 
 std::uint64_t ProviderTurn::served() const {

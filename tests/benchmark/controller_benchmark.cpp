@@ -99,8 +99,8 @@ struct Provider : provider::Provider {
         return provider::to_described_device(r);
     }
     // As ProviderHandle does: the provider's reply, converted by the codec.
-    provider::Result<std::vector<provider::Sample>> read(const std::string &,
-                                                         const std::vector<std::string> &) override {
+    provider::Result<std::vector<provider::Sample>> read(const std::string &, const std::vector<std::string> &,
+                                                         provider::Priority /*priority*/) override {
         adpp::ReadSignalsResponse r;
         level += 1;
         for (int k = 0; k < 16; ++k) {
@@ -117,7 +117,8 @@ struct Provider : provider::Provider {
     // converted by the codec; nothing is sent.
     provider::Result<provider::Done> call(const std::string &, const values::FunctionSpec &,
                                           const std::map<std::string, values::Value> &args,
-                                          const provider::DispatchCheck &may_dispatch) override {
+                                          const provider::DispatchCheck &may_dispatch,
+                                          provider::Priority /*priority*/) override {
         if (!may_dispatch()) {
             return provider::ExchangeError{values::Status::FailedPrecondition, {}};
         }

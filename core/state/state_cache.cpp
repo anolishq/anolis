@@ -510,7 +510,8 @@ void StateCache::note_read_gap(const std::string &provider_id, const std::string
     }
 }
 
-void StateCache::poll_device_now(const std::string &device_handle, registry::ProviderRegistry &provider_registry) {
+void StateCache::poll_device_now(const std::string &device_handle, registry::ProviderRegistry &provider_registry,
+                                 provider::Priority priority) {
     if (!initialized_.load(std::memory_order_acquire)) {
         if (!preinit_poll_warning_emitted_.exchange(true, std::memory_order_relaxed)) {
             LOG_WARN("[StateCache] poll_device_now() called before initialize(); skipping");
@@ -524,7 +525,7 @@ void StateCache::poll_device_now(const std::string &device_handle, registry::Pro
         const PollConfig &config = targets->all[found->second];
         auto provider = provider_registry.get_provider(config.provider_id);
         if (provider && provider->is_available()) {
-            poll_device(config.provider_id, config.device_id, config.signal_ids, *provider);
+            poll_device(config.provider_id, config.device_id, config.signal_ids, *provider, priority);
         }
         return;
     }
@@ -533,7 +534,8 @@ void StateCache::poll_device_now(const std::string &device_handle, registry::Pro
 }
 
 bool StateCache::poll_device(const std::string &provider_id, const std::string &device_id,
-                             const std::vector<std::string> &signal_ids, provider::ProviderSession &provider) {
+                             const std::vector<std::string> &signal_ids, provider::ProviderSession &provider,
+                             provider::Priority priority) {
     std::string device_handle = provider_id + "/" + device_id;
 
     // Call ReadSignals. `failure` is THIS read's code and message, not the
@@ -543,7 +545,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
     // and us looking. That is the difference between the latch engaging and
     // the impeller restarting on its own, and between logging this read's
     // error and another exchange's (#950).
-    auto read = provider.read(device_id, signal_ids);
+    auto read = provider.read(device_id, signal_ids, priority);
     if (!read) {
         const provider::ExchangeError &failure = read.error();
         // On a stop, the providers are signalled together with the runtime

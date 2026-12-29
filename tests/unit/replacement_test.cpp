@@ -46,13 +46,15 @@ public:
 
     bool is_available() const override { return inner_->is_available(); }
     anolis::provider::Result<std::vector<anolis::provider::Sample>> read(
-        const std::string &device_id, const std::vector<std::string> &signal_ids) override {
+        const std::string &device_id, const std::vector<std::string> &signal_ids,
+        anolis::provider::Priority /*priority*/) override {
         return inner_->read(device_id, signal_ids);
     }
-    anolis::provider::Result<anolis::provider::Done> call(
-        const std::string &device_id, const anolis::values::FunctionSpec &function,
-        const std::map<std::string, anolis::values::Value> &args,
-        const anolis::provider::DispatchCheck &may_dispatch) override {
+    anolis::provider::Result<anolis::provider::Done> call(const std::string &device_id,
+                                                          const anolis::values::FunctionSpec &function,
+                                                          const std::map<std::string, anolis::values::Value> &args,
+                                                          const anolis::provider::DispatchCheck &may_dispatch,
+                                                          anolis::provider::Priority /*priority*/) override {
         if (holding_) {
             holding_ = false;
             entered_.set_value();

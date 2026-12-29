@@ -783,6 +783,22 @@ TEST_F(ProviderTimeoutTest, HealthRepliesDoNotStartTheDevicesCountAgain) {
     handle_.stop();
 }
 
+TEST_F(ProviderTimeoutTest, HealthRepliesDoNotHideCallsThatAreStuck) {
+    ASSERT_TRUE(started(handle_));
+    anolis::values::FunctionSpec function;
+    function.function_id = 1;
+    function.function_name = "stuck";
+    for (int i = 0; i < 3; ++i) {
+        const auto report = handle_.health(std::nullopt);
+        EXPECT_TRUE(report.ok()) << "health " << i;
+        const auto called = handle_.call("dev0", function, {}, [] { return true; });
+        ASSERT_FALSE(called.ok()) << "call " << i;
+        EXPECT_TRUE(called.error().no_reply);
+    }
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
 TEST_F(ProviderTimeoutTest, HealthRequestsAloneCountToo) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000, 1000,
                                             nullptr, 2);

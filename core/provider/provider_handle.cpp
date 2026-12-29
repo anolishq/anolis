@@ -251,7 +251,7 @@ Result<DescribedDevice> ProviderHandle::describe_device(const std::string &devic
 }
 
 Result<std::vector<Sample>> ProviderHandle::read(const std::string &device_id,
-                                                 const std::vector<std::string> &signal_ids) {
+                                                 const std::vector<std::string> &signal_ids, Priority priority) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
@@ -265,7 +265,8 @@ Result<std::vector<Sample>> ProviderHandle::read(const std::string &device_id,
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
     Trace trace;
-    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, nullptr, &trace)) {
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, nullptr, &trace,
+                      priority)) {
         return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
     }
 
@@ -278,7 +279,8 @@ Result<std::vector<Sample>> ProviderHandle::read(const std::string &device_id,
 }
 
 Result<Done> ProviderHandle::call(const std::string &device_id, const values::FunctionSpec &function,
-                                  const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch) {
+                                  const std::map<std::string, values::Value> &args, const DispatchCheck &may_dispatch,
+                                  Priority priority) {
     anolis::deviceprovider::v1::Request request;
     uint64_t request_id = next_request_id_.fetch_add(1, std::memory_order_relaxed);
     request.set_request_id(request_id);
@@ -295,7 +297,8 @@ Result<Done> ProviderHandle::call(const std::string &device_id, const values::Fu
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
     Trace trace;
-    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch, &trace)) {
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch, &trace,
+                      priority)) {
         return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
     }
 
@@ -344,7 +347,8 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
                                   std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms,
-                                  std::string *failure_message, const DispatchCheck *may_dispatch, Trace *trace) {
+                                  std::string *failure_message, const DispatchCheck *may_dispatch, Trace *trace,
+                                  Priority priority) {
     std::string message;
     const auto failed = [&](anolis::deviceprovider::v1::Status_Code code) {
         status = code;
@@ -365,7 +369,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
 
     ProviderTurn::Held held;
     if (!lock_wait) {
-        held = turn_->take();
+        held = turn_->take(priority);
     } else {
         held = turn_->take_within(*lock_wait);
         if (!held) {
