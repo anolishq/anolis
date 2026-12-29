@@ -29,7 +29,6 @@
 #endif
 
 #include "anolis_build_config.hpp"
-#include "control/device_loss_latch.hpp"
 #include "control/latch_store.hpp"
 #include "control/mode_manager.hpp"
 #include "events/event_types.hpp"
@@ -37,6 +36,7 @@
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"
+#include "state/device_loss_book.hpp"
 
 namespace {
 
@@ -379,30 +379,23 @@ TEST(RuntimeStopChainTest, AStartupSafeStateRunsInFullWhenTheStatusIsUnknown) {
 }
 
 TEST(DeviceLossLatchStopChainTest, ALossUnderAStopInForceIsReportedAsTheStop) {
-    anolis::control::DeviceLossLatch latch;
-    latch.set_expected_loss([](const std::string &handle) -> std::optional<std::string> {
-        if (handle == "bread0/motor0") {
-            return std::string("the emergency stop in force (bread0/gpio0/chain_open)");
-        }
-        return std::nullopt;
-    });
+    using anolis::state::DeviceLossBook;
+    const std::string reason = "the emergency stop in force (bread0/gpio0/chain_open)";
+    const auto expected = anolis::state::latch_engaged_line("bread0/motor0", DeviceLossBook::Release::OnAuto, reason);
+    const auto fault = anolis::state::latch_engaged_line("bread0/rlht0", DeviceLossBook::Release::OnAuto, std::nullopt);
 
-    std::ostringstream captured;
-    std::streambuf *old = std::cerr.rdbuf(captured.rdbuf());
-    latch.apply_reachability_edge("bread0/motor0", false, anolis::values::Status::Unavailable, 1);
-    latch.apply_reachability_edge("bread0/rlht0", false, anolis::values::Status::Unavailable, 2);
-    std::cerr.rdbuf(old);
-    const auto log = captured.str();
+    EXPECT_NE(expected.find("bread0/motor0 went unreachable under the emergency stop in force "
+                            "(bread0/gpio0/chain_open) (expected, not a device fault)"),
+              std::string::npos)
+        << expected;
+    EXPECT_NE(fault.find("bread0/rlht0 went unreachable; autonomous actuation to it is blocked"), std::string::npos)
+        << fault;
 
     // Both latch either way: the stop is a hold, not a pass.
-    EXPECT_TRUE(latch.is_latched("bread0/motor0"));
-    EXPECT_TRUE(latch.is_latched("bread0/rlht0"));
-    EXPECT_NE(log.find("bread0/motor0 went unreachable under the emergency stop in force (bread0/gpio0/chain_open) "
-                       "(expected, not a device fault)"),
-              std::string::npos)
-        << log;
-    EXPECT_NE(log.find("bread0/rlht0 went unreachable; autonomous actuation to it is blocked"), std::string::npos)
-        << log;
+    DeviceLossBook book;
+    book.initialize({"bread0/motor0", "bread0/rlht0"});
+    EXPECT_TRUE(book.read_failed("bread0/motor0", anolis::values::Status::Unavailable, false).engaged);
+    EXPECT_TRUE(book.read_failed("bread0/rlht0", anolis::values::Status::Unavailable, false).engaged);
 }
 
 // Per-device expectations (#484). gpio0 is the status; motor0, in scope,
@@ -495,7 +488,7 @@ TEST(RuntimeStopChainExpectTest, AStopSkipsADeviceLostOnTransportAndItsReturnDri
     ASSERT_TRUE(eventually(answered)) << "motor0 never answered a poll";
 
     set_file(rig, "motor0_off", "1");  // UNAVAILABLE: a transport loss
-    ASSERT_TRUE(eventually([&] { return runtime.get_device_loss_latch().is_transport_lost("bread0/motor0"); }));
+    ASSERT_TRUE(eventually([&] { return runtime.get_device_loss_book().is_transport_lost("bread0/motor0"); }));
     const auto result = runtime.get_safe_state().trigger("operator");
 
     EXPECT_EQ(calls_made(rig).find("motor0/"), std::string::npos) << calls_made(rig);
@@ -534,7 +527,7 @@ TEST(RuntimeStopChainExpectTest, AStopStillCallsADeviceThatAnsweredWithAnError) 
         const auto s = state();
         return s != nullptr && !s->provider_available;
     })) << "motor0's read did not fail";
-    ASSERT_FALSE(runtime.get_device_loss_latch().is_latched("bread0/motor0"));
+    ASSERT_FALSE(runtime.get_device_loss_book().is_latched("bread0/motor0"));
     runtime.get_safe_state().trigger("operator");
 
     EXPECT_NE(calls_made(rig).find("motor0/"), std::string::npos) << "the stop did not call motor0";

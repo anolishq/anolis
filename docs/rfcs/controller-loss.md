@@ -849,8 +849,9 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   unfinished plan is not carried over.
 - **Shutdown.** An orderly stop first closes a runtime-wide shutdown gate:
   every ordinary actuation source is refused or drained (the API but the
-  software stop, the tree, FAULT hooks, the device-loss re-assert worker, the
-  restart worker), and the stop chain's hold still reaches enforce providers.
+  software stop, the tree, FAULT hooks, the device-loss re-asserts the host
+  runs, the restart worker), and the stop chain's hold still reaches enforce
+  providers.
   Then: stop the behaviour tree; send `safety.on_shutdown` (an EnterStop with
   the ladder, or nothing under `leave`); send Release to every enforce
   provider whose shutdown stop was acknowledged, or to which none was due

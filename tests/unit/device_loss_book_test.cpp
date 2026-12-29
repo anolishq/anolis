@@ -3,12 +3,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <random>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using anolis::state::DeviceLossBook;
@@ -94,9 +96,7 @@ TEST(DeviceLossBookTest, ARearmKeepsADeviceThatHasNotComeBack) {
     book.read_succeeded("p0/answered");
     book.read_failed("p0/answered", Status::Internal, false);
 
-    auto released = book.rearm();
-    std::sort(released.begin(), released.end());
-    EXPECT_EQ(released, (std::vector<std::string>{"p0/answered", "p0/back"}));
+    EXPECT_EQ(book.rearm(), (std::vector<std::string>{"p0/answered", "p0/back"})) << "sorted";
     EXPECT_TRUE(book.is_latched(kDev));
     EXPECT_EQ(book.latched(), std::vector<std::string>{kDev});
 }
@@ -344,4 +344,37 @@ TEST(DeviceLossBookTest, EachInputReturnsWhatItChanged) {
         }
     }
     EXPECT_GT(asked, 0) << "no return of a latched device: the inputs tested nothing";
+}
+
+// The poll threads tell the book; the automation thread and HTTP read it.
+TEST(DeviceLossBookTest, ConcurrentInputsAndReadsAreSafe) {
+    DeviceLossBook book;
+    const std::vector<std::string> handles = {"p0/a", "p0/b", "p0/c", "p0/d"};
+    book.initialize(handles);
+    std::atomic<bool> done{false};
+    std::thread reader([&] {
+        while (!done.load()) {
+            for (const auto &handle : handles) {
+                (void)book.is_latched(handle);
+                (void)book.reach(handle);
+            }
+            (void)book.latched();
+        }
+    });
+    std::vector<std::thread> writers;
+    for (const auto &handle : handles) {
+        writers.emplace_back([&book, handle] {
+            for (int i = 0; i < 2000; ++i) {
+                book.read_failed(handle, Status::Unavailable, false);
+                book.read_succeeded(handle);
+            }
+        });
+    }
+    for (auto &writer : writers) {
+        writer.join();
+    }
+    done.store(true);
+    reader.join();
+    EXPECT_EQ(book.latched(), handles) << "sorted";
+    EXPECT_EQ(book.due().size(), handles.size()) << "each device due once, as nothing took them";
 }

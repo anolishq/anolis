@@ -1,6 +1,8 @@
 #include "state/device_loss_book.hpp"
 
 #include <algorithm>
+#include <exception>
+#include <format>
 
 #include "logging/logger.hpp"
 #include "state/state_cache.hpp"
@@ -137,11 +139,22 @@ std::vector<std::string> DeviceLossBook::rearm() {
             released.push_back(handle);
         }
     }
+    std::sort(released.begin(), released.end());
     return released;
 }
 
 std::optional<std::string> DeviceLossBook::take_due() {
     std::lock_guard<std::mutex> lock(mutex_);
+    return take_due_locked();
+}
+
+std::optional<std::string> DeviceLossBook::wait_due() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    due_changed_.wait(lock, [this] { return stopping_ || !due_.empty(); });
+    return take_due_locked();
+}
+
+std::optional<std::string> DeviceLossBook::take_due_locked() {
     if (due_.empty()) {
         return std::nullopt;
     }
@@ -159,8 +172,11 @@ void DeviceLossBook::finished(const std::string &handle) {
 }
 
 void DeviceLossBook::stop() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    stopping_ = true;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopping_ = true;
+    }
+    due_changed_.notify_all();
 }
 
 bool DeviceLossBook::is_latched(const std::string &handle) const {
@@ -183,6 +199,7 @@ std::vector<std::string> DeviceLossBook::latched() const {
             out.push_back(handle);
         }
     }
+    std::sort(out.begin(), out.end());  // as GET /v0/runtime/status lists them
     return out;
 }
 
@@ -235,6 +252,34 @@ void DeviceLossBook::ask(const std::string &handle, Change &change) {
     }
     if (std::find(due_.begin(), due_.end(), handle) == due_.end()) {
         due_.push_back(handle);  // a device already due is covered by that re-assert
+        due_changed_.notify_one();
+    }
+}
+
+std::string latch_engaged_line(const std::string &handle, DeviceLossBook::Release release,
+                               const std::optional<std::string> &expected) {
+    const bool on_auto = release == DeviceLossBook::Release::OnAuto;
+    if (expected) {
+        return std::format(
+            "[DeviceLossLatch] {} went unreachable under {} (expected, not a device fault); held until {}", handle,
+            *expected, on_auto ? "a deliberate reset" : "it returns");
+    }
+    return std::format("[DeviceLossLatch] {} went unreachable; {}", handle,
+                       on_auto ? "autonomous actuation to it is blocked until a read succeeds and MANUAL -> AUTO "
+                                 "re-arms it"
+                               : "its safe state is re-asserted when a read succeeds");
+}
+
+void run_reasserts(DeviceLossBook &book, const std::function<void(const std::string &)> &reassert) {
+    while (const auto device_handle = book.wait_due()) {
+        try {
+            reassert(*device_handle);
+        } catch (const std::exception &e) {
+            LOG_ERROR("[DeviceLossBook] safe-state re-assert for " << *device_handle << " threw: " << e.what());
+        } catch (...) {
+            LOG_ERROR("[DeviceLossBook] safe-state re-assert for " << *device_handle << " threw");
+        }
+        book.finished(*device_handle);
     }
 }
 

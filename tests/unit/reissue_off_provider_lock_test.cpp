@@ -1,14 +1,13 @@
-// A latched device's return edge can be delivered by CallRouter's post-call
-// read. Until #1117 that ran on the thread that held the router's lock for the
-// provider, and a safe-state re-assert run there, which goes back through
-// CallRouter to the same provider, blocked on the lock it already held (#427).
-// The read is its own turn now, and the re-assert still runs off that thread.
+// A latched device's return can be read by CallRouter's post-call read. Until
+// #1117 that ran on the thread that held the router's lock for the provider,
+// and a safe-state re-assert run there, which goes back through CallRouter to
+// the same provider, blocked on the lock it already held (#427). The read is
+// its own turn now, and the re-assert still runs off that thread.
 //
 // Wiring is Runtime's: CallRouter over StateCache, SafeStateController over
-// CallRouter (also the actuation latch), DeviceLossLatch on the router, and
-// StateCache's sink from control::make_reachability_sink(latch, worker),
-// posting to a ReissueWorker whose re-assert is SafeStateController::reassert_for. The
-// provider is a mock.
+// CallRouter (also the actuation latch), the cache's DeviceLossBook on the
+// router, and state::run_reasserts on a thread of its own, whose re-assert is
+// SafeStateController::reassert_for. The provider is a mock.
 //
 // Every call that could hang runs on a helper thread with a 5 s deadline. A
 // hang prints HANG and exits with status 3, so it fails the test instead of
@@ -32,13 +31,12 @@
 #include <vector>
 
 #include "control/call_router.hpp"
-#include "control/device_loss_latch.hpp"
-#include "control/reissue_worker.hpp"
 #include "control/safe_state.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
 #include "runtime/config.hpp"
+#include "state/device_loss_book.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -144,21 +142,21 @@ protected:
         hook.args["pwm"] = automation::ParameterValue{0.0};
         safety.safe_state.hooks.push_back(hook);
 
-        // Runtime::init_core_services order and Runtime::wire_device_loss_latch.
+        // Runtime::init_core_services order and Runtime::wire_device_loss_book.
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
         safe_state_controller =
             std::make_unique<control::SafeStateController>(*registry, *call_router, *provider_registry, safety);
         call_router->set_actuation_latch(safe_state_controller.get());
-        device_loss_latch = std::make_unique<control::DeviceLossLatch>();
-        call_router->set_device_loss_latch(device_loss_latch.get());
-        reissue_worker = std::make_unique<control::ReissueWorker>([this](const std::string &handle) {
-            (void)safe_state_controller->reassert_for(handle);
-            if (!reasserted.exchange(true)) {
-                reassert_done.set_value();
-            }
+        call_router->set_device_loss_latch(&state_cache->device_loss_book());
+        reassert_thread = std::thread([this] {
+            state::run_reasserts(state_cache->device_loss_book(), [this](const std::string &handle) {
+                (void)safe_state_controller->reassert_for(handle);
+                if (!reasserted.exchange(true)) {
+                    reassert_done.set_value();
+                }
+            });
         });
-        state_cache->set_device_reachability_sink(control::make_reachability_sink(*device_loss_latch, *reissue_worker));
         ASSERT_TRUE(state_cache->initialize());
 
         // A transport loss latches the device; it then answers again.
@@ -166,11 +164,16 @@ protected:
         std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
         state_cache->poll_device_now("sim0/heater", *provider_registry);
         std::cerr.rdbuf(old);
-        ASSERT_TRUE(device_loss_latch->is_latched("sim0/heater"));
+        ASSERT_TRUE(state_cache->device_loss_book().is_latched("sim0/heater"));
         fail_reads = false;
     }
 
-    void TearDown() override { reissue_worker->stop(); }
+    void TearDown() override {
+        state_cache->device_loss_book().stop();
+        if (reassert_thread.joinable()) {
+            reassert_thread.join();
+        }
+    }
 
     // The re-assert ran: its safe-state call reached the provider.
     void expect_reasserted_after(const std::string &first_function, double first_pwm) {
@@ -185,7 +188,7 @@ protected:
         ASSERT_EQ(calls.size(), 2U);
         EXPECT_EQ(calls[0].function, first_function);
         EXPECT_EQ(calls[0].pwm, first_pwm);
-        // The re-assert lands after the call that produced the return edge,
+        // The re-assert lands after the call whose read was the return,
         // so the device ends in its safe state.
         EXPECT_EQ(calls[1].function, "set_output");
         EXPECT_EQ(calls[1].pwm, 0.0);
@@ -204,8 +207,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
     std::unique_ptr<control::SafeStateController> safe_state_controller;
-    std::unique_ptr<control::DeviceLossLatch> device_loss_latch;
-    std::unique_ptr<control::ReissueWorker> reissue_worker;
+    std::thread reassert_thread;
 };
 
 // An operator's manual call to the latched device is the first good read
