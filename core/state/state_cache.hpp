@@ -76,30 +76,14 @@ inline bool is_transport_failure(values::Status status) {
  * @brief Snapshot of one device's cached state.
  *
  * `provider_available` reflects whether polling could currently reach the
- * provider for this device. It does not guarantee that every signal in the
- * snapshot is present or healthy.
+ * provider for this device, as the device-loss book has it. It does not
+ * guarantee that every signal in the snapshot is present or healthy.
  */
 struct DeviceState {
     std::string device_handle;                                   // "provider_id/device_id"
     std::unordered_map<std::string, CachedSignalValue> signals;  // signal_id -> value
     std::chrono::system_clock::time_point last_poll_time;
-    bool provider_available;
-    // True from the moment the reachability sink was told this device was lost
-    // until the successful poll that tells it the device is back. Kept apart
-    // from `provider_available`, which also goes false on provider loss (no
-    // sink call): deriving the edges from that flag would swallow the loss
-    // edge of a device that is dark across a provider restart (#285).
-    bool loss_reported = false;
-    // True once a loss edge for the current outage carried a transport failure.
-    // An outage that starts with a non-transport status reports a further loss
-    // edge if it worsens to a transport failure (#764), and only that once.
-    bool loss_was_transport = false;
-    // True from the `device_availability` event with `available: false` until
-    // the one with `available: true` (#300). Follows `provider_available` on
-    // both loss paths, except that no loss is emitted once shutdown is
-    // requested; recovery is emitted only while this is set, so a subscriber
-    // never sees a `true` with no `false` before it.
-    bool unavailable_emitted = false;
+    bool provider_available = true;  // filled from the book when the snapshot is taken
 };
 
 /**
@@ -148,42 +132,31 @@ public:
     void set_event_emitter(const std::shared_ptr<events::EventEmitter> &emitter);
 
     /**
-     * @brief Sink for per-device reachability edges (#285).
+     * @brief Called with a device's handle when its loss latches it (#285), so
+     *        the host can log why (#483).
      *
-     * Called when a device transitions reachable <-> unreachable, with the
-     * provider's status code for the failing read so the consumer can tell a
-     * transport failure from a decode one. An outage that worsens to a transport
-     * failure reports a second loss edge (#764). `anolis_control` links `anolis_state`
-     * and not the reverse, so the loss latch is reached through this callback
-     * rather than a direct dependency -- the same shape as BTRuntime's fault
-     * sink.
-     *
-     * INVOKED OUTSIDE `mutex_`. The consumer's handler runs safe-state calls,
-     * which re-enter StateCache through CallRouter's post-call poll; dispatching
-     * under the lock would self-deadlock on a non-recursive mutex.
-     *
-     * Because of that, two edges for one device can reach the sink in the
-     * opposite order to the one they were decided in: the poll loop and a
-     * post-call poll read the same device on different threads (#403). Each
-     * edge carries `edge_seq`, taken under `mutex_` where the edge is decided.
-     * It is strictly increasing across every edge this cache emits, so it is
-     * strictly increasing per device too, and the consumer drops an edge
-     * older than the newest it has applied for that device.
-     *
-     * Must be set before start_polling().
+     * INVOKED OUTSIDE `mutex_`: the host asks the stop chain whether the loss
+     * was expected, which must not wait on this cache's lock. Must be set
+     * before start_polling().
      */
-    using DeviceReachabilitySink = std::function<void(const std::string &device_handle, bool reachable,
-                                                      values::Status last_status, std::uint64_t edge_seq)>;
-    void set_device_reachability_sink(DeviceReachabilitySink sink);
+    using LatchEngagedSink = std::function<void(const std::string &device_handle)>;
+    void set_latch_engaged_sink(LatchEngagedSink sink);
 
     /**
-     * @brief Tell `book` every loss input, under `mutex_`, in the order this
-     *        cache decides them (#1165).
+     * @brief Keep each device's loss in `book` in place of this cache's own
+     *        (#1165).
      *
-     * Beside the flags this cache keeps and the edges it sends, which do not
-     * change. Must be set before initialize(); the book must outlive the cache.
+     * The cache tells the book every loss input under `mutex_`, in the order
+     * it decides them, and emits the availability events the book says each
+     * changed. Without a call the cache keeps a book of its own, with
+     * `Release::OnAuto`. Must be set before initialize(); the book must
+     * outlive the cache.
      */
     void set_device_loss_book(DeviceLossBook *book);
+
+    /** @brief The book this cache tells, its own or the one set. */
+    DeviceLossBook &device_loss_book() { return *loss_book_; }
+    const DeviceLossBook &device_loss_book() const { return *loss_book_; }
 
     /**
      * @brief Build poll configuration and empty device snapshots from the registry.
@@ -299,37 +272,14 @@ private:
 
     // Event emitter for change notifications
     std::shared_ptr<events::EventEmitter> event_emitter_;
-    DeviceReachabilitySink device_reachability_sink_;
-    DeviceLossBook *loss_book_ = nullptr;  // set before initialize(); told under `mutex_`
+    LatchEngagedSink latch_engaged_sink_;
+    std::unique_ptr<DeviceLossBook> own_loss_book_;
+    DeviceLossBook *loss_book_;  // own_loss_book_ or the one set before initialize(); told under `mutex_`
 
     mutable std::mutex mutex_;
 
     // Cached state (indexed by device_handle)
     std::unordered_map<std::string, DeviceState> device_states_;
-
-    // Last reachability edge number handed out (#403). Guarded by `mutex_`.
-    // One counter for the whole cache rather than one per DeviceState: a
-    // provider rebuild drops and recreates device states, and a per-state
-    // counter starting again from zero would make the device's next edges look
-    // older than ones the consumer has already applied.
-    std::uint64_t reachability_edge_seq_ = 0;
-
-    // Reachability a provider rebuild carries from a device's old state to its
-    // new one (#285, #424).
-    struct CarriedReachability {
-        bool provider_available = true;
-        bool loss_reported = false;
-        bool unavailable_emitted = false;
-        bool loss_was_transport = false;
-    };
-
-    // A device a rebuild dropped while a loss was on record for it, by handle.
-    // If a later rebuild brings it back under the same handle, its state starts
-    // from this record, so its first good read is the return edge the loss
-    // latch re-asserts safe state on (#424). Without it the device would come
-    // back as new, and still latched with nothing to re-assert its safe state.
-    // Guarded by `mutex_`.
-    std::unordered_map<std::string, CarriedReachability> departed_;
 
     // What is polled: each device with a polled signal, and those signals.
     struct PollConfig {
@@ -431,6 +381,9 @@ private:
     // Helper: Emit a device_removed event. Call WITH `mutex_` held, for the
     // same ordering reason as emit_device_availability.
     void emit_device_removed(const std::string &provider_id, const std::string &device_id);
+
+    // Call the latch-engaged sink for each, WITHOUT `mutex_` held.
+    void tell_latch_engaged(const std::vector<std::string> &handles) const;
 };
 
 }  // namespace state

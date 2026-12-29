@@ -2,38 +2,37 @@
 
 /**
  * @file device_loss_book.hpp
- * @brief One record per device of its loss: what the state cache, the
- *        device-loss latch and the re-assert worker keep apart today
- *        (kernel step 8, #1165).
+ * @brief One record per device of its loss (kernel step 8, #1165).
  *
- * Today a device's loss is kept in three places joined by edges delivered
- * outside the cache's lock, so two edges for a device can arrive in either
- * order (#403), and some orders lose a re-assert (#1164). The book is told
- * each input under the cache's lock, in the order the cache decided it, so it
- * keeps one sequence per device and has no stale edge to drop.
+ * Until #1165 a device's loss was kept in three places, the state cache's
+ * flags, a device-loss latch and a re-assert worker's queue, joined by edges
+ * delivered outside the cache's lock, so two edges for a device could arrive
+ * in either order (#403), and some orders lost a re-assert (#1164). The book is
+ * told each input under the cache's lock, in the order the cache decides it,
+ * so it keeps one sequence per device and has no stale edge to drop.
  *
- * Until step 8's next PR the book is in shadow: StateCache tells it every input
- * beside its own flags, and nothing but tests reads it. It does what today's
- * classes do when every edge is delivered in the order it was decided:
- * - the cache's `provider_available`, `loss_reported`, `loss_was_transport`
- *   and `unavailable_emitted`, and `departed_` for a device a restart dropped
- *   during a loss (#424);
- * - DeviceLossLatch: a device latches on a transport loss only; a return of a
- *   latched device asks for its safe state to be re-asserted; a re-arm
- *   releases a latched device whose newest edge is not a transport loss
- *   (#765), and without automation a return releases it (#565);
- * - ReissueWorker's queue: a device waiting already is not queued twice, one
- *   whose re-assert is running is queued again, and nothing is queued after
- *   stop().
- *
- * The cache decides an edge only when it has a reachability sink; the book
- * does not know whether it has one.
+ * Its rules are those three places' when every edge arrived in the order it
+ * was decided:
+ * - reachability: a device is unavailable from a failed read, or its provider
+ *   found lost, until its next good read; a device a restart dropped during a
+ *   loss keeps it, so its next good read is a return (#424);
+ * - the latch: a device latches on a transport loss only (#285), and again if
+ *   an outage that began answered worsens to one (#764); a return of a latched
+ *   device makes its safe-state re-assert due; a re-arm releases a latched
+ *   device whose newest input is not a transport loss (#765), and without
+ *   automation a return releases it (#565); a device a restart drops while it
+ *   is not answering is a transport loss (#801);
+ * - the re-asserts: a device due already is not due twice, one whose re-assert
+ *   is running is due again, and nothing is due after stop() (#427).
+ * While the runtime shuts down no loss is decided and no event is said (#350).
  *
  * Threading: every member takes `mutex_`, a leaf. StateCache calls it under
- * its own lock.
+ * its own lock; wait_due() waits on it alone.
  */
 
+#include <condition_variable>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -41,14 +40,15 @@
 #include <utility>
 #include <vector>
 
+#include "state/i_device_loss_latch.hpp"
 #include "values/status.hpp"
 
 namespace anolis {
 namespace state {
 
-class DeviceLossBook {
+class DeviceLossBook : public IDeviceLossLatch {
 public:
-    /** @brief What releases a latched device, as DeviceLossLatch::Release. */
+    /** @brief What releases a latched device. */
     enum class Release {
         OnAuto,    // an operator's MANUAL -> AUTO, through rearm()
         OnReturn,  // its return: without automation there is no AUTO to enter (#565)
@@ -73,6 +73,8 @@ public:
     };
 
     explicit DeviceLossBook(Release release = Release::OnAuto) : release_(release) {}
+
+    Release release() const { return release_; }
 
     DeviceLossBook(const DeviceLossBook &) = delete;
     DeviceLossBook &operator=(const DeviceLossBook &) = delete;
@@ -107,11 +109,22 @@ public:
                                                               const std::vector<std::string> &listed_now,
                                                               bool shutting_down);
 
-    /** @brief MANUAL -> AUTO: release every latched device whose newest edge is not a transport loss. */
+    /**
+     * @brief MANUAL -> AUTO: release every latched device whose newest edge is
+     *        not a transport loss, and return them, sorted.
+     */
     std::vector<std::string> rearm();
 
     /** @brief Take the next device whose re-assert is due, in the order asked. */
     std::optional<std::string> take_due();
+
+    /**
+     * @brief Wait for a device whose re-assert is due, and take it.
+     *
+     * Empty once stop() has been called and nothing is due: those due when it
+     * is called are still taken.
+     */
+    std::optional<std::string> wait_due();
 
     /** @brief The re-assert taken for this device has finished. */
     void finished(const std::string &handle);
@@ -119,10 +132,11 @@ public:
     /** @brief Ask for no more re-asserts; those already due can still be taken. */
     void stop();
 
-    bool is_latched(const std::string &handle) const;
+    bool is_latched(const std::string &handle) const override;
     /** @brief Latched, and its newest edge is a transport loss (#679). */
     bool is_transport_lost(const std::string &handle) const;
-    std::vector<std::string> latched() const;
+    /** @brief The latched devices, sorted. */
+    std::vector<std::string> latched() const override;
     /** @brief The device's reachability while it is listed. */
     std::optional<Reach> reach(const std::string &handle) const;
     /** @brief The devices whose re-assert is due, in the order they will be taken. */
@@ -142,13 +156,33 @@ private:
     void apply_loss(Record &record, bool transport, Change &change);
     void apply_return(Record &record, const std::string &handle, Change &change);
     void ask(const std::string &handle, Change &change);
+    std::optional<std::string> take_due_locked();
 
     const Release release_;
     mutable std::mutex mutex_;
+    std::condition_variable due_changed_;  // a re-assert came due, or stop()
     std::unordered_map<std::string, Record> records_;
     std::deque<std::string> due_;
     bool stopping_ = false;
 };
+
+/**
+ * @brief The line logged when `handle`'s loss latches it (#285): a loss the
+ *        host expected, such as one under an emergency stop in force with the
+ *        device in its scope, names its reason and is not a fault (#483).
+ */
+std::string latch_engaged_line(const std::string &handle, DeviceLossBook::Release release,
+                               const std::optional<std::string> &expected);
+
+/**
+ * @brief Run `book`'s due re-asserts one at a time with `reassert`, until it is
+ *        stopped and nothing is due (#427).
+ *
+ * The host runs this on a thread of its own, which holds no provider's turn
+ * when it starts a re-assert (kernel RFC, D6). A re-assert that throws is
+ * logged and still finishes, so it never stays running.
+ */
+void run_reasserts(DeviceLossBook &book, const std::function<void(const std::string &)> &reassert);
 
 }  // namespace state
 }  // namespace anolis

@@ -19,10 +19,10 @@
 #include <unordered_map>
 
 #include "control/i_actuation_latch.hpp"
-#include "control/i_device_loss_latch.hpp"
 #include "control/mode_manager.hpp"
 #include "logging/logger.hpp"
 #include "provider/value_codec.hpp"
+#include "state/i_device_loss_latch.hpp"
 
 namespace anolis {
 namespace control {
@@ -95,7 +95,7 @@ void CallRouter::set_mode_manager(automation::ModeManager* mode_manager, const s
 
 void CallRouter::set_actuation_latch(const IActuationLatch* latch) { actuation_latch_ = latch; }
 
-void CallRouter::set_device_loss_latch(const IDeviceLossLatch* latch) { device_loss_latch_ = latch; }
+void CallRouter::set_device_loss_latch(const state::IDeviceLossLatch* latch) { device_loss_latch_ = latch; }
 
 bool CallRouter::automation_stopped_refuses(const CallRequest& request, CallResult& result) const {
     if (request.safe_state || !request.is_behavior_tree || mode_manager_ == nullptr ||

@@ -373,7 +373,8 @@ handed over as it returns (step 12, which can come earlier if #840 is ready).
 
 **Other RFCs.** I know of no accepted decision that has to change. Three pieces
 of wording do: controller-loss where it names the call router's lock and the
-re-assert worker, and derived-signals P6 where it names `IProviderHandle`.
+re-assert worker (the second changed with step 8), and derived-signals P6 where it
+names `IProviderHandle`.
 [architecture.md](../architecture.md) says providers are isolated processes, and has to say
 "hardware providers on a desktop host".
 

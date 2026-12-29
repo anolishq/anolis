@@ -66,7 +66,10 @@ StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interv
       preinit_poll_warning_emitted_(false),
       poll_interval_(poll_interval_ms),
       shutting_down_(shutting_down != nullptr ? shutting_down : [] { return false; }),
-      read_log_clock_(read_log_clock != nullptr ? read_log_clock : [] { return std::chrono::steady_clock::now(); }) {}
+      read_log_clock_(read_log_clock != nullptr ? read_log_clock : [] { return std::chrono::steady_clock::now(); }) {
+    own_loss_book_ = std::make_unique<DeviceLossBook>();
+    loss_book_ = own_loss_book_.get();
+}
 
 StateCache::~StateCache() { stop_polling(); }
 
@@ -104,11 +107,21 @@ std::string StateCache::describe_poll_targets(const PollTargets &targets) {
 
 void StateCache::set_event_emitter(const std::shared_ptr<events::EventEmitter> &emitter) { event_emitter_ = emitter; }
 
-void StateCache::set_device_reachability_sink(DeviceReachabilitySink sink) {
-    device_reachability_sink_ = std::move(sink);
+void StateCache::set_latch_engaged_sink(LatchEngagedSink sink) { latch_engaged_sink_ = std::move(sink); }
+
+void StateCache::set_device_loss_book(DeviceLossBook *book) {
+    loss_book_ = book;
+    own_loss_book_.reset();
 }
 
-void StateCache::set_device_loss_book(DeviceLossBook *book) { loss_book_ = book; }
+void StateCache::tell_latch_engaged(const std::vector<std::string> &handles) const {
+    if (!latch_engaged_sink_) {
+        return;
+    }
+    for (const auto &handle : handles) {
+        latch_engaged_sink_(handle);
+    }
+}
 
 bool StateCache::initialize() {
     std::unordered_map<std::string, DeviceState> new_device_states;
@@ -119,7 +132,6 @@ bool StateCache::initialize() {
     for (const auto &config : targets->all) {
         DeviceState state;
         state.device_handle = config.provider_id + "/" + config.device_id;
-        state.provider_available = true;
         state.last_poll_time = std::chrono::system_clock::now();
         handles.push_back(state.device_handle);
         new_device_states[state.device_handle] = std::move(state);
@@ -129,9 +141,7 @@ bool StateCache::initialize() {
         std::lock_guard<std::mutex> lock(mutex_);
         device_states_ = std::move(new_device_states);
         provider_outage_log_state_.clear();
-        if (loss_book_ != nullptr) {
-            loss_book_->initialize(handles);
-        }
+        loss_book_->initialize(handles);
     }
 
     initialized_.store(true, std::memory_order_release);
@@ -148,21 +158,16 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
     LOG_INFO("[StateCache] Rebuilding poll configs for provider: " << provider_id);
 
     // What is polled follows the published inventory (#1131); this resets the
-    // provider's device states.
+    // provider's device states. Each device's loss is kept by the book: a
+    // device listed again keeps it, so a device that was unreachable before the
+    // restart is not claimed reachable before it is polled (#285, #424).
 
-    // Remove old device states for this provider, remembering each device's
-    // reachability. The fresh state below inherits it rather than resetting to
-    // "reachable": a device that was unreachable before the restart has not
-    // been polled since, and claiming otherwise would swallow its return edge
-    // -- the one the device-loss latch (#285) re-asserts safe state on.
-    std::unordered_map<std::string, CarriedReachability> carried;
+    // Remove old device states for this provider.
     {
         std::lock_guard<std::mutex> lock(mutex_);
         for (auto it = device_states_.begin(); it != device_states_.end();) {
             // Check if device_handle starts with "provider_id/"
             if (it->first.find(provider_id + "/") == 0) {
-                carried[it->first] = {it->second.provider_available, it->second.loss_reported,
-                                      it->second.unavailable_emitted, it->second.loss_was_transport};
                 it = device_states_.erase(it);
             } else {
                 ++it;
@@ -194,23 +199,8 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
 
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                // This rebuild's old state first, else the record of an earlier
-                // rebuild that dropped the device while it was lost (#424).
-                CarriedReachability prior;
-                if (const auto it = carried.find(state.device_handle); it != carried.end()) {
-                    prior = it->second;
-                } else if (const auto gone = departed_.find(state.device_handle); gone != departed_.end()) {
-                    prior = gone->second;
-                }
-                departed_.erase(state.device_handle);
-                state.provider_available = prior.provider_available;
-                state.loss_reported = prior.loss_reported;
-                state.unavailable_emitted = prior.unavailable_emitted;
-                state.loss_was_transport = prior.loss_was_transport;
                 device_states_[state.device_handle] = state;
-                if (loss_book_ != nullptr) {
-                    loss_book_->listed(state.device_handle);
-                }
+                loss_book_->listed(state.device_handle);
             }
             listed.push_back(state.device_handle);
         }
@@ -219,64 +209,43 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
     // A device the new inventory dropped has no state now, and nothing will
     // report it again: no poll reads it, so no `available: true` can follow a
     // loss already sent for it. Say it is gone, under the lock like the
-    // availability edges (#402).
+    // availability events (#402).
     //
-    // A device dropped while unavailable is a transport loss (#801). Provider
-    // loss reports no edge (#301) on the promise that the first in-band read
-    // after the restart will, but a device the restarted provider no longer
-    // lists is never read again: on a dark bus it is the board, not just its
-    // provider, that is gone. An outage already reported as a transport loss
-    // needs no second edge (#764).
-    std::vector<std::pair<std::string, std::uint64_t>> dropped_losses;
+    // A device dropped while unavailable is a transport loss (#801), which the
+    // book decides: provider loss latches nothing (#301) on the promise that
+    // the first in-band read after the restart will, but a device the
+    // restarted provider no longer lists is never read again.
+    std::vector<std::string> engaged;
     const bool shutting_down = shutting_down_();
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        for (auto [handle, prior] : carried) {
-            if (device_states_.find(handle) == device_states_.end()) {
+        for (const auto &[handle, change] : loss_book_->drop_unlisted(provider_id, listed, shutting_down)) {
+            if (change.removed) {
                 emit_device_removed(provider_id, handle.substr(provider_id.size() + 1));
-                if (!shutting_down && device_reachability_sink_ && !prior.provider_available &&
-                    !(prior.loss_reported && prior.loss_was_transport)) {
-                    prior.loss_reported = true;
-                    prior.loss_was_transport = true;
-                    dropped_losses.emplace_back(handle, ++reachability_edge_seq_);
-                }
-                // Keep the loss on record, so the device's return is a return
-                // edge if it is registered again (#424).
-                if (prior.loss_reported) {
-                    departed_[handle] = prior;
-                }
+            }
+            if (change.engaged) {
+                engaged.push_back(handle);
             }
         }
-        if (loss_book_ != nullptr) {
-            loss_book_->drop_unlisted(provider_id, listed, shutting_down);
-        }
     }
-
-    // Outside the lock, as in poll_device (#285).
-    for (const auto &[handle, seq] : dropped_losses) {
-        device_reachability_sink_(handle, false, values::Status::Unavailable, seq);
-    }
+    tell_latch_engaged(engaged);
 
     LOG_INFO("[StateCache] Rebuilt poll configs for " << new_device_count << " devices from provider " << provider_id);
 }
 
 void StateCache::mark_provider_lost(const std::string &provider_id) {
     // What poll_once does when it finds the provider unavailable: the devices go
-    // unavailable, with a device_availability event, and the sink is not told.
+    // unavailable, with a device_availability event, and nothing latches.
     const bool shutting_down = shutting_down_();
     std::lock_guard<std::mutex> lock(mutex_);
     const std::string prefix = provider_id + "/";
-    for (auto &[handle, state] : device_states_) {
+    for (const auto &entry : device_states_) {
+        const std::string &handle = entry.first;
         if (handle.rfind(prefix, 0) != 0) {
             continue;
         }
-        state.provider_available = false;
-        if (!shutting_down && !state.unavailable_emitted) {
-            state.unavailable_emitted = true;
+        if (loss_book_->provider_lost(handle, shutting_down).unavailable) {
             emit_device_availability(provider_id, handle.substr(prefix.size()), false);
-        }
-        if (loss_book_ != nullptr) {
-            loss_book_->provider_lost(handle, shutting_down);
         }
     }
 }
@@ -388,16 +357,9 @@ void StateCache::poll_provider(const std::string &provider_id, const std::vector
             std::lock_guard<std::mutex> lock(mutex_);
             for (const auto *cfg : configs) {
                 const std::string handle = cfg->provider_id + "/" + cfg->device_id;
-                auto state_it = device_states_.find(handle);
-                if (state_it != device_states_.end()) {
-                    state_it->second.provider_available = false;
-                    if (!shutting_down && !state_it->second.unavailable_emitted) {
-                        state_it->second.unavailable_emitted = true;
-                        emit_device_availability(cfg->provider_id, cfg->device_id, false);
-                    }
-                    if (loss_book_ != nullptr) {
-                        loss_book_->provider_lost(handle, shutting_down);
-                    }
+                if (device_states_.find(handle) != device_states_.end() &&
+                    loss_book_->provider_lost(handle, shutting_down).unavailable) {
+                    emit_device_availability(cfg->provider_id, cfg->device_id, false);
                 }
             }
         }
@@ -566,7 +528,7 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         // device loss. The second is
         // provider loss, the same event `mark_provider_devices_unavailable`
         // handles when the poll loop notices it first, and it is reported the
-        // same way: the device goes unavailable, the sink is not told. Devices
+        // same way: the device goes unavailable, and nothing latches. Devices
         // did not lose power because their provider did, and a supervised
         // restart must not force an operator re-arm. This keeps the outcome
         // independent of which thread happened to notice the provider die.
@@ -574,53 +536,28 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
 
         // A failed read invalidates the last successful snapshot for this
         // device. Clearing the signal set prevents consumers from interpreting
-        // stale values as current while the provider is unavailable.
-        // The loss edge is "first in-band failure since the sink was last told
-        // this device was back", tracked by loss_reported -- NOT by
-        // provider_available, which provider loss also clears without a sink
-        // call. A board that is dark when its provider dies must still latch
-        // on the first in-band failure after the provider comes back. A
-        // further loss edge follows if the outage worsens to a transport
+        // stale values as current while the provider is unavailable. The book
+        // decides the loss under this lock, in the order the reads are
+        // decided, so no two of a device's inputs can reach it out of order
+        // (#403, #1164): a loss on the first in-band failure since the device
+        // was last back, and one more if the outage worsens to a transport
         // failure (#764).
-        bool report_loss = false;
-        std::uint64_t loss_seq = 0;
+        bool engaged = false;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             auto it = device_states_.find(device_handle);
             if (it != device_states_.end()) {
-                it->second.provider_available = false;
                 it->second.signals.clear();
-                if (!shutting_down && !it->second.unavailable_emitted) {
-                    it->second.unavailable_emitted = true;
+                const auto change = provider_lost ? loss_book_->provider_lost(device_handle, shutting_down)
+                                                  : loss_book_->read_failed(device_handle, failure.code, shutting_down);
+                if (change.unavailable) {
                     emit_device_availability(provider_id, device_id, false);
                 }
-                // One edge per outage, plus one more if the outage worsens to a
-                // transport failure: the latch ignores a non-transport loss, so
-                // an outage that began with one must still reach it (#764).
-                const bool transport = is_transport_failure(failure.code);
-                if (!shutting_down && !provider_lost && device_reachability_sink_ &&
-                    (!it->second.loss_reported || (transport && !it->second.loss_was_transport))) {
-                    it->second.loss_reported = true;
-                    it->second.loss_was_transport = transport;
-                    report_loss = true;
-                    loss_seq = ++reachability_edge_seq_;
-                }
-                if (loss_book_ != nullptr) {
-                    if (provider_lost) {
-                        loss_book_->provider_lost(device_handle, shutting_down);
-                    } else {
-                        loss_book_->read_failed(device_handle, failure.code, shutting_down);
-                    }
-                }
+                engaged = change.engaged;
             }
         }
-
-        // Dispatched OUTSIDE the lock (#285): the consumer's handler issues
-        // safe-state calls, which re-enter this class via CallRouter's post-call
-        // poll. Notifying under `mutex_` would self-deadlock. `loss_seq` lets
-        // the consumer drop this edge if a newer one reached it first (#403).
-        if (report_loss) {
-            device_reachability_sink_(device_handle, false, failure.code, loss_seq);
+        if (engaged) {
+            tell_latch_engaged({device_handle});
         }
 
         return false;
@@ -722,8 +659,6 @@ void StateCache::update_device_state(const std::string &device_handle, const std
         values::Quality quality;
     };
     std::vector<PendingEvent> pending_events;
-    bool report_return = false;
-    std::uint64_t return_seq = 0;
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -735,20 +670,11 @@ void StateCache::update_device_state(const std::string &device_handle, const std
 
         auto &state = it->second;
         state.last_poll_time = std::chrono::system_clock::now();
-        state.provider_available = true;
-        if (state.unavailable_emitted) {
-            state.unavailable_emitted = false;
-            // Before this read's state_update events, which go out below.
+        // A latched device's return makes its re-assert due in the book; the
+        // host runs it on its own thread (#427).
+        if (loss_book_->read_succeeded(device_handle).available) {
+            // Before this read's state_update events, which go out below (#300).
             emit_device_availability(provider_id, device_id, true);
-        }
-        if (state.loss_reported) {
-            state.loss_reported = false;
-            state.loss_was_transport = false;
-            report_return = true;
-            return_seq = ++reachability_edge_seq_;
-        }
-        if (loss_book_ != nullptr) {
-            loss_book_->read_succeeded(device_handle);
         }
 
         // Update signal values with change detection
@@ -784,13 +710,6 @@ void StateCache::update_device_state(const std::string &device_handle, const std
     // Emit events outside critical section
     for (const auto &pending : pending_events) {
         emit_state_update(provider_id, device_id, pending.signal_id, pending.value, pending.quality);
-    }
-
-    // Reachability edge, dispatched outside the lock for the same reason as the
-    // loss edge: the consumer re-issues safe state for a returning device, and
-    // that call path re-enters this class.
-    if (report_return && device_reachability_sink_) {
-        device_reachability_sink_(device_handle, true, values::Status::Ok, return_seq);
     }
 }
 
@@ -861,7 +780,10 @@ std::shared_ptr<DeviceState> StateCache::get_device_state(const std::string &dev
     LOG_DEBUG("[StateCache] get_device_state: " << device_handle << " found (signals=" << it->second.signals.size()
                                                 << ")");
     // Return copy as shared_ptr for thread safety
-    return std::make_shared<DeviceState>(it->second);
+    auto snapshot = std::make_shared<DeviceState>(it->second);
+    const auto reach = loss_book_->reach(device_handle);
+    snapshot->provider_available = !reach || reach->available;
+    return snapshot;
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)

@@ -11,6 +11,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <regex>
 #include <sstream>
@@ -20,13 +21,12 @@
 #include <variant>
 #include <vector>
 
-#include "control/device_loss_latch.hpp"
-#include "control/reissue_worker.hpp"
 #include "events/event_emitter.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
+#include "state/device_loss_book.hpp"
 
 using namespace anolis;
 using namespace testing;
@@ -284,16 +284,19 @@ TEST_F(StateCacheTest, MissingProviderMarksCachedDeviceUnavailable) {
 }
 
 //=============================================================================
-// Device reachability sink (#285)
+// Device loss (#285), as the book records it
 //=============================================================================
 
 namespace {
 
+// A loss or a return the device-loss book recorded for a device, as the
+// cache's reachability edges reported them until #1165: a loss on the first
+// failure the device answered or could not answer since it was last back, and
+// one more if that outage worsens to a transport failure (#764).
 struct ReachabilityEvent {
     std::string device_handle;
     bool reachable;
-    anolis::values::Status status;
-    std::uint64_t edge_seq;
+    bool transport;  // a loss the device could not answer
 };
 
 // A read that succeeds with one value, and one that fails with a given code.
@@ -333,41 +336,68 @@ protected:
         RegisterMockDevice();
         host_shutting_down.store(false);
         state_cache = std::make_unique<state::StateCache>(*registry, 100, &test_shutting_down);
-        state_cache->set_device_reachability_sink(
-            [this](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
-                events.push_back({handle, reachable, status, edge_seq});
-            });
         ASSERT_TRUE(state_cache->initialize());
         // The poll loop logs last_error() on a failed read.
         EXPECT_CALL(*mock_provider, last_error()).WillRepeatedly(Return("read failed"));
     }
 
+    // Record the loss or return the book holds for the device since the last
+    // look: one step reads it once at most.
+    void look() {
+        const auto now = state_cache->device_loss_book().reach("sim0/dev1");
+        const auto was = last_reach_.value_or(state::DeviceLossBook::Reach{});
+        if (now && now->loss_reported && (!was.loss_reported || (now->loss_transport && !was.loss_transport))) {
+            events.push_back({"sim0/dev1", false, now->loss_transport});
+        } else if (now && was.loss_reported && !now->loss_reported) {
+            events.push_back({"sim0/dev1", true, false});
+        }
+        last_reach_ = now;
+    }
+    void poll() {
+        state_cache->poll_once(*provider_registry);
+        look();
+    }
+    void rebuild() {
+        state_cache->rebuild_poll_configs("sim0");
+        look();
+    }
+    void mark_provider_lost() {
+        state_cache->mark_provider_lost("sim0");
+        look();
+    }
+    bool latched() const { return state_cache->device_loss_book().is_latched("sim0/dev1"); }
+
     std::vector<ReachabilityEvent> events;
+
+private:
+    std::optional<state::DeviceLossBook::Reach> last_reach_;
 };
 
-// The single most important property: the sink is told the code of the read
-// that failed, NOT the provider's shared last-value field. A concurrent RPC on
-// another thread (a health probe answering OK, a tree call) can overwrite that
-// field between the failing read returning and the poll loop looking. Here
-// the shared field says OK while the read itself says DEADLINE_EXCEEDED; the
-// latch must see DEADLINE_EXCEEDED or a dark board is never latched.
+// The single most important property: the loss is judged by the code of the
+// read that failed, NOT the provider's shared last-value field. A concurrent
+// RPC on another thread (a health probe answering OK, a tree call) can
+// overwrite that field between the failing read returning and the poll loop
+// looking. Here the shared field says OK while the read itself says
+// DEADLINE_EXCEEDED; the latch must see DEADLINE_EXCEEDED or a dark board is
+// never latched.
 TEST_F(StateCacheReachabilityTest, LossEdgeCarriesTheFailingReadsStatusNotTheSharedField) {
     EXPECT_CALL(*mock_provider, last_status_code())
         .WillRepeatedly(Return(anolis::deviceprovider::v1::Status_Code_CODE_OK));
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED));
 
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     ASSERT_EQ(events.size(), 1U);
     EXPECT_EQ(events[0].device_handle, "sim0/dev1");
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::values::Status::DeadlineExceeded);
+    EXPECT_TRUE(events[0].transport);
+    EXPECT_TRUE(latched());
 }
 
-// The poll loop re-reports a lost device every cycle. The sink must fire on
-// the EDGE only; the latch it feeds is idempotent, but the safe-state re-issue
-// on the return edge is not something to run every 2.5 s.
+// The poll loop re-reports a lost device every cycle. A loss is recorded on
+// the EDGE only; the latch is idempotent, but the safe-state re-issue on the
+// return is not something to run every 2.5 s.
 TEST_F(StateCacheReachabilityTest, FiresOncePerEdgeNotOncePerFailedPoll) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
@@ -377,17 +407,15 @@ TEST_F(StateCacheReachabilityTest, FiresOncePerEdgeNotOncePerFailedPoll) {
         .WillOnce(good_read());
 
     for (int i = 0; i < 5; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
 
     ASSERT_EQ(events.size(), 2U);
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::values::Status::Unavailable);
+    EXPECT_TRUE(events[0].transport);
     EXPECT_TRUE(events[1].reachable);
-    EXPECT_EQ(events[1].status, anolis::values::Status::Ok);
-    // The consumer orders edges by this number (#403).
-    EXPECT_GT(events[0].edge_seq, 0U);
-    EXPECT_GT(events[1].edge_seq, events[0].edge_seq);
+    EXPECT_EQ(state_cache->device_loss_book().due(), std::vector<std::string>{"sim0/dev1"})
+        << "one re-assert for the return, not one per good read";
 }
 
 // #764: the worst status of an outage decides the latch. A transient INTERNAL
@@ -399,33 +427,20 @@ TEST_F(StateCacheReachabilityTest, UnavailableAfterInternalInTheSameOutageLatche
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
         .WillOnce(good_read());
 
-    control::DeviceLossLatch latch;
-    std::size_t applied = 0;
-    const auto drain = [&] {
-        bool reissue = false;
-        for (; applied < events.size(); ++applied) {
-            const auto &edge = events[applied];
-            reissue = latch.apply_reachability_edge(edge.device_handle, edge.reachable, edge.status, edge.edge_seq) ||
-                      reissue;
-        }
-        return reissue;
-    };
+    poll();
+    ASSERT_EQ(events.size(), 1U) << "control: the INTERNAL read must have recorded the first loss";
+    EXPECT_FALSE(latched()) << "control: INTERNAL alone does not latch";
 
-    state_cache->poll_once(*provider_registry);
-    drain();
-    ASSERT_EQ(events.size(), 1U) << "control: the INTERNAL read must have produced the first loss edge";
-    EXPECT_FALSE(latch.is_latched("sim0/dev1")) << "control: INTERNAL alone does not latch";
+    poll();
+    EXPECT_TRUE(latched()) << "UNAVAILABLE during the outage did not latch";
 
-    state_cache->poll_once(*provider_registry);
-    drain();
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "UNAVAILABLE during the outage did not latch";
-
-    state_cache->poll_once(*provider_registry);
-    EXPECT_TRUE(drain()) << "the return did not ask for a safe-state re-assert";
+    poll();
+    EXPECT_EQ(state_cache->device_loss_book().due(), std::vector<std::string>{"sim0/dev1"})
+        << "the return did not ask for a safe-state re-assert";
 }
 
 // The further edge is for a worsening only: a status that does not worsen the
-// outage stays silent, so the sink still sees one edge per outage otherwise.
+// outage stays silent, so the book still records one loss per outage otherwise.
 TEST_F(StateCacheReachabilityTest, AStatusThatDoesNotWorsenTheOutageFiresNoFurtherEdge) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL))
@@ -435,13 +450,12 @@ TEST_F(StateCacheReachabilityTest, AStatusThatDoesNotWorsenTheOutageFiresNoFurth
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
 
     for (int i = 0; i < 5; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
 
     ASSERT_EQ(events.size(), 2U) << "INTERNAL, then the first transport failure, and nothing after";
-    EXPECT_EQ(events[0].status, anolis::values::Status::Internal);
-    EXPECT_EQ(events[1].status, anolis::values::Status::DeadlineExceeded);
-    EXPECT_GT(events[1].edge_seq, events[0].edge_seq);
+    EXPECT_FALSE(events[0].transport);
+    EXPECT_TRUE(events[1].transport);
 }
 
 // A device that starts reachable and stays reachable produces no edge. In
@@ -451,22 +465,22 @@ TEST_F(StateCacheReachabilityTest, NoEdgeWhileHealthy) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).Times(3).WillRepeatedly(good_read());
 
     for (int i = 0; i < 3; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
 
     EXPECT_TRUE(events.empty());
 }
 
 // The supervised-provider-restart path marks every device of the provider
-// unavailable WITHOUT going through the sink. That is deliberate: the devices
+// unavailable WITHOUT recording a loss. That is deliberate: the devices
 // did not lose power, and latching on a supervised restart would recreate the
 // spurious-re-arm problem the transport classification exists to avoid.
-TEST_F(StateCacheReachabilityTest, ProviderUnavailableDoesNotFireTheSink) {
+TEST_F(StateCacheReachabilityTest, ProviderUnavailableRecordsNoLoss) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     ASSERT_TRUE(provider_registry->remove_provider("sim0"));
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     auto state = state_cache->get_device_state("sim0/dev1");
     ASSERT_TRUE(state != nullptr);
@@ -483,19 +497,18 @@ TEST_F(StateCacheReachabilityTest, ReturnEdgeSurvivesProviderRebuild) {
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
         .WillOnce(good_read());
 
-    state_cache->poll_once(*provider_registry);
+    poll();
     ASSERT_EQ(events.size(), 1U);
     EXPECT_FALSE(events[0].reachable);
 
-    state_cache->rebuild_poll_configs("sim0");
+    rebuild();
     auto state = state_cache->get_device_state("sim0/dev1");
     ASSERT_TRUE(state != nullptr);
     EXPECT_FALSE(state->provider_available) << "rebuild must not claim a device reachable before polling it";
 
-    state_cache->poll_once(*provider_registry);
+    poll();
     ASSERT_EQ(events.size(), 2U);
     EXPECT_TRUE(events[1].reachable);
-    EXPECT_GT(events[1].edge_seq, events[0].edge_seq) << "a rebuild must not restart the edge numbers";
 }
 
 // A rebuild carries how the outage was classified, so a device already reported
@@ -505,20 +518,20 @@ TEST_F(StateCacheReachabilityTest, TransportLossCarriedAcrossARebuildFiresNoFurt
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
 
-    state_cache->poll_once(*provider_registry);
-    state_cache->rebuild_poll_configs("sim0");
-    state_cache->poll_once(*provider_registry);
+    poll();
+    rebuild();
+    poll();
 
     EXPECT_EQ(events.size(), 1U);
 }
 
 // An OUT-OF-BAND failure -- the provider itself did not answer and its session
 // is now unhealthy -- is provider loss, not device loss, whichever thread
-// notices it first. The device goes unavailable but the sink is not told, the
+// notices it first. The device goes unavailable but no loss is recorded, the
 // same outcome as the poll loop's own is_available() check. The status code
 // alone cannot make this distinction: a hung provider yields DEADLINE_EXCEEDED
 // exactly like a dark board does.
-TEST_F(StateCacheReachabilityTest, OutOfBandFailureDoesNotFireTheSink) {
+TEST_F(StateCacheReachabilityTest, OutOfBandFailureRecordsNoLoss) {
     bool available = true;
     EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
@@ -531,7 +544,7 @@ TEST_F(StateCacheReachabilityTest, OutOfBandFailureDoesNotFireTheSink) {
             return false;
         }));
 
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     auto state = state_cache->get_device_state("sim0/dev1");
     ASSERT_TRUE(state != nullptr);
@@ -540,9 +553,9 @@ TEST_F(StateCacheReachabilityTest, OutOfBandFailureDoesNotFireTheSink) {
 }
 
 // A board that is dark when its provider dies. Provider loss marks the device
-// unavailable without a sink call; the supervisor restarts the provider; the
+// unavailable without recording a loss; the supervisor restarts the provider; the
 // first poll afterwards fails IN-BAND because the board is still dark. That
-// is the loss edge, and it must fire -- deriving it from provider_available,
+// is the loss, and it must be recorded -- deriving it from provider_available,
 // which the restart carried over as false, would swallow it and the board
 // would never latch for that outage.
 TEST_F(StateCacheReachabilityTest, DeviceDarkAcrossProviderRestartStillLatches) {
@@ -550,30 +563,30 @@ TEST_F(StateCacheReachabilityTest, DeviceDarkAcrossProviderRestartStillLatches) 
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
         .WillOnce(good_read());
 
-    // Provider loss, seen by the poll loop: no sink call.
+    // Provider loss, seen by the poll loop: no loss recorded.
     ASSERT_TRUE(provider_registry->remove_provider("sim0"));
-    state_cache->poll_once(*provider_registry);
+    poll();
     ASSERT_TRUE(events.empty());
     ASSERT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
 
     // Supervisor brings the provider back and rebuilds; the board is still dark.
     provider_registry->add_provider("sim0", mock_provider);
-    state_cache->rebuild_poll_configs("sim0");
-    state_cache->poll_once(*provider_registry);
+    rebuild();
+    poll();
 
     ASSERT_EQ(events.size(), 1U) << "the first in-band failure after a provider restart is the loss edge";
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::values::Status::Unavailable);
+    EXPECT_TRUE(events[0].transport);
 
     // And the board's return is still reported once.
-    state_cache->poll_once(*provider_registry);
+    poll();
     ASSERT_EQ(events.size(), 2U);
     EXPECT_TRUE(events[1].reachable);
 }
 
 // A provider that says nothing in time is not a device loss either, though its
 // session goes on (#986): the device goes unavailable, and neither the loss nor
-// its return reaches the sink, so no operator has to re-arm.
+// its return is recorded, so no operator has to re-arm.
 TEST_F(StateCacheReachabilityTest, AReadWithNoReplyIsTheProvidersNotTheDevices) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED))
@@ -581,11 +594,11 @@ TEST_F(StateCacheReachabilityTest, AReadWithNoReplyIsTheProvidersNotTheDevices) 
     mock_provider->own_failure =
         provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "Timeout waiting for response", true, true};
 
-    state_cache->poll_once(*provider_registry);
+    poll();
     EXPECT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
     EXPECT_TRUE(events.empty());
 
-    state_cache->poll_once(*provider_registry);
+    poll();
     EXPECT_TRUE(state_cache->get_device_state("sim0/dev1")->provider_available);
     EXPECT_TRUE(events.empty());
 }
@@ -596,10 +609,10 @@ TEST_F(StateCacheReachabilityTest, ADeadlineTheProviderReportsIsStillADeviceLoss
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED));
 
-    state_cache->poll_once(*provider_registry);
+    poll();
     ASSERT_EQ(events.size(), 1U);
     EXPECT_FALSE(events[0].reachable);
-    EXPECT_EQ(events[0].status, anolis::values::Status::DeadlineExceeded);
+    EXPECT_TRUE(events[0].transport);
 }
 
 //=============================================================================
@@ -626,13 +639,18 @@ std::string poll_once_capturing_log(state::StateCache &cache, registry::Provider
 class StateCacheShutdownTest : public StateCacheReachabilityTest {
 protected:
     static void request_shutdown() { host_shutting_down.store(true); }
+    std::string poll_capturing_log() {
+        auto log = poll_once_capturing_log(*state_cache, *provider_registry);
+        look();
+        return log;
+    }
 };
 
 TEST_F(StateCacheShutdownTest, ReadFailureBeforeShutdownLogsErrorAndReportsLoss) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
 
-    const std::string log = poll_once_capturing_log(*state_cache, *provider_registry);
+    const std::string log = poll_capturing_log();
 
     EXPECT_NE(log.find("[ERROR] [StateCache] ReadSignals failed for dev1"), std::string::npos) << log;
     ASSERT_EQ(events.size(), 1U);
@@ -647,7 +665,7 @@ TEST_F(StateCacheShutdownTest, AFailedReadLogsItsOwnErrorNotTheLastExchanges) {
     mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::Unavailable, "dev1 did not answer"};
     ON_CALL(*mock_provider, last_error()).WillByDefault(Return("rlht0/set_mode refused"));
 
-    const std::string log = poll_once_capturing_log(*state_cache, *provider_registry);
+    const std::string log = poll_capturing_log();
 
     EXPECT_NE(log.find("ReadSignals failed for dev1: dev1 did not answer"), std::string::npos) << log;
     EXPECT_EQ(log.find("rlht0"), std::string::npos) << log;
@@ -658,7 +676,7 @@ TEST_F(StateCacheShutdownTest, ReadFailureAfterShutdownIsNotAnErrorOrALoss) {
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
     request_shutdown();
 
-    const std::string log = poll_once_capturing_log(*state_cache, *provider_registry);
+    const std::string log = poll_capturing_log();
 
     EXPECT_EQ(log.find("[ERROR]"), std::string::npos) << log;
     EXPECT_TRUE(events.empty()) << "a read failure during shutdown must not report a device loss";
@@ -1163,8 +1181,8 @@ TEST_F(StateCacheAvailabilityEventTest, RecoveryPrecedesTheReadsStateUpdate) {
         .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
         .WillOnce(good_read());
 
-    state_cache->poll_once(*provider_registry);
-    state_cache->poll_once(*provider_registry);
+    poll();
+    poll();
     availability();
 
     ASSERT_EQ(all_events.size(), 3U);
@@ -1201,7 +1219,7 @@ TEST_F(StateCacheAvailabilityEventTest, QualityChangeWithTheSameValueSendsAState
         .WillOnce(read(anolis::deviceprovider::v1::SignalValue_Quality_QUALITY_OK));
 
     for (int i = 0; i < 4; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
     availability();
 
@@ -1225,7 +1243,7 @@ TEST_F(StateCacheAvailabilityEventTest, FailedReadEmitsOneLossAndOneRecovery) {
         .WillOnce(good_read());
 
     for (int i = 0; i < 5; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
 
     const auto events_seen = availability();
@@ -1242,7 +1260,7 @@ TEST_F(StateCacheAvailabilityEventTest, NoEventWhileHealthy) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).Times(3).WillRepeatedly(good_read());
 
     for (int i = 0; i < 3; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
 
     EXPECT_TRUE(availability().empty()) << "the first successful poll is not a recovery";
@@ -1257,12 +1275,12 @@ TEST_F(StateCacheAvailabilityEventTest, SupervisedRestartEmitsLossThenRecovery) 
     EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read()).WillOnce(good_read());
 
-    state_cache->poll_once(*provider_registry);
+    poll();
     ASSERT_TRUE(availability().empty());
 
     available = false;
     for (int i = 0; i < 3; ++i) {
-        state_cache->poll_once(*provider_registry);
+        poll();
     }
     auto events_seen = availability();
     ASSERT_EQ(events_seen.size(), 1U) << "one loss for the outage, not one per poll";
@@ -1270,8 +1288,8 @@ TEST_F(StateCacheAvailabilityEventTest, SupervisedRestartEmitsLossThenRecovery) 
     EXPECT_FALSE(events_seen[0].available);
 
     available = true;
-    state_cache->rebuild_poll_configs("sim0");
-    state_cache->poll_once(*provider_registry);
+    rebuild();
+    poll();
 
     events_seen = availability();
     ASSERT_EQ(events_seen.size(), 2U);
@@ -1280,18 +1298,18 @@ TEST_F(StateCacheAvailabilityEventTest, SupervisedRestartEmitsLossThenRecovery) 
 
 TEST_F(StateCacheAvailabilityEventTest, MissingProviderEmitsLoss) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     ASSERT_TRUE(provider_registry->remove_provider("sim0"));
-    state_cache->poll_once(*provider_registry);
-    state_cache->poll_once(*provider_registry);
+    poll();
+    poll();
 
     const auto events_seen = availability();
     ASSERT_EQ(events_seen.size(), 1U);
     EXPECT_FALSE(events_seen[0].available);
 }
 
-// An out-of-band read failure is provider loss: no sink call, but the device
+// An out-of-band read failure is provider loss: no loss recorded, but the device
 // is unavailable all the same, and the event follows provider_available.
 TEST_F(StateCacheAvailabilityEventTest, OutOfBandReadFailureEmitsLoss) {
     bool available = true;
@@ -1304,13 +1322,13 @@ TEST_F(StateCacheAvailabilityEventTest, OutOfBandReadFailureEmitsLoss) {
             return false;
         }));
 
-    state_cache->poll_once(*provider_registry);
-    state_cache->poll_once(*provider_registry);
+    poll();
+    poll();
 
     const auto events_seen = availability();
     ASSERT_EQ(events_seen.size(), 1U);
     EXPECT_FALSE(events_seen[0].available);
-    EXPECT_TRUE(events.empty()) << "provider loss still does not reach the reachability sink";
+    EXPECT_TRUE(events.empty()) << "provider loss still records no device loss";
 }
 
 TEST_F(StateCacheAvailabilityEventTest, NoLossEventAfterShutdownAndNoLoneRecovery) {
@@ -1319,20 +1337,20 @@ TEST_F(StateCacheAvailabilityEventTest, NoLossEventAfterShutdownAndNoLoneRecover
         .WillOnce(good_read());
     request_shutdown();
 
-    poll_once_capturing_log(*state_cache, *provider_registry);
+    poll_capturing_log();
     ASSERT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     EXPECT_TRUE(availability().empty()) << "no loss after shutdown, so no recovery to report either";
 }
 
 TEST_F(StateCacheAvailabilityEventTest, NoLossEventWhenProviderGoesDownDuringShutdown) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
-    state_cache->poll_once(*provider_registry);
+    poll();
     request_shutdown();
 
     ASSERT_TRUE(provider_registry->remove_provider("sim0"));
-    state_cache->poll_once(*provider_registry);
+    poll();
 
     EXPECT_TRUE(availability().empty());
 }
@@ -1341,10 +1359,10 @@ TEST_F(StateCacheAvailabilityEventTest, NoLossEventWhenProviderGoesDownDuringShu
 // device going unavailable, as the poll loop would not.
 TEST_F(StateCacheAvailabilityEventTest, NoUnavailableEventWhenTheProviderIsMarkedLostDuringShutdown) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
-    state_cache->poll_once(*provider_registry);
+    poll();
     request_shutdown();
 
-    state_cache->mark_provider_lost("sim0");
+    mark_provider_lost();
 
     ASSERT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
     EXPECT_TRUE(availability().empty());
@@ -1355,15 +1373,15 @@ TEST_F(StateCacheAvailabilityEventTest, NoUnavailableEventWhenTheProviderIsMarke
 // loss edge.
 TEST_F(StateCacheAvailabilityEventTest, NoLossEdgeForADeviceDroppedDuringShutdown) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _)).WillOnce(good_read());
-    state_cache->poll_once(*provider_registry);
-    state_cache->mark_provider_lost("sim0");
+    poll();
+    mark_provider_lost();
     request_shutdown();
 
     registry->commit_provider_devices("sim0", {}, true);
-    state_cache->rebuild_poll_configs("sim0");
+    rebuild();
 
     ASSERT_TRUE(state_cache->get_device_state("sim0/dev1") == nullptr);
-    EXPECT_TRUE(events.empty()) << "a device dropped during shutdown is not a transport loss";
+    EXPECT_FALSE(latched()) << "a device dropped during shutdown is not a transport loss";
 }
 
 //=============================================================================
@@ -1432,8 +1450,7 @@ TEST_F(StateCacheAvailabilityEventTest, RebuildThatKeepsTheDeviceEmitsNoRemoval)
 // The poll thread and a control call's post-call refresh (poll_device_now)
 // can read the same device at once. The availability edges must reach
 // subscribers in the order the cache made them, or a subscriber is left
-// believing the opposite of what the cache says. No reachability sink here:
-// it runs outside the lock by design (#285) and would race a test vector.
+// believing the opposite of what the cache says.
 namespace {
 thread_local bool t_fail_reads = false;
 }  // namespace
@@ -1513,18 +1530,15 @@ TEST_F(StateCacheAvailabilityOrderTest, EdgesStayOrderedAcrossThreads) {
 }
 
 //=============================================================================
-// Reachability edges reaching the loss latch out of order (#403)
+// Device loss across threads and restarts (#403, #424, #801)
 //
-// The sink runs outside the cache's lock, and the poll loop and a post-call
-// poll read the same device on different threads. A failed read can decide
-// the loss edge, and a good read on the other thread decide and deliver the
-// return edge, before the loss edge reaches the latch. The sink below is the
-// one Runtime installs (control::make_reachability_sink), with one hook that
-// forces that order: the loss edge waits, after the cache has made it, until
-// the return edge has been applied. No timing is involved.
+// The cache tells the device-loss book what each read found under its own
+// lock, so a device's inputs reach the book in the order they were decided,
+// whichever thread read it (#1165). Until then they were edges delivered
+// outside the lock, and could arrive out of order (#403, #1164).
 //=============================================================================
 
-class StateCacheEdgeOrderTest : public StateCacheTest {
+class StateCacheLossTest : public StateCacheTest {
 protected:
     void SetUp() override {
         StateCacheTest::SetUp();
@@ -1548,93 +1562,61 @@ protected:
             }));
     }
 
-    control::DeviceLossLatch latch;
-    int reissues = 0;
-    // Runtime's sink, counting a safe-state re-issue where Runtime runs one.
-    state::StateCache::DeviceReachabilitySink runtime_sink =
-        control::make_reachability_sink(latch, [this](const std::string &) { ++reissues; });
+    bool latched() const { return state_cache->device_loss_book().is_latched("sim0/dev1"); }
+
+    // Re-asserts asked for so far: each taken as the host thread takes it.
+    int reasserts() {
+        while (const auto handle = state_cache->device_loss_book().take_due()) {
+            state_cache->device_loss_book().finished(*handle);
+            ++reasserts_;
+        }
+        return reasserts_;
+    }
+
+    void fail_one_poll() {
+        std::ostringstream discarded;  // the failed read logs an ERROR line
+        std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
+        t_fail_reads = true;
+        state_cache->poll_once(*provider_registry);
+        t_fail_reads = false;
+        std::cerr.rdbuf(old);
+    }
+
+private:
+    int reasserts_ = 0;
 };
 
-// The late loss fails closed: it latches, and asks for the re-issue the
-// return could not make because it found the device unlatched. The outcome is
-// the in-order one (EdgesInOrderLatchThenReissue).
-TEST_F(StateCacheEdgeOrderTest, LateLossEdgeStillLatchesAndReissues) {
-    std::promise<void> loss_made;
-    std::promise<void> return_applied;
-    auto return_applied_f = return_applied.get_future();
-
-    state_cache->set_device_reachability_sink(
-        [&](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
-            if (!reachable) {
-                loss_made.set_value();
-                return_applied_f.wait();
-                runtime_sink(handle, reachable, status, edge_seq);
-                return;
-            }
-            runtime_sink(handle, reachable, status, edge_seq);
-            EXPECT_EQ(reissues, 0) << "the return found the device unlatched";
-            return_applied.set_value();
-        });
-
-    std::ostringstream discarded;  // the failed read logs an ERROR line
-    std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
-    std::thread failing([this] {
-        t_fail_reads = true;
-        state_cache->poll_device_now("sim0/dev1", *provider_registry);
-    });
-    loss_made.get_future().wait();
-    state_cache->poll_device_now("sim0/dev1", *provider_registry);
-    failing.join();
-    std::cerr.rdbuf(old);
-
-    ASSERT_TRUE(state_cache->get_device_state("sim0/dev1")->provider_available);
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "a late transport loss must still latch (fail closed)";
-    EXPECT_EQ(reissues, 1);
-}
-
-// The same two edges delivered in the order they were made: the loss latches
-// and the return asks for the safe-state re-issue.
-TEST_F(StateCacheEdgeOrderTest, EdgesInOrderLatchThenReissue) {
-    state_cache->set_device_reachability_sink(runtime_sink);
-
+// A loss latches and the return asks for the safe-state re-issue.
+TEST_F(StateCacheLossTest, ALossLatchesAndItsReturnReasserts) {
     std::ostringstream discarded;
     std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
     t_fail_reads = true;
     state_cache->poll_device_now("sim0/dev1", *provider_registry);
     t_fail_reads = false;
     std::cerr.rdbuf(old);
-    EXPECT_TRUE(latch.is_latched("sim0/dev1"));
+    EXPECT_TRUE(latched());
 
     state_cache->poll_device_now("sim0/dev1", *provider_registry);
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "a return does not re-arm; only MANUAL -> AUTO does";
-    EXPECT_EQ(reissues, 1);
+    EXPECT_TRUE(latched()) << "a return does not re-arm; only MANUAL -> AUTO does";
+    EXPECT_EQ(reasserts(), 1);
 }
 
 // #424: a device latched after a transport loss, removed by a provider restart
 // that republishes a smaller inventory, then registered again under the same
-// id. Its first good read after it returns is a return edge, and the safe-state
-// re-assert runs through the ReissueWorker, as on Runtime (#428). While it is
-// gone its latch entry stays (decided on #424): a device that comes back from
-// a loss is not commandable by automation until MANUAL -> AUTO re-arms it.
-TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileLatchedReturnsWithAReturnEdge) {
-    int worker_reissues = 0;
-    control::ReissueWorker worker([&worker_reissues](const std::string &) { ++worker_reissues; });
-    state_cache->set_device_reachability_sink(control::make_reachability_sink(latch, worker));
-
-    std::ostringstream discarded;  // the failed read logs an ERROR line
-    std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
+// id. Its first good read after it returns is a return, and its safe state is
+// re-asserted. While it is gone it stays latched (decided on #424): a device
+// that comes back from a loss is not commandable by automation until
+// MANUAL -> AUTO re-arms it.
+TEST_F(StateCacheLossTest, DeviceRemovedWhileLatchedReturnsWithAReturn) {
     state_cache->poll_once(*provider_registry);  // 1. a good read
-    t_fail_reads = true;
-    state_cache->poll_once(*provider_registry);  // 2. a transport loss
-    t_fail_reads = false;
-    std::cerr.rdbuf(old);
-    ASSERT_TRUE(latch.is_latched("sim0/dev1"));
+    fail_one_poll();                             // 2. a transport loss
+    ASSERT_TRUE(latched());
 
     registry->commit_provider_devices("sim0", {}, true);  // 3. the restart drops it
     state_cache->rebuild_poll_configs("sim0");
     state_cache->poll_once(*provider_registry);
     ASSERT_TRUE(state_cache->get_device_state("sim0/dev1") == nullptr);
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "the latch keeps a device removed while lost";
+    EXPECT_TRUE(latched()) << "the latch keeps a device removed while lost";
 
     RegisterMockDevice();  // 4. it returns under the same id
     state_cache->rebuild_poll_configs("sim0");
@@ -1644,84 +1626,71 @@ TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileLatchedReturnsWithAReturnEdge)
 
     state_cache->poll_once(*provider_registry);  // 5. and 6. two good reads
     state_cache->poll_once(*provider_registry);
-    worker.stop();  // runs what is queued, then joins
 
-    EXPECT_EQ(worker_reissues, 1) << "the first good read after the return re-asserts safe state, once";
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "a return does not re-arm; only MANUAL -> AUTO does";
-    EXPECT_EQ(latch.release_reachable(), std::vector<std::string>{"sim0/dev1"});
+    EXPECT_EQ(reasserts(), 1) << "the first good read after the return re-asserts safe state, once";
+    EXPECT_TRUE(latched()) << "a return does not re-arm; only MANUAL -> AUTO does";
+    EXPECT_EQ(state_cache->device_loss_book().rearm(), std::vector<std::string>{"sim0/dev1"});
 }
 
-// #801: a board that goes dark with its provider. Provider loss reports no
-// edge (#301), and the restarted provider, probing the still-dark bus, no
-// longer lists the device, so no later read can report one either. Dropped
-// from the inventory while unavailable, the device takes a transport loss
-// edge then: it latches, and its return after it is registered again is a
-// return edge that re-asserts safe state, as in #424.
-TEST_F(StateCacheEdgeOrderTest, DeviceDroppedByARestartWhileItsProviderWasLostLatches) {
+// #801: a board that goes dark with its provider. Provider loss latches nothing
+// (#301), and the restarted provider, probing the still-dark bus, no longer
+// lists the device, so no later read can report a loss either. Dropped from
+// the inventory while unavailable, the device takes a transport loss then: it
+// latches, and its return after it is registered again re-asserts safe state,
+// as in #424.
+TEST_F(StateCacheLossTest, DeviceDroppedByARestartWhileItsProviderWasLostLatches) {
     bool available = true;
     EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
-    std::vector<anolis::values::Status> loss_codes;
-    state_cache->set_device_reachability_sink(
-        [&](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
-            if (!reachable) {
-                loss_codes.push_back(status);
-            }
-            runtime_sink(handle, reachable, status, edge_seq);
-        });
+    std::vector<std::string> engaged;
+    state_cache->set_latch_engaged_sink([&engaged](const std::string &handle) { engaged.push_back(handle); });
 
     state_cache->poll_once(*provider_registry);  // 1. a good read
     available = false;                           // 2. the provider dies
     state_cache->poll_once(*provider_registry);
     ASSERT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
-    ASSERT_FALSE(latch.is_latched("sim0/dev1")) << "provider loss alone does not latch (#301)";
+    ASSERT_FALSE(latched()) << "provider loss alone does not latch (#301)";
 
     available = true;  // 3. the restarted provider lists no devices
     registry->commit_provider_devices("sim0", {}, true);
     state_cache->rebuild_poll_configs("sim0");
     ASSERT_TRUE(state_cache->get_device_state("sim0/dev1") == nullptr);
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "a device dropped while unavailable latches";
-    EXPECT_EQ(loss_codes, (std::vector<anolis::values::Status>{anolis::values::Status::Unavailable}));
+    EXPECT_TRUE(latched()) << "a device dropped while unavailable latches";
+    EXPECT_EQ(engaged, std::vector<std::string>{"sim0/dev1"}) << "the host is told, to log it";
 
     RegisterMockDevice();  // 4. it returns under the same id
     state_cache->rebuild_poll_configs("sim0");
     state_cache->poll_once(*provider_registry);
     state_cache->poll_once(*provider_registry);
 
-    EXPECT_EQ(reissues, 1) << "its first good read is a return edge, re-asserting safe state once";
-    EXPECT_EQ(loss_codes.size(), 1U) << "no second loss edge";
-    EXPECT_TRUE(latch.is_latched("sim0/dev1")) << "a return does not re-arm; only MANUAL -> AUTO does";
+    EXPECT_EQ(reasserts(), 1) << "its first good read is a return, re-asserting safe state once";
+    EXPECT_TRUE(latched()) << "a return does not re-arm; only MANUAL -> AUTO does";
 }
 
 // #801: a restart can finish before the poll loop has seen its provider gone,
 // leaving the device's state "available". Runtime::restart_provider marks the
 // provider lost before the rebuild, as the poll loop would have, so the drop
 // still latches.
-TEST_F(StateCacheEdgeOrderTest, RestartFasterThanThePollLoopStillLatchesADroppedDevice) {
-    state_cache->set_device_reachability_sink(runtime_sink);
+TEST_F(StateCacheLossTest, RestartFasterThanThePollLoopStillLatchesADroppedDevice) {
     state_cache->poll_once(*provider_registry);  // a good read; no poll sees the provider die
     ASSERT_TRUE(state_cache->get_device_state("sim0/dev1")->provider_available);
 
     state_cache->mark_provider_lost("sim0");
     ASSERT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
-    ASSERT_FALSE(latch.is_latched("sim0/dev1")) << "provider loss alone does not latch (#301)";
+    ASSERT_FALSE(latched()) << "provider loss alone does not latch (#301)";
 
     registry->commit_provider_devices("sim0", {}, true);
     state_cache->rebuild_poll_configs("sim0");
-    EXPECT_TRUE(latch.is_latched("sim0/dev1"));
+    EXPECT_TRUE(latched());
 }
 
 // #801: the loss recorded for a dropped device is a transport loss, so a device
-// that returns still dark is the same outage and reports no second loss edge
+// that returns still dark is the same outage and reports no second loss
 // (#764).
-TEST_F(StateCacheEdgeOrderTest, DeviceDroppedThenReturnedStillDarkReportsNoSecondLoss) {
+TEST_F(StateCacheLossTest, DeviceDroppedThenReturnedStillDarkReportsNoSecondLoss) {
     bool available = true;
     EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
-    int losses = 0;
-    state_cache->set_device_reachability_sink(
-        [&](const std::string &handle, bool reachable, anolis::values::Status status, std::uint64_t edge_seq) {
-            losses += reachable ? 0 : 1;
-            runtime_sink(handle, reachable, status, edge_seq);
-        });
+    int engaged = 0;
+    state_cache->set_latch_engaged_sink([&engaged](const std::string &) { ++engaged; });
 
     state_cache->poll_once(*provider_registry);
     available = false;
@@ -1729,26 +1698,23 @@ TEST_F(StateCacheEdgeOrderTest, DeviceDroppedThenReturnedStillDarkReportsNoSecon
     available = true;
     registry->commit_provider_devices("sim0", {}, true);
     state_cache->rebuild_poll_configs("sim0");
-    ASSERT_EQ(losses, 1);
+    ASSERT_EQ(engaged, 1);
 
     RegisterMockDevice();
     state_cache->rebuild_poll_configs("sim0");
-    std::ostringstream discarded;  // the failed read logs an ERROR line
-    std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
-    t_fail_reads = true;
-    state_cache->poll_once(*provider_registry);
-    t_fail_reads = false;
-    std::cerr.rdbuf(old);
+    const auto kept = state_cache->device_loss_book().reach("sim0/dev1");
+    ASSERT_TRUE(kept.has_value());
+    EXPECT_TRUE(kept->loss_reported && kept->loss_transport) << "the restart's transport loss is kept";
+    fail_one_poll();
 
-    EXPECT_EQ(losses, 1) << "the same outage reported a second loss edge";
-    EXPECT_EQ(reissues, 0);
+    EXPECT_EQ(engaged, 1) << "the same outage latched a second time";
+    EXPECT_EQ(reasserts(), 0);
 }
 
-// #801: an in-band loss the latch ignores (INTERNAL: the device answered, but
+// #801: an in-band loss that does not latch (INTERNAL: the device answered, but
 // badly) that ends with a restart dropping the device worsens to a transport
 // loss, as a later UNAVAILABLE read would (#764).
-TEST_F(StateCacheEdgeOrderTest, DeviceDroppedAfterANonTransportLossLatches) {
-    state_cache->set_device_reachability_sink(runtime_sink);
+TEST_F(StateCacheLossTest, DeviceDroppedAfterANonTransportLossLatches) {
     EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
         .WillOnce(Invoke([](const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
                             anolis::deviceprovider::v1::Status_Code &status) {
@@ -1760,20 +1726,16 @@ TEST_F(StateCacheEdgeOrderTest, DeviceDroppedAfterANonTransportLossLatches) {
     std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
     state_cache->poll_once(*provider_registry);
     std::cerr.rdbuf(old);
-    ASSERT_FALSE(latch.is_latched("sim0/dev1")) << "INTERNAL does not latch";
+    ASSERT_FALSE(latched()) << "INTERNAL does not latch";
 
     registry->commit_provider_devices("sim0", {}, true);
     state_cache->rebuild_poll_configs("sim0");
-    EXPECT_TRUE(latch.is_latched("sim0/dev1"));
+    EXPECT_TRUE(latched());
 }
 
-// A device removed while reachable and registered again comes back as a new
-// device: no loss is on record, so its first read is not a return.
-TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileReachableReturnsWithNoEdge) {
-    std::vector<bool> edges;
-    state_cache->set_device_reachability_sink([&edges](const std::string &, bool reachable, anolis::values::Status,
-                                                       std::uint64_t) { edges.push_back(reachable); });
-
+// A device removed while reachable and registered again comes back as new: no
+// loss is on record, so its first read is not a return.
+TEST_F(StateCacheLossTest, DeviceRemovedWhileReachableReturnsAsNew) {
     state_cache->poll_once(*provider_registry);
     registry->commit_provider_devices("sim0", {}, true);
     state_cache->rebuild_poll_configs("sim0");
@@ -1784,53 +1746,80 @@ TEST_F(StateCacheEdgeOrderTest, DeviceRemovedWhileReachableReturnsWithNoEdge) {
     EXPECT_TRUE(returned->provider_available);
     state_cache->poll_once(*provider_registry);
 
-    EXPECT_TRUE(edges.empty());
+    EXPECT_FALSE(latched());
+    EXPECT_EQ(reasserts(), 0);
 }
 
-// The record of a device removed while lost is used once. After it returns
+// The loss kept for a device removed while lost is used once. After it returns
 // and is read, a later removal while reachable leaves nothing behind, so the
-// next return is not a second return edge.
-TEST_F(StateCacheEdgeOrderTest, DepartedRecordIsUsedOnce) {
-    std::vector<bool> edges;
-    state_cache->set_device_reachability_sink([&edges](const std::string &, bool reachable, anolis::values::Status,
-                                                       std::uint64_t) { edges.push_back(reachable); });
-
-    std::ostringstream discarded;
-    std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
-    t_fail_reads = true;
-    state_cache->poll_once(*provider_registry);
-    t_fail_reads = false;
-    std::cerr.rdbuf(old);
+// next return is not a second return.
+TEST_F(StateCacheLossTest, AKeptLossIsUsedOnce) {
+    fail_one_poll();
     registry->commit_provider_devices("sim0", {}, true);
     state_cache->rebuild_poll_configs("sim0");
     RegisterMockDevice();
     state_cache->rebuild_poll_configs("sim0");
     state_cache->poll_once(*provider_registry);
-    ASSERT_EQ(edges, (std::vector<bool>{false, true}));
+    ASSERT_EQ(reasserts(), 1);
 
     registry->commit_provider_devices("sim0", {}, true);  // removed again, reachable this time
     state_cache->rebuild_poll_configs("sim0");
     RegisterMockDevice();
     state_cache->rebuild_poll_configs("sim0");
     state_cache->poll_once(*provider_registry);
-    EXPECT_EQ(edges, (std::vector<bool>{false, true})) << "a stale departed record made a second return edge";
+    EXPECT_EQ(reasserts(), 1) << "a stale kept loss made a second return";
 }
 
-// The number must be taken in the same critical section that decides the
-// edge. A device's edges are decided alternating loss/return, so sorted by
-// number they must alternate too, starting with a loss. A number taken after
-// the lock is released lets the two threads swap numbers between deciding and
-// numbering. Two threads read the same device at once, one failing and one
-// succeeding.
-TEST_F(StateCacheEdgeOrderTest, EdgeNumbersFollowTheOrderEdgesWereDecided) {
-    std::mutex edges_mutex;
-    std::vector<std::pair<std::uint64_t, bool>> edges;
-    state_cache->set_device_reachability_sink(
-        [&](const std::string &, bool reachable, anolis::values::Status, std::uint64_t edge_seq) {
-            std::lock_guard<std::mutex> lock(edges_mutex);
-            edges.emplace_back(edge_seq, reachable);
-        });
+// #1164: a transport loss, a return, and a loss the device answered. Until
+// #1165 these reached the latch as edges delivered outside the cache's lock,
+// and in three of the orders two threads could deliver them in, nothing asked
+// for a re-assert and a re-arm then released the device. Now the book is told
+// them in the order they were decided: the return re-asserts the device's
+// safe state, and only then can a re-arm release it.
+TEST_F(StateCacheLossTest, ADeviceThatCameBackIsReassertedWhenALossItAnsweredFollows) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
+        .WillOnce(good_read())
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL));
+    std::ostringstream discarded;  // the failed reads log ERROR lines
+    std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
+    for (int i = 0; i < 3; ++i) {
+        state_cache->poll_device_now("sim0/dev1", *provider_registry);
+    }
+    std::cerr.rdbuf(old);
 
+    EXPECT_TRUE(latched());
+    EXPECT_EQ(reasserts(), 1) << "the device came back and its safe state was not re-asserted";
+    EXPECT_EQ(state_cache->device_loss_book().rearm(), std::vector<std::string>{"sim0/dev1"})
+        << "its newest loss was answered, so a re-arm releases it";
+}
+
+// The same reads with the answered loss decided before the return: it falls in
+// the outage the transport loss opened, and the return re-asserts.
+TEST_F(StateCacheLossTest, ADeviceThatCameBackIsReassertedWhenALossItAnsweredCameFirst) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL))
+        .WillOnce(good_read());
+    std::ostringstream discarded;
+    std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
+    for (int i = 0; i < 3; ++i) {
+        state_cache->poll_device_now("sim0/dev1", *provider_registry);
+    }
+    std::cerr.rdbuf(old);
+
+    EXPECT_TRUE(latched());
+    EXPECT_EQ(reasserts(), 1);
+    EXPECT_EQ(state_cache->device_loss_book().rearm(), std::vector<std::string>{"sim0/dev1"});
+}
+
+// Two threads read the same device at once, one failing and one succeeding.
+// The book sees one sequence, the order the cache decided the reads in: a
+// transport loss latched the device, and if its newest read was good, that
+// read was a return of a latched device, so its re-assert is due. With
+// out-of-order edges a late loss could leave such a device with nothing due
+// (#1164).
+TEST_F(StateCacheLossTest, ReadsOnTwoThreadsReachTheBookInOneSequence) {
     constexpr int kIterations = 5000;
     std::ostringstream discarded;  // one ERROR line per failed read
     std::streambuf *old = std::cerr.rdbuf(discarded.rdbuf());
@@ -1849,18 +1838,13 @@ TEST_F(StateCacheEdgeOrderTest, EdgeNumbersFollowTheOrderEdgesWereDecided) {
     succeeding.join();
     std::cerr.rdbuf(old);
 
-    ASSERT_GT(edges.size(), 1U) << "the two threads never interleaved";
-    std::sort(edges.begin(), edges.end());
-    size_t out_of_alternation = 0;
-    for (size_t i = 0; i < edges.size(); ++i) {
-        if (i > 0 && edges[i].first == edges[i - 1].first) {
-            ADD_FAILURE() << "edge number " << edges[i].first << " issued twice";
-        }
-        if (edges[i].second != (i % 2 == 1)) {
-            ++out_of_alternation;
-        }
+    const auto reach = state_cache->device_loss_book().reach("sim0/dev1");
+    ASSERT_TRUE(reach.has_value());
+    EXPECT_TRUE(latched());
+    EXPECT_EQ(reach->available, !reach->loss_reported) << "available exactly when no loss is open";
+    if (reach->available) {
+        EXPECT_GT(reasserts(), 0) << "back and latched, with no re-assert asked for";
     }
-    EXPECT_EQ(out_of_alternation, 0U) << "among " << edges.size() << " edges sorted by number";
 }
 
 // One provider busy past the poll interval must not hold up another's polls
