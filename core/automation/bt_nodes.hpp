@@ -13,6 +13,10 @@
 #include "automation/bt_services.hpp"
 #include "values/value.hpp"
 
+namespace BT {
+class BehaviorTreeFactory;
+}  // namespace BT
+
 namespace anolis {
 
 // Forward declarations
@@ -310,6 +314,10 @@ public:
 
     static BT::PortsList providedPorts();
 };
+
+/// Registers every node above: the set a tree may use beside
+/// BehaviorTree.CPP's own, and the one the published node model lists.
+void register_nodes(BT::BehaviorTreeFactory &factory);
 
 }  // namespace automation
 }  // namespace anolis

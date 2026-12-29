@@ -24,7 +24,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-BUNDLES = 5  # telemetry, runtime-config, machine-profile, runtime-http, simulator example
+BUNDLES = 6  # telemetry, runtime-config, machine-profile, runtime-http, node-model, simulator example
 
 
 def _copy_tracked_files(dest: Path) -> None:

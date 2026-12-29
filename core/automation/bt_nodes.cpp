@@ -1,7 +1,8 @@
 #include "automation/bt_nodes.hpp"
 
+#include <behaviortree_cpp/bt_factory.h>
+
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -60,10 +61,16 @@ std::optional<T> optional_input(const BT::TreeNode &node, const std::string &por
     return std::nullopt;
 }
 
-int64_t current_time_ms() {
-    // Use monotonic time to avoid schedule distortions from wall-clock jumps.
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
-        .count();
+// The time from the service context, or 0 with `error` set when there is none.
+int64_t service_time_ms(const BT::TreeNode &node, const char *node_name, std::string &error) {
+    const auto services = read_service_context(node, node_name);
+    if (!services) {
+        if (error.empty()) {
+            error = "no clock: BT service context not available";
+        }
+        return 0;
+    }
+    return services->now_ms();
 }
 }  // namespace
 
@@ -277,7 +284,7 @@ BT::PortsList CallDeviceNode::providedPorts() {
     // Validation handled by CallRouter using ArgSpec metadata
     return {BT::InputPort<std::string>("device_handle", "Device handle (provider_id/device_id)"),
             BT::InputPort<std::string>("function_name", "Function identifier"),
-            BT::InputPort<std::string>("args", "{}",
+            BT::InputPort<std::string>("args", "",
                                        "Arguments as a JSON object after the json: prefix (e.g., "
                                        "'json:{\"target\":30.0}'), or a blackboard reference holding one"),
             BT::InputPort<std::string>("reason", "", "Optional emission reason included in the success log"),
@@ -665,7 +672,6 @@ PeriodicPulseWindowNode::PeriodicPulseWindowNode(const std::string &name, const 
             BT::InputPort<int64_t>("interval_s", 60, "Pulse interval (seconds)"),
             BT::InputPort<int64_t>("pulse_s", 1, "Pulse width (seconds)"),
             BT::InputPort<int64_t>("max_pulses_per_hour", 0, "Optional cap (0=disabled)"),
-            BT::InputPort<int64_t>("now_ms", "Optional time override for deterministic testing"),
             BT::OutputPort<bool>("active", "True when inside active pulse window"),
             BT::OutputPort<int64_t>("pulse_index", "Current pulse index after startup delay"),
             BT::OutputPort<int64_t>("elapsed_ms", "Milliseconds elapsed since node enabled")};
@@ -678,7 +684,7 @@ BT::NodeStatus PeriodicPulseWindowNode::tick() {
     const int64_t interval_s = optional_input<int64_t>(*this, "interval_s", input_error).value_or(60);
     const int64_t pulse_s = optional_input<int64_t>(*this, "pulse_s", input_error).value_or(1);
     const int64_t max_pulses_per_hour = optional_input<int64_t>(*this, "max_pulses_per_hour", input_error).value_or(0);
-    const int64_t now_ms = optional_input<int64_t>(*this, "now_ms", input_error).value_or(current_time_ms());
+    const int64_t now_ms = service_time_ms(*this, "PeriodicPulseWindowNode", input_error);
 
     if (!input_error.empty() || startup_delay_s < 0 || interval_s <= 0 || pulse_s <= 0 || pulse_s > interval_s ||
         max_pulses_per_hour < 0) {
@@ -753,7 +759,6 @@ RequestedPulseWindowNode::RequestedPulseWindowNode(const std::string &name, cons
             BT::InputPort<int64_t>("delay_s", 0, "Delay from a request to its pulse (seconds)"),
             BT::InputPort<int64_t>("pulse_s", 1, "Pulse width (seconds)"),
             BT::InputPort<int64_t>("max_queued", 1, "Most requests outstanding, the running one included"),
-            BT::InputPort<int64_t>("now_ms", "Optional time override for deterministic testing"),
             BT::OutputPort<bool>("active", "True while a requested pulse is on"),
             BT::OutputPort<int64_t>("queued", "Requests waiting behind the current one")};
 }
@@ -764,7 +769,7 @@ BT::NodeStatus RequestedPulseWindowNode::tick() {
     const int64_t delay_s = optional_input<int64_t>(*this, "delay_s", input_error).value_or(0);
     const int64_t pulse_s = optional_input<int64_t>(*this, "pulse_s", input_error).value_or(1);
     const int64_t max_queued = optional_input<int64_t>(*this, "max_queued", input_error).value_or(1);
-    const int64_t now_ms = optional_input<int64_t>(*this, "now_ms", input_error).value_or(current_time_ms());
+    const int64_t now_ms = service_time_ms(*this, "RequestedPulseWindowNode", input_error);
 
     if (!request || !input_error.empty() || delay_s < 0 || pulse_s <= 0 || max_queued < 1) {
         LOG_ERROR(
@@ -818,7 +823,6 @@ EmitOnChangeOrIntervalNode::EmitOnChangeOrIntervalNode(const std::string &name, 
             BT::InputPort<int64_t>("keepalive_s", 30, "Emit at least this often (seconds)"),
             BT::InputPort<int64_t>("min_spacing_ms", 0, "Minimum spacing between emissions"),
             BT::InputPort<bool>("force", false, "Force immediate emission"),
-            BT::InputPort<int64_t>("now_ms", "Optional time override for deterministic testing"),
             BT::InputPort<bool>("sent",
                                 "Optional: the success output of the call an emit drives. When the call "
                                 "fails, emit again, min_spacing_ms (1000 ms if 0) after the last emit"),
@@ -844,7 +848,7 @@ BT::NodeStatus EmitOnChangeOrIntervalNode::tick() {
     const int64_t keepalive_s = optional_input<int64_t>(*this, "keepalive_s", input_error).value_or(30);
     const int64_t min_spacing_ms = optional_input<int64_t>(*this, "min_spacing_ms", input_error).value_or(0);
     const bool force = optional_input<bool>(*this, "force", input_error).value_or(false);
-    const int64_t now_ms = optional_input<int64_t>(*this, "now_ms", input_error).value_or(current_time_ms());
+    const int64_t now_ms = service_time_ms(*this, "EmitOnChangeOrIntervalNode", input_error);
     if (!input_error.empty()) {
         LOG_ERROR("[EmitOnChangeOrIntervalNode] " << input_error);
         return refuse();
@@ -986,6 +990,11 @@ BT::NodeStatus BuildArgsJsonNode::tick() {
                 return refuse();
             }
             const double raw = num_value.value();
+            // True only for what an int64 holds, so false for NaN and infinity.
+            if (!(raw >= -0x1p63 && raw < 0x1p63)) {
+                LOG_ERROR("[BuildArgsJsonNode] Value " << raw << " is no int64 for arg " << arg_name.value());
+                return refuse();
+            }
             const auto rounded = std::llround(raw);
             if (std::fabs(raw - static_cast<double>(rounded)) > 1e-9) {
                 LOG_ERROR("[BuildArgsJsonNode] Non-integral numeric value for int64 arg " << arg_name.value());
@@ -1024,6 +1033,20 @@ BT::NodeStatus BuildArgsJsonNode::tick() {
 
     setOutput("json", args.dump());
     return BT::NodeStatus::SUCCESS;
+}
+
+void register_nodes(BT::BehaviorTreeFactory &factory) {
+    factory.registerNodeType<ReadSignalNode>("ReadSignal");
+    factory.registerNodeType<CallDeviceNode>("CallDevice");
+    factory.registerNodeType<CheckQualityNode>("CheckQuality");
+    factory.registerNodeType<GetParameterNode>("GetParameter");
+    factory.registerNodeType<GetParameterBoolNode>("GetParameterBool");
+    factory.registerNodeType<GetParameterInt64Node>("GetParameterInt64");
+    factory.registerNodeType<CheckBoolNode>("CheckBool");
+    factory.registerNodeType<PeriodicPulseWindowNode>("PeriodicPulseWindow");
+    factory.registerNodeType<RequestedPulseWindowNode>("RequestedPulseWindow");
+    factory.registerNodeType<EmitOnChangeOrIntervalNode>("EmitOnChangeOrInterval");
+    factory.registerNodeType<BuildArgsJsonNode>("BuildArgsJson");
 }
 
 }  // namespace automation

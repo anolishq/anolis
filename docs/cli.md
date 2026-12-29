@@ -1,13 +1,14 @@
 # Command line
 
 ```text
-anolis-runtime [--config PATH] [--check-config PATH] [--version] [--help]
+anolis-runtime [--config PATH] [--check-config PATH] [--dump-node-model] [--version] [--help]
 ```
 
 | Option | Effect |
 | --- | --- |
 | `--config PATH`, `--config=PATH` | Run with this config file. Default: `anolis-runtime.yaml` in the current directory. |
 | `--check-config PATH` | Load and validate the config file, and with automation enabled its behaviour tree, then exit without starting anything. |
+| `--dump-node-model` | Print the [node model](contracts/node-model-baseline.md), the XML a behaviour tree editor reads, to stdout, and exit. It reads no config. |
 | `--version`, `-V` | Print `anolis-runtime <version>` on the first line and the commit, `(dirty)` for a build of changed files, and the build id on the second, and exit. |
 | `--help`, `-h` | Print the options and exit. |
 
@@ -61,6 +62,19 @@ providers at start. The runtime checks them then, logs what is missing and
 lists it in `preflight` of `GET /v0/automation/status`
 ([automation.md](automation.md#names-checked-against-the-machine)).
 
+## Printing the node model
+
+```bash
+anolis-runtime --dump-node-model > node-model.xml
+```
+
+This prints the nodes the runtime registers, with their ports, and nothing else
+on stdout. On Linux, every run of one version prints the same bytes, and each
+release carries them as `schemas/automation/node-model.xml` in
+`anolis-<version>-node-model-schema.tar.gz`. A Windows build has another name for
+the 64-bit integer type. A runtime built without automation
+has no nodes: it prints an error to stderr and nothing to stdout, and exits 1.
+
 ## Environment variables
 
 | Variable | Used when |
@@ -85,5 +99,5 @@ then shut down, and the runtime exits 0.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Normal shutdown, a stop during startup included, or `--check-config`, `--version` or `--help` succeeded |
-| 1 | Unknown argument, missing or invalid config, or a startup failure |
+| 0 | Normal shutdown, a stop during startup included, or `--check-config`, `--dump-node-model`, `--version` or `--help` succeeded |
+| 1 | Unknown argument, `--dump-node-model` without automation, missing or invalid config, or a startup failure |

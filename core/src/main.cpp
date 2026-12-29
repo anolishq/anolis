@@ -5,11 +5,15 @@
 #include <iostream>
 #include <string>
 
+#include "anolis_build_config.hpp"
 #include "build_info.hpp"
 #include "logging/logger.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"
+#if ANOLIS_ENABLE_AUTOMATION
+#include "automation/node_model.hpp"
+#endif
 
 int main(int argc, char **argv) {
     // Parse CLI arguments
@@ -31,9 +35,18 @@ int main(int argc, char **argv) {
             std::cerr << "Options:\n";
             std::cerr << "  --config=PATH         Path to config file (default: anolis-runtime.yaml)\n";
             std::cerr << "  --check-config PATH   Validate config file and exit (0=ok, 1=error)\n";
+            std::cerr << "  --dump-node-model     Print the behavior tree node model (XML) and exit\n";
             std::cerr << "  --version, -V         Print version and exit\n";
             std::cerr << "  --help, -h            Show this help\n";
             return 0;
+        } else if (arg == "--dump-node-model") {
+#if ANOLIS_ENABLE_AUTOMATION
+            std::cout << anolis::automation::node_model_xml() << std::flush;
+            return std::cout ? 0 : 1;
+#else
+            std::cerr << "ERROR: no node model: this runtime is built without automation\n";
+            return 1;
+#endif
         } else if (arg == "--version" || arg == "-V") {
             // The first line stays as it is: install.sh and others read it.
             const auto &build = anolis::build_info();

@@ -20,6 +20,7 @@
 #include "control/call_router.hpp"
 #include "control/mode_manager.hpp"
 #include "events/event_emitter.hpp"
+#include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
 #include "runs/run_journal.hpp"
@@ -1600,8 +1601,8 @@ std::string load_and_tick(const std::string& stem, const std::string& xml) {
 
 }  // namespace
 
-// #818: Groot2's default save wrote now_ms="" on PeriodicPulseWindow, which
-// BehaviorTree.CPP cannot convert, and an empty argN_str beside an argN_num,
+// #818: Groot2's default save writes arg1_bool="", which BehaviorTree.CPP
+// cannot convert, and an empty argN_str beside an argN_num,
 // which is two value sources. Saved that way the tree loads and the window
 // and the arguments come out as they did before the save.
 TEST(BTRuntimeGroot2SaveTest, ATreeSavedWithItsEmptyPortsRunsTheSame) {
@@ -1613,7 +1614,7 @@ TEST(BTRuntimeGroot2SaveTest, ATreeSavedWithItsEmptyPortsRunsTheSame) {
         R"(<ScriptCondition code="args == '{&quot;brake&quot;:false,&quot;pwm&quot;:40.0}'"/>)"
         R"(</Sequence>)");
     const std::string saved = groot2_default_save(original);
-    ASSERT_NE(saved.find(R"(now_ms="")"), std::string::npos) << saved;
+    ASSERT_NE(saved.find(R"(arg1_bool="")"), std::string::npos) << saved;
     ASSERT_NE(saved.find(R"(arg1_str="")"), std::string::npos) << saved;
     EXPECT_EQ("SUCCESS", load_and_tick("anolis-bt-818-original", original));
     EXPECT_EQ("SUCCESS", load_and_tick("anolis-bt-818-saved", saved));
@@ -1650,6 +1651,41 @@ TEST(BTRuntimeGroot2SaveTest, AnEmptyPortWithADefaultIsRefused) {
     EXPECT_NE(outcome.error.find("'60'"), std::string::npos) << outcome.error;
 }
 
+// Read from what is registered, so a node added there is held to it as well:
+// an empty optional port of any Anolis node is dropped, or refused when its
+// default is not empty. Only an input shows which, and one of type string with
+// no default does not.
+TEST(BTRuntimeGroot2SaveTest, EveryRegisteredNodeHasItsEmptyInputsRead) {
+    BT::BehaviorTreeFactory factory;
+    anolis::automation::register_nodes(factory);
+    int refused = 0;
+    int dropped = 0;
+    for (const auto& [type, manifest] : factory.manifests()) {
+        if (factory.builtinNodes().contains(type)) {
+            continue;
+        }
+        for (const auto& [port, info] : manifest.ports) {
+            const bool required = port == "value" || port == "request";
+            if (info.direction() == BT::PortDirection::OUTPUT || required) {
+                continue;
+            }
+            const std::string node = "<" + type + " " + port + "=\"\"/>";
+            if (!info.defaultValueString().empty()) {
+                const auto outcome = load_tree_xml("anolis-bt-817-default", main_tree(node));
+                EXPECT_NE(outcome.error.find("that port's default is"), std::string::npos)
+                    << node << ": " << outcome.error;
+                ++refused;
+            } else if (info.type() != typeid(std::string)) {
+                const auto outcome = load_tree_xml("anolis-bt-817-typed", main_tree(node));
+                EXPECT_TRUE(outcome.ok) << node << ": " << outcome.error;
+                ++dropped;
+            }
+        }
+    }
+    EXPECT_GT(refused, 0);
+    EXPECT_GT(dropped, 0);
+}
+
 // The cost: an empty argN_str is the port left out, so a lone one is a slot
 // with a name and no value, which BuildArgsJson refuses. It gave {"p":""}.
 TEST(BTRuntimeGroot2SaveTest, ALoneEmptyStringArgumentIsAMissingValue) {
@@ -1672,7 +1708,7 @@ TEST(BTRuntimeGroot2SaveTest, ARelativeIncludeStillResolvesInARewrittenTree) {
                         R"(<root BTCPP_format="4"><BehaviorTree ID="Inner"><AlwaysSuccess/></BehaviorTree></root>)");
     const std::string xml = R"(<root BTCPP_format="4" main_tree_to_execute="Main"><include path=")" +
                             included.filename().string() +
-                            R"("/><BehaviorTree ID="Main"><Sequence><PeriodicPulseWindow now_ms="" active="{on}"/>)"
+                            R"("/><BehaviorTree ID="Main"><Sequence><BuildArgsJson arg1_bool="" json="{j}"/>)"
                             R"(<SubTree ID="Inner"/></Sequence></BehaviorTree></root>)";
     EXPECT_EQ("SUCCESS", load_and_tick("anolis-bt-818-include", xml));
     std::error_code ec;
@@ -1681,11 +1717,16 @@ TEST(BTRuntimeGroot2SaveTest, ARelativeIncludeStillResolvesInARewrittenTree) {
 
 // Only Anolis nodes are read this way. BehaviorTree.CPP's own nodes keep an
 // empty attribute as written: SetBlackboard value="" sets an empty string,
-// and dropped it would throw at tick.
+// Script code="" loads, where dropped it would be a missing port, and Repeat
+// num_cycles="" is refused, where dropped it would load.
 TEST(BTRuntimeGroot2SaveTest, ABuiltInNodeKeepsItsEmptyAttribute) {
     EXPECT_EQ("SUCCESS",
               load_and_tick("anolis-bt-818-builtin", main_tree(R"(<Sequence><SetBlackboard value="" output_key="x"/>)"
                                                                R"(<ScriptCondition code="x == ''"/></Sequence>)")));
+    const auto script = load_tree_xml("anolis-bt-818-script", main_tree(R"(<Script code=""/>)"));
+    EXPECT_TRUE(script.ok) << script.error;
+    EXPECT_FALSE(
+        load_tree_xml("anolis-bt-818-repeat", main_tree(R"(<Repeat num_cycles=""><AlwaysSuccess/></Repeat>)")).ok);
 }
 
 // An empty port that names what a node acts on stays as written, so the
@@ -1700,14 +1741,91 @@ TEST(BTRuntimeGroot2SaveTest, NamingPortsAndEmptyArgsKeepTheirMeaning) {
     EXPECT_TRUE(outcome.ok) << outcome.error;
 }
 
+// #817: CallDevice's args default is empty. Left out, empty, saved by Groot2 as
+// empty, and `{}` (the default before), it sends a call with no arguments.
+TEST(BTRuntimeGroot2SaveTest, EveryFormOfNoArgsSendsACallWithNoArguments) {
+    using namespace anolis::automation;
+    using anolis::tests::ValueMap;
+    using ::testing::_;
+    using ::testing::Invoke;
+    using ::testing::Return;
+    auto provider = std::make_shared<::testing::NiceMock<anolis::tests::MockProviderHandle>>();
+    ON_CALL(*provider, is_available()).WillByDefault(Return(true));
+    ON_CALL(*provider, list_devices(_)).WillByDefault(Invoke([](std::vector<anolis::tests::Device>& devices) {
+        devices.emplace_back().set_device_id("dev0");
+        return true;
+    }));
+    ON_CALL(*provider, describe_device(_, _))
+        .WillByDefault(Invoke([](const std::string& id, anolis::tests::DescribeDeviceResponse& response) {
+            response.mutable_device()->set_device_id(id);
+            auto* function = response.mutable_capabilities()->add_functions();
+            function->set_function_id(1);
+            function->set_name("f");
+            auto* arg = function->add_args();
+            arg->set_name("x");
+            arg->set_type(anolis::deviceprovider::v1::VALUE_TYPE_INT64);
+            return true;
+        }));
+    std::vector<std::size_t> argument_counts;
+    ON_CALL(*provider, call(_, _, _, _, _))
+        .WillByDefault(Invoke(
+            [&](const std::string&, uint32_t, const std::string&, const ValueMap& args, anolis::tests::CallResponse&) {
+                argument_counts.push_back(args.size());
+                return true;
+            }));
+    anolis::registry::DeviceRegistry registry;
+    anolis::registry::ProviderRegistry provider_registry{registry};
+    provider_registry.add_provider("sim0", provider);
+    ASSERT_TRUE(registry.discover_provider("sim0", *provider));
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
+
+    const auto call_with = [](const std::string& args) {
+        return main_tree(R"(<CallDevice device_handle="sim0/dev0" function_name="f" )" + args + "/>");
+    };
+    const std::string saved = groot2_default_save(call_with(""));
+    ASSERT_NE(saved.find(R"(args="")"), std::string::npos) << saved;
+    const std::vector<std::pair<std::string, std::size_t>> trees = {{call_with(R"(args='json:{"x":1}')"), 1},
+                                                                    {call_with(""), 0},
+                                                                    {call_with(R"(args="")"), 0},
+                                                                    {saved, 0},
+                                                                    {call_with(R"(args="{}")"), 0}};
+    for (const auto& [xml, arguments] : trees) {
+        argument_counts.clear();
+        const auto path = write_tree_file("anolis-bt-817-args", xml);
+        const auto outcome = runtime.load(AutomationDefinitionRef{path.string()});
+        EXPECT_TRUE(outcome.ok) << xml << ": " << outcome.error;
+        EXPECT_EQ(BT::NodeStatus::SUCCESS, runtime.tick()) << xml;
+        EXPECT_EQ((std::vector<std::size_t>{arguments}), argument_counts) << xml;
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+}
+
+// #817: now_ms was a test's override of the clock and is no longer a port, so
+// a tree that sets it is refused, also as the now_ms="" an editor saved.
+TEST(BTRuntimeGroot2SaveTest, ATreeThatSetsNowMsIsRefused) {
+    for (const std::string node :
+         {R"(<PeriodicPulseWindow active="{on}" now_ms=)", R"(<RequestedPulseWindow request="1" active="{on}" now_ms=)",
+          R"(<EmitOnChangeOrInterval key="k" emit="{on}" now_ms=)"}) {
+        for (const std::string value : {R"("0"/>)", R"(""/>)", R"("{now}"/>)"}) {
+            const auto outcome = load_tree_xml("anolis-bt-817-now", main_tree(node + value));
+            EXPECT_FALSE(outcome.ok) << node << value;
+            EXPECT_NE(outcome.error.find("now_ms"), std::string::npos) << outcome.error;
+        }
+    }
+}
+
 // Every <BehaviorTree> in the file is read, not only the first.
 TEST(BTRuntimeGroot2SaveTest, AnEmptyPortInASubTreeIsDropped) {
-    EXPECT_EQ("SUCCESS",
-              load_and_tick("anolis-bt-818-subtree",
-                            main_tree(R"(<SubTree ID="Inner"/>)",
-                                      R"(<BehaviorTree ID="Inner"><Sequence><PeriodicPulseWindow interval_s="60" )"
-                                      R"(pulse_s="60" now_ms="" active="{on}"/><ScriptCondition code="on"/></Sequence>)"
-                                      R"(</BehaviorTree>)")));
+    EXPECT_EQ("SUCCESS", load_and_tick("anolis-bt-818-subtree",
+                                       main_tree(R"(<SubTree ID="Inner"/>)",
+                                                 R"(<BehaviorTree ID="Inner"><Sequence><BuildArgsJson arg1_name="p" )"
+                                                 R"(arg1_num="1" arg1_bool="" json="{j}"/><ScriptCondition )"
+                                                 R"(code="j == '{&quot;p&quot;:1.0}'"/></Sequence>)"
+                                                 R"(</BehaviorTree>)")));
 }
 
 // An input the node reads with no fallback keeps an empty attribute, as on

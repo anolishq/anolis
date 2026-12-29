@@ -62,6 +62,21 @@ Scope:
    - `docs/http/README.md`
    - `docs/http-api.md`
 
+## Behavior Tree Node Model
+
+File:
+
+1. `automation/node-model.xml`
+
+Scope:
+
+1. The behavior tree nodes the runtime registers, as the `<TreeNodesModel>` XML
+   that Groot2 and BehaviorTree.CPP read.
+2. Printed by `anolis-runtime --dump-node-model`, not edited by hand. The CTest
+   `node_model.dump` compares the two on Linux.
+3. Validated by `tests/contracts/node-model/validate-node-model.py`.
+4. Human-facing documentation, generated from it: `docs/automation-nodes.md`
+
 ## Commissioning Contracts
 
 System Composer and Workbench contracts are maintained in the
