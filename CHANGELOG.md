@@ -45,6 +45,12 @@ commit messages only.
 
 ### Fixed
 
+- Telemetry with a device, signal, provider, parameter or runtime name that ends
+  in a backslash is stored (#1029). InfluxDB refused the whole batch it was in.
+  In InfluxDB a backslash at the end of a name, or just before a comma, an equals
+  sign or a space, gets an `_` after it: `dev\` is `dev\_`. Any other backslash
+  is stored once, as the API gives it, not twice. Rows already written keep the
+  doubled name, so a query over both needs both names.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

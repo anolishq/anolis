@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "id": "dev0",
+      "written": "dev0",
+      "stored": "dev0"
+    },
+    {
+      "id": "a\\b",
+      "written": "a\\b",
+      "stored": "a\\b"
+    },
+    {
+      "id": "a\\\\b",
+      "written": "a\\\\b",
+      "stored": "a\\\\b"
+    },
+    {
+      "id": "dev\\",
+      "written": "dev\\_",
+      "stored": "dev\\_"
+    },
+    {
+      "id": "dev\\\\",
+      "written": "dev\\\\_",
+      "stored": "dev\\\\_"
+    },
+    {
+      "id": "a\\,b",
+      "written": "a\\_\\,b",
+      "stored": "a\\_,b"
+    },
+    {
+      "id": "a\\=b",
+      "written": "a\\_\\=b",
+      "stored": "a\\_=b"
+    },
+    {
+      "id": "a\\ b",
+      "written": "a\\_\\ b",
+      "stored": "a\\_ b"
+    },
+    {
+      "id": "a\\\\ b",
+      "written": "a\\\\_\\ b",
+      "stored": "a\\\\_ b"
+    },
+    {
+      "id": "a\\ b\\=\"x",
+      "written": "a\\_\\ b\\_\\=\"x",
+      "stored": "a\\_ b\\_=\"x"
+    },
+    {
+      "id": "a\\ b\\,c",
+      "written": "a\\_\\ b\\_\\,c",
+      "stored": "a\\_ b\\_,c"
+    },
+    {
+      "id": "a,b=c d",
+      "written": "a\\,b\\=c\\ d",
+      "stored": "a,b=c d"
+    },
+    {
+      "id": "a\nb",
+      "written": "a\\nb",
+      "stored": "a\\nb"
+    },
+    {
+      "id": "",
+      "written": "(invalid)",
+      "stored": "(invalid)"
+    }
+  ]
+}

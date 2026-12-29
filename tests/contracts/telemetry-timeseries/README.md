@@ -10,6 +10,9 @@ Fixtures for the `anolis_signal` telemetry row contract.
    - Must pass schema validation.
 3. `examples/invalid/*.json`
    - Must fail schema validation.
+4. `tag-values.json`
+   - Names, the tag text the runtime writes for each, and what InfluxDB stores.
+     Read by a unit test and by `tests/observability`, not by the validator.
 
 ## Validation
 
