@@ -18,6 +18,20 @@ using namespace anolis;
 using namespace testing;
 using namespace anolis::tests;
 
+namespace {
+
+// Waits until `done` holds or thirty seconds pass.
+template <typename Pred>
+bool wait_for(Pred done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return done();
+}
+
+}  // namespace
+
 class DeviceRegistryConcurrencyTest : public Test {
 protected:
     void SetUp() override { registry = std::make_unique<registry::DeviceRegistry>(); }
@@ -377,22 +391,23 @@ TEST_F(DeviceRegistryConcurrencyTest, MultiProviderIsolation) {
         }
     });
 
-    // Wait for reader to start
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_TRUE(wait_for([&] { return sim1_reads.load() > 0; })) << "the reader never read sim1";
 
     // Clear sim0 (should not affect sim1)
     registry->commit_provider_devices("sim0", {}, true);
     EXPECT_EQ(registry->device_count(), 3);
 
+    // One read may have been under way during the clear; the second began after it.
+    const size_t reads_at_clear = sim1_reads.load();
+    EXPECT_TRUE(wait_for([&] { return sim1_reads.load() >= reads_at_clear + 2; }))
+        << "the reader stopped reading sim1 once sim0 was cleared";
+    stop_reading.store(true);
+    reader.join();
+
     // Verify sim1 devices still accessible
     auto device = registry->get_device_copy("sim1", "device0");
     ASSERT_TRUE(device.has_value());
     EXPECT_EQ(device->provider_id, "sim1");
-
-    stop_reading.store(true);
-    reader.join();
-
-    EXPECT_GT(sim1_reads.load(), 0);
 }
 
 // Test: get_device_by_handle_copy concurrency
