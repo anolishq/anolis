@@ -16,7 +16,7 @@ python3 tests/contracts/runtime-config/validate-runtime-configs.py --runtime-bin
 
 Enforces:
 
-1. JSON Schema conformance across the runtime YAML configs matching `examples/anolis-runtime*.yaml`
+1. JSON Schema conformance across the runtime YAML configs matching `examples/**/anolis-runtime*.yaml`
 2. Runtime loader acceptance via `anolis-runtime --check-config` on each file
 3. Contract fixture sets (`valid`, `invalid/schema`, `invalid/runtime`)
 

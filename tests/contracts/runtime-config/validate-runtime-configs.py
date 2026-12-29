@@ -378,7 +378,7 @@ def main() -> int:
         repo_root,
         (
             "config/**/anolis-runtime*.yaml",
-            "examples/anolis-runtime*.yaml",
+            "examples/**/anolis-runtime*.yaml",
         ),
     )
     valid_fixtures = _glob_paths(repo_root, ("tests/contracts/runtime-config/valid/*.yaml",))

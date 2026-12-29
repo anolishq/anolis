@@ -125,6 +125,7 @@ jobs:
               - 'tests/observability/**'
               - 'tools/process-dashboard/**'
               - 'core/telemetry/**'
+              - 'tests/contracts/telemetry-timeseries/**'
               - 'pyproject.toml'
               - 'uv.lock'
               - '.github/workflows/ci.yml'
@@ -608,7 +609,7 @@ jobs:
             --runtime-bin build/ci-linux-compat/core/anolis-runtime \
             --provider-bin "${{ steps.provider.outputs.exe }}"
 
-      - name: Check the contract bundles a release would publish
+      - name: Check the contract and example bundles a release would publish
         run: |
           uv run python tests/contracts/run-release-bundle-steps.py \
             --runtime-bin build/ci-linux-compat/core/anolis-runtime \

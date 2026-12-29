@@ -1,6 +1,7 @@
 #include "runtime/actuation_gate.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <sstream>
 #include <string>
 
@@ -8,6 +9,7 @@
 #include "control/safe_state.hpp"
 #include "logging/logger.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "runtime/config.hpp"
 
 namespace anolis {
@@ -63,6 +65,12 @@ bool has_fault_safe_state_hook(const AutomationConfig &automation) {
 std::vector<std::string> fault_hook_uncovered_functions(const registry::DeviceRegistry &registry,
                                                         const control::CallRouter &call_router,
                                                         const AutomationConfig &automation) {
+    return fault_hook_uncovered_functions(*registry.inventory(), call_router, automation);
+}
+
+std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventory &inventory,
+                                                        const control::CallRouter &call_router,
+                                                        const AutomationConfig &automation) {
     if (!automation.enabled || !has_fault_safe_state_hook(automation)) {
         return {};
     }
@@ -75,10 +83,24 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::DeviceRe
             }
         }
     }
-    return control::uncovered_actuating_functions(registry, call_router, calls);
+    return control::uncovered_actuating_functions(inventory, call_router, calls);
 }
 
 HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &registry,
+                                             const control::CallRouter &call_router, const AutomationConfig &automation,
+                                             const SafetyConfig &safety) {
+    return evaluate_hookless_auto_gate(*registry.inventory(), call_router, automation, safety);
+}
+
+std::string describe_hookless_auto_gate(const HooklessAutoGate &gate) {
+    std::string out = gate.refused ? "refused [" : "admitted [";
+    for (const auto &function : gate.actuating_functions) {
+        out += function + ",";
+    }
+    return out + "] " + gate.message;
+}
+
+HooklessAutoGate evaluate_hookless_auto_gate(const registry::Inventory &inventory,
                                              const control::CallRouter &call_router, const AutomationConfig &automation,
                                              const SafetyConfig &safety) {
     HooklessAutoGate result;
@@ -98,9 +120,7 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &reg
     // Collect actuating outputs, fail-closed: any function not explicitly
     // read-only counts (registry::is_actuating). No actuators -> nothing unsafe
     // can happen in AUTO, so a hookless automation config is allowed.
-    // One inventory for the list and the note below (#1131).
-    const auto inventory = registry.inventory();
-    for (const auto &device : inventory->devices()) {
+    for (const auto &device : inventory.devices()) {
         for (const auto &[name, spec] : device.capabilities.functions_by_id) {
             (void)name;
             if (registry::is_actuating(spec)) {
@@ -132,7 +152,7 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &reg
     // already scrolled past. Text only: the verdict does not depend on
     // safety.safe_state, because the ladder fires on operator request, never
     // autonomously.
-    if (control::plan_safe_state(*inventory, call_router, safety).drives_no_output()) {
+    if (control::plan_safe_state(inventory, call_router, safety).drives_no_output()) {
         msg << ". Note: that hook satisfies this gate but is NOT the e-stop's safe state — POST /v0/estop runs "
                "safety.safe_state, and on this inventory it would drive no actuating output, so the e-stop would "
                "run only the -> FAULT hooks that match the mode it is pressed in (in IDLE, only after_transition "
@@ -148,14 +168,22 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &reg
 void install_hookless_auto_gate(automation::ModeManager &mode_manager, const registry::DeviceRegistry &registry,
                                 const control::CallRouter &call_router, const AutomationConfig &automation,
                                 const SafetyConfig &safety) {
-    const auto check = [&registry, &call_router, &automation, &safety](
-                           automation::RuntimeMode /*prev*/, automation::RuntimeMode next, std::string &veto_reason) {
+    // Worked out once per published inventory and shared by the before-callback
+    // and the commit guard (#1131).
+    auto kept = std::make_shared<registry::KeptPerInventory<HooklessAutoGate>>(
+        "hookless_gate",
+        [&call_router, &automation, &safety](const registry::Inventory &inventory) {
+            return evaluate_hookless_auto_gate(inventory, call_router, automation, safety);
+        },
+        describe_hookless_auto_gate);
+    const auto check = [&registry, kept](automation::RuntimeMode /*prev*/, automation::RuntimeMode next,
+                                         std::string &veto_reason) {
         if (next != automation::RuntimeMode::AUTO) {
             return true;
         }
-        const auto gate = evaluate_hookless_auto_gate(registry, call_router, automation, safety);
-        if (gate.refused) {
-            veto_reason = gate.message;
+        const auto gate = kept->get(registry.inventory());
+        if (gate->refused) {
+            veto_reason = gate->message;
             return false;
         }
         return true;

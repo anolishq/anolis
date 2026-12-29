@@ -113,14 +113,18 @@ defaults, and the startup log lists each parameter with its default value.
 then `source: operator`. The runtime always starts in `IDLE`, so a value that
 reverted on restart takes effect only once an operator re-enters `AUTO`.
 
-Example:
+[`examples/automation/`](https://github.com/anolishq/anolis/tree/main/examples/automation)
+holds a complete config and tree for the simulator, and
+[the simulator quickstart](quickstart-simulator.md#5-let-a-behavior-tree-control-it)
+runs them. The part of a config that names a tree and its parameters, for a
+config in `examples/`:
 
 <!-- validate: runtime-config fragment -->
 
 ```yaml
 automation:
   enabled: true
-  behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  behavior_tree: automation/temperature-ramp.xml
   parameters:
     - name: temp_setpoint
       type: double
@@ -160,9 +164,15 @@ automation:
       - to: FAULT
         fail_on_error: false
         calls:
-          - device_handle: sim0/motorctl0
-            function_name: set_motor_duty
-            args: { motor_index: 1, duty: 0.0 }
+          - device_handle: sim0/tempctl0
+            function_name: set_mode
+            args: { mode: open }
+          - device_handle: sim0/tempctl0
+            function_name: set_relay
+            args: { relay_index: 1, state: false }
+          - device_handle: sim0/tempctl0
+            function_name: set_relay
+            args: { relay_index: 2, state: false }
 ```
 
 `fail_on_error` (default `true`) makes a failed `before_transition` call veto
@@ -431,18 +441,18 @@ writes to the root blackboard.
 
 ### 1) Start runtime with automation enabled
 
-`examples/anolis-runtime.yaml` ships with `automation.enabled: false`. Before
-starting, set `automation.enabled: true` and `behavior_tree`, and add the
-`parameters` and `mode_transition_hooks` blocks from
-[Runtime Parameters](#runtime-parameters). Without the hook, step 4 returns
-HTTP 409.
+`examples/automation/anolis-runtime.yaml` has automation on, with a tree, a
+parameter, a fault hook and `safety.safe_state`. Without the hook, step 4 would
+return HTTP 409. Its provider `command` is `./bin/anolis-provider-sim`, as the
+simulator quickstart has it: in a source checkout, set it to your build of
+anolis-provider-sim, and start from the repository root.
 
 ```bash
 # Linux
-./build/dev-release/core/anolis-runtime --config ./examples/anolis-runtime.yaml
+./build/dev-release/core/anolis-runtime --config ./examples/automation/anolis-runtime.yaml
 
 # Windows
-.\build\dev-windows-release\core\Release\anolis-runtime.exe --config .\examples\anolis-runtime.yaml
+.\build\dev-windows-release\core\Release\anolis-runtime.exe --config .\examples\automation\anolis-runtime.yaml
 ```
 
 ### 2) Verify startup mode
@@ -460,7 +470,7 @@ curl -s http://127.0.0.1:8080/v0/parameters | jq
 
 curl -s -X POST http://127.0.0.1:8080/v0/parameters \
   -H "Content-Type: application/json" \
-  -d '{"name":"temp_setpoint","value":30.0}' | jq
+  -d '{"name":"temp_setpoint","value":40.0}' | jq
 ```
 
 ### 4) Move into AUTO

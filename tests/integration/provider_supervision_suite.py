@@ -130,6 +130,8 @@ class SupervisionTester:
         if self.fixture:
             try:
                 self.fixture.cleanup()
+            except AssertionError:
+                raise  # the runtime failed the inventory check (#1131)
             except Exception:
                 pass  # Cleanup error, ignore
 

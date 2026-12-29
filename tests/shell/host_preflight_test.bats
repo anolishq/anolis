@@ -215,6 +215,21 @@ _with_env_file() {
     [[ "${output}" == *"the project's anolis-runtime.manual.yaml; fix it there"* ]]
 }
 
+@test "1096: a refusal that names a line says the installer may have moved it" {
+    _provider bread "${MET}" 0
+    _runtime_yaml bread
+    _checking_runtime 1 "ERROR: the YAML merge key << in polling (line 14) is not supported"
+    run phase_host_preflight
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"in polling (line 14)"* ]] || false
+    [[ "${output}" == *"a little higher than the line named"* ]] || false
+
+    _checking_runtime 1 "ERROR: http.port must be between 1 and 65535"
+    run phase_host_preflight
+    [ "$status" -ne 0 ]
+    [[ "${output}" != *"a little higher than the line named"* ]] || false
+}
+
 @test "743: nothing of the config's text is shown, as a token can be on any line" {
     local form n
     for form in 'auth_token: s3cret' $'auth_token:\n    "s3cret" x' $'auth_token: |\n        \n      s3cret'; do

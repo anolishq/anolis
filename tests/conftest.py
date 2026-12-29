@@ -228,5 +228,13 @@ def runtime_factory(runtime_exe: Path, provider_exe: Path):
 
     yield _start
 
+    # Every runtime is stopped even when one fails the inventory check (#1131);
+    # the first failure is raised after.
+    failures: list[AssertionError] = []
     for fixture in reversed(started):
-        fixture.cleanup()
+        try:
+            fixture.cleanup()
+        except AssertionError as failure:
+            failures.append(failure)
+    if failures:
+        raise failures[0]
