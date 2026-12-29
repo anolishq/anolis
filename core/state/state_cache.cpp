@@ -103,7 +103,8 @@ bool StateCache::initialize() {
     std::unordered_map<std::string, DeviceState> new_device_states;
 
     // An empty state for each polled device of the published inventory.
-    for (const auto &config : poll_targets()->all) {
+    const auto targets = poll_targets();
+    for (const auto &config : targets->all) {
         DeviceState state;
         state.device_handle = config.provider_id + "/" + config.device_id;
         state.provider_available = true;
@@ -267,7 +268,8 @@ void StateCache::start_polling(registry::ProviderRegistry &provider_registry) {
     // Every provider the registry holds, and any a poll target names that it
     // does not hold, which poll_provider then reports as not found.
     std::vector<std::string> provider_ids = provider_registry.get_provider_ids();
-    for (const auto &config : poll_targets()->all) {
+    const auto targets = poll_targets();
+    for (const auto &config : targets->all) {
         if (std::find(provider_ids.begin(), provider_ids.end(), config.provider_id) == provider_ids.end()) {
             provider_ids.push_back(config.provider_id);
         }

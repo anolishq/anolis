@@ -194,6 +194,7 @@ class RuntimeFixture:
         # a kept answer differs from a fresh one, and its hit counts (#1131).
         # Apart from data_dir, which a config_dict may set.
         self.check_dir: Optional[Path] = None
+        self.killed = False
 
     def start(
         self,
@@ -374,12 +375,14 @@ class RuntimeFixture:
                         print(f"[RuntimeFixture] Process already terminated: {e}")
 
             # Step 2: Wait for graceful shutdown
+            self.killed = False
             try:
                 process.wait(timeout=5.0)
                 if self.verbose:
                     print("[RuntimeFixture] Process exited gracefully")
             except subprocess.TimeoutExpired:
                 # Step 3: Force kill if still running
+                self.killed = True
                 if self.verbose:
                     print("[RuntimeFixture] Timeout expired, force killing process group")
 
@@ -446,6 +449,10 @@ class RuntimeFixture:
             with open(collect, "a", encoding="utf-8") as out:
                 for hits in sorted(self.check_dir.glob("hits-*")):
                     out.write(hits.read_text())
+                # A runtime killed after the shutdown timeout writes no counts.
+                if self.killed:
+                    test = os.environ.get("PYTEST_CURRENT_TEST", "?").split(" ")[0]
+                    out.write(f"killed_without_counts 1 {test}\n")
         shutil.rmtree(self.check_dir, ignore_errors=True)
         self.check_dir = None
         if problem and self.capture:
