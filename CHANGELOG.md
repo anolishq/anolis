@@ -59,6 +59,10 @@ commit messages only.
 - `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
   order of provider id (#1131). The order was that of a hash map, and not
   specified.
+- The runtime builds against anolis-protocol v1.11.0, pinned in
+  `core/CMakeLists.txt`. It was v1.10.0. The new version adds controller-loss
+  messages, which the runtime does not send yet. Providers built with an older
+  version need no change.
 - **Breaking:** a runtime config with a YAML merge key (`<<`) is refused, naming
   its place (#1096). It loaded with a warning, and every key the merge should
   have brought in was left at its default, in `safety` and `polling` too. Write
