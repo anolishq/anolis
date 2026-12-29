@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-BUNDLES = 4  # telemetry, runtime-config, machine-profile, runtime-http
+BUNDLES = 5  # telemetry, runtime-config, machine-profile, runtime-http, node-model
 
 
 def _copy_tracked_files(dest: Path) -> None:

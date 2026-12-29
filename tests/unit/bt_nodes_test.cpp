@@ -81,7 +81,7 @@ std::string make_pulse_tree_xml(int64_t startup_delay_s, int64_t interval_s, int
   <BehaviorTree ID="MainTree">
     <PeriodicPulseWindow enabled="true" startup_delay_s=")"
         << startup_delay_s << R"(" interval_s=")" << interval_s << R"(" pulse_s=")" << pulse_s << R"("
-        now_ms="{now}" active="{active}" pulse_index="{idx}" elapsed_ms="{elapsed}"/>
+        active="{active}" pulse_index="{idx}" elapsed_ms="{elapsed}"/>
   </BehaviorTree>
 </root>
 )";
@@ -95,7 +95,7 @@ std::string make_requested_pulse_tree_xml(int64_t delay_s, int64_t pulse_s, int6
   <BehaviorTree ID="MainTree">
     <RequestedPulseWindow request="{request}" delay_s=")"
         << delay_s << R"(" pulse_s=")" << pulse_s << R"(" max_queued=")" << max_queued
-        << R"(" now_ms="{now}" active="{active}" queued="{queued}"/>
+        << R"(" active="{active}" queued="{queued}"/>
   </BehaviorTree>
 </root>
 )";
@@ -116,7 +116,6 @@ std::string make_parameter_driven_pulse_tree_xml() {
         startup_delay_s="{feed_startup_delay_s}"
         interval_s="{feed_interval_s}"
         pulse_s="{feed_pulse_s}"
-        now_ms="{now}"
         active="{active}"
         pulse_index="{idx}"
         elapsed_ms="{elapsed}"/>
@@ -132,7 +131,7 @@ std::string make_emit_gate_tree_xml(int64_t keepalive_s) {
 <root BTCPP_format="4">
   <BehaviorTree ID="MainTree">
     <EmitOnChangeOrInterval key="{key}" keepalive_s=")"
-        << keepalive_s << R"(" now_ms="{now}" emit="{emit}" reason="{reason}"/>
+        << keepalive_s << R"(" emit="{emit}" reason="{reason}"/>
   </BehaviorTree>
 </root>
 )";
@@ -167,6 +166,7 @@ protected:
     anolis::control::CallRouter call_router_{registry_, state_cache_};
     anolis::registry::ProviderRegistry provider_registry_{registry_};
     anolis::automation::ParameterManager parameter_manager_;
+    int64_t now_ms_ = 0;  // the clock of the service context
 
     static void register_nodes(BT::BehaviorTreeFactory &factory) {
         factory.registerNodeType<anolis::automation::GetParameterNode>("GetParameter");
@@ -187,6 +187,7 @@ protected:
             services.call_router = &call_router_;
             services.provider_registry = &provider_registry_;
             services.parameter_manager = &parameter_manager_;
+            services.now_ms = [this] { return now_ms_; };
             blackboard->set(anolis::automation::kBTServiceContextKey, services);
         }
         return blackboard;
@@ -313,12 +314,12 @@ TEST_F(BTNodesTest, PeriodicPulseWindowNodeComputesExpectedWindow) {
     auto blackboard = make_blackboard(true);
 
     auto tree = factory.createTreeFromText(make_pulse_tree_xml(10, 5, 2), blackboard);
-    blackboard->set<int64_t>("now", 0);
+    now_ms_ = 0;
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_FALSE(blackboard->get<bool>("active"));
 
     // +11s with delay=10s, interval=5s, pulse=2s => inside pulse 0
-    blackboard->set<int64_t>("now", 11 * 1000);
+    now_ms_ = 11 * 1000;
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("active"));
     EXPECT_EQ(0, blackboard->get<int64_t>("idx"));
@@ -333,14 +334,14 @@ TEST_F(BTNodesTest, PeriodicPulseWindowClearsItsOutputsWhenItRefusesASchedule) {
     auto blackboard = make_blackboard(true);
     auto tree = factory.createTreeFromText(
         R"(<root BTCPP_format="4"><BehaviorTree ID="Main">
-<PeriodicPulseWindow interval_s="{interval}" pulse_s="{pulse}" now_ms="{now}"
+<PeriodicPulseWindow interval_s="{interval}" pulse_s="{pulse}"
                      active="{active}" pulse_index="{index}" elapsed_ms="{elapsed}"/>
 </BehaviorTree></root>)",
         blackboard);
     const auto tick = [&](int64_t interval, int64_t pulse, int64_t now) {
         blackboard->set("interval", interval);
         blackboard->set("pulse", pulse);
-        blackboard->set("now", now);
+        now_ms_ = now;
         return tree.tickOnce();
     };
 
@@ -380,11 +381,11 @@ TEST_F(BTNodesTest, PeriodicPulseWindowNodeAcceptsNumericParametersFromGetParame
     auto blackboard = make_blackboard(true);
     auto tree = factory.createTreeFromText(make_parameter_driven_pulse_tree_xml(), blackboard);
 
-    blackboard->set<int64_t>("now", 0);
+    now_ms_ = 0;
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_FALSE(blackboard->get<bool>("active"));
 
-    blackboard->set<int64_t>("now", 11 * 1000);
+    now_ms_ = 11 * 1000;
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("active"));
     EXPECT_EQ(0, blackboard->get<int64_t>("idx"));
@@ -397,9 +398,10 @@ namespace {
 struct RequestedPulse {
     BT::Tree tree;
     BT::Blackboard::Ptr blackboard;
+    int64_t &clock;
 
     bool at(int64_t now_ms, int64_t request) {
-        blackboard->set<int64_t>("now", now_ms);
+        clock = now_ms;
         blackboard->set<int64_t>("request", request);
         EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
         return blackboard->get<bool>("active");
@@ -413,7 +415,7 @@ TEST_F(BTNodesTest, RequestedPulseWindowRunsOncePerIncreaseAfterItsDelay) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
-    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(10, 3), blackboard), blackboard};
+    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(10, 3), blackboard), blackboard, now_ms_};
 
     EXPECT_FALSE(p.at(0, 4));     // the baseline: no pulse at start
     EXPECT_FALSE(p.at(5000, 4));  // nothing requested
@@ -430,7 +432,8 @@ TEST_F(BTNodesTest, RequestedPulseWindowRunsQueuedRequestsOneAfterAnother) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
-    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(0, 2, 2), blackboard), blackboard};
+    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(0, 2, 2), blackboard), blackboard,
+                     now_ms_};
 
     EXPECT_FALSE(p.at(0, 0));
     EXPECT_TRUE(p.at(1000, 2));  // two requests at once: the first runs now
@@ -469,7 +472,8 @@ TEST_F(BTNodesTest, RequestedPulseWindowCapsTheRequestsOutstanding) {
     register_nodes(factory);
     for (const auto &[cap, pulses] : std::vector<std::pair<int64_t, int>>{{1, 1}, {3, 3}}) {
         auto blackboard = make_blackboard(true);
-        RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(2, 3, cap), blackboard), blackboard};
+        RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(2, 3, cap), blackboard), blackboard,
+                         now_ms_};
         EXPECT_EQ(pulses, count_pulses(p, 5)) << "max_queued " << cap;
     }
 }
@@ -478,7 +482,8 @@ TEST_F(BTNodesTest, RequestedPulseWindowTakesAPressOnTheTickAPulseEnds) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
-    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(0, 2, 1), blackboard), blackboard};
+    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(0, 2, 1), blackboard), blackboard,
+                     now_ms_};
 
     EXPECT_FALSE(p.at(0, 0));
     EXPECT_TRUE(p.at(1000, 1));  // runs 1000-3000
@@ -490,7 +495,7 @@ TEST_F(BTNodesTest, RequestedPulseWindowTakesADroppedCounterAsTheNewBaseline) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
-    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(0, 2), blackboard), blackboard};
+    RequestedPulse p{factory.createTreeFromText(make_requested_pulse_tree_xml(0, 2), blackboard), blackboard, now_ms_};
 
     EXPECT_FALSE(p.at(0, 7));
     EXPECT_FALSE(p.at(1000, 0));  // reset (a runtime restart's default): nothing runs
@@ -501,7 +506,7 @@ TEST_F(BTNodesTest, RequestedPulseWindowFailsOnInvalidInputs) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
-    blackboard->set<int64_t>("now", 0);
+    now_ms_ = 0;
     blackboard->set<int64_t>("request", 0);
     auto negative_delay = factory.createTreeFromText(make_requested_pulse_tree_xml(-1, 2), blackboard);
     EXPECT_EQ(BT::NodeStatus::FAILURE, negative_delay.tickOnce());
@@ -520,12 +525,12 @@ TEST_F(BTNodesTest, EmitOnChangeOrIntervalNodeEmitsOnFirstAndChange) {
     auto tree = factory.createTreeFromText(make_emit_gate_tree_xml(30), blackboard);
 
     blackboard->set<std::string>("key", "cmdA");
-    blackboard->set<int64_t>("now", 1000);
+    now_ms_ = 1000;
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("emit"));
 
     blackboard->set<std::string>("key", "cmdB");
-    blackboard->set<int64_t>("now", 2000);
+    now_ms_ = 2000;
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("emit"));
 }
@@ -537,7 +542,7 @@ std::string make_sent_gate_tree_xml(int64_t keepalive_s, int64_t min_spacing_ms)
   <BehaviorTree ID="MainTree">
     <EmitOnChangeOrInterval key="{key}" keepalive_s=")"
         << keepalive_s << R"(" min_spacing_ms=")" << min_spacing_ms
-        << R"(" now_ms="{now}" sent="{sent}" emit="{emit}" reason="{reason}"/>
+        << R"(" sent="{sent}" emit="{emit}" reason="{reason}"/>
   </BehaviorTree>
 </root>
 )";
@@ -555,7 +560,7 @@ TEST_F(BTNodesTest, AFailedGatedCallIsSentAgainUntilItSucceeds) {
         auto blackboard = make_blackboard(true);
         auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(0, min_spacing_ms), blackboard);
         const auto tick_at = [&](int64_t now, bool sent) {
-            blackboard->set<int64_t>("now", now);
+            now_ms_ = now;
             EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
             const bool emit = blackboard->get<bool>("emit");
             if (emit) {
@@ -583,11 +588,11 @@ TEST_F(BTNodesTest, WithoutSentTheGateHoldsAfterAnEmit) {
     auto blackboard = make_blackboard(true);
     auto tree = factory.createTreeFromText(make_emit_gate_tree_xml(0), blackboard);
     blackboard->set<std::string>("key", "pump off");
-    blackboard->set<int64_t>("now", 1000);
+    now_ms_ = 1000;
     ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("emit"));
     for (int64_t now = 2000; now <= 60000; now += 1000) {
-        blackboard->set<int64_t>("now", now);
+        now_ms_ = now;
         ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
         EXPECT_FALSE(blackboard->get<bool>("emit")) << "at " << now;
     }
@@ -601,10 +606,10 @@ TEST_F(BTNodesTest, AnUnwrittenSentIsSentAgain) {
     auto blackboard = make_blackboard(true);
     auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(0, 0), blackboard);
     blackboard->set<std::string>("key", "pump off");
-    blackboard->set<int64_t>("now", 1000);
+    now_ms_ = 1000;
     ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("emit"));
-    blackboard->set<int64_t>("now", 2000);
+    now_ms_ = 2000;
     ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("emit"));
     EXPECT_EQ("resend", blackboard->get<std::string>("reason"));
@@ -619,7 +624,7 @@ TEST_F(BTNodesTest, ASentFromBeforeTheEmitIsNotTakenAsSent) {
     auto blackboard = make_blackboard(true);
     auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(0, 0), blackboard);
     const auto tick_at = [&](int64_t now) {
-        blackboard->set<int64_t>("now", now);
+        now_ms_ = now;
         EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
         return blackboard->get<bool>("emit");
     };
@@ -646,7 +651,7 @@ TEST_F(BTNodesTest, AFailedKeepaliveIsSentAgain) {
     auto blackboard = make_blackboard(true);
     auto tree = factory.createTreeFromText(make_sent_gate_tree_xml(30, 0), blackboard);
     const auto tick_at = [&](int64_t now, bool sent) {
-        blackboard->set<int64_t>("now", now);
+        now_ms_ = now;
         EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
         const bool emit = blackboard->get<bool>("emit");
         if (emit) {
@@ -711,6 +716,32 @@ TEST_F(BTNodesTest, NodesRegisterAndDeclareTheirPorts) {
 TEST(BTServiceContextTest, NodesGetAReadOnlyParameterManager) {
     EXPECT_TRUE((std::is_same_v<decltype(anolis::automation::BTServiceContext::parameter_manager),
                                 const anolis::automation::ParameterManager *>));
+}
+
+// #817: the scheduling nodes read the time from the context, which a runtime
+// that sets no clock gets from the monotonic one.
+TEST(BTServiceContextTest, TheClockDefaultsToTheMonotonicOne) {
+    const auto before = anolis::automation::steady_now_ms();
+    const auto now = anolis::automation::BTServiceContext{}.now_ms();
+    EXPECT_LE(before, now);
+    EXPECT_LE(now, anolis::automation::steady_now_ms());
+}
+
+// With no context there is no time to schedule by: the nodes fail with their
+// outputs off, as the others do.
+TEST_F(BTNodesTest, WithNoServiceContextTheSchedulingNodesFailWithTheirOutputsOff) {
+    BT::BehaviorTreeFactory factory;
+    register_nodes(factory);
+    for (const std::string node :
+         {R"(<PeriodicPulseWindow active="{on}"/>)", R"(<RequestedPulseWindow request="1" active="{on}"/>)",
+          R"(<EmitOnChangeOrInterval key="k" emit="{on}"/>)"}) {
+        auto blackboard = make_blackboard(false);
+        auto tree = factory.createTreeFromText(
+            R"(<root BTCPP_format="4"><BehaviorTree ID="Main">)" + node + "</BehaviorTree></root>", blackboard);
+        blackboard->set("on", true);
+        EXPECT_EQ(BT::NodeStatus::FAILURE, tree.tickOnce()) << node;
+        EXPECT_FALSE(blackboard->get<bool>("on")) << node;
+    }
 }
 
 namespace {
@@ -915,7 +946,7 @@ TEST_F(BTNodesTest, AnUnwrittenEnableFailsThePulseWindowInsteadOfRunningIt) {
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
     auto tree = one_node(factory,
-                         R"(<PeriodicPulseWindow enabled="{en}" interval_s="5" pulse_s="2" now_ms="0" )"
+                         R"(<PeriodicPulseWindow enabled="{en}" interval_s="5" pulse_s="2" )"
                          R"(active="{active}" pulse_index="{index}" elapsed_ms="{elapsed}"/>)",
                          blackboard);
     EXPECT_EQ(BT::NodeStatus::FAILURE, tree.tickOnce());
@@ -931,9 +962,8 @@ TEST_F(BTNodesTest, ABlackboardInputOfAnotherTypeFailsTheNode) {
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
     blackboard->set("interval", std::string("soon"));
-    auto tree =
-        one_node(factory, R"(<PeriodicPulseWindow interval_s="{interval}" pulse_s="2" now_ms="0" active="{active}"/>)",
-                 blackboard);
+    auto tree = one_node(factory, R"(<PeriodicPulseWindow interval_s="{interval}" pulse_s="2" active="{active}"/>)",
+                         blackboard);
     EXPECT_EQ(BT::NodeStatus::FAILURE, tree.tickOnce());
 }
 
@@ -941,12 +971,12 @@ TEST_F(BTNodesTest, ALiteralOrAbsentInputKeepsItsDefault) {
     BT::BehaviorTreeFactory factory;
     register_nodes(factory);
     auto blackboard = make_blackboard(true);
-    auto tree = one_node(factory, R"(<PeriodicPulseWindow pulse_s="2" now_ms="0" active="{active}"/>)", blackboard);
+    auto tree = one_node(factory, R"(<PeriodicPulseWindow pulse_s="2" active="{active}"/>)", blackboard);
     EXPECT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());
     EXPECT_TRUE(blackboard->get<bool>("active"));
 
-    auto disabled = one_node(
-        factory, R"(<PeriodicPulseWindow enabled="false" pulse_s="2" now_ms="0" active="{active}"/>)", blackboard);
+    auto disabled =
+        one_node(factory, R"(<PeriodicPulseWindow enabled="false" pulse_s="2" active="{active}"/>)", blackboard);
     disabled.tickOnce();
     EXPECT_FALSE(blackboard->get<bool>("active")) << "a literal enabled=false is read, not the default";
 }
@@ -959,7 +989,7 @@ TEST_F(BTNodesTest, AnUnwrittenInputFailsTheOtherWindowAndCheckNodes) {
     blackboard->set("flag", true);
     EXPECT_EQ(BT::NodeStatus::FAILURE,
               one_node(factory,
-                       R"(<RequestedPulseWindow request="{requests}" delay_s="{delay}" pulse_s="2" now_ms="0" )"
+                       R"(<RequestedPulseWindow request="{requests}" delay_s="{delay}" pulse_s="2" )"
                        R"(active="{active}" queued="{queued}"/>)",
                        blackboard)
                   .tickOnce());
@@ -976,7 +1006,7 @@ TEST_F(BTNodesTest, EmitOnChangeOrIntervalClearsEmitWhenItFails) {
     blackboard->set("k", std::string("a"));
     blackboard->set("keepalive", int64_t{30});
     auto tree = one_node(factory,
-                         R"(<EmitOnChangeOrInterval key="{k}" keepalive_s="{keepalive}" now_ms="0" )"
+                         R"(<EmitOnChangeOrInterval key="{k}" keepalive_s="{keepalive}" )"
                          R"(emit="{emit}" reason="{reason}"/>)",
                          blackboard);
     ASSERT_EQ(BT::NodeStatus::SUCCESS, tree.tickOnce());

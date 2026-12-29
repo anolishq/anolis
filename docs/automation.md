@@ -11,6 +11,7 @@ Automation in Anolis is a behavior-tree layer above core runtime services.
    - `GET/POST /v0/parameters`
    - `GET /v0/automation/status`
    - `GET /v0/automation/tree`
+4. Node model for tree editors: `schemas/automation/node-model.xml`
 
 Build-time option:
 
@@ -184,13 +185,18 @@ Constraint rules:
 
 ## Custom BT Nodes (Runtime)
 
+[Automation nodes](automation-nodes.md) lists every node with its ports. A tree
+editor reads the same from `schemas/automation/node-model.xml`, which each
+release carries and `anolis-runtime --dump-node-model` prints
+([contract](contracts/node-model-baseline.md)).
+
 Core runtime nodes include the following. `CheckQuality` and `CheckBool` are
 Conditions; the rest are Actions.
 
 1. `CallDevice`: calls `function_name` on `device_handle`. Its `args` is a
    JSON object after the `json:` prefix (`args='json:{"target":30.0}'`), or a
-   blackboard reference holding one (`args="{target_args}"`); with no `args`
-   it sends no arguments. Literal `args` that are not a JSON object refuse the
+   blackboard reference holding one (`args="{target_args}"`); with no `args`,
+   or an empty one, it sends no arguments. Literal `args` that are not a JSON object refuse the
    tree when it loads. Args that cannot be read at tick fail the node and count
    as a failed call, so they reach FAULT after
    `automation.max_consecutive_call_failures`.
@@ -349,7 +355,7 @@ instead of sending one with no arguments.
 
 ### Empty attributes
 
-An empty attribute on a port of an Anolis node (`now_ms=""`) is read as the
+An empty attribute on a port of an Anolis node (`arg1_num=""`) is read as the
 port left out when the port has no default or an empty default, so the
 node runs as if the attribute were not there. Groot2 1.10.0 with its default preferences
 saves every port a node's model declares, writing `attr=""` for each one the
@@ -358,12 +364,11 @@ port whose default is not empty (`interval_s=""` on `PeriodicPulseWindow`)
 refuses the tree, naming the node and the port: leave the port out to take
 the default, or give it a value.
 
-Three cases keep an empty attribute as written, as before: an input the
+Two cases keep an empty attribute as written, as before: an input the
 node needs, with no fallback (`device_handle`, `function_name`,
 `signal_id`, `param`, `CheckBool`'s `value`, `RequestedPulseWindow`'s
 `request` and `EmitOnChangeOrInterval`'s `key`), which the config check or
-the node treats as it did; `args=""` on
-`CallDevice`, which means no arguments; and every port of a
+the node treats as it did; and every port of a
 BehaviorTree.CPP node, such as `SetBlackboard value=""`, which sets an
 empty string.
 
