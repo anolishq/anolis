@@ -112,6 +112,18 @@ commit messages only.
     refuse, conflict with `network: loopback`, or cannot be opened to the network
     as written; or it is not a YAML mapping in UTF-8. Correct the file, or remove
     the entry if the variant is not in use.
+- **Breaking:** `install.sh --uninstall` stops when the prefix holds recorded data
+  outside `<prefix>/anolis-data`, the one directory it keeps (#1155). It deleted
+  a run journal and a latched stop there and said only that it had removed the
+  prefix. It names each directory. Stop `anolis-runtime` first and leave it
+  stopped, move the directories out of the prefix or delete them, and run the
+  uninstall again. What counts is a run journal or a latched stop anywhere under
+  the prefix, and any file in the directory `runtime.data_dir` names. An empty
+  `.anolis-store` there does not count, and where that is a directory the install
+  itself fills, such as `<prefix>/config`, only files in its `runs/` or `estop/`
+  do. It also stops on a `runtime.yaml` the installer cannot read, such as one
+  with an alias, a quoted key or its `runtime` block on one line, and names the
+  part: write it more plainly, or move the file out of the prefix.
 
 ### Fixed
 
