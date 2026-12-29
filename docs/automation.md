@@ -193,6 +193,12 @@ release carries and `anolis-runtime --dump-node-model` prints
 Core runtime nodes include the following. `CheckQuality` and `CheckBool` are
 Conditions; the rest are Actions.
 
+These inputs must be set: `device_handle`, `function_name`, `signal_id`, `param`,
+`CheckBool`'s `value`, `RequestedPulseWindow`'s `request` and
+`EmitOnChangeOrInterval`'s `key`. A node without one fails at every tick. Any
+other input, and any output, may be left out; `BuildArgsJson` has a rule for
+which go together.
+
 1. `CallDevice`: calls `function_name` on `device_handle`. Its `args` is a
    JSON object after the `json:` prefix (`args='json:{"target":30.0}'`), or a
    blackboard reference holding one (`args="{target_args}"`); with no `args`,
@@ -213,10 +219,14 @@ Conditions; the rest are Actions.
    HTTP and events use (`UNKNOWN` is accepted for `UNAVAILABLE`). Any other
    name refuses the tree when it loads, or fails the node when it comes from
    the blackboard.
-4. `GetParameter`
-5. `GetParameterBool`
-6. `GetParameterInt64`
-7. `CheckBool`
+4. `GetParameter`: writes the runtime parameter `param` to `value` as a double.
+   It reads `double` and `int64` parameters. Any other type, or a name
+   `automation.parameters` does not declare, fails the node and leaves `value` as
+   it was; the config check refuses both when `param` is a literal.
+5. `GetParameterBool`: the same for a `bool` parameter, written as a bool.
+6. `GetParameterInt64`: the same for an `int64` parameter, written as an int64.
+7. `CheckBool`: SUCCESS when `value` equals `expected` (default `true`), and
+   FAILURE when it does not or either cannot be read.
 8. `PeriodicPulseWindow`: `active` is true for `pulse_s` at the start of
    each `interval_s`, or, with a positive `max_pulses_per_hour` (0, the
    default, is no cap), each 3600/`max_pulses_per_hour` seconds if that is
@@ -285,6 +295,21 @@ Conditions; the rest are Actions.
       </Sequence>
       <AlwaysSuccess/>
     </Fallback>
+    ```
+
+11. `BuildArgsJson`: writes the `args` of a `CallDevice` to `json`, from up to six
+    slots, `arg1_` to `arg6_`. `argN_name` is the argument's name, and a slot with
+    no name is skipped. A named slot takes its value from exactly one of
+    `argN_num`, `argN_bool` and `argN_str`: with none, or more than one, the node
+    fails. `argN_type` may be left out. If set, it is `double` or `int64` with
+    `argN_num`, `bool` with `argN_bool`, or `string` with `argN_str`; anything else
+    fails the node. Without it a number is sent as a double, so set `int64` for an
+    integer argument; its value must then be a whole number. With no named slot
+    `json` is `{}`, which sends no arguments:
+
+    ```xml
+    <BuildArgsJson arg1_name="motor_index" arg1_type="int64" arg1_num="1"
+                   arg2_name="duty" arg2_num="{duty}" json="{pump_args}"/>
     ```
 
 Use runtime capability metadata and parameter constraints to keep BT logic generic.

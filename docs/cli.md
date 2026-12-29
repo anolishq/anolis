@@ -67,9 +67,10 @@ anolis-runtime --dump-node-model > node-model.xml
 ```
 
 This prints the nodes the runtime registers, with their ports, and nothing else
-on stdout. Every run of one version prints the same bytes, and each release
-carries them as `schemas/automation/node-model.xml` in
-`anolis-<version>-node-model-schema.tar.gz`. A runtime built without automation
+on stdout. On Linux, every run of one version prints the same bytes, and each
+release carries them as `schemas/automation/node-model.xml` in
+`anolis-<version>-node-model-schema.tar.gz`. A Windows build has another name for
+the 64-bit integer type. A runtime built without automation
 has no nodes: it prints an error to stderr and nothing to stdout, and exits 1.
 
 ## Environment variables

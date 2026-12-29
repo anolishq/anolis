@@ -44,11 +44,17 @@ The model has no version of its own: it is versioned by the release that carries
 it.
 
 1. Breaking, with a `**Breaking:**` changelog entry: removing or renaming a node
-   or a port, changing a port's direction or type, changing a default so that a
-   tree behaves differently, or adding an input a tree must set. Each makes a tree
-   that loaded refused, or run differently.
-2. Not breaking: a new node, a new output, a new input a tree may leave out, and a
-   changed description.
+   or a port, changing a node's kind, changing a port's direction or type, changing
+   a default so that a tree behaves differently, or adding an input a tree must set.
+   Each can make a tree that loaded be refused, run differently or be read
+   differently by an editor.
+2. Not breaking: a new output, a new input a tree may leave out, and a changed
+   description.
+3. A new node is not breaking either, with one exception. BehaviorTree.CPP refuses
+   a file with a `<BehaviorTree>` or `<SubTree>` whose `ID` is the name of a
+   registered node, so a file that already uses the new name for a tree no longer
+   loads until that tree is renamed. The changelog names each new node for that
+   reason.
 
 ## Validation Gates
 

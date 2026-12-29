@@ -86,14 +86,6 @@ std::string unknown_underscore_attribute(const BT::Tree &tree) {
     return "";
 }
 
-// The node types Anolis registers in BTRuntime. Only their ports are read
-// this way: BehaviorTree.CPP's own nodes keep an empty attribute as written
-// (SetBlackboard value="" sets an empty string; dropped, it throws).
-constexpr std::array<std::string_view, 11> kAnolisNodes = {
-    "ReadSignal",        "CallDevice", "CheckQuality",        "GetParameter",         "GetParameterBool",
-    "GetParameterInt64", "CheckBool",  "PeriodicPulseWindow", "RequestedPulseWindow", "EmitOnChangeOrInterval",
-    "BuildArgsJson"};
-
 // Inputs (not outputs of the same name) an Anolis node reads with no fallback: what it acts on, and the
 // value it checks or watches. An empty one is left as written, so the config
 // check and the node treat it as they did; dropped, it would read as absent
@@ -127,7 +119,9 @@ std::string text_to_parse(const std::string &bytes, const std::filesystem::path 
              element = element->NextSiblingElement()) {
             const std::string type = element->Name();
             const auto manifest = manifests.find(type);
-            if (manifest != manifests.end() && std::ranges::find(kAnolisNodes, type) != kAnolisNodes.end()) {
+            // BehaviorTree.CPP's own nodes keep an empty attribute as written
+            // (SetBlackboard value="" sets an empty string; dropped, it throws).
+            if (manifest != manifests.end() && !factory.builtinNodes().contains(type)) {
                 std::vector<std::string> empty;
                 for (const auto *attribute = element->FirstAttribute(); attribute != nullptr;
                      attribute = attribute->Next()) {

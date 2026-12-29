@@ -1651,6 +1651,41 @@ TEST(BTRuntimeGroot2SaveTest, AnEmptyPortWithADefaultIsRefused) {
     EXPECT_NE(outcome.error.find("'60'"), std::string::npos) << outcome.error;
 }
 
+// Read from what is registered, so a node added there is held to it as well:
+// an empty optional port of any Anolis node is dropped, or refused when its
+// default is not empty. Only an input shows which, and one of type string with
+// no default does not.
+TEST(BTRuntimeGroot2SaveTest, EveryRegisteredNodeHasItsEmptyInputsRead) {
+    BT::BehaviorTreeFactory factory;
+    anolis::automation::register_nodes(factory);
+    int refused = 0;
+    int dropped = 0;
+    for (const auto& [type, manifest] : factory.manifests()) {
+        if (factory.builtinNodes().contains(type)) {
+            continue;
+        }
+        for (const auto& [port, info] : manifest.ports) {
+            const bool required = port == "value" || port == "request";
+            if (info.direction() == BT::PortDirection::OUTPUT || required) {
+                continue;
+            }
+            const std::string node = "<" + type + " " + port + "=\"\"/>";
+            if (!info.defaultValueString().empty()) {
+                const auto outcome = load_tree_xml("anolis-bt-817-default", main_tree(node));
+                EXPECT_NE(outcome.error.find("that port's default is"), std::string::npos)
+                    << node << ": " << outcome.error;
+                ++refused;
+            } else if (info.type() != typeid(std::string)) {
+                const auto outcome = load_tree_xml("anolis-bt-817-typed", main_tree(node));
+                EXPECT_TRUE(outcome.ok) << node << ": " << outcome.error;
+                ++dropped;
+            }
+        }
+    }
+    EXPECT_GT(refused, 0);
+    EXPECT_GT(dropped, 0);
+}
+
 // The cost: an empty argN_str is the port left out, so a lone one is a slot
 // with a name and no value, which BuildArgsJson refuses. It gave {"p":""}.
 TEST(BTRuntimeGroot2SaveTest, ALoneEmptyStringArgumentIsAMissingValue) {

@@ -36,8 +36,8 @@ commit messages only.
   `execution_status` is still `failed` for all of them.
 - **Breaking:** `PeriodicPulseWindow`, `RequestedPulseWindow` and
   `EmitOnChangeOrInterval` no longer have a `now_ms` port (#817). It overrode the
-  clock for tests. A tree that sets it, `now_ms=""` included, is refused at load
-  and by `--check-config`: remove the attribute. Groot2 with its default
+  clock for tests. A tree that sets it on a node it runs, `now_ms=""` included,
+  is refused at load and by `--check-config`: remove the attribute. Groot2 with its default
   preferences wrote `now_ms=""` when it saved with a node model that had the port.
 - `CallDevice`'s `args` defaults to an empty string, not `{}` (#817), so Groot2
   does not draw a new node as invalid. Either sends a call with no arguments.
