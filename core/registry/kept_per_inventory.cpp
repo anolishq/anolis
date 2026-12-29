@@ -10,6 +10,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "logging/logger.hpp"
@@ -27,7 +28,24 @@ namespace check {
 namespace {
 
 // Where the marker and the counts go, if the test harness names a place.
-const char *report_dir() { return std::getenv("ANOLIS_CHECK_INVENTORY_DIR"); }
+std::optional<std::string> report_dir() {
+#ifdef _WIN32
+    char *value = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&value, &length, "ANOLIS_CHECK_INVENTORY_DIR") != 0 || value == nullptr) {
+        return std::nullopt;
+    }
+    std::string dir(value);
+    std::free(value);
+    return dir;
+#else
+    const char *value = std::getenv("ANOLIS_CHECK_INVENTORY_DIR");
+    if (value == nullptr) {
+        return std::nullopt;
+    }
+    return std::string(value);
+#endif
+}
 
 long process_id() {
 #if defined(_WIN32)
@@ -50,12 +68,12 @@ std::map<std::string, long> &hits() {
 }
 
 void write_hits() {
-    const char *dir = report_dir();
-    if (dir == nullptr) {
+    const auto dir = report_dir();
+    if (!dir) {
         return;
     }
     std::lock_guard<std::mutex> lock(hits_mutex());
-    std::ofstream out(std::filesystem::path(dir) / ("hits-" + std::to_string(process_id())));
+    std::ofstream out(std::filesystem::path(*dir) / ("hits-" + std::to_string(process_id())));
     for (const auto &[kind, count] : hits()) {
         out << kind << ' ' << count << '\n';
     }
@@ -65,8 +83,8 @@ void write_hits() {
 void abort_on_difference(const char *kind, const std::string &kept, const std::string &fresh) {
     LOG_ERROR("[CheckInventory] " << kind << " kept for this inventory differs from one worked out again:\nkept:  "
                                   << kept << "\nfresh: " << fresh);
-    if (const char *dir = report_dir()) {
-        std::ofstream(std::filesystem::path(dir) / ("difference-" + std::to_string(process_id())))
+    if (const auto dir = report_dir()) {
+        std::ofstream(std::filesystem::path(*dir) / ("difference-" + std::to_string(process_id())))
             << kind << "\nkept:  " << kept << "\nfresh: " << fresh << '\n';
     }
     std::abort();
