@@ -5,7 +5,7 @@ include(FetchContent)
 FetchContent_Declare(
     anolis_protocol
     URL https://github.com/anolishq/anolis-protocol/releases/download/v1.11.0/anolis-protocol-1.11.0-source.tar.gz
-    URL_HASH SHA256=77c8baf8b423682e2f1fda771540a24ff0cb0843a3d7540607991f662218419a
+    URL_HASH SHA256=272adb6db61210735a76dcda854a8f4ef77f3739f5b202097450088b3a43ed0d
 )
 FetchContent_MakeAvailable(anolis_protocol)
 set(ADPP_PROTO_IMPORT_ROOT "${anolis_protocol_SOURCE_DIR}/proto")
