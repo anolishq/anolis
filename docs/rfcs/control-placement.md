@@ -1,18 +1,18 @@
 # RFC: control placement
 
-**Status:** accepted; not implemented. Tracked under anolishq/anolis#1090. The
-placement rule and each of R1 to R8 is **Decided** (a choice I have made); the
-one remaining question is **Open**, with what would settle it. It amends the
-accepted [derived-signals RFC](derived-signals.md) in three places (O0's two
-bullets and one sentence under Rejected), adds two notes there, and depends on
-the accepted [controller-loss](controller-loss.md) and [kernel](kernel.md)
-RFCs. The rules state placement, not current behaviour: what they name that
-does not exist yet is listed under Work. Of controller-loss, only stage 1's
-provider side exists: the provisional ADPP messages, and the observe regime
-(heartbeat, silence timer, episode report) in the C++ SDK and the sim
-provider. The runtime side, the enforce regime, the kernel's single admission
-decision, reboot detection, tick lateness, interlocks and derived signals are
-not implemented.
+**Status:** accepted; not implemented, except R1's tick lateness. Tracked under
+anolishq/anolis#1090. The placement rule and each of R1 to R8 is **Decided** (a
+choice I have made); the one remaining question is **Open**, with what would
+settle it. It amends the accepted [derived-signals RFC](derived-signals.md) in
+three places (O0's two bullets and one sentence under Rejected), adds two notes
+there, and depends on the accepted [controller-loss](controller-loss.md) and
+[kernel](kernel.md) RFCs. The rules state placement, not current behaviour:
+what they name that does not exist yet is listed under Work. Of
+controller-loss, only stage 1's provider side exists: the provisional ADPP
+messages, and the observe regime (heartbeat, silence timer, episode report) in
+the C++ SDK and the sim provider. The runtime side, the enforce regime, the
+kernel's single admission decision, reboot detection, interlocks and derived
+signals are not implemented. The runtime reports its tick lateness (R1, #1106).
 
 ## The problem
 
@@ -90,9 +90,9 @@ credited as the missing capability.
 - Where no device offers one, the actuation is best effort. The project states
   the error it can tolerate, and whether anything bounds the actuation's
   longest duration; if nothing does, it says so. A stated tolerance is a
-  requirement, not evidence that it is met. The runtime is to report tick
-  lateness, one contributor to that error among queueing, the call, the bus
-  and the device's response. The tree-timed pulse nodes (`PeriodicPulseWindow`,
+  requirement, not evidence that it is met. The runtime reports
+  [tick lateness](../automation.md#tick-lateness), one contributor to that error
+  among queueing, the call, the bus and the device's response. The tree-timed pulse nodes (`PeriodicPulseWindow`,
   `RequestedPulseWindow`) are such a case: a late tick can shorten, lengthen
   or miss a window.
 
@@ -284,8 +284,8 @@ fourth kind of guarantee. The measurements this RFC needs:
 - the pulse-end error a project actually sees.
 
 Each is reported with typical, tail and largest values, sample counts and the
-conditions, normal and faulted. Device timing is the device's to document. None
-of the three is measured on a device today:
+conditions, normal and faulted. Device timing is the device's to document. The
+runtime reports tick lateness; the other two are not measured on a device today:
 `tests/benchmark/controller_benchmark.cpp` reports p50, p99 and the largest
 value for the controller's own work per call, without I/O, and controller-loss
 stage 1 (#987) is to measure detection times.
@@ -322,7 +322,7 @@ stage 1 (#987) is to measure detection times.
 To be filed as sub-issues of #1090:
 
 - **anolis:**
-  - a tick lateness metric (R1);
+  - a tick lateness metric (R1; done, #1106);
   - an RFC for enforcing interlocks (R4), covering a check when a call is
     admitted, a permissive that goes false while an output runs, and a trip;
     stale and unknown inputs; concurrent calls and ordering across providers;

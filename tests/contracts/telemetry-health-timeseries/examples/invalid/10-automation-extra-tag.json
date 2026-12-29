@@ -1,0 +1,20 @@
+{
+  "measurement": "anolis_automation_health",
+  "timestamp_ms": 1710000000000,
+  "tags": {
+    "runtime_name": "bioreactor-01",
+    "provider_id": "bread0"
+  },
+  "fields": {
+    "execution_status": "running",
+    "period_ms": 100,
+    "window_ticks": 600,
+    "p50_ms": 0.068,
+    "p99_ms": 40.15,
+    "max_ms": 640.141,
+    "ticks": 987,
+    "missed_ticks": 6,
+    "run_max_ms": 640.141,
+    "overdue_ms": 0
+  }
+}

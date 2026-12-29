@@ -117,6 +117,63 @@ Each finding is logged and listed in `preflight` of
   unless the provider sends that signal along with one the runtime does poll. No
   setting makes the runtime poll it: its provider has to give the hint.
 
+## Tick lateness
+
+The tree is ticked at nominal times one period apart (1000 / `tick_rate_hz`, in
+whole milliseconds). A tick starts late when the one before it ran long, in a
+slow device call for instance. A late tick does not move the next one's nominal
+time, so after a stall the runtime runs the ticks it owes one after the other
+until it has caught up.
+
+While a transition out of `AUTO` waits for its before-hooks, the tree is not
+ticked and the ticks due are passed over: they never run. If a hook refuses the
+transition, the run goes on, and those ticks were missed. They are counted when
+the next tick starts, so not if a second try leaves `AUTO` before that.
+
+`tick_lateness` in `GET /v0/automation/status` says how late they started, in
+milliseconds. It is `null` until the current run has ticked, a run being one
+entry to `AUTO` and not a run of `/v0/runs`.
+
+| Field | Meaning |
+| --- | --- |
+| `period_ms` | the time between two nominal times |
+| `p50_ms`, `p99_ms`, `max_ms` | the median, 99th percentile and largest lateness of the run's latest `window_ticks` ticks, at most 60 s' worth |
+| `ticks` | ticks started this run |
+| `missed_ticks` | ticks this run that had not started when the next was due: those a stall held up, which still ran, late, and those passed over, which never ran. It can exceed `ticks` |
+| `run_max_ms` | the largest lateness this run |
+| `overdue_ms` | how long the oldest tick not started has been due, now. It grows while a tick hangs or a transition out of `AUTO` waits, and is 0 when none is owed |
+
+For example, a 740 ms stall at 10 Hz holds up seven ticks. They start 640, 540,
+440, 340, 240, 140 and 40 ms late, and six of them count as missed. If a hook
+instead holds an exit from `AUTO` for 2 s and refuses it, about 20 ticks never
+run: they count as missed, and the next tick to start reads about 2000 ms late,
+its lateness counted from the oldest tick passed over.
+
+- Leaving `AUTO` keeps the last run's numbers until `AUTO` is entered again.
+  They are current while `execution_status` is `running` or `blocked`. Right after
+  `AUTO` is entered they can still be the last run's, normally for at most one
+  period, or until a tick of the last run that still hangs returns. Then
+  `tick_lateness` is `null` until the new run's first tick.
+- When the last tick of a run holds up others and returns, or throws, while the
+  mode is still `AUTO`, those due by then count in `missed_ticks` and
+  `run_max_ms`. No later tick starts, so the window does not show it.
+- **A tick still hanging when `AUTO` is left is not counted.** It shows in
+  `overdue_ms` until it returns and in no other field after; the `mode_change`
+  event marks the end of the run. Nor are ticks passed over during a transition
+  that goes through: they show in `overdue_ms` until it does, and for up to one
+  period after.
+- On a healthy runtime `overdue_ms` can read a fraction of a millisecond above
+  0: a read can fall between a tick's nominal time and its start. That is more
+  likely at a high `tick_rate_hz`.
+- On Linux, time the machine spends suspended leaves no trace: the clock used,
+  `CLOCK_MONOTONIC`, does not count it (`clock_gettime(2)`).
+- If `AUTO` is entered again while the loop is still behind, the new run's first
+  ticks count as late.
+
+With telemetry on, the same numbers go to InfluxDB with each health snapshot, as
+`anolis_automation_health`
+([contract](contracts/telemetry-health-timeseries-baseline.md)).
+
 ## Manual Gating Policy in AUTO
 
 `automation.manual_gating_policy` controls manual calls while mode is `AUTO`.
@@ -329,6 +386,7 @@ which go together.
    otherwise it is best effort, and the project states the error it
    tolerates and whether anything bounds the pulse
    ([control placement](rfcs/control-placement.md), R1).
+   [Tick lateness](#tick-lateness) says how late the ticks ran.
 
 10. `EmitOnChangeOrInterval`: writes `emit=true` on its first tick, when
     `key` changes (no sooner than `min_spacing_ms` after the last emit),
