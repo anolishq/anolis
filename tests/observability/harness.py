@@ -265,7 +265,7 @@ class UInt(int):
 
 
 def _tag(value: str) -> str:
-    return re.sub(r"([,= \\])", r"\\\1", value)
+    return re.sub(r"([,= ])", r"\\\1", value)
 
 
 def _field(value: Any) -> str:

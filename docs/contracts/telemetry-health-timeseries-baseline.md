@@ -83,11 +83,13 @@ of the automation engine.
    as well as string fields**, since `device_id` and `signal_id` are
    provider-chosen and unvalidated, and `provider_id` (runtime config
    `providers[].id`) is checked only for being non-empty and unique. In field
-   values `"` and `\` are backslash-escaped; in tag values `,`, `=`, space and `\` are. In both, `\n`,
+   values `"` and `\` are backslash-escaped; in tag values `,`, `=` and space are. In both, `\n`,
    `\r` and `\t` are rewritten to their two-character forms and other C0/DEL
    bytes are dropped: line protocol is newline-delimited, so a raw newline
-   would split one row into two malformed ones and cost the whole batch, and a
-   trailing backslash would consume the delimiter that follows it. A tag value
+   would split one row into two malformed ones and cost the whole batch. A
+   backslash in a tag value is written as it is, and one at the end or just
+   before a `,`, `=` or space gets an `_` after it, since it would pair with what
+   follows it. A tag value
    with nothing left after that is written as `(invalid)`, since an empty one
    would cost the batch too, and a string field with nothing left is omitted.
 

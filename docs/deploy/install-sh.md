@@ -27,13 +27,26 @@ is a complete example, and the workbench writes projects in the same layout.
 
 - The profile must have a `components:` block naming the runtime and provider
   versions.
-- What is installed: `config/anolis-runtime.*.yaml`, `config/provider-*.yaml`,
-  the files directly in `behaviors/` and `machine-profile.yaml`, under
+- What is installed: the runtime configs, `config/provider-*.yaml`, the files
+  directly in `behaviors/` and `machine-profile.yaml`, under
   `<prefix>/projects/<name>/`, and the file `runtime_profiles.manual` names,
-  rendered as `<prefix>/config/runtime.yaml`. The files are copied as written,
+  rendered as `<prefix>/config/runtime.yaml`. The runtime configs are
+  `config/anolis-runtime.*.yaml` and every file `runtime_profiles` names,
+  whatever it is called. The files are copied as written,
   apart from the provider command and project path rewrites and the bind and
   auth change described under [Security](../security.md#defaults); a comment
   ships as it is, unless it holds a token (below).
+- Every `runtime_profiles` entry must name a file in `config/`. The install looks
+  a variant up as `config/<file name>`, whatever directory the entry gives, so
+  the bundle step stops and names the entry when that file is missing, or when
+  the entry's own path holds a different file of the same name. The install has no
+  YAML parser, so an entry must be a plain `<key>: config/<file>` line, two
+  spaces in, with LF line ends, and given once: a map on one line, an anchor or
+  alias, an entry from a merge key, a quoted key, a space in the key or the path,
+  or a quote in the file name stops the bundle step too. Each named file gets the
+  same checks as the others, so one with a token, or with a provider that
+  `components.providers` does not pin, stops the bundle step, even when it is not
+  the variant you install (#1047).
 - The directory's name is the installed project's name. A path written as
   `../anolis-projects/projects/<name>/config/<file>` or
   `.../behaviors/<file>`, where `<name>` is lower case letters, digits and `-`,
@@ -284,9 +297,10 @@ does not ship, such as a dropped provider, so that you can delete them.
 > `<prefix>/projects/<profile>`, your installed config and behaviours — and deletes
 > the environment files holding the runtime's API token, including the
 > workbench service's copy at `/etc/anolis/workbench-runtime-token`. Recorded data is kept:
-> the run journal in `<prefix>/anolis-data` (when it holds anything), observability
-> data, packages and the system user. With observability installed, the InfluxDB
-> credentials in `/etc/anolis/observability.env` and
+> the run journal in `<prefix>/anolis-data` (when it holds any file but the
+> install's own `.anolis-store` marker), observability data, packages and the
+> system user. With observability installed, the InfluxDB credentials in
+> `/etc/anolis/observability.env` and
 > `/etc/anolis/observability-grafana.env` are kept with the instance they
 > unlock, and a later `--with-observability` install reuses them. On a host an
 > uninstall before 0.1.54 stripped of them, that install mints new tokens with

@@ -1,0 +1,61 @@
+# A behavior tree running on the simulator. Walkthrough, step 5 of:
+# https://github.com/anolishq/anolis/blob/main/docs/quickstart-simulator.md
+#
+# Start it from the directory that holds bin/ and examples/:
+#   ./bin/anolis-runtime --config examples/automation/anolis-runtime.yaml
+
+runtime:
+  name: simulator-automation
+
+http:
+  enabled: true
+  bind: 127.0.0.1
+  port: 8080
+
+providers:
+  - id: sim0
+    # Both paths start at the directory you run the command in. From a source
+    # checkout, point command at the anolis-provider-sim you built.
+    command: ./bin/anolis-provider-sim
+    args: ["--config", "examples/automation/provider-sim.yaml"]
+
+automation:
+  enabled: true
+  # Looked up beside this file first.
+  behavior_tree: temperature-ramp.xml
+  parameters:
+    - name: temp_setpoint # the temperature the tree works towards, in C
+      type: double
+      default: 30.0
+      min: 20.0
+      max: 60.0
+  # What a fault does. The runtime refuses AUTO without a hook for it.
+  mode_transition_hooks:
+    before_transition:
+      - to: FAULT
+        calls:
+          # set_relay is refused in closed mode, so open comes first.
+          - device_handle: sim0/tempctl0
+            function_name: set_mode
+            args: { mode: open }
+          - device_handle: sim0/tempctl0
+            function_name: set_relay
+            args: { relay_index: 1, state: false }
+          - device_handle: sim0/tempctl0
+            function_name: set_relay
+            args: { relay_index: 2, state: false }
+
+# What POST /v0/estop does, and what runs once at startup. The hook above does
+# not stand in for it: keep the two the same.
+safety:
+  safe_state:
+    hooks:
+      - device_handle: sim0/tempctl0
+        function_name: set_mode
+        args: { mode: open }
+      - device_handle: sim0/tempctl0
+        function_name: set_relay
+        args: { relay_index: 1, state: false }
+      - device_handle: sim0/tempctl0
+        function_name: set_relay
+        args: { relay_index: 2, state: false }

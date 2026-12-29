@@ -223,6 +223,17 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     const auto inventory = provider_registry.inventory();
     const registry::PublishedProvider* published = inventory->find_provider(provider_id);
     std::shared_ptr<provider::Provider> provider = published == nullptr ? nullptr : published->session;
+    if (provider && published->withdrawn) {
+        // Withdrawn for a restart (#1131): refused before it waits, as an
+        // unavailable session is below.
+        result.error_message = "Provider not available: " + provider_id;
+        result.status_code = values::Status::Unavailable;
+        LOG_ERROR("[CallRouter] " << result.error_message);
+        return result;
+    }
+    if (provider) {
+        result.checked_generation = published->generation;
+    }
     if (!provider) {
         result.error_message = "Provider not found: " + provider_id;
         result.status_code = values::Status::NotFound;
@@ -338,6 +349,17 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     bool asked = false;
     const auto may_dispatch = [&] {
         asked = true;
+        // K2 for the inventory (#1131): sent only to the provider it was
+        // checked against. A withdraw or publish since gives a new generation.
+        const auto published_now = provider_registry.inventory();
+        const registry::PublishedProvider* current = published_now->find_provider(provider_id);
+        if (current == nullptr || current->generation != result.checked_generation) {
+            result.error_message = std::format(
+                "Provider {} was withdrawn for a restart while this call waited; nothing was sent", provider_id);
+            result.status_code = values::Status::Unavailable;
+            LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
+            return false;
+        }
         if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
             return false;
         }
@@ -374,6 +396,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
         const provider::ExchangeError& failure = called.error();
         result.error_message = "Provider call failed: " + failure.message;
         result.status_code = failure.code;
+        result.may_have_been_written = failure.may_have_been_written;
         log_call_record(request, resolved_function_name, args, values::status_name(result.status_code));
         LOG_ERROR("[CallRouter] Call failed: " << result.error_message
                                                << " (Code: " << static_cast<int>(result.status_code) << ")");
@@ -381,11 +404,37 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     }
 
     log_call_record(request, resolved_function_name, args, "OK");
+    result.may_have_been_written = true;
 
     // Post-call state update: immediate poll of affected device
     state_cache_.poll_device_now(request.device_handle, provider_registry);
 
     result.success = true;
+    return result;
+}
+
+bool CallRouter::may_send_again(const CallRequest& request, const CallResult& result,
+                                registry::ProviderRegistry& provider_registry) const {
+    if (result.success || result.may_have_been_written || result.checked_generation == 0) {
+        return false;
+    }
+    std::string provider_id, device_id, error;
+    if (!parse_device_handle(request.device_handle, provider_id, device_id, error)) {
+        return false;
+    }
+    const auto inventory = provider_registry.inventory();
+    const registry::PublishedProvider* published = inventory->find_provider(provider_id);
+    return published != nullptr && published->session != nullptr && !published->withdrawn &&
+           published->generation != result.checked_generation;
+}
+
+CallResult CallRouter::execute_making_safe(const CallRequest& request, registry::ProviderRegistry& provider_registry) {
+    auto result = execute_call(request, provider_registry);
+    if ((request.safe_state || request.fault_entry_hook) && may_send_again(request, result, provider_registry)) {
+        LOG_WARN("[CallRouter] " << request.device_handle << ": provider published again while the call waited ("
+                                 << result.error_message << "); sending it again");
+        result = execute_call(request, provider_registry);
+    }
     return result;
 }
 

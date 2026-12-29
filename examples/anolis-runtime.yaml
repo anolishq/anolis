@@ -61,6 +61,14 @@ telemetry:
 
 automation:
   enabled: false
-  # Uncomment to enable behavior tree automation:
-  # behavior_tree: ./tests/integration/fixtures/behaviors/demo.xml
+  # automation/anolis-runtime.yaml is a complete example. To run its tree from
+  # here, enable automation, uncomment these, and copy its mode_transition_hooks
+  # and safety blocks: AUTO is refused without the hook.
+  # behavior_tree: automation/temperature-ramp.xml
   # tick_rate_hz: 10
+  # parameters:
+  #   - name: temp_setpoint
+  #     type: double
+  #     default: 30.0
+  #     min: 20.0
+  #     max: 60.0

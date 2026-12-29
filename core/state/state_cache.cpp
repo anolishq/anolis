@@ -61,6 +61,38 @@ StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interv
 
 StateCache::~StateCache() { stop_polling(); }
 
+StateCache::PollTargets StateCache::poll_targets_of(const registry::Inventory &inventory) {
+    PollTargets targets;
+    for (const auto &device : inventory.devices()) {
+        PollConfig config;
+        config.provider_id = device.provider_id;
+        config.device_id = device.device_id;
+        // Collect polled signals (is_polled = true)
+        for (const auto &[signal_id, spec] : device.capabilities.signals_by_id) {
+            if (spec.is_polled) {
+                config.signal_ids.push_back(signal_id);
+            }
+        }
+        if (!config.signal_ids.empty()) {
+            targets.by_handle[device.get_handle()] = targets.all.size();
+            targets.all.push_back(std::move(config));
+        }
+    }
+    return targets;
+}
+
+std::string StateCache::describe_poll_targets(const PollTargets &targets) {
+    std::string out;
+    for (const auto &config : targets.all) {
+        out += config.provider_id + "/" + config.device_id + ":";
+        for (const auto &signal : config.signal_ids) {
+            out += signal + ",";
+        }
+        out += ";";
+    }
+    return out;
+}
+
 void StateCache::set_event_emitter(const std::shared_ptr<events::EventEmitter> &emitter) { event_emitter_ = emitter; }
 
 void StateCache::set_device_reachability_sink(DeviceReachabilitySink sink) {
@@ -68,39 +100,20 @@ void StateCache::set_device_reachability_sink(DeviceReachabilitySink sink) {
 }
 
 bool StateCache::initialize() {
-    std::vector<PollConfig> new_poll_configs;
     std::unordered_map<std::string, DeviceState> new_device_states;
 
-    // Build polling configuration from the published inventory
-    const auto inventory = registry_.inventory();
-
-    for (const auto &device : inventory->devices()) {
-        PollConfig config;
-        config.provider_id = device.provider_id;
-        config.device_id = device.device_id;
-
-        // Collect polled signals (is_polled = true)
-        for (const auto &[signal_id, spec] : device.capabilities.signals_by_id) {
-            if (spec.is_polled) {
-                config.signal_ids.push_back(signal_id);
-            }
-        }
-
-        if (!config.signal_ids.empty()) {
-            new_poll_configs.push_back(config);
-
-            // Initialize empty device state
-            DeviceState state;
-            state.device_handle = device.get_handle();
-            state.provider_available = true;
-            state.last_poll_time = std::chrono::system_clock::now();
-            new_device_states[state.device_handle] = std::move(state);
-        }
+    // An empty state for each polled device of the published inventory.
+    const auto targets = poll_targets();
+    for (const auto &config : targets->all) {
+        DeviceState state;
+        state.device_handle = config.provider_id + "/" + config.device_id;
+        state.provider_available = true;
+        state.last_poll_time = std::chrono::system_clock::now();
+        new_device_states[state.device_handle] = std::move(state);
     }
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        poll_configs_ = std::move(new_poll_configs);
         device_states_ = std::move(new_device_states);
         provider_outage_log_state_.clear();
     }
@@ -118,14 +131,8 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
                                       const std::vector<registry::RegisteredDevice> &devices) {
     LOG_INFO("[StateCache] Rebuilding poll configs for provider: " << provider_id);
 
-    // Remove old poll configs for this provider
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        poll_configs_.erase(
-            std::remove_if(poll_configs_.begin(), poll_configs_.end(),
-                           [&provider_id](const PollConfig &config) { return config.provider_id == provider_id; }),
-            poll_configs_.end());
-    }
+    // What is polled follows the published inventory (#1131); this resets the
+    // provider's device states.
 
     // Remove old device states for this provider, remembering each device's
     // reachability. The fresh state below inherits it rather than resetting to
@@ -148,7 +155,7 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
         provider_outage_log_state_.erase(provider_id);
     }
 
-    // Rebuild poll configs for this provider's devices
+    // A fresh state for each of this provider's polled devices
     size_t new_device_count = 0;
 
     for (const auto &device : devices) {
@@ -157,22 +164,10 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
             continue;
         }
 
-        PollConfig config;
-        config.provider_id = device.provider_id;
-        config.device_id = device.device_id;
-
-        // Collect polled signals (is_polled = true)
-        for (const auto &[signal_id, spec] : device.capabilities.signals_by_id) {
-            if (spec.is_polled) {
-                config.signal_ids.push_back(signal_id);
-            }
-        }
-
-        if (!config.signal_ids.empty()) {
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                poll_configs_.push_back(config);
-            }
+        const bool polled =
+            std::any_of(device.capabilities.signals_by_id.begin(), device.capabilities.signals_by_id.end(),
+                        [](const auto &entry) { return entry.second.is_polled; });
+        if (polled) {
             new_device_count++;
 
             // Initialize empty device state
@@ -273,12 +268,10 @@ void StateCache::start_polling(registry::ProviderRegistry &provider_registry) {
     // Every provider the registry holds, and any a poll target names that it
     // does not hold, which poll_provider then reports as not found.
     std::vector<std::string> provider_ids = provider_registry.get_provider_ids();
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto &config : poll_configs_) {
-            if (std::find(provider_ids.begin(), provider_ids.end(), config.provider_id) == provider_ids.end()) {
-                provider_ids.push_back(config.provider_id);
-            }
+    const auto targets = poll_targets();
+    for (const auto &config : targets->all) {
+        if (std::find(provider_ids.begin(), provider_ids.end(), config.provider_id) == provider_ids.end()) {
+            provider_ids.push_back(config.provider_id);
         }
     }
 
@@ -291,24 +284,17 @@ void StateCache::start_polling(registry::ProviderRegistry &provider_registry) {
             while (polling_active_) {
                 const auto poll_start = std::chrono::steady_clock::now();
 
-                // This provider's targets, copied to keep the lock short. A
-                // rebuild after a restart changes them between polls.
-                std::vector<PollConfig> configs_copy;
-                {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    for (const auto &config : poll_configs_) {
-                        if (config.provider_id == provider_id) {
-                            configs_copy.push_back(config);
-                        }
+                // This provider's targets, from the inventory published now. A
+                // restart publishes new ones between polls (#1131).
+                const auto targets = poll_targets();
+                std::vector<const PollConfig *> configs;
+                for (const auto &config : targets->all) {
+                    if (config.provider_id == provider_id) {
+                        configs.push_back(&config);
                     }
                 }
                 // A provider with no poll targets is not polled, as before.
-                if (!configs_copy.empty()) {
-                    std::vector<const PollConfig *> configs;
-                    configs.reserve(configs_copy.size());
-                    for (const auto &config : configs_copy) {
-                        configs.push_back(&config);
-                    }
+                if (!configs.empty()) {
                     poll_provider(provider_id, configs, provider_registry);
                 }
 
@@ -350,19 +336,14 @@ void StateCache::poll_once(registry::ProviderRegistry &provider_registry) {
         return;
     }
 
-    // Copy poll configs to minimize lock duration
-    std::vector<PollConfig> configs_copy;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        configs_copy = poll_configs_;
-    }
+    const auto targets = poll_targets();
 
     // Group poll targets by provider so one availability decision can cover all
     // devices exposed by the same provider process and outage logging stays
     // provider-scoped instead of repeating per device.
     std::unordered_map<std::string, std::vector<const PollConfig *>> configs_by_provider;
-    configs_by_provider.reserve(configs_copy.size());
-    for (const auto &config : configs_copy) {
+    configs_by_provider.reserve(targets->all.size());
+    for (const auto &config : targets->all) {
         configs_by_provider[config.provider_id].push_back(&config);
     }
 
@@ -507,23 +488,15 @@ void StateCache::poll_device_now(const std::string &device_handle, registry::Pro
         return;
     }
 
-    // Copy poll configs to minimize lock duration
-    std::vector<PollConfig> configs_copy;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        configs_copy = poll_configs_;
-    }
-
-    // Find poll config for this device
-    for (const auto &config : configs_copy) {
-        std::string handle = config.provider_id + "/" + config.device_id;
-        if (handle == device_handle) {
-            auto provider = provider_registry.get_provider(config.provider_id);
-            if (provider && provider->is_available()) {
-                poll_device(config.provider_id, config.device_id, config.signal_ids, *provider);
-            }
-            return;
+    // This device's targets, found in place, not by copying every one (#1131).
+    const auto targets = poll_targets();
+    if (const auto found = targets->by_handle.find(device_handle); found != targets->by_handle.end()) {
+        const PollConfig &config = targets->all[found->second];
+        auto provider = provider_registry.get_provider(config.provider_id);
+        if (provider && provider->is_available()) {
+            poll_device(config.provider_id, config.device_id, config.signal_ids, *provider);
         }
+        return;
     }
 
     LOG_WARN("[StateCache] No poll config found for " << device_handle);

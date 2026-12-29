@@ -180,10 +180,10 @@ TEST(RuntimeRestartBudgetTest, ARestartedProviderKeepsItsTurn) {
     std::filesystem::remove_all(dir);
 }
 
-// #1131: a restart publishes the new session and its devices in one step, so
-// the provider's generation moves by one for it; publishing the devices and
-// the session apart would move it by two, with a moment between in which the
-// new devices sat beside the old session.
+// #1131: a restart withdraws the provider, then publishes the new session and
+// its devices in one step, so the provider's generation moves by two for it;
+// publishing the devices and the session apart would move it by three, with a
+// moment between in which the new devices sat beside the old session.
 TEST(RuntimeRestartBudgetTest, ARestartPublishesTheSessionAndItsDevicesInOneStep) {
     const auto dir = scratch_dir("anolis-1131-publish");
     const auto trigger = dir / "exit-now";
@@ -213,7 +213,8 @@ TEST(RuntimeRestartBudgetTest, ARestartPublishesTheSessionAndItsDevicesInOneStep
         },
         log);
     ASSERT_TRUE(restarted) << "the provider was not restarted within 30 s\n" << log;
-    EXPECT_EQ(after->find_provider("bread0")->generation, generation + 1);
+    EXPECT_EQ(after->find_provider("bread0")->generation, generation + 2);
+    EXPECT_FALSE(after->find_provider("bread0")->withdrawn) << "published again after the withdraw";
     EXPECT_EQ(after->devices().size(), devices);
     std::filesystem::remove_all(dir);
 }

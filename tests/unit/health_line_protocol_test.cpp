@@ -468,8 +468,8 @@ TEST(HealthLineProtocolTest, ProviderTagValueCannotSplitARow) {
 }
 
 TEST(HealthLineProtocolTest, TrailingBackslashInATagCannotEatTheSeparator) {
-    // An unescaped trailing backslash escapes the space that ends the tag set,
-    // folding the first field into the tag key and corrupting the row.
+    // InfluxDB takes a backslash before the space that ends the tag set as
+    // escaping it, doubled or not, and refuses the row and its batch (#1029).
     auto ps = base_provider();
     DeviceHealthSnapshot ds;
     ds.device_id = "dev0\\";
@@ -479,7 +479,7 @@ TEST(HealthLineProtocolTest, TrailingBackslashInATagCannotEatTheSeparator) {
 
     auto lines = format_health_lines(ps, "bioreactor", 1700000000000);
     ASSERT_EQ(lines.size(), 2u);
-    EXPECT_NE(lines[1].find(R"(device_id=dev0\\ health=)"), std::string::npos) << lines[1];
+    EXPECT_NE(lines[1].find(R"(device_id=dev0\_ health=)"), std::string::npos) << lines[1];
 }
 
 // ============================================================================
