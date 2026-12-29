@@ -410,7 +410,7 @@
       "properties": {
         "executor_failures": {
           "title": "Missed replies allowed",
-          "description": "How many device requests in a row, over all its devices or for one of them, the provider may leave unanswered for timeout_ms before the runtime ends its session, at least 1. With 1, the first one ends it.",
+          "description": "How many reads and calls in a row, over all its devices or for one device's reads or calls, the provider may leave unanswered for timeout_ms before the runtime ends its session, at least 1. With 1, the first one ends it.",
           "type": "integer",
           "minimum": 1,
           "default": 3

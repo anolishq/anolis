@@ -137,13 +137,15 @@ private:
     // Who may make the next exchange (#1117): held for each one, and by stop().
     std::shared_ptr<ProviderTurn> turn_;
     // The replies that timed out and may still come, and how many requests in a
-    // row have had none in time (#986). Only under the turn. Counted over all
-    // devices, and for each: another device's replies do not hide one that is
-    // stuck. Requests for no device, such as GetHealth, count under "" and
-    // leave the devices' counts alone.
+    // row have had none in time (#986). Only under the turn. Reads and calls are
+    // counted together over all devices, and apart for each device: neither
+    // another device's replies nor its own to calls hide a read that is stuck.
+    // GetHealth counts alone, and leaves the devices' counts as they are. No
+    // other request may time out: a device whose DescribeDevice did would be
+    // left out of the inventory, where no stop reaches it.
     std::set<uint64_t> overdue_;
     int device_timeouts_ = 0;
-    std::map<std::string, int> timeouts_by_device_;
+    std::map<std::string, int> timeouts_by_request_;  // "read <device>", "call <device>" or "health"
     const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.
     mutable std::mutex error_mutex_;
@@ -238,24 +240,25 @@ private:
     /**
      * @brief Wait for the reply to `expected_request_id` within the given timeout.
      *
-     * A reply that does not come leaves the session usable unless it is the
-     * last of `timeouts_to_end_` in a row, or `starting`, or outputs are being
-     * made safe (#986). It may still come: a reply to a request that timed out is discarded, here and in a
+     * A reply that does not come leaves the session usable (#986), unless it is
+     * the last of `timeouts_to_end_` in a row, outputs are being made safe, or
+     * `counted_as` is empty: a request none of whose replies may be missed. It may
+     * still come: a reply to a request that timed out is discarded, here and in a
      * later wait. A reply to any other request, and a frame that is not whole
      * when the time is up, end the session.
      *
      * With `starting`, also gives up once `stopping_` is true.
      */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           bool starting, const std::string &device, anolis::deviceprovider::v1::Status_Code &status,
-                           std::string &message, Trace *trace);
+                           bool starting, const std::string &counted_as,
+                           anolis::deviceprovider::v1::Status_Code &status, std::string &message, Trace *trace);
 
     /** @brief One exchange had no reply in time: counts it, and ends the session if it was one too many. */
-    void reply_overdue(uint64_t request_id, int timeout_ms, bool starting, const std::string &device,
+    void reply_overdue(uint64_t request_id, int timeout_ms, const std::string &counted_as,
                        anolis::deviceprovider::v1::Status_Code &status, std::string &message, Trace *trace);
 
-    /** @brief A request for `device` had its reply in time, an error included: its count starts again. */
-    void answered(const std::string &device);
+    /** @brief A request had its reply in time, an error included: its counts start again. */
+    void answered(const std::string &counted_as);
 };
 
 }  // namespace provider

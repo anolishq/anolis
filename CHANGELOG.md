@@ -28,15 +28,19 @@ commit messages only.
 
 - A provider that does not answer one request in time keeps its session (#986).
   That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
-  when 3 device requests in a row go without an answer, or 3 in a row for one
-  device, is the provider marked unavailable, and restarted if its
+  when 3 reads and calls in a row go without an answer, or 3 reads or 3 calls in
+  a row for one device, is the provider marked unavailable, and restarted if its
   `restart_policy` says so. One was enough, and a provider without a restart
-  policy then stayed down until the runtime was restarted. So a provider that
-  hangs is now noticed after 15 s at the default `timeout_ms`, not 5 s.
+  policy then stayed down until the runtime was restarted.
+- A provider that hangs is noticed after 15 s at the default `timeout_ms`, not
+  5 s (#986). In `AUTO`, a tree that calls it fails, and the machine enters
+  `FAULT` and runs its safe state, that much later. Until then each of the tree's
+  calls to it can hold up the tree, and its calls to other providers, for a
+  timeout or two. Choose `timeout_ms` for how long the machine can wait.
   `providers[].controller_loss.executor_failures` sets the number; 1 gives the
   old behaviour. A late reply is discarded.
 - While a software stop, a re-assert of the safe state or a mode change's hooks
-  send their calls, one request without an answer still ends the provider's
+  send their calls, and until startup has run its safe state, one request without an answer still ends the provider's
   session, so the other providers' calls wait no longer for a provider that stops
   answering than they did (#986). One that had stopped answering before, and was
   already unavailable by then, can now hold them up for one timeout.

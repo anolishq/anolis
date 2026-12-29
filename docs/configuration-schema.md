@@ -125,12 +125,13 @@ Per-provider fields:
 
 Controller loss fields:
 
-1. `executor_failures` (int, optional, >= 1, default 3): how many device requests
-   in a row, reads and calls alike, the provider may leave unanswered for
-   `timeout_ms` before the runtime ends its session. They are counted over all its
-   devices, and for each device. Health requests have a count of their own. With
-   1, the first one ends it. One is also enough for `Hello` and `WaitReady`, and
-   while a software stop, a re-assert or a mode change's hooks run.
+1. `executor_failures` (int, optional, >= 1, default 3): how many reads and calls
+   in a row the provider may leave unanswered for `timeout_ms` before the runtime
+   ends its session. They are counted together over all its devices, and reads and
+   calls apart for each device. Health requests have a count of their own. With 1,
+   the first one ends it. One is also enough for every other request (`Hello`,
+   `WaitReady` and discovery), while a software stop, a re-assert or a mode
+   change's hooks run, and until startup has run its safe state.
    See [Provider Supervision](providers.md#provider-supervision).
 
 Restart policy fields:

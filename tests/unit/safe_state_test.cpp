@@ -145,8 +145,6 @@ TEST_F(SafeStateTest, HooksRungRunsDeclaredHooks) {
     EXPECT_TRUE(result.actions[0].success);
 }
 
-// One verdict for the whole rung (#256): a single failed call means the safe
-// state was not achieved, even though the other calls landed.
 // #986: while the ladder runs, one timeout ends a provider's session.
 TEST_F(SafeStateTest, TheLadderTellsTheProvidersTurns) {
     RegisterActuator();
@@ -167,6 +165,8 @@ TEST_F(SafeStateTest, TheLadderTellsTheProvidersTurns) {
     EXPECT_FALSE(turn->making_safe());
 }
 
+// One verdict for the whole rung (#256): a single failed call means the safe
+// state was not achieved, even though the other calls landed.
 TEST_F(SafeStateTest, OneFailedRungCallMeansSafeStateNotAchieved) {
     RegisterActuator();
     safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));

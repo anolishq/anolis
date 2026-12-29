@@ -121,6 +121,9 @@ bool Runtime::initialize(std::string &error) {
         }
     }
 
+    // Until the startup safe state has run, one timeout is enough to give a
+    // provider up (#986): outputs may still be on from the last run.
+    std::optional<provider::MakingSafe::Scope> making_safe(provider_turns_.make_safe());
     if (!init_providers(startup_begin + startup_budget(config_), error)) {
         return false;
     }
@@ -150,6 +153,7 @@ bool Runtime::initialize(std::string &error) {
     update_stop_chain();
 
     apply_startup_outputs();
+    making_safe.reset();
     if (!continue_startup("safety.on_startup")) {
         return false;
     }

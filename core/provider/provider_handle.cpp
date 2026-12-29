@@ -24,6 +24,11 @@
 namespace anolis {
 namespace provider {
 
+namespace {
+// What GetHealth's timeouts are counted under.
+constexpr const char *kHealth = "health";
+}  // namespace
+
 ProviderHandle::ProviderHandle(const std::string &provider_id, const std::string &executable_path,
                                const std::vector<std::string> &args, int timeout_ms, int hello_timeout_ms,
                                int ready_timeout_ms, int shutdown_timeout_ms, std::shared_ptr<ProviderTurn> turn,
@@ -448,10 +453,11 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     // Wait for response with request_id validation. On failure it has already
     // set the message and the transport-class status.
     const bool starting = request.has_hello() || request.has_wait_ready();
-    const std::string device = request.has_call()           ? request.call().device_id()
-                               : request.has_read_signals() ? request.read_signals().device_id()
-                                                            : "";
-    if (!wait_for_response(response, request_id, timeout_to_use, starting, device, status, message, trace)) {
+    const std::string counted_as = request.has_read_signals() ? "read " + request.read_signals().device_id()
+                                   : request.has_call()       ? "call " + request.call().device_id()
+                                   : request.has_get_health() ? kHealth
+                                                              : "";
+    if (!wait_for_response(response, request_id, timeout_to_use, starting, counted_as, status, message, trace)) {
         return false;
     }
 
@@ -468,7 +474,7 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 }
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
-                                       int timeout_ms, bool starting, const std::string &device,
+                                       int timeout_ms, bool starting, const std::string &counted_as,
                                        anolis::deviceprovider::v1::Status_Code &status, std::string &message,
                                        Trace *trace) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
@@ -482,7 +488,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
         if (elapsed_ms >= timeout_ms) {
-            reply_overdue(expected_request_id, timeout_ms, starting, device, status, message, trace);
+            reply_overdue(expected_request_id, timeout_ms, counted_as, status, message, trace);
             return false;
         }
 
@@ -536,7 +542,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                     return false;
                 }
 
-                answered(device);
+                answered(counted_as);
                 return true;
             }
 
@@ -568,7 +574,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
     }
 }
 
-void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool starting, const std::string &device,
+void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, const std::string &counted_as,
                                    anolis::deviceprovider::v1::Status_Code &status, std::string &message,
                                    Trace *trace) {
     status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
@@ -577,12 +583,12 @@ void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool sta
         trace->no_reply = true;
     }
     overdue_.insert(request_id);
-    int in_a_row = ++timeouts_by_device_[device];
-    if (!device.empty()) {
+    int in_a_row = ++timeouts_by_request_[counted_as];
+    if (counted_as != kHealth) {
         in_a_row = std::max(in_a_row, ++device_timeouts_);
     }
     const bool making_safe = turn_->making_safe();
-    if (starting || making_safe || in_a_row >= timeouts_to_end_) {
+    if (counted_as.empty() || making_safe || in_a_row >= timeouts_to_end_) {
         session_healthy_.store(false, std::memory_order_release);
         LOG_ERROR("[" << process_.provider_id() << "] " << message << ", " << in_a_row << " in a row"
                       << (making_safe ? ", while outputs are being made safe" : "") << ": ending the session");
@@ -592,9 +598,9 @@ void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool sta
                  << " in a row that end the session");
 }
 
-void ProviderHandle::answered(const std::string &device) {
-    timeouts_by_device_.erase(device);
-    if (!device.empty()) {
+void ProviderHandle::answered(const std::string &counted_as) {
+    timeouts_by_request_.erase(counted_as);
+    if (counted_as != kHealth) {
         device_timeouts_ = 0;
     }
 }

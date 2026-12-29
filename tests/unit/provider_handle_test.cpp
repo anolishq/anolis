@@ -735,6 +735,31 @@ TEST_F(ProviderTimeoutTest, AnotherDevicesRepliesDoNotHideOneThatIsStuck) {
     handle_.stop();
 }
 
+// Nor do the device's own replies to calls hide that its reads never come back.
+TEST_F(ProviderTimeoutTest, RepliesToCallsDoNotHideReadsThatAreStuck) {
+    ASSERT_TRUE(started(handle_));
+    anolis::values::FunctionSpec function;
+    function.function_id = 1;
+    function.function_name = "set_pwm";
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(handle_.is_available()) << "read " << i;
+        const auto called = handle_.call("dev0", function, {}, [] { return true; });
+        EXPECT_TRUE(called.ok()) << "call " << i;
+        EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    }
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+// A device left out of the inventory for one slow reply would be out of every
+// stop's reach until a restart.
+TEST_F(ProviderTimeoutTest, OneMissedReplyInDiscoveryEndsTheSession) {
+    ASSERT_TRUE(started(handle_));
+    EXPECT_FALSE(handle_.describe_device("dev0").ok());
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
 TEST_F(ProviderTimeoutTest, TimeoutsOfSeveralDevicesCountTogether) {
     ASSERT_TRUE(started(handle_));
     EXPECT_FALSE(handle_.read("dev1", {}).ok());

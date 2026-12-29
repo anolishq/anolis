@@ -151,11 +151,18 @@ protected:
             config.safety.safe_state.hooks.push_back(others.at(0).calls.at(0));
             hooks.before_transition.clear();
         }
+        if (silent_from_startup_) {
+            std::ofstream(rig_.root / "silent") << "1";
+            config.safety.on_startup = anolis::runtime::StartupOutputs::SafeState;
+        }
         runtime_ = std::make_unique<anolis::runtime::Runtime>(config);
         std::string error;
         ASSERT_TRUE(runtime_->initialize(error)) << error;
         ASSERT_TRUE(runtime_->get_mode_manager()->set_mode(RuntimeMode::MANUAL, error)) << error;
         pid_ = std::stoi(fs::directory_iterator(rig_.root / "pids")->path().filename().string());
+        if (silent_from_startup_) {
+            return;
+        }
         ASSERT_EQ(kill(pid_, SIGSTOP), 0);
         if (poll) {  // run() would start it
             runtime_->get_state_cache().start_polling(runtime_->get_provider_registry());
@@ -202,6 +209,7 @@ protected:
     std::unique_ptr<anolis::runtime::Runtime> runtime_;
     pid_t pid_ = 0;
     int executor_failures_ = 3;
+    bool silent_from_startup_ = false;
 };
 
 TEST_F(SilentProviderTest, FaultHooksOfTheOthersWaitOneTimeout) {
@@ -234,6 +242,16 @@ TEST_F(SilentProviderTest, AStopWaitsOneTimeoutWithAReadInProgress) {
     const long after = other_called_after([&] { runtime_->get_safe_state().trigger("test"); });
     EXPECT_GE(after, 0) << "other0 had no call";
     EXPECT_LT(after, 1500);
+}
+
+// Startup reads every device before it runs the safe state: a provider that
+// answered discovery and nothing since holds the others up for one timeout.
+TEST_F(SilentProviderTest, TheStartupSafeStateWaitsOneTimeout) {
+    silent_from_startup_ = true;
+    const long after = other_called_after([&] { start("anolis-986-startup", Path::Stop); });
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_GE(after, 900) << "control: startup waited for bread0";
+    EXPECT_LT(after, 1900);
 }
 
 // controller_loss.executor_failures reaches the session.

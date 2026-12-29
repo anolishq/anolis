@@ -79,7 +79,8 @@ Behavior:
    `controller_loss.executor_failures` device requests in a row (3 by default)
    have gone unanswered, over all its devices or for one of them (#986). While a
    software stop, a re-assert of the safe state or a mode change's hooks send
-   their calls, one is enough: the other providers' calls wait for it. A device
+   their calls, and until startup has run its safe state, one is enough: the other
+   providers' calls wait for it. One is also enough in discovery. A device
    whose reading got no answer is unavailable until the next good one. That is not
    a device loss, but a device that carries `safety.stop_chain.status` makes the
    stop chain `unknown`. A reply that comes late is discarded, and does not start

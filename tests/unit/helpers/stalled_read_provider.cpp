@@ -1,4 +1,5 @@
-// Answers Hello and GetHealth, and never answers ReadSignals: a provider whose
+// Answers Hello, GetHealth and every call, never DescribeDevice, and never
+// ReadSignals: a provider whose
 // read is stuck, so a test can hold the session the way a hung bus call does
 // (#411). What a read's first signal id says makes it answer otherwise (#986):
 // "answer" at once, "late:<ms>" after that long, "error:<ms>" with an error
@@ -78,6 +79,17 @@ int main() {
                                     : "";
         if (request.has_read_signals() && how.empty()) {
             continue;  // stuck: never answers
+        }
+        if (request.has_describe_device()) {
+            continue;
+        }
+        if (request.has_call()) {
+            anolis::deviceprovider::v1::Response done;
+            done.set_request_id(request.request_id());
+            done.mutable_status()->set_code(anolis::deviceprovider::v1::Status_Code_CODE_OK);
+            done.mutable_call()->set_device_id(request.call().device_id());
+            write_response(done);
+            continue;
         }
         if (const auto colon = how.find(':'); colon != std::string::npos) {
             std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(how.substr(colon + 1))));
