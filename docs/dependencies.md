@@ -49,6 +49,16 @@ Rules:
   refusals included.
 - Releases 0.2.0 to 0.18.0 used a broader rule without those exceptions. The
   changelog entries that cite this document mean that rule.
+- The changelog entry comes in the same pull request as the change. CI fails a
+  pull request that touches `core/`, `tools/` or `schemas/` and not
+  `CHANGELOG.md`. If nothing a user can see changes (a refactor, a comment, a
+  test), add the `no-changelog` label, or ask a maintainer for it. If the check
+  has already failed, add the label, wait for the run to finish and choose
+  "Re-run failed jobs": that runs only the jobs that failed and `ok`. The check
+  does not read the entry, so whether it is complete is for review. It passes
+  every pull request Renovate opens. When Renovate updates something a user can
+  notice, such as the anolis-telemetry-export version that `install.sh` installs,
+  add the entry by hand.
 
 ### What anolis 1.0.0 requires
 
@@ -74,14 +84,14 @@ SDKs reach 1.0 separately, after they adopt controller-loss
 
 ## CI Lane Tiers
 
-- **Required PR lanes**: the `ok` job in the CI workflow gates formatting, Python lint/type, UI/runtime contracts
+- **Required PR lanes**: the `ok` job in the CI workflow gates the changelog entry, formatting, Python lint/type, UI/runtime contracts
   (runtime HTTP, machine profile, telemetry), shell tests, observability, docs, version-sync, clang-tidy on changed lines,
   the provider-compat lane (which runs the Python integration and scenario tests, excluding those marked stress or slow, and the recorded behaviour), ThreadSanitizer, and core build/test matrix lanes (Linux x64 strict and no-automation, Linux ARM64 strict, Windows x64 strict). Windows x64
   no-automation runs on `main` only; a CI failure on `main` opens a `ci-main` issue like the extended lanes do.
 - **Merge queue**: PRs merge to `main` through a merge queue, set by anolishq/.github's
   `scripts/apply-branch-protection.sh`. A PR need not be up to date with `main`: the queue tests it merged onto the
   latest `main`, runs the CI workflow on that (`merge_group`), and merges once `ok` passes. Clang-tidy and the
-  `main`-only lanes do not run in the queue. Queue a PR with auto-merge (`gh pr merge --auto`); the queue squashes.
+  `main`-only lanes do not run in the queue, and neither does the changelog check, which needs a pull request. Queue a PR with auto-merge (`gh pr merge --auto`); the queue squashes.
 - **Advisory lanes**: optional non-blocking lanes may be added as needed.
 - **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan), coverage, valgrind and fuzz run
   through `extended.yml` and `hardening.yml` on each push to `main` (path-filtered), nightly at 01:30 UTC and on

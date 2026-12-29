@@ -145,6 +145,34 @@ jobs:
             markdown:
               - '**/*.md'
 
+  changelog:
+    # Adding the label starts no run of its own: a run for `labeled` would cancel
+    # this one and build everything again, or skip the builds and report a green
+    # `ok` without them. "Re-run failed jobs" runs only what failed and `ok`, and
+    # the script reads the labels as they are then.
+    name: Changelog entry
+    # A merge group and a push to main have no pull request to judge.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The merge commit and its parents: the script compares it with main.
+          fetch-depth: 2
+
+      - name: Require a changelog entry or the no-changelog label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: .github/scripts/require-changelog-entry.sh
+
   docs:
     name: Docs
     needs: [changes]
@@ -253,7 +281,7 @@ jobs:
       - name: ShellCheck
         # shellcheck is static analysis (arch-independent) — run it once, on x64.
         if: matrix.os == 'ubuntu-24.04'
-        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh .ci/check-minimum-os.sh .ci/check-hardening.sh
+        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh .ci/check-minimum-os.sh .ci/check-hardening.sh .github/scripts/require-changelog-entry.sh
 
       - name: BATS smoke tests
         run: bats tests/shell/
@@ -689,6 +717,7 @@ jobs:
     if: always()
     needs:
       - changes
+      - changelog
       - format-check
       - python-lint
       - python-typecheck
