@@ -121,6 +121,9 @@ bool Runtime::initialize(std::string &error) {
         }
     }
 
+    // Until the startup safe state has run, one timeout is enough to give a
+    // provider up (#986): outputs may still be on from the last run.
+    std::optional<provider::MakingSafe::Scope> making_safe(provider_turns_.make_safe());
     if (!init_providers(startup_begin + startup_budget(config_), error)) {
         return false;
     }
@@ -150,6 +153,7 @@ bool Runtime::initialize(std::string &error) {
     update_stop_chain();
 
     apply_startup_outputs();
+    making_safe.reset();
     if (!continue_startup("safety.on_startup")) {
         return false;
     }
@@ -220,6 +224,7 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     safe_state_controller_ =
         std::make_unique<control::SafeStateController>(*registry_, *call_router_, provider_registry_, config_.safety);
     call_router_->set_actuation_latch(safe_state_controller_.get());
+    safe_state_controller_->set_provider_turns(&provider_turns_);
     // The ladder leaves out a device the device-loss latch holds for a
     // transport loss: its return re-asserts the safe state (#679).
     safe_state_controller_->set_unreachable_probe([this](const std::string &handle) {
@@ -271,6 +276,12 @@ bool Runtime::init_core_services(std::string & /*error*/) {
     return true;
 }
 
+std::shared_ptr<provider::ProviderHandle> Runtime::make_provider(const provider::ProviderConfig &config) {
+    return std::make_shared<provider::ProviderHandle>(
+        config.id, config.command, config.args, config.timeout_ms, config.hello_timeout_ms, config.ready_timeout_ms,
+        config_.runtime.shutdown_timeout_ms, provider_turns_.for_id(config.id), config.executor_failures);
+}
+
 bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std::string &error) {
     // Start all providers and discover. They share what is left of the startup
     // budget, so a start that cannot make it ends at the deadline (#754).
@@ -282,10 +293,7 @@ bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std
         LOG_INFO("[Runtime] Starting provider: " << provider_config.id);
         LOG_DEBUG("[Runtime]   Command: " << provider_config.command);
 
-        auto provider = std::make_shared<provider::ProviderHandle>(
-            provider_config.id, provider_config.command, provider_config.args, provider_config.timeout_ms,
-            provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms,
-            provider_turns_.for_id(provider_config.id));
+        auto provider = make_provider(provider_config);
 
         provider->abandon_start_when(&SignalHandler::is_shutdown_requested);
         const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
@@ -784,6 +792,8 @@ bool Runtime::init_automation(std::string &error) {
             mode_manager_->on_before_mode_change([this, before_hooks, hook_mode_matches, warn_estop_hook_not_driven](
                                                      automation::RuntimeMode prev, automation::RuntimeMode next,
                                                      std::string &hook_error) {
+                // The others' hooks wait for a provider that does not answer once (#986).
+                const auto making_safe = provider_turns_.make_safe();
                 std::size_t held = 0;
                 for (const auto &hook : before_hooks) {
                     if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
@@ -843,6 +853,8 @@ bool Runtime::init_automation(std::string &error) {
         if (!after_hooks.empty()) {
             mode_manager_->on_mode_change([this, after_hooks, hook_mode_matches, warn_estop_hook_not_driven](
                                               automation::RuntimeMode prev, automation::RuntimeMode next) {
+                // The others' hooks wait for a provider that does not answer once (#986).
+                const auto making_safe = provider_turns_.make_safe();
                 std::size_t held = 0;
                 for (const auto &hook : after_hooks) {
                     if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
@@ -1630,10 +1642,7 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // provider handle only after restart timeout checks and ownership
     // validation pass. Failures deliberately leave the current unavailable entry
     // in place so supervision can continue retrying against the same provider ID.
-    auto provider = std::make_shared<provider::ProviderHandle>(
-        provider_id, provider_config.command, provider_config.args, provider_config.timeout_ms,
-        provider_config.hello_timeout_ms, provider_config.ready_timeout_ms, config_.runtime.shutdown_timeout_ms,
-        provider_turns_.for_id(provider_id));
+    auto provider = make_provider(provider_config);
 
     // Nothing else holds this handle until it is published, so a replacement
     // the attempt refuses is stopped and reaped by its destructor when this

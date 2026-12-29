@@ -49,6 +49,14 @@ public:
     /** @brief Read one complete length-prefixed frame from the provider. */
     bool read_frame(std::vector<uint8_t> &out, int timeout_ms = -1);
 
+    /**
+     * @brief Whether the last failed read_frame() had taken part of a frame.
+     *
+     * The bytes after it are then no longer the start of a frame, so nothing
+     * read later can be trusted.
+     */
+    bool stopped_mid_frame() const { return mid_frame_; }
+
     /** @brief Wait for provider stdout to become readable within a timeout. */
     bool wait_for_data(int timeout_ms);
 
@@ -65,6 +73,7 @@ private:
     PipeHandle stdin_write_;
     PipeHandle stdout_read_;
     std::string error_;
+    bool mid_frame_ = false;
 
     /** @brief Read exactly `n` bytes or fail with EOF/error/timeout. */
     bool read_exact(uint8_t *buf, size_t n, int timeout_ms = -1);

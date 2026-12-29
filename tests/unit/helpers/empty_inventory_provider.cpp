@@ -21,7 +21,8 @@
 // motor0_off holds "stale", motor0 is reported instead, with stale quality, and
 // while it holds "internal" its read fails CODE_INTERNAL, as a reply that does
 // not decode. While <dir>/hold_read exists, a read creates <dir>/reading and
-// waits, up to 10 s, so a test can keep the session busy (#1004).
+// waits, up to 10 s, so a test can keep the session busy (#1004). While
+// <dir>/silent exists, it answers no read, no call and no GetHealth (#986).
 // With `--slow-ready-when <path>`, while that file exists it waits 6 s before
 // answering WaitReady, so a test can hold a restart in flight (#557);
 // `--ready-delay-ms <n>` makes that wait n ms instead, and without
@@ -347,6 +348,10 @@ int main(int argc, char **argv) {
             } else {
                 log << "call " << request.call().device_id() << "/" << request.call().function_id() << "\n";
             }
+        }
+        if (!stop_chain_dir.empty() && std::filesystem::exists(std::filesystem::path(stop_chain_dir) / "silent") &&
+            (request.has_read_signals() || request.has_call() || request.has_get_health())) {
+            continue;
         }
         adpp::Response response;
         response.set_request_id(request.request_id());

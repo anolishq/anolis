@@ -73,7 +73,21 @@ providers:
 
 Behavior:
 
-1. Crash/unresponsive provider is marked unavailable.
+1. A provider that crashes, closes its pipe or sends a damaged reply is marked
+   unavailable at once. One that does not answer a request within `timeout_ms`
+   fails that request and keeps its session, until
+   `controller_loss.executor_failures` reads and calls in a row (3 by default)
+   have gone unanswered, over all its devices or for one device's reads or its
+   calls (#986). While a software stop, a re-assert of the safe state or a mode
+   change's hooks send their calls, and until startup has run its safe state,
+   one is enough: the other providers' calls wait for it. One is also enough in
+   discovery. A device whose reading got no answer is unavailable until the next
+   good one. That is not a device loss, but a device that carries
+   `safety.stop_chain.status` makes the stop chain `unknown`. A reply that comes
+   late is discarded, and does not start the count again. A call that timed out
+   may still have been carried out, and a tree sends a failed call again: for
+   one that is not safe to repeat, such as a dose, set `timeout_ms` longer than
+   it takes, or `executor_failures: 1`.
 2. Runtime applies backoff then attempts restart. Each restart stops the old
    process before it starts the new one. The stop first waits for any request
    already in flight to the old process to finish, which can take up to twice

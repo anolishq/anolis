@@ -485,6 +485,10 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
 
 EstopResult SafeStateController::run_ladder(const std::string *only_device, const AbsentDevices *absent,
                                             bool skip_lost) {
+    std::optional<provider::MakingSafe::Scope> making_safe;
+    if (provider_turns_ != nullptr) {
+        making_safe.emplace(provider_turns_->make_safe());
+    }
     const auto wanted = [only_device](const std::string &handle) {
         return only_device == nullptr || handle == *only_device;
     };

@@ -396,6 +396,24 @@
         },
         "restart_policy": {
           "$ref": "#/$defs/restart_policy"
+        },
+        "controller_loss": {
+          "$ref": "#/$defs/controller_loss"
+        }
+      },
+      "additionalProperties": true
+    },
+    "controller_loss": {
+      "title": "Controller loss",
+      "description": "When the runtime gives up on a provider that does not answer.",
+      "type": "object",
+      "properties": {
+        "executor_failures": {
+          "title": "Missed replies allowed",
+          "description": "How many reads and calls in a row, over all its devices or for one device's reads or calls, the provider may leave unanswered for timeout_ms before the runtime ends its session, at least 1. With 1, the first one ends it.",
+          "type": "integer",
+          "minimum": 1,
+          "default": 3
         }
       },
       "additionalProperties": true
