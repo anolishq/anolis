@@ -36,11 +36,16 @@ services:
       - INFLUX_ORG=${INFLUXDB_ORG}
       - INFLUX_BUCKET=${INFLUXDB_BUCKET}
       - INFLUX_TOKEN=${INFLUXDB_TOKEN}
+    volumes_from:
+      - influxdb:ro
     entrypoint: ["uv", "run", "--frozen", "--extra", "dev", "pytest", "-p", "no:cacheprovider"]
     command: ["tests/observability"]
 
   influxdb:
     container_name: !reset null
+    environment:
+      - INFLUXD_STORAGE_CACHE_SNAPSHOT_WRITE_COLD_DURATION=10s
+      - INFLUXD_STORAGE_COMPACT_FULL_WRITE_COLD_DURATION=10s
     ports: !override
       - "127.0.0.1::8086"
     volumes: !reset []

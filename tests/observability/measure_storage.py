@@ -33,7 +33,7 @@ import requests
 from tests.observability.harness import Influx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "telemetry-storage"))
-import telemetry_storage as rows  # noqa: E402
+import telemetry_storage as rows  # type: ignore[import-not-found]  # noqa: E402
 
 ENGINE = Path("/var/lib/influxdb2/engine")
 SETTINGS = ("storage-cache-snapshot-write-cold-duration", "storage-compact-full-write-cold-duration")

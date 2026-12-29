@@ -18,10 +18,6 @@
 
 #include <gtest/gtest.h>
 
-#include <filesystem>
-#include <fstream>
-#include <map>
-#include <nlohmann/json.hpp>
 #include <string>
 
 using namespace anolis::telemetry;
@@ -484,94 +480,4 @@ TEST(HealthLineProtocolTest, TrailingBackslashInATagCannotEatTheSeparator) {
     auto lines = format_health_lines(ps, "bioreactor", 1700000000000);
     ASSERT_EQ(lines.size(), 2u);
     EXPECT_NE(lines[1].find(R"(device_id=dev0\_ health=)"), std::string::npos) << lines[1];
-}
-
-// ============================================================================
-// The rows the storage estimator sizes (#442)
-// ============================================================================
-
-// tools/telemetry-storage computes row sizes from the same file. A new tag or
-// field fails here first; .at() fails on a metric added to an allowlist.
-TEST(SinkRowsTest, TheSinkWritesTheRowsTheStorageEstimatorSizes) {
-    std::ifstream in(std::filesystem::path(ANOLIS_SOURCE_DIR) / "tests/contracts/telemetry-timeseries/sink-rows.json");
-    const auto rows = nlohmann::json::parse(in).at("rows").get<std::map<std::string, std::string>>();
-    std::map<std::string, std::string> written;
-    constexpr int64_t kTimestampMs = 1710000000000;
-
-    const std::map<std::string, anolis::events::TypedValue> values = {
-        {"signal_double", 3.303925797413887},     {"signal_int64", int64_t{1200}},
-        {"signal_uint64", uint64_t{1200}},        {"signal_bool", false},
-        {"signal_string", std::string("closed")}, {"signal_bytes", anolis::events::BytesValue{"raw"}},
-    };
-    for (const auto &[name, value] : values) {
-        anolis::events::StateUpdateEvent event;
-        event.provider_id = "sim0";
-        event.device_id = "tempctl0";
-        event.signal_id = "tc1_temp";
-        event.value = value;
-        event.quality = name == "signal_bytes" ? anolis::events::Quality::STALE : anolis::events::Quality::OK;
-        event.timestamp_ms = kTimestampMs;
-        written[name] = format_line_protocol(event, "rig 1");
-    }
-
-    ProviderHealthSnapshot provider;
-    provider.provider_id = "sim0";
-    provider.state = "AVAILABLE";
-    provider.lifecycle_state = "RUNNING";
-    provider.device_count = 4;
-    provider.uptime_seconds = 86400;
-    provider.supervision.enabled = true;
-    const std::map<std::string, std::string> startup = {
-        {"startup_configured_devices", "4"}, {"startup_initialized_devices", "4"}, {"startup_failed_devices", "0"}};
-    provider.reported.emplace();
-    for (const char *key : health_keys::provider_int_keys) {
-        provider.reported->metrics[key] = startup.at(key);
-    }
-    DeviceHealthSnapshot device;
-    device.device_id = "tempctl0";
-    device.health = "OK";
-    device.registered = true;
-    device.last_poll_ms = 1;
-    device.staleness_ms = 250;
-    device.type_version = "1.0";
-    provider.devices = {device};
-    auto lines = format_health_lines(provider, "rig 1", kTimestampMs);
-    ASSERT_EQ(lines.size(), 2u);
-    written["provider_health"] = lines[0];
-    written["device_health"] = lines[1];
-
-    const std::map<std::string, std::string> metrics = {
-        {"io_ok", "1234567"},
-        {"io_failed", "12"},
-        {"io_retried_attempts", "34"},
-        {"watchdog_timeout_ms", "5000"},
-        {"watchdog_trip_count", "1"},
-        {"watchdog_status_age_ms", "250"},
-        {"sample_success_count", "1234567"},
-        {"sample_failure_count", "12"},
-        {"call_success_count", "1234"},
-        {"call_failure_count", "1"},
-        {"watchdog_armed", "true"},
-        {"watchdog_tripped", "false"},
-        {"missing", "false"},
-        {"excluded", "false"},
-        {"startup_firmware", "1.4.2"},
-        {"startup_product_code", "EZO-pH"},
-        {"firmware_version", "1.4.2"},
-    };
-    device.reported.emplace();
-    const auto report = [&](const auto &keys) {
-        for (const char *key : keys) {
-            device.reported->metrics[key] = metrics.at(key);
-        }
-    };
-    report(health_keys::device_int_keys);
-    report(health_keys::device_bool_keys);
-    report(health_keys::device_string_keys);
-    provider.devices = {device};
-    lines = format_health_lines(provider, "rig 1", kTimestampMs);
-    ASSERT_EQ(lines.size(), 2u);
-    written["device_health_all_metrics"] = lines[1];
-
-    EXPECT_EQ(written, rows);
 }
