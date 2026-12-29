@@ -277,7 +277,6 @@ def simulator_example(
 @pytest.mark.timeout(120)
 @pytest.mark.parametrize("check", simulator_example_suite.CHECKS)
 def test_simulator_example(simulator_example: simulator_example_suite.SimulatorExample, check) -> None:
-    assert simulator_example.start(wait_for_ready=True, provider_id="sim0", min_device_count=1)
     check(simulator_example)
 
 
@@ -288,7 +287,6 @@ def test_simulator_example_check_catches_a_broken_tree(
     simulator_example: simulator_example_suite.SimulatorExample, tmp_path: Path, function: str
 ) -> None:
     simulator_example_suite.break_function(tmp_path, function)
-    assert simulator_example.start(wait_for_ready=True, provider_id="sim0", min_device_count=1)
     with pytest.raises(AssertionError, match="not reached: 30 C in closed mode"):
         simulator_example_suite.check_follows_parameter(simulator_example)
 
@@ -306,6 +304,20 @@ def test_simulator_example_checks_clean(
         assert result.returncode == 0, result.stdout
         assert "Config valid" in result.stdout
         assert "[WARN]" not in result.stdout and "[ERROR]" not in result.stdout, result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(60)
+def test_snippets_that_name_the_example_tree_load(
+    simulator_example: simulator_example_suite.SimulatorExample, runtime_exe: Path, tmp_path: Path
+) -> None:
+    failures = {}
+    for config in simulator_example_suite.configs_from_snippets(tmp_path):
+        command = [str(runtime_exe), "--check-config", str(config)]
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        if result.returncode != 0:
+            failures[config.name] = result.stdout.splitlines()[-1]
+    assert not failures
 
 
 @pytest.mark.integration

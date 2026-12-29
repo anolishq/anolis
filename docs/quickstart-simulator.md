@@ -178,16 +178,28 @@ curl -s -X POST http://127.0.0.1:8080/v0/parameters \
   -H 'Content-Type: application/json' -d '{"name": "temp_setpoint", "value": 45}'
 ```
 
-`setpoint` goes up in steps, 10 °C above the reading at most, and `tc1_temp`
-reaches 45 within about ten seconds.
+`setpoint` climbs with the reading: about once a second the tree asks for
+10 °C above it, until it can ask for 45. `tc1_temp` reaches 45 within about ten
+seconds.
 
 The tree sets the controller to `closed` because a setpoint does nothing on this
 device otherwise. It starts in `open` mode, where `set_setpoint` is accepted and
 stored but only `set_relay` turns the heat on or off. In `closed` mode the
 device switches the relays itself to hold the setpoint, and refuses `set_relay`.
 
-To stop, go back to `MANUAL`: the tree stops, and the device goes on holding the
-last setpoint. `FAULT` instead of `MANUAL` also turns the heat off.
+Turn the heat off by going to `FAULT`:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/v0/mode \
+  -H 'Content-Type: application/json' -d '{"mode": "FAULT"}'
+```
+
+The tree stops and the fault hook in the config switches both relays off.
+`control_mode` is `open` again and `tc1_temp` falls. To go on, switch to `MANUAL`
+and then to `AUTO`.
+
+Going from `AUTO` to `MANUAL` instead stops only the tree. The device stays in
+`closed` mode and goes on heating to the last setpoint.
 
 `examples/automation/temperature-ramp.xml` explains the tree in its first
 comment. Change it, run `--check-config` again, and restart the runtime.

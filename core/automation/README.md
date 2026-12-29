@@ -101,7 +101,14 @@ Enable automation in `examples/anolis-runtime.yaml`:
 automation:
   enabled: true
   behavior_tree: automation/temperature-ramp.xml
+  parameters:
+    - name: temp_setpoint
+      type: double
+      default: 30.0
 ```
+
+The runtime refuses `AUTO` without a fault hook, and this tree heats `tempctl0`:
+copy the hook and the `safety` block from `examples/automation/anolis-runtime.yaml`.
 
 ## References
 
