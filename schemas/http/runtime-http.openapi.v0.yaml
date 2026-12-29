@@ -2092,7 +2092,7 @@ components:
             name or it is only set while automation runs.
         cause:
           type: string
-          enum: [unknown_device, device_absent, device_unverified, unknown_function, not_allowed_in_auto, invalid_arguments, unknown_signal]
+          enum: [unknown_device, device_absent, device_unverified, unknown_function, not_allowed_in_auto, invalid_arguments, unknown_signal, signal_not_polled]
           description: >-
             unknown_device: the provider lists no such device. device_absent:
             the provider reports the device unreachable, such as one on a bus
@@ -2107,7 +2107,8 @@ components:
             or signal. not_allowed_in_auto: the function's allowed_modes leaves
             out AUTO, so the runtime refuses every call automation makes to it.
             invalid_arguments: the function does not take the
-            arguments given.
+            arguments given. signal_not_polled: the device has the signal, but
+            its provider gives it no poll hint, so the runtime does not poll it.
         message:
           type: string
           description: The reason in words. Read cause, not this, in a program.
