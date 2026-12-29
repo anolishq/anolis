@@ -114,5 +114,8 @@ replies, the events a client sees and what the provider is asked for with the
 files in `tests/recording/golden/`. CI runs it on Linux only. It needs the runtime
 and the `scripted_provider` target from the same build, and no provider-sim.
 
+The same command also checks, in about 7 s, what a failed `POST /v0/call` says
+about whether the call may have run, against the provider's own log.
+
 A change that means to alter behaviour runs it once more with `--record` and
 commits the new files, so the review shows what changed for a client.

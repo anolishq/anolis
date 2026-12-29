@@ -609,6 +609,10 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
             error = "Provider ready_timeout_ms must be >= 1000ms";
             return false;
         }
+        if (provider.executor_failures < 1) {
+            error = "Provider '" + provider.id + "' controller_loss.executor_failures must be >= 1";
+            return false;
+        }
 
         // Validate restart policy
         if (provider.restart_policy.enabled) {
@@ -1019,9 +1023,9 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                     error = "'" + provider_path + "' must be a map";
                     return false;
                 }
-                warn_unknown_keys(
-                    provider_node, provider_path,
-                    {"id", "command", "args", "timeout_ms", "hello_timeout_ms", "ready_timeout_ms", "restart_policy"});
+                warn_unknown_keys(provider_node, provider_path,
+                                  {"id", "command", "args", "timeout_ms", "hello_timeout_ms", "ready_timeout_ms",
+                                   "restart_policy", "controller_loss"});
 
                 provider::ProviderConfig provider;
 
@@ -1052,6 +1056,17 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
 
                 if (provider_node["ready_timeout_ms"]) {
                     provider.ready_timeout_ms = provider_node["ready_timeout_ms"].as<int>();
+                }
+
+                if (provider_node["controller_loss"]) {
+                    const auto &loss = provider_node["controller_loss"];
+                    if (!ensure_mapping(loss, provider_path + ".controller_loss", error)) {
+                        return false;
+                    }
+                    warn_unknown_keys(loss, provider_path + ".controller_loss", {"executor_failures"});
+                    if (loss["executor_failures"]) {
+                        provider.executor_failures = loss["executor_failures"].as<int>();
+                    }
                 }
 
                 // Restart policy is nested because its defaults and validation

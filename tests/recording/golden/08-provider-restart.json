@@ -459,6 +459,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "NOT_FOUND",
      "message": "Device not found in registry"
@@ -484,6 +485,7 @@
     "function_id": 1,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"

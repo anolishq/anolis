@@ -113,7 +113,8 @@ struct Provider : provider::Provider {
         return provider::to_samples(r);
     }
     // As ProviderHandle does: the arguments converted to the provider's wire
-    // values, which the router did before #1101; nothing is sent.
+    // values, which the router did before #1101, and a reply with one result,
+    // converted by the codec; nothing is sent.
     provider::Result<provider::Done> call(const std::string &, const values::FunctionSpec &,
                                           const std::map<std::string, values::Value> &args,
                                           const provider::DispatchCheck &may_dispatch) override {
@@ -124,7 +125,9 @@ struct Provider : provider::Provider {
         for (const auto &[name, value] : args) {
             wire.emplace(name, provider::to_proto_value(value));
         }
-        return provider::Done{};
+        adpp::CallResponse r;
+        (*r.mutable_results())["accepted"].set_bool_value(true);
+        return provider::to_done(r);
     }
     provider::Result<provider::ProviderReport> health(std::optional<std::chrono::milliseconds>) override {
         return provider::ExchangeError{values::Status::Unavailable, "no health in the benchmark"};
@@ -158,14 +161,16 @@ struct Provider : provider::Provider {
 // poll targets were kept per inventory (#1131): each copied every device's
 // targets, a vector and per device its signal ids, 6 of them too long for the
 // short-string buffer; the read after a call now finds its device's in place.
+// execute_call rose by 3 when a call began returning the provider's results
+// (#722): 1 holds the one result natively, 2 are this file's protobuf reply.
 struct Expected {
     const char *operation;
     int devices;
     double allocations;
 };
 constexpr std::array kExpected = {
-    Expected{"execute_call", 1, 111}, Expected{"refused_call", 1, 11},   Expected{"read_signal", 1, 1},
-    Expected{"poll_once", 1, 91},     Expected{"execute_call", 64, 111}, Expected{"refused_call", 64, 11},
+    Expected{"execute_call", 1, 114}, Expected{"refused_call", 1, 11},   Expected{"read_signal", 1, 1},
+    Expected{"poll_once", 1, 91},     Expected{"execute_call", 64, 114}, Expected{"refused_call", 64, 11},
     Expected{"read_signal", 64, 1},   Expected{"poll_once", 64, 5641},
 };
 

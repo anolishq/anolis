@@ -57,7 +57,9 @@ ProviderTurn::Held::~Held() {
     }
 }
 
-ProviderTurn::ProviderTurn() { annotate_create(&tsan_tag_); }
+ProviderTurn::ProviderTurn(std::shared_ptr<const MakingSafe> making_safe) : making_safe_(std::move(making_safe)) {
+    annotate_create(&tsan_tag_);
+}
 
 ProviderTurn::~ProviderTurn() { annotate_destroy(&tsan_tag_); }
 

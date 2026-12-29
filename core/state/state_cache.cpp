@@ -22,13 +22,20 @@
 #include "events/event_emitter.hpp"
 #include "logging/logger.hpp"
 #include "provider/value_codec.hpp"
+#include "state/device_loss_book.hpp"
 
 namespace anolis {
 namespace state {
 
 namespace {
 constexpr auto kOutageLogInterval = std::chrono::seconds(30);
-}
+constexpr auto kReadFailureLogInterval = std::chrono::seconds(60);
+// Different messages one device can have logged at once within an interval. A
+// message with a value in it differs on every read, and must not defeat the limit.
+constexpr size_t kMaxReadFailureMessages = 4;
+// An outage this long has its return logged even if none of its failures were.
+constexpr auto kLongReadOutage = std::chrono::seconds(10);
+}  // namespace
 
 // CachedSignalValue methods
 bool CachedSignalValue::is_stale(std::chrono::milliseconds timeout, std::chrono::system_clock::time_point now) const {
@@ -50,14 +57,16 @@ std::chrono::milliseconds CachedSignalValue::age(std::chrono::system_clock::time
 }
 
 // StateCache implementation
-StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms, bool (*shutting_down)())
+StateCache::StateCache(const registry::DeviceRegistry &registry, int poll_interval_ms, bool (*shutting_down)(),
+                       std::chrono::steady_clock::time_point (*read_log_clock)())
     : registry_(registry),
       event_emitter_(nullptr),
       polling_active_(false),
       initialized_(false),
       preinit_poll_warning_emitted_(false),
       poll_interval_(poll_interval_ms),
-      shutting_down_(shutting_down != nullptr ? shutting_down : [] { return false; }) {}
+      shutting_down_(shutting_down != nullptr ? shutting_down : [] { return false; }),
+      read_log_clock_(read_log_clock != nullptr ? read_log_clock : [] { return std::chrono::steady_clock::now(); }) {}
 
 StateCache::~StateCache() { stop_polling(); }
 
@@ -99,8 +108,11 @@ void StateCache::set_device_reachability_sink(DeviceReachabilitySink sink) {
     device_reachability_sink_ = std::move(sink);
 }
 
+void StateCache::set_device_loss_book(DeviceLossBook *book) { loss_book_ = book; }
+
 bool StateCache::initialize() {
     std::unordered_map<std::string, DeviceState> new_device_states;
+    std::vector<std::string> handles;
 
     // An empty state for each polled device of the published inventory.
     const auto targets = poll_targets();
@@ -109,6 +121,7 @@ bool StateCache::initialize() {
         state.device_handle = config.provider_id + "/" + config.device_id;
         state.provider_available = true;
         state.last_poll_time = std::chrono::system_clock::now();
+        handles.push_back(state.device_handle);
         new_device_states[state.device_handle] = std::move(state);
     }
 
@@ -116,6 +129,9 @@ bool StateCache::initialize() {
         std::lock_guard<std::mutex> lock(mutex_);
         device_states_ = std::move(new_device_states);
         provider_outage_log_state_.clear();
+        if (loss_book_ != nullptr) {
+            loss_book_->initialize(handles);
+        }
     }
 
     initialized_.store(true, std::memory_order_release);
@@ -157,6 +173,7 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
 
     // A fresh state for each of this provider's polled devices
     size_t new_device_count = 0;
+    std::vector<std::string> listed;
 
     for (const auto &device : devices) {
         // Only process devices from the specified provider
@@ -191,7 +208,11 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
                 state.unavailable_emitted = prior.unavailable_emitted;
                 state.loss_was_transport = prior.loss_was_transport;
                 device_states_[state.device_handle] = state;
+                if (loss_book_ != nullptr) {
+                    loss_book_->listed(state.device_handle);
+                }
             }
+            listed.push_back(state.device_handle);
         }
     }
 
@@ -226,6 +247,9 @@ void StateCache::rebuild_poll_configs(const std::string &provider_id,
                 }
             }
         }
+        if (loss_book_ != nullptr) {
+            loss_book_->drop_unlisted(provider_id, listed, shutting_down);
+        }
     }
 
     // Outside the lock, as in poll_device (#285).
@@ -250,6 +274,9 @@ void StateCache::mark_provider_lost(const std::string &provider_id) {
         if (!shutting_down && !state.unavailable_emitted) {
             state.unavailable_emitted = true;
             emit_device_availability(provider_id, handle.substr(prefix.size()), false);
+        }
+        if (loss_book_ != nullptr) {
+            loss_book_->provider_lost(handle, shutting_down);
         }
     }
 }
@@ -367,6 +394,9 @@ void StateCache::poll_provider(const std::string &provider_id, const std::vector
                     if (!shutting_down && !state_it->second.unavailable_emitted) {
                         state_it->second.unavailable_emitted = true;
                         emit_device_availability(cfg->provider_id, cfg->device_id, false);
+                    }
+                    if (loss_book_ != nullptr) {
+                        loss_book_->provider_lost(handle, shutting_down);
                     }
                 }
             }
@@ -524,21 +554,23 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         if (shutting_down) {
             LOG_DEBUG("[StateCache] ReadSignals failed for " << device_id << " during shutdown: " << failure.message);
         } else {
-            LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << failure.message);
+            log_read_failure(provider_id, device_id, failure.message);
         }
 
         // In-band or out-of-band? An in-band failure means the PROVIDER
         // answered and reported that the DEVICE did not -- the session stays
         // healthy. An out-of-band failure means the provider itself did not
-        // answer (hung, crashed, pipe broken) and the handle has marked its
-        // session unhealthy. Only the first is a device loss. The second is
+        // answer: it crashed or its pipe broke, and the handle has marked its
+        // session unhealthy, or it said nothing in time, which one time or two
+        // leaves the session usable (`no_reply`, #986). Only the first is a
+        // device loss. The second is
         // provider loss, the same event `mark_provider_devices_unavailable`
         // handles when the poll loop notices it first, and it is reported the
         // same way: the device goes unavailable, the sink is not told. Devices
         // did not lose power because their provider did, and a supervised
         // restart must not force an operator re-arm. This keeps the outcome
         // independent of which thread happened to notice the provider die.
-        const bool provider_lost = !provider.is_available();
+        const bool provider_lost = failure.no_reply || !provider.is_available();
 
         // A failed read invalidates the last successful snapshot for this
         // device. Clearing the signal set prevents consumers from interpreting
@@ -573,6 +605,13 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
                     report_loss = true;
                     loss_seq = ++reachability_edge_seq_;
                 }
+                if (loss_book_ != nullptr) {
+                    if (provider_lost) {
+                        loss_book_->provider_lost(device_handle, shutting_down);
+                    } else {
+                        loss_book_->read_failed(device_handle, failure.code, shutting_down);
+                    }
+                }
             }
         }
 
@@ -587,10 +626,90 @@ bool StateCache::poll_device(const std::string &provider_id, const std::string &
         return false;
     }
 
+    log_read_recovery(device_handle);
+
     // Update cache (with change detection and event emission)
     update_device_state(device_handle, provider_id, device_id, read.value());
 
     return true;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void StateCache::log_read_failure(const std::string &provider_id, const std::string &device_id,
+                                  const std::string &message) {
+    const std::string device_handle = provider_id + "/" + device_id;
+    bool is_new = false;
+    std::uint64_t counted = 0;
+    std::chrono::duration<double> counted_time{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto now = read_log_clock_();
+        auto &state = read_failure_log_state_[device_handle];
+        const bool starts_outage = state.failed_reads == 0;
+        if (starts_outage) {
+            state.first_failure = now;
+        }
+        ++state.failed_reads;
+        ++state.uncounted;
+
+        // One not seen for an interval is new again, unless this outage is
+        // still failing with it: polls can be further apart than that.
+        std::erase_if(state.messages, [&](const auto &entry) {
+            return (starts_outage || entry.first != message) && now - entry.second >= kReadFailureLogInterval;
+        });
+        if (const auto known = state.messages.find(message); known != state.messages.end()) {
+            known->second = now;
+        } else if (state.messages.size() < kMaxReadFailureMessages) {
+            state.messages.emplace(message, now);
+            is_new = true;
+        }
+
+        if (!is_new && now - state.last_log_time < kReadFailureLogInterval) {
+            return;
+        }
+        counted = std::exchange(state.uncounted, 0);
+        counted_time = now - std::exchange(state.uncounted_since, now);
+        state.last_log_time = now;
+        state.logged = true;
+    }
+
+    std::string count;
+    if (!is_new || counted > 1) {
+        count = std::format(" (latest of {} failed read(s) in the last {:.1f} s)", counted, counted_time.count());
+    }
+    if (is_new) {
+        LOG_ERROR("[StateCache] ReadSignals failed for " << device_id << ": " << message << count);
+    } else {
+        LOG_ERROR("[StateCache] ReadSignals failed again for " << device_handle << ": " << message << count);
+    }
+}
+
+void StateCache::log_read_recovery(const std::string &device_handle) {
+    std::uint64_t failed_reads = 0;
+    std::chrono::duration<double> gone{};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = read_failure_log_state_.find(device_handle);
+        if (it == read_failure_log_state_.end()) {
+            return;
+        }
+        auto &state = it->second;
+        failed_reads = std::exchange(state.failed_reads, 0);
+        const bool logged = std::exchange(state.logged, false);
+        const auto now = read_log_clock_();
+        if (failed_reads == 0 || (!logged && now - state.first_failure < kLongReadOutage)) {
+            return;
+        }
+        gone = now - state.first_failure;
+        // This line counts the outage's reads. If a shorter one before it left
+        // some, all of them wait for the next failure that is logged.
+        if (state.uncounted <= failed_reads) {
+            state.uncounted = 0;
+            state.uncounted_since = now;
+        }
+    }
+    LOG_INFO(std::format("[StateCache] {} is read again after {:.1f} s and {} failed read(s)", device_handle,
+                         gone.count(), failed_reads));
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
@@ -627,6 +746,9 @@ void StateCache::update_device_state(const std::string &device_handle, const std
             state.loss_was_transport = false;
             report_return = true;
             return_seq = ++reachability_edge_seq_;
+        }
+        if (loss_book_ != nullptr) {
+            loss_book_->read_succeeded(device_handle);
         }
 
         // Update signal values with change detection

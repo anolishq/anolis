@@ -162,6 +162,35 @@ Notes:
 
 1. Request currently requires `function_id`.
 2. Args use typed ADPP value encoding.
+3. A `200` carries `results`: the values the provider returned for the call, by
+   name, in the same encoding, for example
+   `{"offset": {"type": "double", "double": -1.25}}`. It is `{}` when the
+   provider returned none. As in `GET /v0/state`, a value the provider left
+   unset is `null`, and a NaN or infinite double is
+   `{"type": "double", "double": null}`. The names and types are passed on as
+   the provider sent them, not checked against what it declared. A failed call
+   has no `results`.
+4. An error reply carries `may_have_run` beside `status`: whether the provider
+   may have run the call. The status code does not tell: a `503` is sent both
+   when the provider was not available and when it was lost during the call.
+   - `false`: the runtime knows that the call did not reach the provider, so
+     calling again cannot run it twice. Every refusal by the runtime is
+     `false`: a bad request, an unknown function, the mode, the latch,
+     `min_interval_ms`, a provider that is not available.
+   - `true`: the call was sent, or the runtime cannot rule it out. The provider
+     did not answer in time, was lost, sent an answer the runtime could not
+     use, or answered with an error, which does not say how much of the call it
+     had done. Read the device's state before you call again: a second call that
+     doses or moves by an amount does so twice. After a `504` the provider may
+     still run the call, so a reading that shows no change does not prove that
+     it will not.
+
+   The field speaks for this request only. When a call has failed with `true`
+   and the next try gives `false`, the first one may still have run.
+
+   Take an error reply without the field, or no reply at all, as `true`. The
+   `401`, `403` and `415` refusals do not have it; they come before the call is
+   read, and nothing was sent.
 
 ### Safe-state (software stop)
 
@@ -227,6 +256,16 @@ Notes:
    A copy of a project put at its old path, with the same `data_dir`, takes the
    stop for its own. Clearing the copy then clears the stop for the project that
    moved as well, if that project moves again or has not started since it moved.
+
+   `POST /v0/estop` writes the file before it runs the safe state, and
+   `POST /v0/estop/clear` answers once the file is removed; a write that fails
+   is logged. A stop observed through `safety.stop_chain` latches at once and
+   writes the file in the background, so that a slow disk does not hold up the
+   runtime (#910). `estop.latched` is then `true` before the file is on disk.
+   After a crash or a loss of power before the write has finished, the runtime
+   starts latched only if the stop chain still holds. A clear sent meanwhile
+   waits for that write, and the latch holds until then. A stop observed while
+   `POST /v0/estop` waits for its own write still waits with it.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
@@ -254,7 +293,11 @@ Notes:
    `stop_chain_mismatch` event (`device`, `expect`, `raised`, `reason`,
    `timestamp_ms`). While the state is `in_force` or `unknown`,
    `POST /v0/estop/clear` answers `409` FAILED_PRECONDITION with the reason in
-   `status.message`, and the latch stays engaged. It answers the same while
+   `status.message`, and the latch stays engaged. That is judged when the clear
+   arrives and again when it takes effect, so releasing the stop never performs
+   a clear sent before. It also answers `409` when another stop, observed or
+   from `POST /v0/estop`, was engaged after the clear arrived: check why, then
+   clear again (#910). It answers the same while
    `runtime.data_dir_must_exist` finds no data store, since a clear could not
    be recorded (#1077); `estop.restored_reason` then says why.
 
@@ -308,7 +351,10 @@ Notes:
    file that is valid UTF-8 this is the exact text `automation_version.digest`
    hashes. JSON carries only UTF-8, so other files are served with U+FFFD in
    place of the invalid sequences and do not hash to the digest.
-6. `GET /v0/automation/status`
+6. `GET /v0/automation/status`. `preflight` lists the devices, functions,
+   signals and call arguments in the automation definition that the machine does
+   not have, and counts what was not checked
+   ([automation.md](automation.md#names-checked-against-the-machine)).
 
 ### Runs
 
@@ -531,6 +577,8 @@ Example:
   }
 }
 ```
+
+An error reply to `POST /v0/call` also has [`may_have_run`](#control).
 
 ## Related
 

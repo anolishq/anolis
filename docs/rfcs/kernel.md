@@ -204,18 +204,20 @@ send is covered by tests, not by this.
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop | a whole stop or clear; for a hold, only the latch and its save | first |
+| Stop | a whole stop; for a clear or a hold, only the latch and queueing its erase or save (#910) | first |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 
 No thread waits for a turn, or saves the latch, while it holds the state lock.
 No thread starts a stop, a mode transition or a re-assert while it holds a turn
-(#427). A clear asks the stop chain after it has the stop lock. The stop lock is
+(#427). A clear asks the stop chain as it arrives, then waits for earlier saves
+without the stop lock, and asks again once it has it. It is refused if a stop
+came in between, and answers once its erase has finished (#910). The stop lock is
 what keeps a clear from restoring permission halfway through a stop (K3). A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.
 
-The kernel starts no thread. The host runs three things:
+The kernel starts no thread. The host runs four things:
 
 - polling, one pass at a time per provider; today the state cache owns these
   threads;
@@ -225,7 +227,9 @@ The kernel starts no thread. The host runs three things:
   On the polling thread they could make the stop chain's own signal go stale,
   and that latches a false stop. At shutdown the host runs those still queued
   while the providers are up, as now; from #989, the shutdown gate decides which
-  still go out.
+  still go out;
+- the latch's saves and erases, in order and apart from the stop-chain check, so
+  a slow disk cannot hide a stop (#910). At shutdown the host finishes them.
 
 A host with one thread cannot keep them apart. For it, a polling pass can be run
 one exchange at a time, with the stop-chain check between them. That adds up to
@@ -328,7 +332,8 @@ published already reported a device available before the restart's checks
 ended, and still does.
 
 The time an exchange may take does not change: `ProviderHandle` still allows
-`timeout_ms` for the write and again for the read, until #986 changes it openly.
+`timeout_ms` for the write and again for the read, until a PR of its own changes
+it openly. #986 left it as it is.
 
 ## Getting there
 
@@ -358,9 +363,10 @@ Step 10 carries the most risk, and step 6 the next.
 
 **Controller-loss.** Its protocol, SDK and simulator work does not touch this
 and can start now. #986 starts after step 6 and #987 follows it; their
-measurements are needed for #988, which starts after step 10. K1 then has to say
-what a late reply means: after a timeout with the framing intact, a provider may
-still be working on a call when the next one is sent.
+measurements are needed for #988, which starts after step 10. Since #986 an
+exchange ends for K1 when its reply comes or its time is up: after a timeout with
+the framing intact, a provider may still be working on a call when the next one
+is sent, and its late reply is discarded.
 
 **Derived signals.** #840 needs one turn per provider (step 6) and each read
 handed over as it returns (step 12, which can come earlier if #840 is ready).

@@ -138,30 +138,38 @@ bool CallRouter::mode_gates_refuse(const CallRequest& request, CallResult& resul
     return true;
 }
 
+std::optional<std::string> CallRouter::modes_excluding(const registry::FunctionSpec& spec, const std::string& mode) {
+    if (spec.allowed_modes.empty() ||
+        std::any_of(spec.allowed_modes.begin(), spec.allowed_modes.end(), [&mode](std::string declared) {
+            std::transform(declared.begin(), declared.end(), declared.begin(),
+                           [](unsigned char c) { return std::toupper(c); });
+            return declared == mode;
+        })) {
+        return std::nullopt;
+    }
+    std::string modes;
+    for (const auto& declared : spec.allowed_modes) {
+        modes += (modes.empty() ? "" : ", ") + declared;
+    }
+    return modes;
+}
+
 bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry::FunctionSpec& spec,
                                       const std::string& resolved_function_name, CallResult& result) const {
-    if (!request.safe_state && !spec.allowed_modes.empty()) {
-        const std::string mode = mode_manager_ != nullptr ? automation::mode_to_string(mode_manager_->current_mode())
-                                                          : std::string("MANUAL");
-        const bool allowed =
-            std::any_of(spec.allowed_modes.begin(), spec.allowed_modes.end(), [&mode](std::string declared) {
-                std::transform(declared.begin(), declared.end(), declared.begin(),
-                               [](unsigned char c) { return std::toupper(c); });
-                return declared == mode;
-            });
-        if (!allowed) {
-            std::string modes;
-            for (const auto& declared : spec.allowed_modes) {
-                modes += (modes.empty() ? "" : ", ") + declared;
-            }
-            result.error_message =
-                std::format("{} is allowed only in {}; the runtime is in {}", resolved_function_name, modes, mode);
-            result.status_code = values::Status::FailedPrecondition;
-            LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
-            return true;
-        }
+    if (request.safe_state) {
+        return false;
     }
-    return false;
+    const std::string mode =
+        mode_manager_ != nullptr ? automation::mode_to_string(mode_manager_->current_mode()) : std::string("MANUAL");
+    const auto modes = modes_excluding(spec, mode);
+    if (!modes) {
+        return false;
+    }
+    result.error_message =
+        std::format("{} is allowed only in {}; the runtime is in {}", resolved_function_name, *modes, mode);
+    result.status_code = values::Status::FailedPrecondition;
+    LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
+    return true;
 }
 
 bool CallRouter::refused_since_admitted(const CallRequest& request, const registry::FunctionSpec& spec,
@@ -388,7 +396,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Forward call to provider. Its result carries this call's own failure,
     // not the provider's last one: a poll can run its exchange between this
     // one releasing the session and us looking (#950).
-    const auto called = provider->call(device_id, *func_spec, args, may_dispatch);
+    auto called = provider->call(device_id, *func_spec, args, may_dispatch);
     if (!called) {
         if (asked && !result.dispatched) {
             return result;  // refused, and may_dispatch said why
@@ -409,6 +417,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Post-call state update: immediate poll of affected device
     state_cache_.poll_device_now(request.device_handle, provider_registry);
 
+    result.results = std::move(called.value().results);
     result.success = true;
     return result;
 }

@@ -205,6 +205,7 @@ anolis_apply_warnings(anolis_signal)
 
 # State cache library
 add_library(anolis_state STATIC
+    state/device_loss_book.cpp
     state/state_cache.cpp
 )
 
@@ -247,6 +248,7 @@ add_library(anolis_control STATIC
     control/call_router.cpp
     control/device_loss_latch.cpp
     control/latch_store.cpp
+    control/latch_writer.cpp
     control/mode_manager.cpp
     control/reissue_worker.cpp
     control/safe_state.cpp
@@ -279,6 +281,7 @@ if(ANOLIS_ENABLE_AUTOMATION)
         automation/bt_runtime.cpp
         automation/bt_nodes.cpp
         automation/node_model.cpp
+        automation/definition_check.cpp
     )
 
     target_include_directories(anolis_automation PUBLIC

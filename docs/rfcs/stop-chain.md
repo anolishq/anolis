@@ -72,7 +72,10 @@ only increments 1 and 2 change behaviour.
    Since #1013 a project also starts latched for a stop in the same `data_dir`
    whose directory is gone, cannot be checked or is its own under another name,
    since that may be its own from before a move, and for a file there that is
-   not a latch record. Its clear does not remove such a file.
+   not a latch record. Its clear does not remove such a file. Since #910 a
+   latch held for an observed stop is written in the background; after a crash
+   before the write has finished, only a stop chain that still holds latches the
+   next start.
 3. `stop_chain.status` names a bool signal any provider publishes, as
    `provider/device/signal` (#490). It reads `in_force`, `clear` or `unknown`,
    and a reading that is stale, missing, not a bool or not `QUALITY_OK` is

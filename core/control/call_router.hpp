@@ -87,6 +87,8 @@ struct CallResult {
     // Whether the request may have reached the provider: true once it
     // succeeded, or when the session's error says so (#1131).
     bool may_have_been_written = false;
+    // What the provider returned, by name, when the call succeeded (#722).
+    std::map<std::string, values::Value> results;
 };
 
 /**
@@ -200,6 +202,12 @@ public:
      * rather than finding out when it fires.
      */
     bool validate_call(const CallRequest &request, std::string &error, ArgumentFault &argument_fault) const;
+
+    /**
+     * @brief The modes the function's allowed_modes names, as "MANUAL, IDLE",
+     *        if `mode` is not among them; else nothing (#566).
+     */
+    static std::optional<std::string> modes_excluding(const registry::FunctionSpec &spec, const std::string &mode);
 
     /**
      * @brief As validate_call, against the given inventory rather than the one

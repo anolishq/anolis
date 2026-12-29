@@ -34,9 +34,59 @@ commit messages only.
   are worked out once per published inventory; with the option on, every read
   that finds one kept also works it out again and aborts on a difference. The
   ThreadSanitizer and compatibility presets turn it on.
+- The `200` response of `POST /v0/call` has `results`, the values the provider
+  returned for the call, keyed by name and encoded as in `GET /v0/state`; `{}`
+  when it returned none (#722). They were dropped. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
+- An error reply of `POST /v0/call` has `may_have_run`: `false` when the call
+  did not reach the provider, `true` when it may have run (#1170). The status
+  code does not tell: a `503` can mean either, and a client that called again
+  could dose or move twice. When it is `true`, read the device's state before
+  calling again. It speaks for that request only, not for an earlier try. A
+  client that validates responses against an older copy of the OpenAPI file
+  refuses the new key.
+
+- At startup, and after it restarts a provider, the runtime checks the devices,
+  functions and signals the behavior tree names, and the literal `args` of its
+  calls, against what the providers reported (#824). It also finds a call to a
+  function whose `allowed_modes` leaves out `AUTO`. It logs each finding and
+  lists it in the new `preflight` of
+  `GET /v0/automation/status`, which also counts what was not checked. Nothing
+  is refused: such a tree still enters `AUTO`. A client that validates this
+  response against a copy of the OpenAPI schema needs the new schema, which
+  allows and requires the field.
 
 ### Changed
 
+- A provider that does not answer one request in time keeps its session (#986).
+  That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
+  when 3 reads and calls in a row go without an answer, or 3 reads or 3 calls in
+  a row for one device, is the provider marked unavailable, and restarted if its
+  `restart_policy` says so. One was enough, and a provider without a restart
+  policy then stayed down until the runtime was restarted.
+  `providers[].controller_loss.executor_failures` sets the number; 1 gives the
+  old behaviour. A late reply is discarded.
+- A call that timed out may have been carried out, and the calls after it are no
+  longer refused (#986). A tree sends a failed call again, so one whose replies do
+  not come in time can be carried out up to 3 times before the provider is given
+  up. For a call that is not safe to repeat, such as a dose, set `timeout_ms`
+  longer than the call takes, or `executor_failures: 1`.
+- A provider that hangs is noticed after 15 s at the default `timeout_ms`, not
+  5 s (#986). In `AUTO`, a tree that calls it fails, and the machine enters
+  `FAULT` and runs its safe state, that much later. Until then each of the tree's
+  calls to it can hold up the tree, and its calls to other providers, for a
+  timeout or two. Stopping the runtime can take that much longer too. Choose
+  `timeout_ms` for how long the machine can wait.
+- While a software stop, a re-assert of the safe state or a mode change's hooks
+  send their calls, and until startup has run its safe state, one request
+  without an answer still ends the provider's session, so the other providers'
+  calls wait no longer for a provider that stops answering than they did (#986).
+  One that had stopped answering before, and was already unavailable by then, can
+  now hold them up for one timeout.
+- A device whose read got no answer from its provider is unavailable until the
+  next good read, and is not taken for a lost device (#986). The device that
+  carries `safety.stop_chain.status` is the exception it was: without a reading
+  the stop chain is `unknown`, which holds the software stop.
 - A provider is withdrawn for a restart before its old process stops, and
   published again with its new session and devices in one step (#1131). A call
   that arrives while it is withdrawn is refused with `Provider not available`,
@@ -112,6 +162,18 @@ commit messages only.
     refuse, conflict with `network: loopback`, or cannot be opened to the network
     as written; or it is not a YAML mapping in UTF-8. Correct the file, or remove
     the entry if the variant is not in use.
+- **Breaking:** `install.sh --uninstall` stops when the prefix holds recorded data
+  outside `<prefix>/anolis-data`, the one directory it keeps (#1155). It deleted
+  a run journal and a latched stop there and said only that it had removed the
+  prefix. It names each directory. Stop `anolis-runtime` first and leave it
+  stopped, move the directories out of the prefix or delete them, and run the
+  uninstall again. What counts is a run journal or a latched stop anywhere under
+  the prefix, and any file in the directory `runtime.data_dir` names. An empty
+  `.anolis-store` there does not count, and where that is a directory the install
+  itself fills, such as `<prefix>/config`, only files in its `runs/` or `estop/`
+  do. It also stops on a `runtime.yaml` the installer cannot read, such as one
+  with an alias, a quoted key or its `runtime` block on one line, and names the
+  part: write it more plainly, or move the file out of the prefix.
 
 ### Fixed
 
@@ -121,6 +183,36 @@ commit messages only.
   sign or a space, gets an `_` after it: `dev\` is `dev\_`. Any other backslash
   is stored once, as the API gives it, not twice. Rows already written keep the
   doubled name, so a query over both needs both names.
+- A device that stays unreachable, or fails every other read, no longer fills
+  the log (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600
+  lines an hour at one poll a second. Now a failure is logged at once if its
+  message is new or not seen for a minute, and repeats become one ERROR line a
+  minute. Either line gives the number of failed reads it stands for when there
+  is more than one. The first good read after a logged failure, or after 10 s or
+  more of failures, logs how long the device was gone and how many reads failed.
+  At most four different messages from a device count as new within a minute, so
+  messages that carry a changing value are limited too. The failed reads of an
+  outage under 10 s that had no line of its own are counted by the next failure
+  that is logged, and by no line if none follows. The return is logged at INFO, so with `logging.level` at `warn`
+  or `error` neither it nor its count shows.
+- A slow disk no longer holds up the runtime when it observes an emergency stop
+  (#910). It wrote the software stop's latch, and with a run open the change to
+  `FAULT`, to disk on its main loop. Until the disk had answered it raised no
+  "Stop not reaching" alarm for a device the stop had not reached, restarted no
+  provider that had crashed, entered `FAULT` late and did not act on `SIGTERM`.
+  Actuating calls were refused throughout. The latch still engages at once, and
+  both are now written in the background. After a crash before the latch is
+  written, the runtime starts latched only if the stop chain still holds, as
+  before. `POST /v0/estop` still waits for the disk before it drives the safe
+  state, and a stop observed during that wait is still held up by it.
+- `POST /v0/estop/clear` is refused with `409` when another stop was engaged
+  after the clear arrived (#910). A clear that was waiting its turn could release
+  a stop that came after it.
+- A mode change or an engine fault that was still queued when its run was closed
+  is written to that run (#910). It could be dropped.
+- A run's events list mode changes in the order they happened (#910). A change to
+  `AUTO` whose hooks were still running when the runtime entered `FAULT` was
+  recorded after the `FAULT`.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

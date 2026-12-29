@@ -493,6 +493,7 @@ def main() -> int:
         actual_path: str,
         json_body: dict[str, Any] | None = None,
         expected_status: int | None = None,
+        expected_may_have_run: bool | None = None,
     ) -> None:
         nonlocal checks_run, checks_passed
         checks_run += 1
@@ -552,6 +553,16 @@ def main() -> int:
                     )
                 )
                 return
+            # Declared but not required, so the schema alone passes a runtime
+            # that leaves it out (#1170).
+            if expected_may_have_run is not None and payload.get("may_have_run") is not expected_may_have_run:
+                failures.append(
+                    Failure(
+                        "response",
+                        f"{name}: expected may_have_run {expected_may_have_run}, got {payload.get('may_have_run')!r}",
+                    )
+                )
+                return
             checks_passed += 1
         except Exception as exc:  # noqa: BLE001
             failures.append(Failure("check", f"{name}: {exc}"))
@@ -595,6 +606,28 @@ def main() -> int:
             checks_passed += 1
         except Exception as exc:  # noqa: BLE001
             failures.append(Failure("check", f"{name}: {exc}"))
+
+    def run_call_check() -> None:
+        # A call that succeeds: a motor the simulator starts stopped is told to stop.
+        resp = _invoke_json("GET", f"{fixture.base_url}/v0/devices/sim0/motorctl0/capabilities")
+        functions = resp.json().get("capabilities", {}).get("functions", [])
+        function_id = next((f["function_id"] for f in functions if f["name"] == "set_motor_duty"), None)
+        run_json_check(
+            name="call",
+            method="POST",
+            path_template="/v0/call",
+            actual_path="/v0/call",
+            json_body={
+                "provider_id": "sim0",
+                "device_id": "motorctl0",
+                "function_id": function_id,
+                "args": {
+                    "motor_index": {"type": "int64", "int64": 1},
+                    "duty": {"type": "double", "double": 0.0},
+                },
+            },
+            expected_status=200,
+        )
 
     def run_events_check(*, name: str) -> None:
         nonlocal checks_run, checks_passed
@@ -867,7 +900,9 @@ def main() -> int:
             actual_path="/v0/call",
             json_body={},
             expected_status=400,
+            expected_may_have_run=False,
         )
+        run_call_check()
         run_json_check(
             name="device_capabilities_not_found",
             method="GET",

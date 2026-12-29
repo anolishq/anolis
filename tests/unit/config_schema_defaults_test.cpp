@@ -70,6 +70,8 @@ const std::map<std::string, std::function<json(const RuntimeConfig &)>> &applied
          [](const auto &c) { return c.providers.at(0).hello_timeout_ms; }},
         {"#/$defs/provider/properties/ready_timeout_ms",
          [](const auto &c) { return c.providers.at(0).ready_timeout_ms; }},
+        {"#/$defs/controller_loss/properties/executor_failures",
+         [](const auto &c) { return c.providers.at(0).executor_failures; }},
         {"#/$defs/restart_policy/properties/enabled",
          [](const auto &c) { return c.providers.at(0).restart_policy.enabled; }},
         {"#/$defs/restart_policy/properties/max_attempts",

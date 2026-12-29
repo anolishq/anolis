@@ -80,8 +80,14 @@ bool DeviceRegistry::discover_provider(const std::string &provider_id, anolis::p
 
 bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
                                               anolis::provider::ProviderLifecycle &provider,
-                                              std::vector<RegisteredDevice> &discovered_devices) {
+                                              std::vector<RegisteredDevice> &discovered_devices,
+                                              std::map<std::string, std::string> *unregistered) {
     discovered_devices.clear();
+    const auto skipped = [unregistered](const std::string &device_id, std::string why) {
+        if (unregistered != nullptr) {
+            unregistered->emplace(device_id, std::move(why));
+        }
+    };
 
     // Step 1: ListDevices
     auto listed = provider.list_devices();
@@ -122,6 +128,7 @@ bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
         if (!described) {
             // Device unavailable - log warning and continue with other devices
             LOG_WARN("[Registry] Device " << device_id << " unavailable: " << described.error().message);
+            skipped(device_id, "DescribeDevice failed: " + described.error().message);
             continue;  // Skip this device, don't fail entire provider
         }
 
@@ -131,6 +138,7 @@ bool DeviceRegistry::inspect_provider_devices(const std::string &provider_id,
         if (const auto untyped = signal_without_value_type(described.value().signals)) {
             LOG_ERROR("[Registry] " << provider_id << "/" << device_id << ": signal '" << *untyped
                                     << "' declares no value type the runtime knows; the device is not registered");
+            skipped(device_id, "signal '" + *untyped + "' declares no value type the runtime knows");
             continue;
         }
 
@@ -234,7 +242,8 @@ void DeviceRegistry::commit_provider_devices(const std::string &provider_id,
 }
 
 void DeviceRegistry::publish_provider(const std::string &provider_id, std::shared_ptr<provider::Provider> session,
-                                      std::vector<RegisteredDevice> discovered_devices) {
+                                      std::vector<RegisteredDevice> discovered_devices,
+                                      std::map<std::string, std::string> unregistered) {
     publish([&](Inventory &next) {
         auto &devices = next.devices_;
         devices.erase(std::remove_if(
@@ -247,6 +256,7 @@ void DeviceRegistry::publish_provider(const std::string &provider_id, std::share
         reindex(devices, next.by_handle_);
         auto &published = next.providers_[provider_id];
         published.session = std::move(session);
+        published.unregistered = std::move(unregistered);
         published.withdrawn = false;
         ++published.generation;
     });

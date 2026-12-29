@@ -197,6 +197,15 @@ public:
     void add_commit_guard(const CommitGuard& guard);
 
     /**
+     * Register a listener called UNDER the mode lock as a new mode is written,
+     * FAULT included, so listeners see the changes in the order they happen
+     * (#910). An on_mode_change callback runs later, and one of an earlier
+     * change can run after one of a later change. Like a commit guard it must be
+     * fast, must not wait and must not call back into this ModeManager.
+     */
+    void on_commit(const ModeChangeCallback& listener);
+
+    /**
      * Register callback for mode change notifications.
      *
      * Callback is invoked AFTER mode transition with lock released.
@@ -230,6 +239,7 @@ private:
     std::uint64_t fault_requests_ = 0;
     std::vector<BeforeModeChangeCallback> before_callbacks_;
     std::vector<CommitGuard> commit_guards_;
+    std::vector<ModeChangeCallback> commit_listeners_;
     std::vector<ModeChangeCallback> callbacks_;
 };
 

@@ -257,6 +257,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "Actuation latched by e-stop (POST /v0/estop/clear to release)"
@@ -294,6 +295,7 @@
     "function_id": 1,
     "post_call_poll_triggered": true,
     "provider_id": "rig",
+    "results": {},
     "status": {
      "code": "OK",
      "message": "ok"

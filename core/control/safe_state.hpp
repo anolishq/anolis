@@ -24,7 +24,9 @@
 
 #include "control/i_actuation_latch.hpp"
 #include "control/latch_store.hpp"
+#include "control/latch_writer.hpp"
 #include "control/safety_config.hpp"
+#include "provider/provider_turn.hpp"
 #include "registry/device_registry.hpp"
 
 namespace anolis {
@@ -218,7 +220,9 @@ struct StartupSafeStateReport {
  * @brief Owns the e-stop latch and the declared safe-state ladder.
  *
  * Threading: `is_engaged()` is lock-free (atomic). `trigger()` and `clear()`
- * are serialized by an internal mutex that also guards latch metadata.
+ * are serialized by an internal mutex that also guards latch metadata. The
+ * latch's saves and erases run in order on a LatchWriter, which never takes
+ * that mutex, so `trigger()` can wait for its save while it holds it (#910).
  */
 class SafeStateController : public IActuationLatch {
 public:
@@ -237,10 +241,25 @@ public:
      *
      * A file that is present, or present but unreadable, engages the latch
      * before anything can call in; why is logged and kept for `capability()`.
-     * From then on `trigger()` writes the file before it returns and `clear()`
-     * removes it. Call once, before the HTTP server opens.
+     * From then on `trigger()` writes the file before it runs the ladder and
+     * `clear()` removes it before it returns. Call once, before the HTTP server
+     * opens.
      */
     void attach_latch_store(std::unique_ptr<LatchStore> store);
+
+    /**
+     * @brief From here on hold() does not wait for the disk (#910).
+     *
+     * Until then, as at startup, it saves the latch before it returns.
+     */
+    void start_latch_writer();
+
+    /**
+     * @brief True on a thread that is inside trigger()'s FAULT entry. It holds
+     *        the lock a hold() on the main loop takes, so it must not wait for
+     *        the disk there (#910).
+     */
+    bool entering_fault_on_this_thread() const;
 
     // IActuationLatch
     bool is_engaged() const override;
@@ -261,26 +280,36 @@ public:
      * @brief Release the latch. Does NOT change the runtime mode.
      *
      * Refused while the clear guard objects, such as while an observed
-     * emergency stop is in force or its status unknown (#483). Returns the
-     * reason it was refused, or nullopt once the latch is released.
+     * emergency stop is in force or its status unknown (#483): both when the
+     * clear arrives and when it takes effect. Refused too if a trigger() or
+     * hold() came after it arrived, so it never releases a stop its sender
+     * could not have known of (#910). Returns the reason it was refused, or
+     * nullopt once the latch is released and its file's removal has succeeded
+     * or failed. Saves pending when it arrives finish before the latch is
+     * released.
      */
     std::optional<std::string> clear();
 
     /**
      * @brief Hold the latch for an observed emergency stop (#483).
      *
-     * Engages the latch, persists it, and on an automation machine enters
+     * Engages the latch, queues its save, and on an automation machine enters
      * FAULT, without running the ladder: the devices behind the stop may be
      * unpowered, and the hardware stop is what makes them safe. The latch
      * refuses the FAULT entry's actuating hook calls. A latch already held is
      * left as it is, its time and file unchanged, and FAULT is still entered
      * (#547). One held only for another project's stop (#1013) becomes a stop
-     * of this project, with a time and file of its own.
+     * of this project, with a time and file of its own. After a crash
+     * before the save has finished, only a stop still in force latches the
+     * next start.
      */
     void hold(const std::string &reason);
 
     /** @brief Consulted by clear(): a reason to refuse it, or nullopt. Set once at startup. */
     void set_clear_guard(std::function<std::optional<std::string>()> guard);
+
+    /** @brief The runtime's turns, told while a ladder runs that one timeout is enough (#986). Set once at startup. */
+    void set_provider_turns(provider::ProviderTurns *turns) { provider_turns_ = turns; }
 
     /**
      * @brief Consulted by the ladder: true for a device to leave out.
@@ -343,6 +372,8 @@ public:
     StartupSafeStateReport startup_report() const;
 
 private:
+    // The save of a hold, on latch_writer_. `found`: only while the file still says the latch is another project's.
+    void save_hold(int64_t latched_at_epoch_ms, const std::string &reason, bool found);
     // What a latch that could not be saved means: held in memory only while the store is missing.
     const char *unpersisted_consequence() const;
     // Clears restored_reason_ for a new stop, except while the store is missing. Needs mutex_.
@@ -367,17 +398,23 @@ private:
     std::unique_ptr<PlanKeeper> plan_keeper_;
 
     std::atomic<bool> latched_{false};
+    // Counts trigger() and hold(), so clear() can tell a stop that came after it.
+    std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry under a plan that drives no
     // output; empty otherwise.
     std::atomic<std::thread::id> fault_entry_hook_thread_{};
+    // The thread running trigger()'s FAULT entry, whatever the plan; empty otherwise.
+    std::atomic<std::thread::id> fault_entry_thread_{};
     mutable std::mutex mutex_;                                 // serialize trigger()/clear(); guard metadata
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_
-    bool found_only_ = false;                                  // latched for another project's stop; guarded by mutex_
+    std::atomic<bool> found_only_{false};                      // latched for another project's stop
     std::function<std::optional<std::string>()> clear_guard_;  // set once at startup
     std::function<bool(const std::string &)> unreachable_;     // set once at startup
+    provider::ProviderTurns *provider_turns_ = nullptr;        // set once at startup
     StartupSafeStateReport startup_report_;                    // guarded by mutex_
+    LatchWriter latch_writer_;                                 // last: its writes use the members above
 };
 
 }  // namespace control

@@ -67,10 +67,12 @@ public:
      * @param provider_id Configured provider identifier
      * @param provider Connected provider handle used for discovery RPCs
      * @param discovered_devices Output vector populated with discovered devices
+     * @param unregistered If given, gets each listed device that is skipped, by device id, with why
      * @return false only when `ListDevices` fails
      */
     bool inspect_provider_devices(const std::string &provider_id, anolis::provider::ProviderLifecycle &provider,
-                                  std::vector<RegisteredDevice> &discovered_devices);
+                                  std::vector<RegisteredDevice> &discovered_devices,
+                                  std::map<std::string, std::string> *unregistered = nullptr);
 
     /**
      * @brief Publish a previously discovered provider inventory.
@@ -109,7 +111,8 @@ public:
      * reverse (#1131).
      */
     void publish_provider(const std::string &provider_id, std::shared_ptr<provider::Provider> session,
-                          std::vector<RegisteredDevice> discovered_devices);
+                          std::vector<RegisteredDevice> discovered_devices,
+                          std::map<std::string, std::string> unregistered = {});
 
     /**
      * @brief Withdraw a provider before it is restarted, keeping its session
