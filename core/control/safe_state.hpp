@@ -272,10 +272,13 @@ public:
      * @brief Release the latch. Does NOT change the runtime mode.
      *
      * Refused while the clear guard objects, such as while an observed
-     * emergency stop is in force or its status unknown (#483). Returns the
-     * reason it was refused, or nullopt once the latch is released and its
-     * file's removal has succeeded or failed. The latch holds until every
-     * earlier save has finished.
+     * emergency stop is in force or its status unknown (#483): both when the
+     * clear arrives and when it takes effect. Refused too if a trigger() or
+     * hold() came after it arrived, so it never releases a stop its sender
+     * could not have known of (#910). Returns the reason it was refused, or
+     * nullopt once the latch is released and its file's removal has succeeded
+     * or failed. Saves pending when it arrives finish before the latch is
+     * released.
      */
     std::optional<std::string> clear();
 
@@ -288,8 +291,9 @@ public:
      * refuses the FAULT entry's actuating hook calls. A latch already held is
      * left as it is, its time and file unchanged, and FAULT is still entered
      * (#547). One held only for another project's stop (#1013) becomes a stop
-     * of this project, with a time and file of its own. A crash before the save
-     * has finished comes back without this stop.
+     * of this project, with a time and file of its own. After a crash
+     * before the save has finished, only a stop still in force latches the
+     * next start.
      */
     void hold(const std::string &reason);
 
@@ -383,6 +387,8 @@ private:
     std::unique_ptr<PlanKeeper> plan_keeper_;
 
     std::atomic<bool> latched_{false};
+    // Counts trigger() and hold(), so clear() can tell a stop that came after it.
+    std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry under a plan that drives no
     // output; empty otherwise.
     std::atomic<std::thread::id> fault_entry_hook_thread_{};

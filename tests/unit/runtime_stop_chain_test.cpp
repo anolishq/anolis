@@ -793,6 +793,58 @@ TEST(RuntimeStopChainExpectTest, AMismatchIsRaisedWhileTheLatchIsStillBeingWritt
 #endif
 }
 
+#if ANOLIS_ENABLE_AUTOMATION
+// #910: with a run open, the stop's FAULT entry is also an event of that run,
+// written to disk too. A pipe in place of the run's event file holds the write.
+TEST(RuntimeStopChainExpectTest, AMismatchIsRaisedWhileTheModeChangeIsStillBeingJournaled) {
+#ifdef _WIN32
+    GTEST_SKIP() << "holds the journal write with a named pipe in the file system";
+#else
+    const auto rig = fresh_rig("anolis-910-slow-journal");
+    set_chain(rig, "0");
+    set_file(rig, "estop", "0");
+    anolis::runtime::Runtime runtime(config_for(rig, kPowerLoss, kEstopArgs, "leave", true));
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(initialize_capturing_log(runtime, error, log)) << error;
+    auto *journal = runtime.get_run_journal();
+    ASSERT_NE(journal, nullptr);
+    const auto opened = journal->open({}, std::nullopt);
+    ASSERT_TRUE(opened.ok) << opened.error;
+    const auto events = (rig.root / "data" / "runs" / (opened.run.run_id + ".events.jsonl")).string();
+    const auto kept = events + ".kept";
+    const auto pipe = events + ".pipe";
+    std::filesystem::rename(events, kept);
+    ASSERT_EQ(::mkfifo(events.c_str(), 0600), 0);
+
+    {
+        MainLoop loop(runtime);
+        press_the_stop(rig, runtime);
+        EXPECT_TRUE(eventually([&] { return !runtime.get_stop_chain().mismatches().empty(); }))
+            << "the mismatch waited for the run journal";
+        EXPECT_EQ(runtime.get_mode_manager()->current_mode(), anolis::automation::RuntimeMode::FAULT);
+
+        // Put the file back, then let the held write go. The pipe opens for
+        // writing without waiting only while something waits to read it.
+        std::filesystem::rename(events, pipe);
+        std::filesystem::rename(kept, events);
+        int fd = -1;
+        EXPECT_TRUE(eventually([&] {
+            fd = ::open(pipe.c_str(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+            return fd >= 0;
+        })) << "the journal write was not held";
+        if (fd >= 0) {
+            ::close(fd);
+        }
+        EXPECT_TRUE(eventually([&] {
+            const auto written = journal->list_events(opened.run.run_id, 10, 0);
+            return written.size() == 2 && written[1].payload.value("new_mode", "") == "FAULT";
+        })) << "the mode change was not journaled";
+    }
+#endif
+}
+#endif
+
 // #910: shutting down writes a hold's latch before it ends, however soon after.
 TEST(RuntimeStopChainTest, AStopObservedWhileRunningComesBackLatched) {
     const auto rig = fresh_rig("anolis-910-restart");

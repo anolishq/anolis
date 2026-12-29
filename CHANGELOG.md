@@ -74,14 +74,20 @@ commit messages only.
   is stored once, as the API gives it, not twice. Rows already written keep the
   doubled name, so a query over both needs both names.
 - A slow disk no longer holds up the runtime when it observes an emergency stop
-  (#910). It wrote the software stop's latch to disk on its main loop, and until
-  the disk had answered it raised no "Stop not reaching" alarm for a device the
-  stop had not reached, restarted no provider that had crashed, entered `FAULT`
-  late and did not act on `SIGTERM`. Actuating calls were refused throughout.
-  The latch still engages at once, and is now written in the background. A
-  runtime that crashes before the write has finished comes back unlatched, as
-  before. `POST /v0/estop` still waits for its own write before it drives the
-  safe state.
+  (#910). It wrote the software stop's latch, and with a run open the change to
+  `FAULT`, to disk on its main loop. Until the disk had answered it raised no
+  "Stop not reaching" alarm for a device the stop had not reached, restarted no
+  provider that had crashed, entered `FAULT` late and did not act on `SIGTERM`.
+  Actuating calls were refused throughout. The latch still engages at once, and
+  both are now written in the background. After a crash before the latch is
+  written, the runtime starts latched only if the stop chain still holds, as
+  before. `POST /v0/estop` still waits for the disk before it drives the safe
+  state, and a stop observed during that wait is still held up by it.
+- `POST /v0/estop/clear` is refused with `409` when another stop was engaged
+  after the clear arrived (#910). A clear that was waiting its turn could release
+  a stop that came after it.
+- A mode change or an engine fault that was still queued when its run was closed
+  is written to that run (#910). It could be dropped.
 - A provider that is ready within its own `hello_timeout_ms` and
   `ready_timeout_ms` is no longer refused at startup for being slow (#754).
   `runtime.startup_timeout_ms` defaulted to 30 s, less than the 65 s one provider

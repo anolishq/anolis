@@ -1620,10 +1620,32 @@ protected:
         changed.notify_all();
     }
 
-    // Waits until a write has reached the stalled disk.
+    // Waits until a write has reached the stalled disk. If none does, the disk
+    // is let go, so a failing test ends instead of waiting for a stalled step.
     bool write_is_stalled(int after) {
         std::unique_lock<std::mutex> lock(mutex);
-        return changed.wait_for(lock, std::chrono::seconds(5), [&] { return syncs > after; });
+        const bool reached = changed.wait_for(lock, std::chrono::seconds(5), [&] { return syncs > after; });
+        if (!reached) {
+            stalled = false;
+            changed.notify_all();
+        }
+        return reached;
+    }
+
+    // Waits until `count` clears or more have asked the guard, so have arrived.
+    bool clears_have_arrived(int count) {
+        for (int i = 0; i < 500 && guard_calls < count; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return guard_calls >= count;
+    }
+
+    void observe_the_stop_chain() {
+        controller->set_clear_guard([this]() -> std::optional<std::string> {
+            const bool refused = in_force;
+            ++guard_calls;
+            return refused ? std::optional<std::string>("the stop is in force") : std::nullopt;
+        });
     }
 
     int writes_reaching_disk() {
@@ -1655,6 +1677,8 @@ protected:
     bool stalled = false;
     int failures = 0;  // this many syncs fail
     int syncs = 0;
+    std::atomic<bool> in_force{false};
+    std::atomic<int> guard_calls{0};
     automation::ModeManager mode{automation::RuntimeMode::MANUAL};
     std::unique_ptr<control::SafeStateController> controller;
 };
@@ -1695,6 +1719,92 @@ TEST_F(SlowDiskTest, AClearWaitsForTheSaveOfAHoldAndErasesAfterIt) {
     EXPECT_EQ(latch_file(), "") << "the clear answered before its erase";
     controller.reset();
     EXPECT_EQ(latch_file(), "") << "a save landed after the clear that followed it";
+}
+
+// Releasing a stop must not perform a clear that was sent while it was in force.
+TEST_F(SlowDiskTest, AClearSentWhileTheStopIsInForceIsRefusedWithoutWaiting) {
+    observe_the_stop_chain();
+    attach();
+    stall(true);
+    in_force = true;
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("stop chain"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+
+    auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
+    EXPECT_EQ(cleared.wait_for(std::chrono::seconds(2)), std::future_status::ready) << "the refusal waited";
+    in_force = false;
+    stall(false);
+    EXPECT_EQ(cleared.get(), std::optional<std::string>("the stop is in force"));
+    EXPECT_TRUE(controller->is_engaged()) << "releasing the stop performed the clear";
+    EXPECT_FALSE(controller->clear().has_value());
+}
+
+// Nor may a clear release a stop that came, and was released, after it was sent.
+TEST_F(SlowDiskTest, AClearDoesNotReleaseAStopObservedWhileItWaited) {
+    observe_the_stop_chain();
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("first"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+    auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
+    EXPECT_TRUE(clears_have_arrived(1));
+
+    in_force = true;
+    EXPECT_TRUE(returns_while_stalled([this] { controller->hold("second"); }));
+    in_force = false;
+    stall(false);
+    const auto refusal = cleared.get();
+    ASSERT_TRUE(refusal.has_value()) << "the clear released a stop that came after it";
+    EXPECT_THAT(*refusal, HasSubstr("a stop was engaged after this clear was sent"));
+    EXPECT_THAT(*refusal, HasSubstr("then clear again"));
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_NE(latch_file(), "");
+    EXPECT_FALSE(controller->clear().has_value());
+    EXPECT_FALSE(controller->is_engaged());
+}
+
+// The runtime reads the stop in force a moment before it holds for it.
+TEST_F(SlowDiskTest, AClearIsJudgedAgainAfterItsWait) {
+    observe_the_stop_chain();
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("first"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+    auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
+    EXPECT_TRUE(clears_have_arrived(1));
+
+    in_force = true;
+    stall(false);
+    EXPECT_EQ(cleared.get(), std::optional<std::string>("the stop is in force"));
+    EXPECT_TRUE(controller->is_engaged());
+}
+
+TEST_F(SlowDiskTest, AClearDoesNotReleaseASoftwareStopSentWhileItWaited) {
+    observe_the_stop_chain();
+    attach();
+    stall(true);
+    ASSERT_TRUE(returns_while_stalled([this] { controller->hold("first"); }));
+    ASSERT_TRUE(write_is_stalled(0));
+    auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
+    EXPECT_TRUE(clears_have_arrived(1));
+
+    // The stop has the lock once a status read waits for it.
+    auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
+    bool stop_is_running = false;
+    for (int i = 0; i < 50 && !stop_is_running; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        auto status = std::async(std::launch::async, [this] { (void)controller->capability(); });
+        stop_is_running = status.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout;
+        if (stop_is_running) {
+            stall(false);
+        }
+    }
+    stall(false);
+    EXPECT_TRUE(stop_is_running);
+    stopped.get();
+    EXPECT_TRUE(cleared.get().has_value()) << "the clear released a stop that came after it";
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_THAT(latch_file(), HasSubstr("operator"));
 }
 
 TEST_F(SlowDiskTest, AHoldDuringAClearLatchesAtOnceAndIsSavedAfterTheErase) {
@@ -1759,13 +1869,19 @@ TEST_F(SlowDiskTest, AHoldWhoseSaveFailedIsLoggedAndSavedByTheNext) {
     stall(true);
     const bool reached = returns_while_stalled([this] { controller->hold("first"); }) && write_is_stalled(before);
     const auto latched_at = controller->capability().latched_at_epoch_ms;
-    controller->hold("second");  // while the save that will fail is pending
-    controller->hold("third");
+    // More holds while the save that will fail is pending, each at a later time.
+    bool returned = true;
+    for (const std::string reason : {"second", "third"}) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        returned = returns_while_stalled([&] { controller->hold(reason); }) && returned;
+    }
+    EXPECT_EQ(controller->capability().latched_at_epoch_ms, latched_at) << "a later hold moved the latch's time";
     stall(false);
     controller.reset();
     std::cerr.rdbuf(old);
 
     ASSERT_TRUE(reached);
+    EXPECT_TRUE(returned) << "a hold waited for the disk";
     EXPECT_THAT(captured.str(), HasSubstr("E-stop latch not persisted (cannot sync"));
     EXPECT_THAT(captured.str(), HasSubstr("; a restart would come back unlatched"));
     const auto loaded = control::LatchStore(data_dir, "cfg").load();

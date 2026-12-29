@@ -525,6 +525,7 @@ RunJournal::AppendEventResult RunJournal::append_event(const std::string& run_id
                                                        const std::string& type, const nlohmann::json& payload,
                                                        uint64_t occurred_at_epoch_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
+    write_queued_locked();
     AppendEventResult result;
     auto it = runs_.find(run_id);
     if (it == runs_.end()) {
@@ -543,11 +544,10 @@ void RunJournal::enqueue_fault(const std::string& locus, const std::string& mess
         {RunEventCategory::AutomationFault, locus, nlohmann::json{{"message", message}}, occurred_at_epoch_ms});
 }
 
-void RunJournal::record_mode_change(const std::string& previous_mode, const std::string& new_mode,
-                                    bool from_tick_thread) {
+void RunJournal::record_mode_change(const std::string& previous_mode, const std::string& new_mode, bool must_not_wait) {
     nlohmann::json payload{{"previous_mode", previous_mode}, {"new_mode", new_mode}};
-    if (from_tick_thread) {
-        // Behind any fault this tick enqueued, so the cause sorts before the effect.
+    if (must_not_wait) {
+        // Behind any fault the tick enqueued, so the cause sorts before the effect.
         enqueue_event({RunEventCategory::ModeChange, "", std::move(payload), now_epoch_ms()});
         return;
     }
@@ -561,6 +561,9 @@ void RunJournal::enqueue_event(QueuedEvent event) {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         if (fault_queue_.size() >= kMaxFaultQueue) {
             events_dropped_.fetch_add(1);
+            if (event.category == RunEventCategory::ModeChange) {
+                LOG_ERROR("[RunJournal] Dropped a mode change: the event queue is full");
+            }
             return;
         }
         fault_queue_.push_back(std::move(event));
@@ -570,27 +573,36 @@ void RunJournal::enqueue_event(QueuedEvent event) {
 
 void RunJournal::writer_loop() {
     for (;;) {
-        QueuedEvent item;
         {
             std::unique_lock<std::mutex> lock(queue_mutex_);
             queue_cv_.wait(lock, [this] { return writer_stop_ || !fault_queue_.empty(); });
             if (fault_queue_.empty()) {
-                if (writer_stop_) return;
-                continue;
+                return;
             }
-            item = std::move(fault_queue_.front());
-            fault_queue_.pop_front();
         }
-        // Persist off the queue lock, against whichever run is open now.
+        // Taken out of the queue only under mutex_, so a synchronous write
+        // cannot get in ahead of an event that was queued before it.
         std::lock_guard<std::mutex> lock(mutex_);
+        write_queued_locked();
+    }
+}
+
+void RunJournal::write_queued_locked() {
+    std::deque<QueuedEvent> queued;
+    {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        queued.swap(fault_queue_);
+    }
+    // Persist off the queue lock, against whichever run is open now.
+    for (const auto& item : queued) {
         if (!open_run_id_.has_value()) {
             if (item.category == RunEventCategory::AutomationFault) {
                 events_dropped_.fetch_add(1);  // no run to attribute the fault to
             }
             continue;
         }
-        // Nothing above this thread would catch an exception, so one event that
-        // cannot be written must not end it: log it, count it, keep draining.
+        // Nothing above the writer thread would catch an exception, so one event
+        // that cannot be written must not end it: log it, count it, keep draining.
         try {
             auto res =
                 append_event_locked(*open_run_id_, item.category, item.type, item.payload, item.occurred_at_epoch_ms);
@@ -632,6 +644,7 @@ std::vector<RunEvent> RunJournal::list_events(const std::string& run_id, size_t 
 
 RunJournal::OpenResult RunJournal::open(const RunOpenSpec& spec, std::optional<AutomationVersionRecord> version) {
     std::lock_guard<std::mutex> lock(mutex_);
+    write_queued_locked();
     OpenResult result;
     if (open_run_id_.has_value()) {
         result.already_open = true;
@@ -675,6 +688,7 @@ RunJournal::OpenResult RunJournal::open(const RunOpenSpec& spec, std::optional<A
 
 RunJournal::CloseResult RunJournal::close(const std::string& run_id, CloseReason reason) {
     std::lock_guard<std::mutex> lock(mutex_);
+    write_queued_locked();
     CloseResult result;
     auto it = runs_.find(run_id);
     if (it == runs_.end()) {

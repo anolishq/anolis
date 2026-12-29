@@ -904,10 +904,12 @@ bool Runtime::init_automation(std::string &error) {
             }
             // Fold the mode change into the open run's event stream (if any). A
             // tick exception's FAULT transition runs on the tick thread, so it goes
-            // through the async queue behind the fault that caused it (#282).
+            // through the async queue behind the fault that caused it (#282). A
+            // hold's runs on the main loop, which must not wait for the disk (#910).
             if (run_journal_) {
                 run_journal_->record_mode_change(automation::mode_to_string(prev), automation::mode_to_string(next),
-                                                 bt_runtime_ != nullptr && bt_runtime_->on_tick_thread());
+                                                 std::this_thread::get_id() == main_loop_thread_.load() ||
+                                                     (bt_runtime_ != nullptr && bt_runtime_->on_tick_thread()));
             }
         });
     }
@@ -1140,6 +1142,7 @@ bool Runtime::init_runs(std::string & /*error*/) {
 void Runtime::run() {
     LOG_INFO("[Runtime] Starting main loop");
     running_ = true;
+    main_loop_thread_ = std::this_thread::get_id();
 
     // start_polling() requires initialize() to have run first.
     // initialize() already primes one synchronous poll_once() snapshot.

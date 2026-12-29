@@ -576,6 +576,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // safety stop; is_engaged() stays lock-free so the CallRouter latch check is
     // never blocked.
     std::lock_guard<std::mutex> lock(mutex_);
+    ++stops_;
     latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
     reset_restored_reason();
@@ -651,24 +652,39 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
 }
 
 std::optional<std::string> SafeStateController::clear() {
+    const auto refuse = [](std::string why) {
+        LOG_WARN("[SafeState] E-stop latch clear refused: " << why);
+        return std::optional<std::string>(std::move(why));
+    };
+    // Judged as the clear arrives, before any wait: releasing the stop while
+    // the clear waits must not perform it. The count comes first, so a stop
+    // after it shows either there or in the guard.
+    const auto stops_at_arrival = stops_.load();
+    if (clear_guard_) {
+        if (auto refusal = clear_guard_()) {
+            return refuse(std::move(*refusal));
+        }
+    }
     // The latch holds until the saves before this clear have finished. Waited
     // for without mutex_, so a stop observed meanwhile is held at once (#910).
     latch_writer_.submit([] {}).get();
     std::unique_lock<std::mutex> lock(mutex_);
     if (clear_guard_) {
         if (auto refusal = clear_guard_()) {
-            LOG_WARN("[SafeState] E-stop latch clear refused: " << *refusal);
-            return refusal;
+            return refuse(std::move(*refusal));
         }
+    }
+    // Whoever sent this clear cannot have known of a stop that came after it.
+    if (stops_ != stops_at_arrival) {
+        return refuse(
+            "a stop was engaged after this clear was sent; check why, make the machine safe, then clear again");
     }
     // A stop engaged while the store is missing is held only in memory, and a
     // clear could not be recorded either: the next start, with the disk back,
     // would not know of it (#1077).
     if (latch_store_ != nullptr) {
         if (const auto &why = latch_store_->unavailable(); why.has_value()) {
-            auto refusal = std::format("the data store is not there ({}); mount it, then restart the runtime", *why);
-            LOG_WARN("[SafeState] E-stop latch clear refused: " << refusal);
-            return refusal;
+            return refuse(std::format("the data store is not there ({}); mount it, then restart the runtime", *why));
         }
     }
     latched_.store(false, std::memory_order_release);
@@ -717,6 +733,7 @@ void SafeStateController::set_unreachable_probe(std::function<bool(const std::st
 void SafeStateController::hold(const std::string &reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        ++stops_;
         const bool latched = latched_.load(std::memory_order_acquire);
         const bool found = latched && found_only_;
         // restored_reason_ goes with this project's first stop, while
