@@ -352,6 +352,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "pulse may be called once every 600000 ms; retry in <time> ms"
@@ -368,6 +369,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "INVALID_ARGUMENT",
      "message": "Missing required argument: level"
@@ -384,6 +386,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": true,
     "status": {
      "code": "INTERNAL",
      "message": "Provider call failed: Provider returned error: the part is broken"

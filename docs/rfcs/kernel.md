@@ -332,7 +332,8 @@ published already reported a device available before the restart's checks
 ended, and still does.
 
 The time an exchange may take does not change: `ProviderHandle` still allows
-`timeout_ms` for the write and again for the read, until #986 changes it openly.
+`timeout_ms` for the write and again for the read, until a PR of its own changes
+it openly. #986 left it as it is.
 
 ## Getting there
 
@@ -362,9 +363,10 @@ Step 10 carries the most risk, and step 6 the next.
 
 **Controller-loss.** Its protocol, SDK and simulator work does not touch this
 and can start now. #986 starts after step 6 and #987 follows it; their
-measurements are needed for #988, which starts after step 10. K1 then has to say
-what a late reply means: after a timeout with the framing intact, a provider may
-still be working on a call when the next one is sent.
+measurements are needed for #988, which starts after step 10. Since #986 an
+exchange ends for K1 when its reply comes or its time is up: after a timeout with
+the framing intact, a provider may still be working on a call when the next one
+is sent, and its late reply is discarded.
 
 **Derived signals.** #840 needs one turn per provider (step 6) and each read
 handed over as it returns (step 12, which can come earlier if #840 is ready).

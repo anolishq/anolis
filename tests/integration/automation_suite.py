@@ -5,10 +5,26 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple, cast
 
+import jsonschema
 import requests
+import yaml
 
 from tests.support.api_helpers import assert_http_available, wait_for_condition
 from tests.support.runtime_fixture import RuntimeFixture
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEMO_TREE = REPO_ROOT / "tests" / "integration" / "fixtures" / "behaviors" / "demo.xml"
+
+
+def get_automation_status(base_url: str) -> Dict[str, Any]:
+    """GET /v0/automation/status, checked against the OpenAPI schema."""
+    response = requests.get(f"{base_url}/v0/automation/status", timeout=5)
+    assert response.status_code == 200, response.text
+    body = cast(Dict[str, Any], response.json())
+    spec = yaml.safe_load((REPO_ROOT / "schemas/http/runtime-http.openapi.v0.yaml").read_text(encoding="utf-8"))
+    schema = {"$ref": "#/components/schemas/AutomationStatusResponse", "components": spec["components"]}
+    jsonschema.Draft202012Validator(schema).validate(body)
+    return body
 
 
 class AutomationTester:
@@ -23,6 +39,7 @@ class AutomationTester:
         automation_enabled: bool = True,
         manual_gating_policy: str = "BLOCK",
         with_safe_state_hooks: bool = True,
+        behavior_tree: Path | None = None,
     ):
         self.port = port
         self.base_url = f"http://127.0.0.1:{port}"
@@ -45,7 +62,7 @@ class AutomationTester:
             "telemetry": {"enabled": False},
             "automation": {
                 "enabled": automation_enabled,
-                "behavior_tree": str(self.repo_root / "tests" / "integration" / "fixtures" / "behaviors" / "demo.xml"),
+                "behavior_tree": str(behavior_tree or DEMO_TREE),
                 "tick_rate_hz": 10,
                 "manual_gating_policy": manual_gating_policy,
                 "parameters": [
@@ -230,6 +247,14 @@ class AutomationTester:
             assert body.get("execution_status") == "idle", f"{mode}: expected idle, got {body}"
             assert body.get("execution_reason") == "mode_gate", f"{mode}: expected mode_gate, got {body}"
 
+    def test_preflight_finds_nothing_in_a_right_tree(self) -> None:
+        assert get_automation_status(self.base_url)["preflight"] == {
+            "finding_count": 0,
+            "findings": [],
+            "checked": {"calls": 2, "call_arguments": 2, "signals": 3},
+            "not_checked": {"calls": 0, "call_arguments": 0, "signals": 0},
+        }
+
     def test_invalid_mode_string(self) -> None:
         result = self.set_mode("INVALID")
         status = cast(Dict[str, Any], result.get("status", {}))
@@ -354,6 +379,7 @@ AUTOMATION_CHECKS: List[AutomationCheck] = [
     ("recovery_path_fault_to_manual_to_auto", AutomationTester.test_recovery_path_fault_to_manual_to_auto),
     ("invalid_mode_string", AutomationTester.test_invalid_mode_string),
     ("execution_status_idle_outside_auto", AutomationTester.test_execution_status_idle_outside_auto),
+    ("preflight_finds_nothing_in_a_right_tree", AutomationTester.test_preflight_finds_nothing_in_a_right_tree),
     ("get_parameters", AutomationTester.test_get_parameters),
     ("update_parameter_valid", AutomationTester.test_update_parameter_valid),
     ("update_parameter_out_of_range", AutomationTester.test_update_parameter_out_of_range),
@@ -379,5 +405,42 @@ def assert_automation_disabled_returns_unavailable(
         result = tester.get_mode()
         status = cast(Dict[str, Any], result.get("status", {}))
         assert status.get("code") == "UNAVAILABLE", f"Expected UNAVAILABLE when automation disabled, got {result}"
+    finally:
+        tester.cleanup()
+
+
+def assert_preflight_names_a_wrong_function(
+    runtime_path: Path, provider_path: Path, port: int, tmp_path: Path, timeout: float = 30.0
+) -> None:
+    """A function the device lacks is reported at startup, and AUTO is still accepted (#824)."""
+    text = DEMO_TREE.read_text(encoding="utf-8")
+    right = 'function_name="set_setpoint"'
+    assert text.count(right) == 2
+    tree = tmp_path / "wrong-function.xml"
+    tree.write_text(text.replace(right, 'function_name="set_setpiont"', 1), encoding="utf-8")
+    tester = AutomationTester(runtime_path, provider_path, port=port, timeout=timeout, behavior_tree=tree)
+    try:
+        tester.start_runtime()
+        message = "Function not found: set_setpiont on device sim0/tempctl0"
+        assert get_automation_status(tester.base_url)["preflight"] == {
+            "finding_count": 1,
+            "findings": [
+                {
+                    "device_handle": "sim0/tempctl0",
+                    "function": "set_setpiont",
+                    "signal_id": None,
+                    "cause": "unknown_function",
+                    "message": message,
+                }
+            ],
+            "checked": {"calls": 2, "call_arguments": 1, "signals": 3},
+            "not_checked": {"calls": 0, "call_arguments": 1, "signals": 0},
+        }
+        capture = tester.fixture.get_output_capture()
+        logged = [line for line in (capture.get_all_output() if capture else "").splitlines() if message in line]
+        assert len(logged) == 1 and "[ERROR]" in logged[0] and "SetTargetTemp25C" in logged[0], logged
+
+        tester.set_mode("MANUAL")
+        assert tester.set_mode("AUTO").get("mode") == "AUTO"
     finally:
         tester.cleanup()

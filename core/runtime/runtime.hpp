@@ -9,11 +9,15 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "anolis_build_config.hpp"
+#if ANOLIS_ENABLE_AUTOMATION
+#include "automation/definition_check.hpp"
+#endif
 #include "config.hpp"
 #include "control/call_router.hpp"
 #include "control/device_loss_latch.hpp"
@@ -33,6 +37,9 @@
 #include "telemetry/influx_sink.hpp"
 
 namespace anolis {
+namespace provider {
+class ProviderHandle;
+}
 namespace automation {
 class ModeManager;
 class ParameterManager;
@@ -103,6 +110,16 @@ public:
 #if ANOLIS_ENABLE_AUTOMATION
     // Null unless automation is enabled in the config.
     automation::ModeManager *get_mode_manager() { return mode_manager_.get(); }
+
+    /**
+     * @brief The names the automation definition uses, checked against the
+     *        inventory in force (#824).
+     *
+     * For `preflight` in `GET /v0/automation/status`. Talks to no provider and
+     * waits for none: a missing device is judged by the health
+     * preflight_declared_calls() read when its provider had started.
+     */
+    automation::DefinitionCheck check_automation_definition() const;
 #endif
     events::EventEmitter &get_event_emitter() { return *event_emitter_; }
     // Null when the journal could not be opened.
@@ -112,6 +129,8 @@ public:
 
 private:
     // Staged initialization helpers
+    /** @brief A handle for a provider as configured, not started: at boot and for each restart. */
+    std::shared_ptr<provider::ProviderHandle> make_provider(const provider::ProviderConfig &config);
     bool init_providers(std::chrono::steady_clock::time_point deadline, std::string &error);
     /**
      * @brief Dry-run every config-declared hook / safe-state call against the
@@ -126,8 +145,11 @@ private:
      * the wrong type for its function, or a value that type cannot hold, on
      * which startup refuses; after a
      * provider restart the caller only reports them.
+     *
+     * Keeps what each provider's health said of its missing devices for
+     * check_automation_definition().
      */
-    std::vector<std::string> preflight_declared_calls() const;
+    std::vector<std::string> preflight_declared_calls();
 
     /**
      * @brief Check that every `polling.min_rates` signal is one the runtime
@@ -161,6 +183,22 @@ private:
      * bring up, such as bread's devices on an unpowered bus.
      */
     control::AbsentDevices devices_reported_missing(std::map<std::string, std::string> *unreadable = nullptr) const;
+    // The same against one inventory and its sessions.
+    static control::AbsentDevices devices_reported_missing(const registry::Inventory &inventory,
+                                                           std::map<std::string, std::string> *unreadable);
+#if ANOLIS_ENABLE_AUTOMATION
+    /**
+     * @brief Log what check_automation_definition() finds and what it could
+     *        not check, once the providers have reported and after a restart.
+     *
+     * Reads nothing from a provider: preflight_declared_calls() has just read
+     * the health it needs. Report only.
+     *
+     * @param provider_id Only this provider's uses; empty for all.
+     */
+    void preflight_automation_definition(const std::string &provider_id = "") const;
+    automation::DefinitionCheck check_definition_uses(const std::vector<automation::DeclaredUse> &uses) const;
+#endif
     bool init_core_services(std::string &error);
     bool init_automation(std::string &error);
     bool init_http(std::string &error);
@@ -231,6 +269,9 @@ private:
     std::unique_ptr<automation::ModeManager> mode_manager_;
     std::unique_ptr<automation::ParameterManager> parameter_manager_;
     std::unique_ptr<automation::BTRuntime> bt_runtime_;
+    std::vector<automation::DeclaredUse> declared_uses_;  // set with the definition, before HTTP starts
+    mutable std::mutex missing_reports_mutex_;            // never held during an exchange with a provider
+    automation::MissingReports missing_reports_;
 #endif
     std::unique_ptr<provider::ProviderSupervisor> supervisor_;
 

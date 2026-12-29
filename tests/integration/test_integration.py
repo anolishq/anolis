@@ -21,6 +21,8 @@ from tests.integration.automation_suite import (
     AUTOMATION_CHECKS,
     AutomationTester,
     assert_automation_disabled_returns_unavailable,
+    assert_preflight_names_a_wrong_function,
+    get_automation_status,
 )
 from tests.integration.concurrency_stress_suite import StressTestRunner
 from tests.integration.core_suite import CORE_CHECKS, CoreFeatureTester
@@ -228,6 +230,14 @@ def test_automation_disabled_mode_api(
 
 @pytest.mark.integration
 @pytest.mark.timeout(360)
+def test_automation_preflight_names_a_wrong_function(
+    runtime_exe: Path, provider_exe: Path, integration_timeout: float, unique_port: int, tmp_path: Path
+) -> None:
+    assert_preflight_names_a_wrong_function(runtime_exe, provider_exe, unique_port, tmp_path, integration_timeout)
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(360)
 def test_auto_refused_without_safe_state_hooks(
     runtime_exe: Path,
     provider_exe: Path,
@@ -304,6 +314,20 @@ def test_simulator_example_checks_clean(
         assert result.returncode == 0, result.stdout
         assert "Config valid" in result.stdout
         assert "[WARN]" not in result.stdout and "[ERROR]" not in result.stdout, result.stdout
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(60)
+def test_simulator_example_names_only_what_the_simulator_has(
+    simulator_example: simulator_example_suite.SimulatorExample,
+) -> None:
+    simulator_example.begin()
+    preflight = get_automation_status(simulator_example.base_url)["preflight"]
+    assert preflight["findings"] == [] and preflight["finding_count"] == 0, preflight
+    # One set_setpoint takes its arguments from the tree; the other calls spell them out.
+    assert preflight["not_checked"] == {"calls": 0, "call_arguments": 1, "signals": 0}, preflight
+    assert preflight["checked"]["calls"] == preflight["checked"]["call_arguments"] + 1 > 1, preflight
+    assert preflight["checked"]["signals"] > 0, preflight
 
 
 @pytest.mark.integration

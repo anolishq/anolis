@@ -528,6 +528,39 @@ void HttpServer::handle_get_automation_tree(const httplib::Request &, httplib::R
 //=============================================================================
 // GET /v0/automation/status
 //=============================================================================
+#if ANOLIS_ENABLE_AUTOMATION
+namespace {
+
+// The names the definition uses that the machine lacks (#824).
+nlohmann::json preflight_json(const automation::DefinitionCheck &check) {
+    constexpr size_t kMaxFindings = 64;  // maxItems in the OpenAPI schema
+    const auto or_null = [](const std::optional<std::string> &text) {
+        return text ? nlohmann::json(*text) : nlohmann::json(nullptr);
+    };
+    const auto counts = [](const automation::UseCounts &uses) {
+        return nlohmann::json{
+            {"calls", uses.calls}, {"call_arguments", uses.call_arguments}, {"signals", uses.signals}};
+    };
+    nlohmann::json findings = nlohmann::json::array();
+    for (const auto &finding : check.findings) {
+        if (findings.size() == kMaxFindings) {
+            break;
+        }
+        findings.push_back({{"device_handle", finding.device_handle},
+                            {"function", or_null(finding.function)},
+                            {"signal_id", or_null(finding.signal_id)},
+                            {"cause", automation::to_string(finding.cause)},
+                            {"message", finding.message}});
+    }
+    return {{"finding_count", check.findings.size()},
+            {"findings", findings},
+            {"checked", counts(check.checked)},
+            {"not_checked", counts(check.not_checked)}};
+}
+
+}  // namespace
+#endif
+
 void HttpServer::handle_get_automation_status(const httplib::Request &, httplib::Response &res) {
 #if ANOLIS_ENABLE_AUTOMATION
     // If automation not enabled or bt_runtime not available
@@ -600,6 +633,10 @@ void HttpServer::handle_get_automation_status(const httplib::Request &, httplib:
         {"engine_diagnostics", view.engine_diagnostics},
         {"run_id", run_id_json},
         {"last_error", health.last_error.empty() ? nlohmann::json() : nlohmann::json(health.last_error)}};
+
+    if (definition_check_) {
+        response["preflight"] = preflight_json(definition_check_());
+    }
 
     // This run's failed device calls (#678), an empty list when none failed.
     nlohmann::json call_failures = nlohmann::json::array();

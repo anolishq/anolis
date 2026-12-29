@@ -6,12 +6,18 @@
 #include <behaviortree_cpp/bt_factory.h>
 #include <gtest/gtest.h>
 
+#include <format>
+#include <functional>
+#include <map>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "automation/bt_nodes.hpp"
 #include "automation/bt_services.hpp"
 #include "control/call_router.hpp"
+#include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
 #include "state/state_cache.hpp"
@@ -144,4 +150,181 @@ TEST_F(CallDeviceArgsTest, AFalseSkipIfStillMakesTheCall) {
     auto tree = build(R"(_skipIf="false")");
     (void)tree.tickOnce();
     EXPECT_EQ(1U, reported_.size());
+}
+
+namespace {
+
+std::string wire_text(const anolis::tests::ProtoValue &value) {
+    using ProtoValue = anolis::tests::ProtoValue;
+    switch (value.kind_case()) {
+        case ProtoValue::kDoubleValue:
+            return "double:" + std::format("{}", value.double_value());
+        case ProtoValue::kInt64Value:
+            return "int64:" + std::to_string(value.int64_value());
+        case ProtoValue::kBoolValue:
+            return value.bool_value() ? "bool:true" : "bool:false";
+        case ProtoValue::kStringValue:
+            return "string:" + value.string_value();
+        default:
+            return "other";
+    }
+}
+
+// What a CallDevice does with one args text, in one line: "refused" when the
+// tree does not build, "sent" and the arguments the provider got, or the
+// failure it reports. `value`, when given, is put under the key `in`.
+std::string outcome_of(const std::string &attribute, const std::function<void(BT::Blackboard &)> &write = {}) {
+    using anolis::values::ArgSpec;
+    using anolis::values::ValueType;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::registry::ProviderRegistry provider_registry(registry);
+
+    std::string outcome = "nothing reported";
+    auto provider = std::make_shared<::testing::NiceMock<anolis::tests::MockProviderHandle>>();
+    ON_CALL(*provider, is_available()).WillByDefault(::testing::Return(true));
+    ON_CALL(*provider, call(::testing::_, ::testing::_, ::testing::_, ::testing::_, ::testing::_))
+        .WillByDefault([&outcome](const std::string &, uint32_t, const std::string &,
+                                  const anolis::tests::ValueMap &args, anolis::tests::CallResponse &) {
+            outcome = "sent";
+            for (const auto &[name, value] : args) {
+                outcome += " " + name + "=" + wire_text(value);
+            }
+            return true;
+        });
+
+    anolis::registry::RegisteredDevice device;
+    device.provider_id = "p0";
+    device.device_id = "dev1";
+    anolis::values::FunctionSpec function;
+    function.function_id = 1;
+    function.function_name = "set";
+    for (const auto &[name, type] : std::map<std::string, ValueType>{
+             {"d", ValueType::Double}, {"i", ValueType::Int64}, {"b", ValueType::Bool}, {"s", ValueType::String}}) {
+        ArgSpec arg;
+        arg.name = name;
+        arg.type = type;
+        function.args.push_back(arg);
+    }
+    device.capabilities.functions_by_id["set"] = function;
+    registry.publish_provider("p0", provider, {device});
+
+    anolis::automation::BTServiceContext services;
+    services.state_cache = &state_cache;
+    services.call_router = &call_router;
+    services.provider_registry = &provider_registry;
+    services.on_call_result = [&outcome](const std::string &, const std::string &, bool success,
+                                         const std::string &error) {
+        if (!success) {
+            outcome = error;
+        }
+        return std::string();
+    };
+    auto blackboard = BT::Blackboard::create();
+    blackboard->set(anolis::automation::kBTServiceContextKey, services);
+    BT::BehaviorTreeFactory factory;
+    factory.registerNodeType<anolis::automation::CallDeviceNode>("CallDevice");
+    const std::string xml = R"(<root BTCPP_format="4"><BehaviorTree ID="Main"><CallDevice device_handle="p0/dev1" )"
+                            R"(function_name="set" )" +
+                            attribute + "/></BehaviorTree></root>";
+    BT::Tree tree;
+    try {
+        tree = factory.createTreeFromText(xml, blackboard);
+    } catch (const BT::RuntimeError &) {
+        return "refused";
+    }
+    if (write) {
+        write(*blackboard);
+    }
+    (void)tree.tickOnce();
+    return outcome;
+}
+
+std::string literal(const std::string &args) { return outcome_of("args='" + args + "'"); }
+
+std::string written(const std::string &args) {
+    return outcome_of("args='{in}'", [&args](BT::Blackboard &blackboard) { blackboard.set("in", args); });
+}
+
+// Whether `outcome` starts with `expected`: a JSON parse error goes on with
+// text that is the JSON library's own.
+void expect_forms(const std::vector<std::pair<std::string, std::string>> &forms,
+                  const std::function<std::string(const std::string &)> &outcome) {
+    for (const auto &[args, expected] : forms) {
+        const std::string got = outcome(args);
+        const bool matches =
+            expected.ends_with("...") ? got.starts_with(expected.substr(0, expected.size() - 3)) : got == expected;
+        EXPECT_TRUE(matches) << "args: '" << args << "'\n got: " << got << "\nwant: " << expected;
+    }
+}
+
+}  // namespace
+
+// Every form of args as text in the tree, and what the call does with it.
+TEST(CallDeviceArgFormsTest, LiteralForms) {
+    EXPECT_EQ("sent", outcome_of(""));
+    expect_forms(
+        {
+            {"", "sent"},
+            {"{}", "sent"},
+            {"json:{}", "sent"},
+            {"json: { } ", "sent"},
+            {R"(json:{"d":1.5,"i":3,"b":true,"s":"x"})",
+             "sent b=bool:true d=double:1.5 "
+             "i=int64:3 s=string:x"},
+            {R"(json: {"i":-1})", "sent i=int64:-1"},
+            {R"(json:{"d":2})", "sent d=double:2"},
+            {R"(json:{"d":1e2})", "sent d=double:100"},
+            {R"(json:{"i":1,"i":2})", "sent i=int64:2"},
+            {R"(json:{"i":18446744073709551615})", "sent i=int64:-1"},
+            {R"(json:{"s":""})", "sent s=string:"},
+            {R"(json:{"i":1.0})", "Argument 'i': Type mismatch..."},
+            {R"(json:{"x":1})", "Unknown argument: x"},
+            {R"(json:{"s":null})", "Unsupported JSON type for arg 's'"},
+            {R"(json:{"s":[1]})", "Unsupported JSON type for arg 's'"},
+            {R"(json:{"s":{}})", "Unsupported JSON type for arg 's'"},
+            {"json:", "refused"},
+            {"json:null", "refused"},
+            {"json:[1]", "refused"},
+            {"json:json:{}", "refused"},
+            {" json:{}", "refused"},
+            {" {}", "refused"},
+            {" ", "refused"},
+            {"=", "refused"},
+            {"text", "refused"},
+            {R"({"i":1})", "refused"},
+            {"{never_written}", "args could not be read: ..."},
+            {"{=}", "args could not be read: ..."},
+        },
+        literal);
+}
+
+// The same for text a node finds on the blackboard, where the prefix is optional.
+TEST(CallDeviceArgFormsTest, BlackboardForms) {
+    expect_forms(
+        {
+            {"", "args is empty"},
+            {"json:", "args is empty"},
+            {"{}", "sent"},
+            {"json:{}", "sent"},
+            {" { } ", "sent"},
+            {R"({"i":1})", "sent i=int64:1"},
+            {R"(json:{"i":1})", "sent i=int64:1"},
+            {R"({"i":18446744073709551615})", "sent i=int64:-1"},
+            {R"({"b":null})", "Unsupported JSON type for arg 'b'"},
+            {"null", "args must be a JSON object, got: null"},
+            {"json:[1]", "args must be a JSON object, got: [1]"},
+            {R"("x")", R"(args must be a JSON object, got: "x")"},
+            {" ", "JSON parse error: ..."},
+            {" json:{}", "JSON parse error: ..."},
+            {"json:json:{}", "JSON parse error: ..."},
+            {R"({"i":1)", "JSON parse error: ..."},
+            {"{in}", "JSON parse error: ..."},
+        },
+        written);
+    // The port's own name as the key.
+    EXPECT_EQ("sent i=int64:1", outcome_of("args='{=}'", [](BT::Blackboard &blackboard) {
+                  blackboard.set("args", std::string(R"({"i":1})"));
+              }));
 }

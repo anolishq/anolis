@@ -8,6 +8,8 @@ set(ANOLIS_UNIT_TEST_SOURCES
     state_cache_test.cpp
     call_router_test.cpp
     device_loss_latch_test.cpp
+    device_loss_book_test.cpp
+    device_loss_book_comparison_test.cpp
     safe_state_test.cpp
     refusal_order_test.cpp
     reissue_worker_test.cpp
@@ -54,8 +56,10 @@ if(ANOLIS_ENABLE_AUTOMATION)
         bt_nodes_test.cpp
         call_device_args_test.cpp
         check_quality_node_test.cpp
+        definition_check_test.cpp
         mode_dispatch_test.cpp
         mode_manager_test.cpp
+        runtime_definition_check_test.cpp
         runtime_mode_hooks_test.cpp
         subtree_service_context_test.cpp
     )

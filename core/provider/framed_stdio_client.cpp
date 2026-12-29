@@ -76,6 +76,7 @@ bool FramedStdioClient::write_frame(const uint8_t *data, size_t len, int timeout
 }
 
 bool FramedStdioClient::read_frame(std::vector<uint8_t> &out, int timeout_ms) {
+    mid_frame_ = false;
     // Read uint32_le length prefix
     uint8_t len_buf[4];
     if (!read_exact(len_buf, 4, timeout_ms)) {
@@ -88,6 +89,7 @@ bool FramedStdioClient::read_frame(std::vector<uint8_t> &out, int timeout_ms) {
     uint32_t len = (uint32_t(len_buf[0]) << 0) | (uint32_t(len_buf[1]) << 8) | (uint32_t(len_buf[2]) << 16) |
                    (uint32_t(len_buf[3]) << 24);
 
+    mid_frame_ = true;  // until the payload is in
     if (len > kMaxFrameSize) {
         error_ = "Frame too large: " + std::to_string(len) + " bytes";
         return false;
@@ -104,6 +106,7 @@ bool FramedStdioClient::read_frame(std::vector<uint8_t> &out, int timeout_ms) {
         }
     }
 
+    mid_frame_ = false;
     return true;
 }
 
@@ -264,6 +267,7 @@ bool FramedStdioClient::read_exact(uint8_t *buf, size_t n, int timeout_ms) {
             return false;
         }
         total += read;
+        mid_frame_ = true;
 #else
         ssize_t r = read(stdout_read_, buf + total, n - total);
         if (r < 0) {
@@ -278,6 +282,7 @@ bool FramedStdioClient::read_exact(uint8_t *buf, size_t n, int timeout_ms) {
             return false;
         }
         total += r;
+        mid_frame_ = true;
 #endif
     }
     return true;

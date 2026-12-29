@@ -38,9 +38,55 @@ commit messages only.
   returned for the call, keyed by name and encoded as in `GET /v0/state`; `{}`
   when it returned none (#722). They were dropped. A client that validates
   responses against an older copy of the OpenAPI file refuses the new key.
+- An error reply of `POST /v0/call` has `may_have_run`: `false` when the call
+  did not reach the provider, `true` when it may have run (#1170). The status
+  code does not tell: a `503` can mean either, and a client that called again
+  could dose or move twice. When it is `true`, read the device's state before
+  calling again. It speaks for that request only, not for an earlier try. A
+  client that validates responses against an older copy of the OpenAPI file
+  refuses the new key.
+
+- At startup, and after it restarts a provider, the runtime checks the devices,
+  functions and signals the behavior tree names, and the literal `args` of its
+  calls, against what the providers reported (#824). It also finds a call to a
+  function whose `allowed_modes` leaves out `AUTO`. It logs each finding and
+  lists it in the new `preflight` of
+  `GET /v0/automation/status`, which also counts what was not checked. Nothing
+  is refused: such a tree still enters `AUTO`. A client that validates this
+  response against a copy of the OpenAPI schema needs the new schema, which
+  allows and requires the field.
 
 ### Changed
 
+- A provider that does not answer one request in time keeps its session (#986).
+  That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
+  when 3 reads and calls in a row go without an answer, or 3 reads or 3 calls in
+  a row for one device, is the provider marked unavailable, and restarted if its
+  `restart_policy` says so. One was enough, and a provider without a restart
+  policy then stayed down until the runtime was restarted.
+  `providers[].controller_loss.executor_failures` sets the number; 1 gives the
+  old behaviour. A late reply is discarded.
+- A call that timed out may have been carried out, and the calls after it are no
+  longer refused (#986). A tree sends a failed call again, so one whose replies do
+  not come in time can be carried out up to 3 times before the provider is given
+  up. For a call that is not safe to repeat, such as a dose, set `timeout_ms`
+  longer than the call takes, or `executor_failures: 1`.
+- A provider that hangs is noticed after 15 s at the default `timeout_ms`, not
+  5 s (#986). In `AUTO`, a tree that calls it fails, and the machine enters
+  `FAULT` and runs its safe state, that much later. Until then each of the tree's
+  calls to it can hold up the tree, and its calls to other providers, for a
+  timeout or two. Stopping the runtime can take that much longer too. Choose
+  `timeout_ms` for how long the machine can wait.
+- While a software stop, a re-assert of the safe state or a mode change's hooks
+  send their calls, and until startup has run its safe state, one request
+  without an answer still ends the provider's session, so the other providers'
+  calls wait no longer for a provider that stops answering than they did (#986).
+  One that had stopped answering before, and was already unavailable by then, can
+  now hold them up for one timeout.
+- A device whose read got no answer from its provider is unavailable until the
+  next good read, and is not taken for a lost device (#986). The device that
+  carries `safety.stop_chain.status` is the exception it was: without a reading
+  the stop chain is `unknown`, which holds the software stop.
 - A provider is withdrawn for a restart before its old process stops, and
   published again with its new session and devices in one step (#1131). A call
   that arrives while it is withdrawn is refused with `Provider not available`,

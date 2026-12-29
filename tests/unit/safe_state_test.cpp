@@ -150,6 +150,26 @@ TEST_F(SafeStateTest, HooksRungRunsDeclaredHooks) {
     EXPECT_TRUE(result.actions[0].success);
 }
 
+// #986: while the ladder runs, one timeout ends a provider's session.
+TEST_F(SafeStateTest, TheLadderTellsTheProvidersTurns) {
+    RegisterActuator();
+    safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    provider::ProviderTurns turns;
+    controller->set_provider_turns(&turns);
+    const auto turn = turns.for_id("another");
+
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Invoke([&](auto&&...) {
+        EXPECT_TRUE(turn->making_safe());
+        return true;
+    }));
+    EXPECT_FALSE(turn->making_safe());
+    EXPECT_TRUE(controller->trigger("test").safe_state_achieved);
+    EXPECT_FALSE(turn->making_safe());
+    controller->reassert_for("sim0/heater");
+    EXPECT_FALSE(turn->making_safe());
+}
+
 // One verdict for the whole rung (#256): a single failed call means the safe
 // state was not achieved, even though the other calls landed.
 TEST_F(SafeStateTest, OneFailedRungCallMeansSafeStateNotAchieved) {
