@@ -123,6 +123,8 @@ public:
         }
     }
 
+    bool running(const std::string &handle) const { return book_.is_running(handle); }
+
     // Stop, and run the rest on another thread.
     std::thread stop_elsewhere() {
         book_.stop();
@@ -220,7 +222,7 @@ TEST(RunReassertsTest, PostAfterStopIsDroppedWithAWarning) {
         << captured.str();
 }
 
-// A re-assert that throws is logged; the worker keeps serving.
+// A re-assert that throws is logged and finishes; the thread keeps serving.
 TEST(RunReassertsTest, AThrowingReassertDoesNotStopTheWorker) {
     Recorder rec;
     Host worker([&rec](const std::string &h) {
@@ -239,4 +241,5 @@ TEST(RunReassertsTest, AThrowingReassertDoesNotStopTheWorker) {
 
     EXPECT_EQ(rec.ran(), (std::vector<std::string>{"sim0/dev2"}));
     EXPECT_NE(captured.str().find("sim0/dev1 threw: provider gone"), std::string::npos) << captured.str();
+    EXPECT_FALSE(worker.running("sim0/dev1")) << "a re-assert that threw stays running";
 }

@@ -177,12 +177,11 @@ commit messages only.
 
 ### Fixed
 
-- A device that comes back from a transport loss always has its safe state
-  re-asserted before an operator's re-entry into `AUTO` can release it (#1164).
-  When a read the device answered with an error followed its return, and the
-  poll thread and a call's own read handled the three, the re-assert could be
-  skipped, and `MANUAL -> AUTO` then released a device that might still be
-  running its last command. Each device's loss is now kept in one place, told
+- A device that comes back from a transport loss has its safe state re-asserted
+  (#1164). When a read the device answered with an error followed its return,
+  and the poll thread and a call's own read handled the three, the re-assert
+  could be skipped, and `MANUAL -> AUTO` then released a device that might still
+  be running its last command. Each device's loss is now kept in one place, told
   of each read in the order the reads were decided (#1165).
 - Telemetry with a device, signal, provider, parameter or runtime name that ends
   in a backslash is stored (#1029). InfluxDB refused the whole batch it was in.

@@ -54,10 +54,10 @@ public:
         OnReturn,  // its return: without automation there is no AUTO to enter (#565)
     };
 
-    /** @brief What the cache keeps of a device's reachability. */
+    /** @brief A device's reachability, as the book keeps it. */
     struct Reach {
         bool available = true;             // DeviceState::provider_available
-        bool loss_reported = false;        // a loss edge, and no return since
+        bool loss_reported = false;        // a loss decided, and no return since
         bool loss_transport = false;       // that outage's loss was a transport loss (#764)
         bool unavailable_emitted = false;  // `available: false` went out, and no `true` since (#300)
         bool operator==(const Reach &) const = default;

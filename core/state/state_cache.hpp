@@ -190,7 +190,7 @@ public:
      * @brief Mark every device of a provider unavailable, as the poll loop does
      *        when it finds the provider gone.
      *
-     * Provider loss, not device loss: no reachability edge (#301). The runtime
+     * Provider loss, not device loss: nothing latches (#301). The runtime
      * calls this before rebuild_poll_configs when it restarts a provider, so a
      * restart that finishes before the next poll still leaves the devices
      * unavailable, and one the new inventory drops is latched (#801).

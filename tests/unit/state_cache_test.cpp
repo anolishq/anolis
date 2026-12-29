@@ -342,7 +342,8 @@ protected:
     }
 
     // Record the loss or return the book holds for the device since the last
-    // look: one step reads it once at most.
+    // look: one step reads it once at most. A device a restart drops is not
+    // listed, so its #801 loss is not seen here; those tests look at the latch.
     void look() {
         const auto now = state_cache->device_loss_book().reach("sim0/dev1");
         const auto was = last_reach_.value_or(state::DeviceLossBook::Reach{});
@@ -393,6 +394,37 @@ TEST_F(StateCacheReachabilityTest, LossEdgeCarriesTheFailingReadsStatusNotTheSha
     EXPECT_FALSE(events[0].reachable);
     EXPECT_TRUE(events[0].transport);
     EXPECT_TRUE(latched());
+}
+
+// The host is told once when a read's loss latches the device, outside the
+// cache's lock, so it can log the loss and say whether a stop explains it
+// (#483). A loss the device answered, a provider loss and the repeats of an
+// outage already latched tell it nothing.
+TEST_F(StateCacheReachabilityTest, TheHostIsToldOnceWhenAReadsLossLatches) {
+    std::vector<std::string> engaged;
+    state_cache->set_latch_engaged_sink([&engaged](const std::string &handle) { engaged.push_back(handle); });
+    bool available = true;
+    EXPECT_CALL(*mock_provider, is_available()).WillRepeatedly(Invoke([&available] { return available; }));
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL))
+        .WillOnce(Invoke([&available](const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
+                                      anolis::deviceprovider::v1::Status_Code &status) {
+            available = false;  // the provider did not answer
+            status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+            return false;
+        }))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE));
+
+    poll();
+    EXPECT_TRUE(engaged.empty()) << "a loss the device answered does not latch";
+    poll();
+    available = true;
+    EXPECT_TRUE(engaged.empty()) << "a provider loss does not latch";
+    poll();
+    EXPECT_EQ(engaged, std::vector<std::string>{"sim0/dev1"});
+    poll();
+    EXPECT_EQ(engaged, std::vector<std::string>{"sim0/dev1"}) << "told again for an outage already latched";
 }
 
 // The poll loop re-reports a lost device every cycle. A loss is recorded on
