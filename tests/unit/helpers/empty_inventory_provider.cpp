@@ -21,7 +21,8 @@
 // motor0_off holds "stale", motor0 is reported instead, with stale quality, and
 // while it holds "internal" its read fails CODE_INTERNAL, as a reply that does
 // not decode. While <dir>/hold_read exists, a read creates <dir>/reading and
-// waits, up to 10 s, so a test can keep the session busy (#1004).
+// waits, up to 10 s, so a test can keep the session busy (#1004). While
+// <dir>/silent exists, it answers no read, no call and no GetHealth (#986).
 // With `--slow-ready-when <path>`, while that file exists it waits 6 s before
 // answering WaitReady, so a test can hold a restart in flight (#557);
 // `--ready-delay-ms <n>` makes that wait n ms instead, and without
@@ -53,7 +54,12 @@
 // launches writing one log can be told apart; with `--no-set-pwm-if <path>`,
 // motor0 lists no set_pwm if that file exists when it starts, so a restart can
 // drop a function; with `--renumber-set-pwm-if <path>`, set_pwm is function 7
-// instead of 1 if that file exists when it starts (#1131).
+// instead of 1 if that file exists when it starts (#1131). With
+// `--slow-health-when <path>`, a GetHealth that finds that file creates
+// <path>.waiting and answers once the file is gone, or after 10 s (#824). With
+// `--count-health <path>` it appends a line to <path> for each GetHealth, and
+// with `--undescribed` it lists broken0, whose DescribeDevice fails. With
+// `--fail-health-when <path>`, every GetHealth fails while that file exists.
 
 #include <array>
 #include <chrono>
@@ -228,6 +234,10 @@ int main(int argc, char **argv) {
     std::string renumber_set_pwm_if;
     std::uint32_t min_interval_ms = 0;
     bool fail_health = false;
+    std::string slow_health_when;
+    std::string count_health;
+    bool undescribed = false;
+    std::string fail_health_when;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
             exit_when = argv[i + 1];
@@ -286,6 +296,14 @@ int main(int argc, char **argv) {
             async_calls = true;
         } else if (std::string(argv[i]) == "--fail-health") {
             fail_health = true;
+        } else if (std::string(argv[i]) == "--count-health" && i + 1 < argc) {
+            count_health = argv[i + 1];
+        } else if (std::string(argv[i]) == "--fail-health-when" && i + 1 < argc) {
+            fail_health_when = argv[i + 1];
+        } else if (std::string(argv[i]) == "--undescribed") {
+            undescribed = true;
+        } else if (std::string(argv[i]) == "--slow-health-when" && i + 1 < argc) {
+            slow_health_when = argv[i + 1];
         } else if (std::string(argv[i]) == "--sensor-unless" && i + 1 < argc) {
             sensor = !marker_present(argv[i + 1]);
         }
@@ -348,10 +366,27 @@ int main(int argc, char **argv) {
                 log << "call " << request.call().device_id() << "/" << request.call().function_id() << "\n";
             }
         }
+        if (!stop_chain_dir.empty() && std::filesystem::exists(std::filesystem::path(stop_chain_dir) / "silent") &&
+            (request.has_read_signals() || request.has_call() || request.has_get_health())) {
+            continue;
+        }
         adpp::Response response;
         response.set_request_id(request.request_id());
         response.mutable_status()->set_code(adpp::Status_Code_CODE_OK);
-        if (fail_health && request.has_get_health()) {
+        if (request.has_get_health() && !count_health.empty()) {
+            std::ofstream(count_health, std::ios::app) << "health\n";
+        }
+        if (request.has_get_health() && !slow_health_when.empty() && marker_present(slow_health_when)) {
+            const std::filesystem::path waiting(slow_health_when + ".waiting");
+            std::ofstream(waiting) << "1";
+            for (int i = 0; i < 1000 && marker_present(slow_health_when); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            std::error_code ec;
+            std::filesystem::remove(waiting, ec);
+        }
+        if (request.has_get_health() &&
+            (fail_health || (!fail_health_when.empty() && marker_present(fail_health_when)))) {
             // Every health read fails, as one that times out does (#995).
             response.mutable_status()->set_code(adpp::Status_Code_CODE_UNAVAILABLE);
             response.mutable_status()->set_message("health is not available");
@@ -399,6 +434,9 @@ int main(int argc, char **argv) {
             auto *list = response.mutable_list_devices();
             if (mixed) {
                 list->add_devices()->set_device_id("rlht1");
+            }
+            if (undescribed) {
+                list->add_devices()->set_device_id("broken0");
             }
             if (allowed_values) {
                 list->add_devices()->set_device_id("dcmt3");

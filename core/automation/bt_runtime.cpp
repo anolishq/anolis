@@ -995,6 +995,59 @@ BTRuntime::ConfigCheck BTRuntime::check_against_config(const std::vector<std::st
     return check;
 }
 
+std::vector<DeclaredUse> BTRuntime::declared_uses() const {
+    std::vector<DeclaredUse> uses;
+    std::shared_ptr<BT::Tree> tree;
+    {
+        std::lock_guard<std::mutex> lock(def_mutex_);
+        tree = tree_;
+    }
+    if (!tree) {
+        return uses;
+    }
+    for (const auto &subtree : tree->subtrees) {
+        for (const auto &node : subtree->nodes) {
+            const BT::TreeNode &visited = *node;  // the public, const config()
+            const auto &ports = visited.config().input_ports;
+            const std::string &kind = visited.registrationName();
+            const bool call = kind == "CallDevice";
+            if (!call && kind != "ReadSignal" && kind != "CheckQuality") {
+                continue;
+            }
+            const auto literal = [&ports](const std::string &name) -> std::optional<std::string> {
+                const auto port = ports.find(name);
+                if (port == ports.end() || BT::TreeNode::getRemappedKey(name, port->second)) {
+                    return std::nullopt;
+                }
+                return port->second;
+            };
+            DeclaredUse use;
+            use.kind = call ? DeclaredUse::Kind::Call : DeclaredUse::Kind::Signal;
+            use.where = std::format("node '{}' ({})", visited.fullPath(), kind);
+            use.device_handle = literal("device_handle");
+            const char *name_port = call ? "function_name" : "signal_id";
+            use.name = literal(name_port);
+            use.device_left_out = !ports.contains("device_handle");
+            use.name_left_out = !ports.contains(name_port);
+            if (call) {
+                // Left out, args means no arguments.
+                const auto text = ports.contains("args") ? literal("args") : std::string();
+                if (text) {
+                    std::map<std::string, values::Value> args;
+                    if (!means_no_call_args(*text)) {
+                        use.args_error = parse_call_args(*text, args);
+                    }
+                    if (use.args_error.empty()) {
+                        use.args = std::move(args);
+                    }
+                }
+            }
+            uses.push_back(std::move(use));
+        }
+    }
+    return uses;
+}
+
 AutomationHealth BTRuntime::get_health() const {
     // Lock order: def_mutex_ then health_mutex_ (consistent everywhere both held).
     std::lock_guard<std::mutex> def_lock(def_mutex_);

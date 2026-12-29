@@ -36,6 +36,10 @@ struct ExchangeError {
     // session knows it stopped before writing, so an error built anywhere, a
     // mock's included, never claims a send did not happen (K8, #1131).
     bool may_have_been_written = true;
+    // The provider was sent the request and did not answer it in time, so this
+    // says nothing about the device (#986). Set by the session alone, and never
+    // to be guessed from `code`: a provider's own answer can be DeadlineExceeded.
+    bool no_reply = false;
 };
 
 /** @brief An exchange's value, or its own error. */

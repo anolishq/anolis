@@ -1765,6 +1765,32 @@ logging:
 
 }  // namespace
 
+// ===== controller_loss.executor_failures (#986) =====
+
+TEST_F(ConfigTest, ExecutorFailuresIsReadAndMustBeAtLeastOne) {
+    const std::string base = "providers:\n  - id: p\n    command: /path/to/provider\n    controller_loss:\n      ";
+    RuntimeConfig config;
+    std::string error;
+    ASSERT_TRUE(load_config(create_config_file("ef5.yaml", base + "executor_failures: 5\n"), config, error)) << error;
+    EXPECT_EQ(config.providers[0].executor_failures, 5);
+
+    RuntimeConfig refused;
+    EXPECT_FALSE(load_config(create_config_file("ef0.yaml", base + "executor_failures: 0\n"), refused, error));
+    EXPECT_NE(error.find("'p' controller_loss.executor_failures must be >= 1"), std::string::npos) << error;
+}
+
+TEST_F(ConfigTest, AnUnknownControllerLossKeyWarns) {
+    const auto path = create_config_file(
+        "ef_unknown.yaml",
+        "providers:\n  - id: p\n    command: /path/to/provider\n    controller_loss:\n      policy: observe\n");
+    RuntimeConfig config;
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(load_capturing_log(path, config, error, log)) << error;
+    EXPECT_NE(log.find("policy"), std::string::npos) << log;
+    EXPECT_EQ(config.providers[0].executor_failures, 3);
+}
+
 TEST_F(ConfigTest, RestartTimeoutUnsetIsHelloPlusReadyTimeout) {
     const auto path =
         create_config_file("restart_timeout_unset.yaml",

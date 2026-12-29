@@ -493,6 +493,7 @@ def main() -> int:
         actual_path: str,
         json_body: dict[str, Any] | None = None,
         expected_status: int | None = None,
+        expected_may_have_run: bool | None = None,
     ) -> None:
         nonlocal checks_run, checks_passed
         checks_run += 1
@@ -549,6 +550,16 @@ def main() -> int:
                         "schema",
                         f"{name}: schema mismatch ({method.upper()} {path_template}, status={resp.status_code}): "
                         f"{validation_errors[0]}",
+                    )
+                )
+                return
+            # Declared but not required, so the schema alone passes a runtime
+            # that leaves it out (#1170).
+            if expected_may_have_run is not None and payload.get("may_have_run") is not expected_may_have_run:
+                failures.append(
+                    Failure(
+                        "response",
+                        f"{name}: expected may_have_run {expected_may_have_run}, got {payload.get('may_have_run')!r}",
                     )
                 )
                 return
@@ -889,6 +900,7 @@ def main() -> int:
             actual_path="/v0/call",
             json_body={},
             expected_status=400,
+            expected_may_have_run=False,
         )
         run_call_check()
         run_json_check(

@@ -845,6 +845,20 @@
     "execution_status": "idle",
     "last_error": null,
     "last_evaluation_at_epoch_ms": 0,
+    "preflight": {
+     "checked": {
+      "call_arguments": 0,
+      "calls": 1,
+      "signals": 0
+     },
+     "finding_count": 0,
+     "findings": [],
+     "not_checked": {
+      "call_arguments": 1,
+      "calls": 0,
+      "signals": 0
+     }
+    },
     "run_id": null,
     "status": {
      "code": "OK",
@@ -904,6 +918,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "Control operations blocked in IDLE mode"
@@ -920,6 +935,7 @@
     "provider_id": "rig"
    },
    "reply": {
+    "may_have_run": false,
     "status": {
      "code": "FAILED_PRECONDITION",
      "message": "Control operations blocked in IDLE mode"

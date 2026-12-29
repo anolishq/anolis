@@ -170,6 +170,27 @@ Notes:
    `{"type": "double", "double": null}`. The names and types are passed on as
    the provider sent them, not checked against what it declared. A failed call
    has no `results`.
+4. An error reply carries `may_have_run` beside `status`: whether the provider
+   may have run the call. The status code does not tell: a `503` is sent both
+   when the provider was not available and when it was lost during the call.
+   - `false`: the runtime knows that the call did not reach the provider, so
+     calling again cannot run it twice. Every refusal by the runtime is
+     `false`: a bad request, an unknown function, the mode, the latch,
+     `min_interval_ms`, a provider that is not available.
+   - `true`: the call was sent, or the runtime cannot rule it out. The provider
+     did not answer in time, was lost, sent an answer the runtime could not
+     use, or answered with an error, which does not say how much of the call it
+     had done. Read the device's state before you call again: a second call that
+     doses or moves by an amount does so twice. After a `504` the provider may
+     still run the call, so a reading that shows no change does not prove that
+     it will not.
+
+   The field speaks for this request only. When a call has failed with `true`
+   and the next try gives `false`, the first one may still have run.
+
+   Take an error reply without the field, or no reply at all, as `true`. The
+   `401`, `403` and `415` refusals do not have it; they come before the call is
+   read, and nothing was sent.
 
 ### Safe-state (software stop)
 
@@ -330,9 +351,11 @@ Notes:
    file that is valid UTF-8 this is the exact text `automation_version.digest`
    hashes. JSON carries only UTF-8, so other files are served with U+FFFD in
    place of the invalid sequences and do not hash to the digest.
-6. `GET /v0/automation/status` - what automation is doing. `tick_lateness`
-   says how late its ticks started: see
-   [tick lateness](automation.md#tick-lateness).
+6. `GET /v0/automation/status`. `preflight` lists the devices, functions,
+   signals and call arguments in the automation definition that the machine does
+   not have, and counts what was not checked
+   ([automation.md](automation.md#names-checked-against-the-machine)). `tick_lateness` says how late
+   automation's ticks started ([tick lateness](automation.md#tick-lateness)).
 
 ### Runs
 
@@ -555,6 +578,8 @@ Example:
   }
 }
 ```
+
+An error reply to `POST /v0/call` also has [`may_have_run`](#control).
 
 ## Related
 

@@ -5,11 +5,13 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -106,6 +108,171 @@ TEST(RuntimeModeHooksTest, FaultHookFailureWithDefaultFailOnErrorStillIssuesTheR
 TEST(RuntimeModeHooksTest, FaultHookFailureWithFailOnErrorTrueStillIssuesTheRemainingCalls) {
     expect_fault_hooks_all_run("anolis-542-explicit", "        fail_on_error: true\n");
 }
+
+#ifndef _WIN32
+// #986: bread0, stopped with SIGSTOP so that it answers nothing, and other0,
+// which is healthy. bread0's calls are declared first.
+class SilentProviderTest : public ::testing::Test {
+protected:
+    using Clock = std::chrono::steady_clock;
+    enum class Path { Before, After, AllAfter, Stop };
+
+    void start(const std::string &name, Path path, bool poll = false) {
+        namespace fs = std::filesystem;
+        rig_ = fresh_rig(name);
+        fs::create_directories(rig_.root / "other");
+        fs::create_directories(rig_.root / "pids");
+        auto config =
+            config_for(rig_, std::string("      - to: FAULT\n        calls:\n") + kMotorCall + kMotorCall + kMotorCall);
+        ASSERT_FALSE(HasFailure()) << "the config did not load";
+        auto &bread = config.providers.at(0);
+        bread.timeout_ms = timeout_ms_;
+        bread.executor_failures = executor_failures_;
+        bread.args.insert(bread.args.end(), {"--pid-dir", (rig_.root / "pids").string()});
+        auto other = bread;
+        other.id = "other0";
+        other.args = {"--stop-chain", (rig_.root / "other").string()};
+        config.providers.push_back(other);
+        config.polling.interval_ms = 100;
+        auto &hooks = config.automation.mode_transition_hooks;
+        auto others = hooks.before_transition;
+        others.at(0).calls.resize(1);
+        others.at(0).calls.at(0).device_handle = "other0/motor0";
+        if (path == Path::Before) {
+            hooks.before_transition.push_back(others.at(0));
+        } else if (path == Path::After) {
+            hooks.after_transition = others;
+        } else if (path == Path::AllAfter) {
+            hooks.after_transition = hooks.before_transition;
+            hooks.after_transition.push_back(others.at(0));
+            hooks.before_transition.clear();
+        } else {
+            config.safety.safe_state.hooks = hooks.before_transition.at(0).calls;
+            config.safety.safe_state.hooks.push_back(others.at(0).calls.at(0));
+            hooks.before_transition.clear();
+        }
+        if (silent_from_startup_) {
+            std::ofstream(rig_.root / "silent") << "1";
+            config.safety.on_startup = anolis::runtime::StartupOutputs::SafeState;
+        }
+        runtime_ = std::make_unique<anolis::runtime::Runtime>(config);
+        std::string error;
+        ASSERT_TRUE(runtime_->initialize(error)) << error;
+        ASSERT_TRUE(runtime_->get_mode_manager()->set_mode(RuntimeMode::MANUAL, error)) << error;
+        pid_ = std::stoi(fs::directory_iterator(rig_.root / "pids")->path().filename().string());
+        if (silent_from_startup_) {
+            return;
+        }
+        ASSERT_EQ(kill(pid_, SIGSTOP), 0);
+        if (poll) {  // run() would start it
+            runtime_->get_state_cache().start_polling(runtime_->get_provider_registry());
+        }
+    }
+
+    // How long after `act` began other0 had its call, in ms; -1 when it had none.
+    template <typename Act>
+    long other_called_after(Act act) {
+        std::atomic<long> after{-1};
+        std::atomic<bool> done{false};
+        const auto began = Clock::now();
+        std::thread watch([&] {
+            while (after.load() < 0 && !done.load()) {
+                if (std::filesystem::exists(rig_.root / "other" / "calls")) {
+                    after = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count();
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        });
+        act();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        done = true;
+        watch.join();
+        return after.load();
+    }
+
+    void TearDown() override {
+        if (pid_ > 0) {
+            kill(pid_, SIGCONT);
+        }
+        if (runtime_) {
+            runtime_->get_state_cache().stop_polling();
+            runtime_->shutdown();
+        }
+    }
+
+    bool to_fault() {
+        std::string error;
+        return runtime_->get_mode_manager()->set_mode(RuntimeMode::FAULT, error);
+    }
+
+    Rig rig_;
+    std::unique_ptr<anolis::runtime::Runtime> runtime_;
+    pid_t pid_ = 0;
+    int timeout_ms_ = 1000;
+    int executor_failures_ = 3;
+    bool silent_from_startup_ = false;
+};
+
+TEST_F(SilentProviderTest, FaultHooksOfTheOthersWaitOneTimeout) {
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-before", Path::Before));
+    const long after = other_called_after([&] { EXPECT_TRUE(to_fault()); });
+    EXPECT_GE(after, 900) << "control: bread0's first call is made first, and times out";
+    EXPECT_LT(after, 1900);
+}
+
+TEST_F(SilentProviderTest, AfterTransitionHooksOfTheOthersWaitOneTimeout) {
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-after", Path::After));
+    const long after = other_called_after([&] { EXPECT_TRUE(to_fault()); });
+    EXPECT_GE(after, 900) << "control: bread0's first call is made first, and times out";
+    EXPECT_LT(after, 1900);
+}
+
+TEST_F(SilentProviderTest, AfterTransitionHooksWaitOneTimeoutForOneAmongThem) {
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-all-after", Path::AllAfter));
+    const long after = other_called_after([&] { EXPECT_TRUE(to_fault()); });
+    EXPECT_GE(after, 900) << "control: bread0's first call is made first, and times out";
+    EXPECT_LT(after, 1900);
+}
+
+// With a poll already waiting for bread0, the stop does not wait for that and
+// then for a call of its own.
+TEST_F(SilentProviderTest, AStopWaitsOneTimeoutWithAReadInProgress) {
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-stop", Path::Stop, true));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    ASSERT_TRUE(runtime_->get_provider_registry().get_provider("bread0")->is_available());
+    const long after = other_called_after([&] { runtime_->get_safe_state().trigger("test"); });
+    EXPECT_GE(after, 0) << "other0 had no call";
+    EXPECT_LT(after, 1500);
+}
+
+// Startup reads every device before it runs the safe state: a provider that
+// answered discovery and nothing since holds the others up for one timeout. The
+// time includes starting both providers.
+TEST_F(SilentProviderTest, TheStartupSafeStateWaitsOneTimeout) {
+    silent_from_startup_ = true;
+    timeout_ms_ = 2000;
+    const auto began = Clock::now();
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-startup", Path::Stop));
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began).count();
+    EXPECT_TRUE(std::filesystem::exists(rig_.root / "other" / "calls")) << "other0 had no call";
+    EXPECT_GE(took, 1900) << "control: startup waited for bread0";
+    EXPECT_LT(took, 5500) << "three timeouts are 6000";
+}
+
+// controller_loss.executor_failures reaches the session.
+TEST_F(SilentProviderTest, WithOneAllowedTheFirstMissedReadEndsTheSession) {
+    executor_failures_ = 1;
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-one", Path::Before, true));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1900));
+    EXPECT_FALSE(runtime_->get_provider_registry().get_provider("bread0")->is_available());
+}
+
+TEST_F(SilentProviderTest, WithThreeAllowedTheFirstMissedReadDoesNot) {
+    ASSERT_NO_FATAL_FAILURE(start("anolis-986-three", Path::Before, true));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1900));
+    EXPECT_TRUE(runtime_->get_provider_registry().get_provider("bread0")->is_available());
+}
+#endif
 
 // Any other target keeps the veto: the transition is refused and the calls
 // after the failure are not issued.

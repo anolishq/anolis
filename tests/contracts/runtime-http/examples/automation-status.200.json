@@ -25,6 +25,27 @@
   },
   "run_id": null,
   "last_error": null,
+  "preflight": {
+    "finding_count": 2,
+    "findings": [
+      {
+        "device_handle": "bread0/dcmt1",
+        "function": "set_motor1_pwn",
+        "signal_id": null,
+        "cause": "unknown_function",
+        "message": "Function not found: set_motor1_pwn on device bread0/dcmt1"
+      },
+      {
+        "device_handle": "ezo0/ph0",
+        "function": null,
+        "signal_id": "ph",
+        "cause": "device_absent",
+        "message": "ezo0 reports device 'ph0' missing: no answer at address 99"
+      }
+    ],
+    "checked": { "calls": 10, "call_arguments": 1, "signals": 2 },
+    "not_checked": { "calls": 0, "call_arguments": 9, "signals": 1 }
+  },
   "call_failures": [
     {
       "device_handle": "bread0/dcmt1",
