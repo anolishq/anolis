@@ -25,10 +25,12 @@ namespace provider {
 
 ProviderHandle::ProviderHandle(const std::string &provider_id, const std::string &executable_path,
                                const std::vector<std::string> &args, int timeout_ms, int hello_timeout_ms,
-                               int ready_timeout_ms, int shutdown_timeout_ms, std::shared_ptr<ProviderTurn> turn)
+                               int ready_timeout_ms, int shutdown_timeout_ms, std::shared_ptr<ProviderTurn> turn,
+                               int timeouts_to_end)
     : process_(provider_id, executable_path, args, shutdown_timeout_ms),
       next_request_id_(1),
       turn_(turn ? std::move(turn) : std::make_shared<ProviderTurn>()),
+      timeouts_to_end_(timeouts_to_end),
       timeout_ms_(timeout_ms),
       hello_timeout_ms_(hello_timeout_ms),
       ready_timeout_ms_(ready_timeout_ms) {}
@@ -256,8 +258,9 @@ Result<std::vector<Sample>> ProviderHandle::read(const std::string &device_id,
     anolis::deviceprovider::v1::Response resp;
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
-    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message)) {
-        return ExchangeError{to_status(status), std::move(message)};
+    Trace trace;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, nullptr, &trace)) {
+        return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
     }
 
     if (!resp.has_read_signals()) {
@@ -285,10 +288,9 @@ Result<Done> ProviderHandle::call(const std::string &device_id, const values::Fu
     anolis::deviceprovider::v1::Response resp;
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
-    bool written = false;
-    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch,
-                      &written)) {
-        return ExchangeError{to_status(status), std::move(message), written};
+    Trace trace;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch, &trace)) {
+        return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
     }
 
     if (!resp.has_call()) {
@@ -319,8 +321,9 @@ Result<ProviderReport> ProviderHandle::health(std::optional<std::chrono::millise
     anolis::deviceprovider::v1::Response resp;
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
-    if (!send_request(request, resp, request_id, status, max_wait, std::nullopt, &message)) {
-        return ExchangeError{to_status(status), std::move(message)};
+    Trace trace;
+    if (!send_request(request, resp, request_id, status, max_wait, std::nullopt, &message, nullptr, &trace)) {
+        return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
     }
 
     if (!resp.has_get_health()) {
@@ -335,7 +338,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
                                   std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms,
-                                  std::string *failure_message, const DispatchCheck *may_dispatch, bool *written) {
+                                  std::string *failure_message, const DispatchCheck *may_dispatch, Trace *trace) {
     std::string message;
     const auto failed = [&](anolis::deviceprovider::v1::Status_Code code) {
         status = code;
@@ -380,7 +383,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         return false;
     }
 
-    if (!exchange_locked(request, response, request_id, status, timeout_ms, message, written)) {
+    if (!exchange_locked(request, response, request_id, status, timeout_ms, message, trace)) {
         return failed(status);
     }
     return true;
@@ -389,7 +392,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
 bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &request,
                                      anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                      anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
-                                     std::string &message, bool *written) {
+                                     std::string &message, Trace *trace) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
@@ -402,8 +405,8 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
         return false;
     };
 
-    // One in-flight request per provider session keeps framing simple and makes
-    // request_id mismatch a hard protocol error rather than a multiplexing case.
+    // One request at a time per provider session keeps framing simple: a reply
+    // is to the request just sent, or to one that timed out before it (#986).
     if (!session_healthy_.load(std::memory_order_acquire)) {
         return fail(Status_Code_CODE_UNAVAILABLE, "Provider session not healthy");
     }
@@ -437,14 +440,14 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
         session_healthy_.store(false, std::memory_order_release);
         return fail(Status_Code_CODE_UNAVAILABLE, "Failed to write request: " + process_.client().last_error());
     }
-    if (written != nullptr) {
-        *written = true;  // the provider may act on it from here on (#1131)
+    if (trace != nullptr) {
+        trace->written = true;  // the provider may act on it from here on (#1131)
     }
 
     // Wait for response with request_id validation. On failure it has already
     // set the message and the transport-class status.
     const bool starting = request.has_hello() || request.has_wait_ready();
-    if (!wait_for_response(response, request_id, timeout_to_use, starting, status, message)) {
+    if (!wait_for_response(response, request_id, timeout_to_use, starting, status, message, trace)) {
         return false;
     }
 
@@ -462,8 +465,7 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
                                        int timeout_ms, bool starting, anolis::deviceprovider::v1::Status_Code &status,
-                                       std::string &message) {
-    using anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+                                       std::string &message, Trace *trace) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
@@ -475,10 +477,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
         if (elapsed_ms >= timeout_ms) {
-            session_healthy_.store(false, std::memory_order_release);
-            message = "Timeout waiting for response (" + std::to_string(timeout_ms) + "ms)";
-            status = Status_Code_CODE_DEADLINE_EXCEEDED;
-            LOG_ERROR("[" << process_.provider_id() << "] " << message);
+            reply_overdue(expected_request_id, timeout_ms, starting, status, message, trace);
             return false;
         }
 
@@ -513,9 +512,16 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                     return false;
                 }
 
-                // Correlated request IDs are required because the runtime treats
-                // this transport as strictly synchronous; any mismatch means the
-                // session is no longer trustworthy.
+                // The reply to a request that timed out: its caller has gone, so
+                // it is dropped, and the wait for this one's goes on (#986).
+                if (overdue_.erase(response.request_id()) > 0) {
+                    LOG_INFO("[" << process_.provider_id() << "] Discarded the late reply to request "
+                                 << response.request_id());
+                    continue;
+                }
+
+                // A reply to anything else was never asked for, so the session is
+                // no longer trustworthy.
                 if (response.request_id() != expected_request_id) {
                     session_healthy_.store(false, std::memory_order_release);
                     message = "Response request_id mismatch (expected " + std::to_string(expected_request_id) +
@@ -525,17 +531,20 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                     return false;
                 }
 
+                timeouts_in_a_row_ = 0;
                 return true;
             }
 
-            if (!process_.client().last_error().empty()) {
-                session_healthy_.store(false, std::memory_order_release);
-                message = "Failed to read response: " + process_.client().last_error();
-                status = Status_Code_CODE_UNAVAILABLE;
-            } else {
-                message = "Timed out reading response payload";
-                status = Status_Code_CODE_DEADLINE_EXCEEDED;
+            // The time ran out before any of the frame was taken, so the framing
+            // is whole: the loop's own check above ends the wait. A provider that
+            // closed its pipe is not that; its read fails at once.
+            if (!process_.client().stopped_mid_frame() &&
+                std::chrono::steady_clock::now() - start >= std::chrono::milliseconds(timeout_ms)) {
+                continue;
             }
+            session_healthy_.store(false, std::memory_order_release);
+            message = "Failed to read response: " + process_.client().last_error();
+            status = Status_Code_CODE_UNAVAILABLE;
             return false;
         } else if (!process_.client().last_error().empty()) {
             session_healthy_.store(false, std::memory_order_release);
@@ -552,6 +561,26 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
             return false;
         }
     }
+}
+
+void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, bool starting,
+                                   anolis::deviceprovider::v1::Status_Code &status, std::string &message,
+                                   Trace *trace) {
+    status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+    message = std::format("Timeout waiting for response ({}ms)", timeout_ms);
+    if (trace != nullptr) {
+        trace->no_reply = true;
+    }
+    overdue_.insert(request_id);
+    ++timeouts_in_a_row_;
+    if (starting || timeouts_in_a_row_ >= timeouts_to_end_) {
+        session_healthy_.store(false, std::memory_order_release);
+        LOG_ERROR("[" << process_.provider_id() << "] " << message << ", " << timeouts_in_a_row_
+                      << " in a row: ending the session");
+        return;
+    }
+    LOG_WARN("[" << process_.provider_id() << "] " << message << ", " << timeouts_in_a_row_ << " of "
+                 << timeouts_to_end_ << " in a row that end the session");
 }
 
 }  // namespace provider

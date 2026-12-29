@@ -489,7 +489,7 @@ TEST(ProviderHandleTest, ACallOnAStoppedSessionFailsWithoutAskingTheDispatchChec
 // timed out) fails once served, still without asking the dispatch check.
 TEST(ProviderHandleTest, ACallBehindAnExchangeThatEndedTheSessionFailsWithoutAskingTheDispatchCheck) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kStalledTimeoutMs, 1000, 1000,
-                                            1000);
+                                            1000, nullptr, 1);  // one missed reply ends it
     ASSERT_TRUE(started(handle));
     auto stuck = start_stuck_read(handle);
     std::atomic<int> asked{0};
@@ -637,4 +637,133 @@ TEST(ProviderHandleTest, AReplyWithNoCallFailsAsInternal) {
     EXPECT_EQ(anolis::values::Status::Internal, called.error().code);
     EXPECT_EQ("Response missing call field", called.error().message);
     handle.stop();
+}
+
+// Reads that do not come back in time (#986). The stalled-read helper answers a
+// read as its signal id says.
+class ProviderTimeoutTest : public ::testing::Test {
+protected:
+    static constexpr int kTimeoutMs = 300;
+
+    static anolis::provider::ExchangeError failed_read(anolis::provider::ProviderHandle &handle,
+                                                       const std::vector<std::string> &how) {
+        const auto read = handle.read("dev0", how);
+        EXPECT_FALSE(read.ok());
+        return read.ok() ? anolis::provider::ExchangeError{} : read.error();
+    }
+
+    anolis::provider::ProviderHandle handle_{
+        "stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000, 1000, nullptr, 3};
+};
+
+TEST_F(ProviderTimeoutTest, OneReplyThatDoesNotComeKeepsTheSession) {
+    ASSERT_TRUE(started(handle_));
+    const auto error = failed_read(handle_, {});
+    EXPECT_EQ(error.code, anolis::values::Status::DeadlineExceeded);
+    EXPECT_TRUE(error.no_reply);
+    EXPECT_TRUE(error.may_have_been_written);
+    EXPECT_TRUE(handle_.is_available());
+    EXPECT_TRUE(handle_.read("dev0", {"answer"}).ok());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, ALateReplyIsDiscardedAndTheNextReadGetsItsOwn) {
+    ASSERT_TRUE(started(handle_));
+    // The late reply is an error, so taking it for the next read's would show.
+    EXPECT_TRUE(failed_read(handle_, {"error:450"}).no_reply);
+    // Sent while the provider still sleeps: the late reply comes first.
+    const auto next = handle_.read("dev0", {"answer"});
+    EXPECT_TRUE(next.ok()) << next.error().message;
+    EXPECT_TRUE(handle_.is_available());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, ALateReplyThatCameWhileIdleIsDiscarded) {
+    ASSERT_TRUE(started(handle_));
+    EXPECT_TRUE(failed_read(handle_, {"error:400"}).no_reply);
+    std::this_thread::sleep_for(300ms);
+    const auto next = handle_.read("dev0", {"answer"});
+    EXPECT_TRUE(next.ok()) << next.error().message;
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, ThreeInARowEndTheSession) {
+    ASSERT_TRUE(started(handle_));
+    EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    EXPECT_TRUE(handle_.is_available());
+    EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    EXPECT_FALSE(handle_.is_available());
+    const auto after = failed_read(handle_, {"answer"});
+    EXPECT_EQ(after.code, anolis::values::Status::Unavailable);
+    EXPECT_FALSE(after.no_reply) << "nothing was sent, so no reply was due";
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, AReplyInTimeStartsTheCountAgainAnErrorIncluded) {
+    ASSERT_TRUE(started(handle_));
+    for (int round = 0; round < 2; ++round) {
+        EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+        EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+        EXPECT_FALSE(failed_read(handle_, {"error:0"}).no_reply);
+        EXPECT_TRUE(handle_.is_available()) << "round " << round;
+    }
+    handle_.stop();
+}
+
+// A provider that is always late never answers in time, so its late replies do
+// not keep the session.
+TEST_F(ProviderTimeoutTest, LateRepliesDoNotStartTheCountAgain) {
+    ASSERT_TRUE(started(handle_));
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(handle_.is_available()) << "read " << i;
+        EXPECT_TRUE(failed_read(handle_, {"late:350"}).no_reply);
+    }
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, AHealthReportCountsAsWell) {
+    anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000, 1000,
+                                            nullptr, 2);
+    ASSERT_TRUE(started(handle));
+    // The helper sleeps through both.
+    EXPECT_TRUE(failed_read(handle, {"late:900"}).no_reply);
+    EXPECT_FALSE(handle.health(std::nullopt).ok());
+    EXPECT_FALSE(handle.is_available());
+    handle.stop();
+}
+
+TEST_F(ProviderTimeoutTest, WithOneAllowedTheFirstEndsTheSession) {
+    anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000, 1000,
+                                            nullptr, 1);
+    ASSERT_TRUE(started(handle));
+    EXPECT_TRUE(failed_read(handle, {}).no_reply);
+    EXPECT_FALSE(handle.is_available());
+    handle.stop();
+}
+
+// Damaged framing ends the session at once, whatever the count.
+TEST_F(ProviderTimeoutTest, AFrameThatStopsHalfWayEndsTheSession) {
+    ASSERT_TRUE(started(handle_));
+    const auto error = failed_read(handle_, {"half"});
+    EXPECT_EQ(error.code, anolis::values::Status::Unavailable);
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, AFrameThatIsNoReplyEndsTheSession) {
+    ASSERT_TRUE(started(handle_));
+    EXPECT_EQ(failed_read(handle_, {"garbage"}).code, anolis::values::Status::Internal);
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
+}
+
+TEST_F(ProviderTimeoutTest, AReplyToARequestNeverSentEndsTheSession) {
+    ASSERT_TRUE(started(handle_));
+    // Also after a timeout: only the request that timed out may answer late.
+    EXPECT_TRUE(failed_read(handle_, {}).no_reply);
+    EXPECT_EQ(failed_read(handle_, {"wrong-id"}).code, anolis::values::Status::Internal);
+    EXPECT_FALSE(handle_.is_available());
+    handle_.stop();
 }

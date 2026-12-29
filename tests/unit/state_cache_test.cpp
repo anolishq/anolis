@@ -569,6 +569,37 @@ TEST_F(StateCacheReachabilityTest, DeviceDarkAcrossProviderRestartStillLatches) 
     EXPECT_TRUE(events[1].reachable);
 }
 
+// A provider that says nothing in time is not a device loss either, though its
+// session goes on (#986): the device goes unavailable, and neither the loss nor
+// its return reaches the sink, so no operator has to re-arm.
+TEST_F(StateCacheReachabilityTest, AReadWithNoReplyIsTheProvidersNotTheDevices) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED))
+        .WillOnce(good_read());
+    mock_provider->own_failure =
+        provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "Timeout waiting for response", true, true};
+
+    state_cache->poll_once(*provider_registry);
+    EXPECT_FALSE(state_cache->get_device_state("sim0/dev1")->provider_available);
+    EXPECT_TRUE(events.empty());
+
+    state_cache->poll_once(*provider_registry);
+    EXPECT_TRUE(state_cache->get_device_state("sim0/dev1")->provider_available);
+    EXPECT_TRUE(events.empty());
+}
+
+// The provider's own DEADLINE_EXCEEDED says that the device did not answer it,
+// which is a device loss as before.
+TEST_F(StateCacheReachabilityTest, ADeadlineTheProviderReportsIsStillADeviceLoss) {
+    EXPECT_CALL(*mock_provider, read_signals("dev1", _, _, _))
+        .WillOnce(failed_read(anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED));
+
+    state_cache->poll_once(*provider_registry);
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_FALSE(events[0].reachable);
+    EXPECT_EQ(events[0].status, anolis::values::Status::DeadlineExceeded);
+}
+
 //=============================================================================
 // Read failures during shutdown (#350)
 //

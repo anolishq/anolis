@@ -26,6 +26,24 @@ commit messages only.
 
 ### Changed
 
+- A provider that does not answer one request in time keeps its session (#986).
+  That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
+  after 3 in a row without an answer is the provider marked unavailable, and
+  restarted if its `restart_policy` says so. One was enough, and a provider
+  without a restart policy then stayed down until the runtime was restarted. So a
+  provider that hangs is now noticed after 15 s at the default `timeout_ms`, not
+  5 s. `providers[].controller_loss.executor_failures` sets the number; 1 gives
+  the old behaviour. A late reply is discarded.
+- A device whose read got no answer from its provider is unavailable until the
+  next good read, and is not taken for a lost device: nothing is latched, and no
+  `MANUAL -> AUTO` is needed (#986).
+- When a provider does not answer one of the software stop's calls, or a hook's on
+  an entry to `FAULT`, the calls to the other providers go out next, and the rest
+  of its own last (#986). They were refused without being sent, since the session
+  had ended. The other devices wait for one timeout, as before. The stop as a
+  whole can take longer, up to `executor_failures` timeouts for each provider
+  that does not answer.
+
 - A provider is withdrawn for a restart before its old process stops, and
   published again with its new session and devices in one step (#1131). A call
   that arrives while it is withdrawn is refused with `Provider not available`,

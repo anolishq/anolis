@@ -73,7 +73,14 @@ providers:
 
 Behavior:
 
-1. Crash/unresponsive provider is marked unavailable.
+1. A provider that crashes, closes its pipe or sends a damaged reply is marked
+   unavailable at once. One that does not answer a request within `timeout_ms`
+   fails that request and keeps its session, until
+   `controller_loss.executor_failures` requests in a row (3 by default) have gone
+   unanswered (#986). A device whose reading got no answer is unavailable until
+   the next good one; that is not a device loss, so nothing is latched. A reply
+   that comes late is discarded, and does not start the count again. The request
+   may still have been carried out.
 2. Runtime applies backoff then attempts restart. Each restart stops the old
    process before it starts the new one. The stop first waits for any request
    already in flight to the old process to finish, which can take up to twice

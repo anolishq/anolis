@@ -121,6 +121,15 @@ Per-provider fields:
 5. `hello_timeout_ms` (int)
 6. `ready_timeout_ms` (int)
 7. `restart_policy` (optional object)
+8. `controller_loss` (optional object)
+
+Controller loss fields:
+
+1. `executor_failures` (int, optional, >= 1, default 3): how many requests in a
+   row the provider may leave unanswered for `timeout_ms` before the runtime ends
+   its session. Reads, calls and health requests count alike. With 1, the first
+   one ends it, as before 0.21.0. `Hello` and `WaitReady` are never allowed one.
+   See [Provider Supervision](providers.md#provider-supervision).
 
 Restart policy fields:
 

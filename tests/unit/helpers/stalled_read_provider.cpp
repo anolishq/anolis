@@ -1,11 +1,16 @@
 // Answers Hello and GetHealth, and never answers ReadSignals: a provider whose
 // read is stuck, so a test can hold the session the way a hung bus call does
-// (#411).
+// (#411). What a read's first signal id says makes it answer otherwise (#986):
+// "answer" at once, "late:<ms>" after that long, "error:<ms>" with an error
+// after that long, "wrong-id" with a request id it was never sent, "half" with
+// the first half of a frame, and "garbage" with a frame that is no reply.
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -68,8 +73,26 @@ int main() {
 
     anolis::deviceprovider::v1::Request request;
     while (read_request(request)) {
-        if (request.has_read_signals()) {
+        const std::string how = request.has_read_signals() && request.read_signals().signal_ids_size() > 0
+                                    ? request.read_signals().signal_ids(0)
+                                    : "";
+        if (request.has_read_signals() && how.empty()) {
             continue;  // stuck: never answers
+        }
+        if (const auto colon = how.find(':'); colon != std::string::npos) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::stoi(how.substr(colon + 1))));
+        }
+        if (how == "half") {
+            const auto len = encode_le32(20);
+            std::cout.write(reinterpret_cast<const char *>(len.data()), static_cast<std::streamsize>(len.size()));
+            std::cout << "0123456789" << std::flush;
+            continue;
+        }
+        if (how == "garbage") {
+            const auto len = encode_le32(4);
+            std::cout.write(reinterpret_cast<const char *>(len.data()), static_cast<std::streamsize>(len.size()));
+            std::cout << "\xff\xff\xff\xff" << std::flush;
+            continue;
         }
         anolis::deviceprovider::v1::Response response;
         response.set_request_id(request.request_id());
@@ -79,6 +102,14 @@ int main() {
             hello->set_protocol_version("v1");
             hello->set_provider_name("stalled-read-helper");
             hello->set_provider_version("0.0.1");
+        } else if (request.has_read_signals()) {
+            response.mutable_read_signals()->set_device_id(request.read_signals().device_id());
+            if (how == "wrong-id") {
+                response.set_request_id(request.request_id() + 1000);
+            } else if (how.rfind("error", 0) == 0) {
+                response.mutable_status()->set_code(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL);
+                response.mutable_status()->set_message("the device refused");
+            }
         } else if (request.has_get_health()) {
             response.mutable_get_health();
         } else {

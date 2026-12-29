@@ -33,6 +33,9 @@
 #include "telemetry/influx_sink.hpp"
 
 namespace anolis {
+namespace provider {
+class ProviderHandle;
+}
 namespace automation {
 class ModeManager;
 class ParameterManager;
@@ -110,6 +113,8 @@ public:
 
 private:
     // Staged initialization helpers
+    /** @brief A handle for a provider as configured, not started: at boot and for each restart. */
+    std::shared_ptr<provider::ProviderHandle> make_provider(const provider::ProviderConfig &config);
     bool init_providers(std::chrono::steady_clock::time_point deadline, std::string &error);
     /**
      * @brief Dry-run every config-declared hook / safe-state call against the

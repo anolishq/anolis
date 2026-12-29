@@ -57,17 +57,18 @@ protected:
 
     // Register an actuating "set_output" (CATEGORY_ACTUATE) with a required double
     // "pwm" arg. `arg_type` lets a test force a non-numeric required arg.
-    void RegisterActuator(
+    void RegisterActuatorOf(
+        MockProviderHandle& provider,
         anolis::deviceprovider::v1::ValueType arg_type = anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE,
         std::optional<double> min_double = std::nullopt) {
-        EXPECT_CALL(*mock_provider, list_devices(_)).WillOnce(Invoke([](std::vector<Device>& devices) {
+        EXPECT_CALL(provider, list_devices(_)).WillOnce(Invoke([](std::vector<Device>& devices) {
             Device dev;
             dev.set_device_id("heater");
             devices.push_back(dev);
             return true;
         }));
 
-        EXPECT_CALL(*mock_provider, describe_device("heater", _))
+        EXPECT_CALL(provider, describe_device("heater", _))
             .WillOnce(Invoke([arg_type, min_double](const std::string&, DescribeDeviceResponse& response) {
                 response.mutable_device()->set_device_id("heater");
                 auto* caps = response.mutable_capabilities();
@@ -86,7 +87,13 @@ protected:
                 return true;
             }));
 
-        registry->discover_provider("sim0", *mock_provider);
+        registry->discover_provider(provider._id, provider);
+    }
+
+    void RegisterActuator(
+        anolis::deviceprovider::v1::ValueType arg_type = anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE,
+        std::optional<double> min_double = std::nullopt) {
+        RegisterActuatorOf(*mock_provider, arg_type, min_double);
     }
 
     std::unique_ptr<control::SafeStateController> make_controller() {
@@ -147,6 +154,59 @@ TEST_F(SafeStateTest, HooksRungRunsDeclaredHooks) {
 
 // One verdict for the whole rung (#256): a single failed call means the safe
 // state was not achieved, even though the other calls landed.
+// #986: a provider that does not answer keeps its session for a few timeouts,
+// and the other providers' devices must not wait for them.
+TEST_F(SafeStateTest, AProviderThatDoesNotAnswerIsLeftToTheEnd) {
+    RegisterActuator();
+    auto other = std::make_shared<StrictMock<MockProviderHandle>>();
+    other->_id = "sim1";
+    EXPECT_CALL(*other, is_available()).WillRepeatedly(Return(true));
+    RegisterActuatorOf(*other);
+    provider_registry->add_provider("sim1", other);
+    safety.safe_state.hooks = {make_call("sim0/heater", "set_output"), make_call("sim0/heater", "set_output"),
+                               make_call("sim1/heater", "set_output")};
+    auto controller = make_controller();
+
+    std::vector<std::string> sent;
+    mock_provider->own_failure =
+        provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "Timeout waiting for response", true, true};
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Invoke([&](auto&&...) {
+        sent.push_back("sim0");
+        return false;
+    }));
+    EXPECT_CALL(*other, call("heater", _, "set_output", _, _)).WillOnce(Invoke([&](auto&&...) {
+        sent.push_back("sim1");
+        return true;
+    }));
+
+    const auto result = controller->trigger("test");
+    EXPECT_EQ(sent, (std::vector<std::string>{"sim0", "sim1", "sim0"}));
+    ASSERT_EQ(result.actions.size(), 3u);
+    EXPECT_FALSE(result.safe_state_achieved);
+}
+
+// Only silence moves a call: a provider that answers with an error keeps its place.
+TEST_F(SafeStateTest, AProviderThatAnswersWithAnErrorKeepsItsPlace) {
+    RegisterActuator();
+    auto other = std::make_shared<StrictMock<MockProviderHandle>>();
+    other->_id = "sim1";
+    EXPECT_CALL(*other, is_available()).WillRepeatedly(Return(true));
+    RegisterActuatorOf(*other);
+    provider_registry->add_provider("sim1", other);
+    safety.safe_state.hooks = {make_call("sim0/heater", "set_output"), make_call("sim0/heater", "set_output"),
+                               make_call("sim1/heater", "set_output")};
+    auto controller = make_controller();
+
+    Sequence in_order;
+    mock_provider->own_failure = provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "device timed out"};
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _))
+        .Times(2)
+        .InSequence(in_order)
+        .WillRepeatedly(Return(false));
+    EXPECT_CALL(*other, call("heater", _, "set_output", _, _)).InSequence(in_order).WillOnce(Return(true));
+    controller->trigger("test");
+}
+
 TEST_F(SafeStateTest, OneFailedRungCallMeansSafeStateNotAchieved) {
     RegisterActuator();
     safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));

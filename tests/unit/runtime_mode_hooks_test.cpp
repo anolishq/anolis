@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <filesystem>
@@ -106,6 +107,93 @@ TEST(RuntimeModeHooksTest, FaultHookFailureWithDefaultFailOnErrorStillIssuesTheR
 TEST(RuntimeModeHooksTest, FaultHookFailureWithFailOnErrorTrueStillIssuesTheRemainingCalls) {
     expect_fault_hooks_all_run("anolis-542-explicit", "        fail_on_error: true\n");
 }
+
+#ifndef _WIN32
+// #986: with a provider that does not answer, the FAULT hooks of the others run
+// before the rest of its own. SIGSTOP is a provider that says nothing.
+void fault_with_a_silent_provider(const std::string &name, bool after, int executor_failures, long &other_ms,
+                                  std::chrono::milliseconds &whole) {
+    namespace fs = std::filesystem;
+    const auto rig = fresh_rig(name);
+    fs::create_directories(rig.root / "other");
+    fs::create_directories(rig.root / "pids");
+    auto config = config_for(rig, std::string("      - to: FAULT\n        calls:\n") + kMotorCall + kMotorCall);
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    auto &bread = config.providers.at(0);
+    bread.timeout_ms = 1000;
+    bread.executor_failures = executor_failures;
+    bread.args.insert(bread.args.end(), {"--pid-dir", (rig.root / "pids").string()});
+    auto other = bread;
+    other.id = "other0";
+    other.args = {"--stop-chain", (rig.root / "other").string()};
+    config.providers.push_back(other);
+    auto &calls = config.automation.mode_transition_hooks.before_transition.at(0).calls;
+    calls.push_back(calls.at(0));
+    calls.back().device_handle = "other0/motor0";
+    config.polling.interval_ms = 60000;  // the hooks' calls are the only ones
+    if (after) {
+        config.automation.mode_transition_hooks.after_transition =
+            std::move(config.automation.mode_transition_hooks.before_transition);
+        config.automation.mode_transition_hooks.before_transition.clear();
+    }
+
+    anolis::runtime::Runtime runtime(config);
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    auto *mode = runtime.get_mode_manager();
+    ASSERT_TRUE(mode->set_mode(RuntimeMode::MANUAL, error)) << error;
+    const pid_t pid = std::stoi(fs::directory_iterator(rig.root / "pids")->path().filename().string());
+    ASSERT_EQ(kill(pid, SIGSTOP), 0);
+
+    const auto start = std::chrono::steady_clock::now();
+    std::atomic<long> other_after_ms{-1};
+    std::thread watch([&] {
+        while (other_after_ms.load() < 0 && std::chrono::steady_clock::now() - start < std::chrono::seconds(8)) {
+            if (fs::exists(rig.root / "other" / "calls")) {
+                other_after_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
+                        .count();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+    EXPECT_TRUE(mode->set_mode(RuntimeMode::FAULT, error)) << error;
+    whole = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    watch.join();
+    kill(pid, SIGCONT);
+    other_ms = other_after_ms.load();
+    runtime.shutdown();
+}
+
+void expect_others_first(const std::string &name, bool after) {
+    long other_ms = -1;
+    std::chrono::milliseconds whole{0};
+    fault_with_a_silent_provider(name, after, 3, other_ms, whole);
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    EXPECT_GE(other_ms, 900) << "control: bread0's first call is made first, and times out";
+    EXPECT_LT(other_ms, 1700) << "it waited for bread0's second call";
+    EXPECT_GE(whole.count(), 1900) << "bread0's second call was not made";
+}
+
+TEST(RuntimeModeHooksTest, FaultHooksDoNotWaitForAProviderThatDoesNotAnswer) {
+    expect_others_first("anolis-986-before", false);
+}
+
+TEST(RuntimeModeHooksTest, AfterFaultHooksDoNotWaitForAProviderThatDoesNotAnswer) {
+    expect_others_first("anolis-986-after", true);
+}
+
+// controller_loss.executor_failures reaches the session: with 1, the first call
+// that is not answered ends it, and the second fails without a wait.
+TEST(RuntimeModeHooksTest, ExecutorFailuresOfOneEndsTheSessionAtTheFirstTimeout) {
+    long other_ms = -1;
+    std::chrono::milliseconds whole{0};
+    fault_with_a_silent_provider("anolis-986-one", false, 1, other_ms, whole);
+    ASSERT_FALSE(::testing::Test::HasFatalFailure());
+    EXPECT_GE(whole.count(), 900) << "control: the first call times out";
+    EXPECT_LT(whole.count(), 1700);
+}
+#endif
 
 // Any other target keeps the veto: the transition is refused and the calls
 // after the failure are not issued.

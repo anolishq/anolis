@@ -52,6 +52,9 @@ struct ProviderConfig {
     int hello_timeout_ms = 5000;         // Process liveness check timeout (default 5s)
     int ready_timeout_ms = 60000;        // Hardware initialization timeout (default 60s)
     RestartPolicyConfig restart_policy;  // Automatic restart configuration
+    // controller_loss.executor_failures: how many replies in a row may be late
+    // or missing before the session is given up (#986).
+    int executor_failures = 3;
 };
 
 /**

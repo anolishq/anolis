@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -53,7 +54,7 @@ public:
     ProviderHandle(const std::string &provider_id, const std::string &executable_path,
                    const std::vector<std::string> &args = {}, int timeout_ms = 5000, int hello_timeout_ms = 5000,
                    int ready_timeout_ms = 60000, int shutdown_timeout_ms = 2000,
-                   std::shared_ptr<ProviderTurn> turn = nullptr);
+                   std::shared_ptr<ProviderTurn> turn = nullptr, int timeouts_to_end = 3);
     ~ProviderHandle() override = default;
 
     ProviderHandle(const ProviderHandle &) = delete;
@@ -134,6 +135,11 @@ private:
     std::atomic<uint32_t> next_request_id_;
     // Who may make the next exchange (#1117): held for each one, and by stop().
     std::shared_ptr<ProviderTurn> turn_;
+    // The replies that timed out and may still come, and how many exchanges in a
+    // row have had none in time (#986). Both only under the turn.
+    std::set<uint64_t> overdue_;
+    int timeouts_in_a_row_ = 0;
+    const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.
     mutable std::mutex error_mutex_;
     std::string error_;
@@ -157,6 +163,12 @@ private:
         last_status_code_ = code;
         error_ = message;
     }
+
+    /** @brief What became of one exchange, for its ExchangeError. */
+    struct Trace {
+        bool written = false;   // the whole request was written (#1131)
+        bool no_reply = false;  // and no reply came in time (#986)
+    };
 
     /**
      * @brief Serialize, send, and validate one ADPP request/response exchange.
@@ -185,21 +197,22 @@ private:
      * With `may_dispatch`, asks it once the turn is held. If it refuses,
      * returns false with FAILED_PRECONDITION and sends nothing (#1004).
      *
-     * With `written`, sets it once the whole request has been written; a write
-     * that fails leaves a truncated frame, which the provider cannot act on.
+     * With `trace`, says whether the whole request was written, and whether no
+     * reply came in time. A write that fails leaves a truncated frame, which
+     * the provider cannot act on.
      */
     bool send_request(const anolis::deviceprovider::v1::Request &request,
                       anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                       anolis::deviceprovider::v1::Status_Code &status,
                       std::optional<std::chrono::milliseconds> lock_wait = std::nullopt,
                       std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr,
-                      const DispatchCheck *may_dispatch = nullptr, bool *written = nullptr);
+                      const DispatchCheck *may_dispatch = nullptr, Trace *trace = nullptr);
 
     /** @brief The body of send_request(), run with the turn held; a failure's message goes to `message`. */
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
                          anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                          anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
-                         std::string &message, bool *written = nullptr);
+                         std::string &message, Trace *trace = nullptr);
 
     /** @brief start(), with `Hello` and `WaitReady` cut short at `deadline` when given. */
     bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake);
@@ -218,12 +231,23 @@ private:
     bool wait_ready_within(anolis::deviceprovider::v1::WaitReadyResponse &response, int timeout_ms);
 
     /**
-     * @brief Wait for one correlated response frame within the given timeout.
+     * @brief Wait for the reply to `expected_request_id` within the given timeout.
+     *
+     * A reply that does not come leaves the session usable unless it is the
+     * last of `timeouts_to_end_` in a row, or `starting` (#986). It may still
+     * come: a reply to a request that timed out is discarded, here and in a
+     * later wait. A reply to any other request, and a frame that is not whole
+     * when the time is up, end the session.
      *
      * With `starting`, also gives up once `stopping_` is true.
      */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           bool starting, anolis::deviceprovider::v1::Status_Code &status, std::string &message);
+                           bool starting, anolis::deviceprovider::v1::Status_Code &status, std::string &message,
+                           Trace *trace);
+
+    /** @brief One exchange had no reply in time: counts it, and ends the session if it was one too many. */
+    void reply_overdue(uint64_t request_id, int timeout_ms, bool starting,
+                       anolis::deviceprovider::v1::Status_Code &status, std::string &message, Trace *trace);
 };
 
 }  // namespace provider

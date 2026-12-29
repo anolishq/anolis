@@ -157,6 +157,8 @@ struct CallOutcome {
     // False for an entry no call was made for: an output the plan cannot
     // drive, or a zero it could not build. Such an entry is never a success.
     bool sent = true;
+    // True when its provider did not answer in time (#986).
+    bool no_reply = false;
 };
 
 /**
