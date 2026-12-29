@@ -163,6 +163,20 @@
     "execution_status": "running",
     "last_error": null,
     "last_evaluation_at_epoch_ms": "<now>",
+    "preflight": {
+     "checked": {
+      "call_arguments": 0,
+      "calls": 1,
+      "signals": 0
+     },
+     "finding_count": 0,
+     "findings": [],
+     "not_checked": {
+      "call_arguments": 1,
+      "calls": 0,
+      "signals": 0
+     }
+    },
     "run_id": null,
     "status": {
      "code": "OK",

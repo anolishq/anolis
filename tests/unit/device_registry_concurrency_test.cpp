@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -214,7 +215,14 @@ TEST_F(DeviceRegistryConcurrencyTest, ADeviceWithASignalOfNoValueTypeIsNotRegist
             return true;
         }));
 
-    ASSERT_TRUE(registry->discover_provider("sim0", *mock));
+    std::vector<registry::RegisteredDevice> devices;
+    std::map<std::string, std::string> unregistered;
+    ASSERT_TRUE(registry->inspect_provider_devices("sim0", *mock, devices, &unregistered));
+    EXPECT_EQ(
+        unregistered,
+        (std::map<std::string, std::string>{{"untyped0", "signal 'level' declares no value type the runtime knows"}}));
+    registry->publish_provider("sim0", mock, std::move(devices), unregistered);
+    EXPECT_EQ(registry->inventory()->find_provider("sim0")->unregistered, unregistered);
     EXPECT_FALSE(registry->get_device_copy("sim0", "untyped0").has_value());
     EXPECT_TRUE(registry->get_device_copy("sim0", "typed0").has_value());
 }

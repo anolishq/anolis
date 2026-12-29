@@ -459,6 +459,10 @@ limits:
 - Zero calls are derived, not declared. The preflight does not list them, but
   it names every actuating function the plan cannot drive, whether by a
   setpoint or a zero, at ERROR (#640).
+- These limits are those of the declared calls. The log lines that start with
+  `preflight: automation.behavior_tree`, and `preflight` in
+  `GET /v0/automation/status`, are a separate check of the names the behavior
+  tree uses ([automation.md](../automation.md#names-checked-against-the-machine)).
 
 ## Host requirements
 

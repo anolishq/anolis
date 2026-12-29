@@ -4,12 +4,14 @@
 #include <behaviortree_cpp/condition_node.h>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 
 #include "automation/bt_services.hpp"
+#include "values/value.hpp"
 
 namespace BT {
 class BehaviorTreeFactory;
@@ -63,6 +65,13 @@ public:
 private:
     std::optional<BTServiceContext> get_services() const;
 };
+
+/// Whether CallDevice's `args`, as written in the tree, means a call with no arguments.
+bool means_no_call_args(const std::string &port_text);
+
+/// Reads the text of CallDevice's `args`, a JSON object with or without the
+/// json: prefix, into `args`. Returns why it cannot be read, or "".
+std::string parse_call_args(std::string text, std::map<std::string, values::Value> &args);
 
 /**
  * CallDeviceNode - BT action node for calling device functions

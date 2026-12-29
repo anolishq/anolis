@@ -281,6 +281,7 @@ if(ANOLIS_ENABLE_AUTOMATION)
         automation/bt_runtime.cpp
         automation/bt_nodes.cpp
         automation/node_model.cpp
+        automation/definition_check.cpp
     )
 
     target_include_directories(anolis_automation PUBLIC

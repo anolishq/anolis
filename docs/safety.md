@@ -392,8 +392,10 @@ header; see [install-sh.md](deploy/install-sh.md#after-installing).
 ### MANUAL to AUTO
 
 1. Validate behavior tree configuration and parameters: `anolis-runtime
-   --check-config` loads the tree and checks the parameters, but not that the
-   devices and functions the tree calls exist.
+   --check-config` loads the tree and checks the parameters. Whether the
+   devices, functions and signals the tree names exist is in `preflight` of
+   `GET /v0/automation/status` once the runtime is up
+   ([automation.md](automation.md#names-checked-against-the-machine)).
 2. Confirm manual verification is complete.
 3. Transition to `AUTO`.
 4. Monitor `/v0/automation/status` and `/v0/providers/health`.

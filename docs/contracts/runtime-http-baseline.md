@@ -66,6 +66,10 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    - `state_update`, `device_availability`, `mode_change`, `parameter_change`, `automation_fault`, `automation_call_failed`, `device_removed`, `stop_chain_change`, `stop_chain_mismatch`.
    - The OpenAPI check (`validate-runtime-http-openapi.py`) fails when the event names in the `/v0/events` description are not exactly those `core/http/handlers/state_handlers.cpp` sends.
    - A quality change arrives as a `state_update` carrying the new `quality`, also when the value stays the same.
+7. `/v0/automation/status` always carries `preflight`: what the automation
+   definition names and the machine lacks. At most 64 findings are listed;
+   `finding_count` counts all. It is worked out per request from the inventory
+   in force, waits for no provider, and never refuses `AUTO`.
 
 ## Validation Gates
 

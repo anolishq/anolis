@@ -204,6 +204,12 @@ public:
     bool validate_call(const CallRequest &request, std::string &error, ArgumentFault &argument_fault) const;
 
     /**
+     * @brief The modes the function's allowed_modes names, as "MANUAL, IDLE",
+     *        if `mode` is not among them; else nothing (#566).
+     */
+    static std::optional<std::string> modes_excluding(const registry::FunctionSpec &spec, const std::string &mode);
+
+    /**
      * @brief As validate_call, against the given inventory rather than the one
      *        published now, so a plan worked out for one inventory reads no
      *        other (#1131).

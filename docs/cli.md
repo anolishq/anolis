@@ -57,8 +57,10 @@ runtime is built without automation`.
 
 It does not start providers, so it cannot catch a provider's own config
 errors; check those with the provider's `--check-config`. Nor does it check
-that the devices and functions a tree names exist: those come from the
-providers at start.
+that the devices, functions and signals a tree names exist: those come from the
+providers at start. The runtime checks them then, logs what is missing and
+lists it in `preflight` of `GET /v0/automation/status`
+([automation.md](automation.md#names-checked-against-the-machine)).
 
 ## Printing the node model
 

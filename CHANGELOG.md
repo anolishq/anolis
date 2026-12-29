@@ -46,6 +46,16 @@ commit messages only.
   client that validates responses against an older copy of the OpenAPI file
   refuses the new key.
 
+- At startup, and after it restarts a provider, the runtime checks the devices,
+  functions and signals the behavior tree names, and the literal `args` of its
+  calls, against what the providers reported (#824). It also finds a call to a
+  function whose `allowed_modes` leaves out `AUTO`. It logs each finding and
+  lists it in the new `preflight` of
+  `GET /v0/automation/status`, which also counts what was not checked. Nothing
+  is refused: such a tree still enters `AUTO`. A client that validates this
+  response against a copy of the OpenAPI schema needs the new schema, which
+  allows and requires the field.
+
 ### Changed
 
 - A provider that does not answer one request in time keeps its session (#986).
