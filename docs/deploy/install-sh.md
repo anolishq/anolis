@@ -38,10 +38,13 @@ is a complete example, and the workbench writes projects in the same layout.
   ships as it is, unless it holds a token (below).
 - Every `runtime_profiles` entry must name a file in `config/`. The install looks
   a variant up as `config/<file name>`, whatever directory the entry gives, so
-  the bundle step stops and names the entry when that file is missing, when the
-  entry's own path holds a different file of the same name, or when the install
-  could not look it up, as with a space in the name. Each named file gets the
-  same checks as the others, so one with a token, or with a provider that
+  the bundle step stops and names the entry when that file is missing, or when
+  the entry's own path holds a different file of the same name. The install has no
+  YAML parser, so an entry must be a plain `<key>: config/<file>` line, two
+  spaces in, with LF line ends, and given once: a map on one line, a quoted key,
+  an anchor or alias, or a space in the path stops the bundle step too. Each
+  named file gets the same checks as the others, so one with a token, or with a
+  provider that
   `components.providers` does not pin, stops the bundle step, even when it is not
   the variant you install (#1047).
 - The directory's name is the installed project's name. A path written as

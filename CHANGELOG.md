@@ -39,17 +39,23 @@ commit messages only.
   the provider SDKs set `OK` unless told otherwise.
 - **Breaking:** `install.sh` puts every file that `runtime_profiles` names into
   the bundle, whatever it is called, and checks it like the files that match the
-  pattern `config/anolis-runtime.*.yaml` (#1047). A file with another name was left out without a word, so `--variant`
-  could not select it, and with such a `manual` file a bundle could not be
-  installed by default. `--stage` and `--project` now stop, naming the file or
-  the entry, on a profile that staged before when an entry:
+  pattern `config/anolis-runtime.*.yaml` (#1047). A file with another name was
+  left out without a word, so `--variant` could not select it, and with such a
+  `manual` file a bundle could not be installed by default. `--stage` and
+  `--project` now stop, naming the file or the entry, on a profile that staged
+  before when an entry:
   - names a file that is not in `config/`, or no file. Put it there, or correct or
     remove the entry.
   - names a file outside `config/` that differs from the `config/` file of the
-    same name, which is the one the install would use. Name the one in `config/`,
-    or move the other there under a name of its own.
-  - names a file whose name the install cannot read, such as one with a space.
-    Rename it.
+    same name, which is the one the install would use, or cannot be read to
+    compare them. Name the one in `config/`, or move the other there under a name
+    of its own.
+  - is one the install cannot read, or is given twice, as is a second
+    `runtime_profiles`. The install reads only plain `<key>: config/<file>`
+    lines, two spaces in, with LF line ends. A map on one line, a quoted key, an
+    anchor or alias as the value, or a space in the path is refused, and so are
+    CRLF line ends. Write the entry as such a line, once, and rename a file whose
+    name has a space.
   - names a file outside the pattern that fails a check. It holds a token, a
     provider command that `components.providers` does not pin, or a path to a file
     the project does not have; its `http` settings are ones the install would

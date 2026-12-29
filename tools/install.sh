@@ -4140,7 +4140,7 @@ PY
 
     # Render production configs (dev-relative → ${PREFIX} absolute; a loopback
     # bind opened to the network unless the profile keeps it).
-    if ! python3 - "${PROJECT_DIR}" "${dest}" "${profile}" "${PREFIX}" "${dl}/runtime-configs" <<'PY'
+    if ! python3 - "${PROJECT_DIR}" "${dest}" "${profile}" "${PREFIX}" "${dl}" <<'PY'
 import filecmp, os, re, shutil, sys
 import yaml
 from pathlib import Path
@@ -4463,9 +4463,20 @@ if len(keyed(yaml.compose(mp_text), "network")) > 1:
 network = mp_data.get("network", "lan")
 if network not in ("lan", "loopback"):
     sys.exit(f"{mp_src.name}: network is '{network}'; it must be lan or loopback")
-profile_map = (mp_data.get("runtime_profiles")) or {}
-if not profile_map:
+# The entries as nodes, for the text of each key: PyYAML loads `on:` as True.
+# It also keeps the last of a duplicate key, where the install reads the first.
+maps = keyed(yaml.compose(mp_text), "runtime_profiles")
+if len(maps) > 1:
+    sys.exit(f"{mp_src.name}: sets runtime_profiles more than once; keep one")
+if not maps or not isinstance(maps[0], yaml.MappingNode) or not maps[0].value:
     sys.exit(f"machine profile has no runtime_profiles map: {mp_src}")
+own = [k.value for k, _ in maps[0].value if isinstance(k, yaml.ScalarNode)]
+for variant in own:
+    if own.count(variant) > 1:
+        sys.exit(f"{mp_src.name}: sets runtime_profiles.{variant} more than once; keep one")
+profile_map = {k.value: v for k, v in merged(maps[0])}
+profile_map.update({k.value: v for k, v in maps[0].value if k.value in own and k.value != "<<"})
+profile_map = {k: v.value if v.tag == "tag:yaml.org,2002:str" else None for k, v in profile_map.items()}
 if not profile_map.get("manual"):
     sys.exit(f"runtime_profiles has no inert 'manual' variant: {mp_src}")
 # The runtime configs: every anolis-runtime.*.yaml, and every file the profile
@@ -4474,7 +4485,7 @@ if not profile_map.get("manual"):
 # taken here.
 rts = set(cfg.glob("anolis-runtime.*.yaml"))
 for variant, rel in profile_map.items():
-    if not isinstance(rel, str) or not rel:
+    if not rel:
         sys.exit(f"{mp_src.name}: runtime_profiles.{variant} names no file")
     src = cfg / Path(rel).name
     if not src.is_file():
@@ -4482,7 +4493,11 @@ for variant, rel in profile_map.items():
             f"{mp_src.name}: runtime_profiles.{variant} names '{rel}', but {src} is missing. The install "
             f"looks there: put the file at config/{src.name}, or correct or remove the entry"
         )
-    if os.path.isfile(pd / rel) and not filecmp.cmp(pd / rel, src, shallow=False):
+    try:
+        differs = os.path.isfile(pd / rel) and not filecmp.cmp(pd / rel, src, shallow=False)
+    except OSError as e:
+        sys.exit(f"{mp_src.name}: cannot compare what runtime_profiles.{variant} names with config/{src.name}: {e}")
+    if differs:
         sys.exit(
             f"{mp_src.name}: runtime_profiles.{variant} names '{rel}', but the install would use "
             f"config/{src.name}, which is different. Name config/{src.name}, or move the file there "
@@ -4493,7 +4508,12 @@ rts = sorted(rts)
 pcs = sorted(set(cfg.glob("provider-*.yaml")) - set(rts))
 # What the bundle ships under projects/<profile>/, as project-relative paths.
 shipped = {f"config/{f.name}" for f in rts + pcs} | {f"behaviors/{f.name}" for f in behs}
-Path(sys.argv[5]).write_text("".join(f"{f.name}\n" for f in rts), encoding="utf-8")
+# For the shell, NUL-separated: a file name may hold anything else.
+lists = Path(sys.argv[5])
+(lists / "runtime-configs").write_bytes(b"".join(os.fsencode(f.name) + b"\0" for f in rts))
+(lists / "variants").write_bytes(
+    b"".join(os.fsencode(x) + b"\0" for k, rel in profile_map.items() for x in (k, Path(rel).name))
+)
 pinned = set((mp_data.get("components") or {}).get("providers") or {})
 prov_cmd = re.compile(re.escape(prefix) + r"/bin/anolis-provider-([a-z0-9-]+)$")
 referenced = set()
@@ -4503,10 +4523,16 @@ for rc in rts:
     # #226: every provider command in the rendered config must resolve to a
     # pinned/bundled provider binary. A config naming an unpinned provider would
     # produce a bundle whose checksums pass but whose runtime crash-loops.
-    doc = yaml.safe_load(text) or {}
+    try:
+        doc = yaml.safe_load(text) or {}
+    except yaml.YAMLError:  # its message quotes the file
+        sys.exit(f"{rc.name}: not a runtime config: it holds a tag or a value that cannot be loaded")
     if not isinstance(doc, dict):
         sys.exit(f"{rc.name}: not a runtime config: it holds no top-level keys")
-    for prov in (doc.get("providers") or []):
+    provs = doc.get("providers") or []
+    if not isinstance(provs, list) or not all(isinstance(prov, dict) for prov in provs):
+        sys.exit(f"{rc.name}: not a runtime config: providers is not a list of mappings")
+    for prov in provs:
         name = prov.get("id") or prov.get("name") or "?"
         cmd = str(prov.get("command") or "")
         m = prov_cmd.match(cmd)
@@ -4551,21 +4577,27 @@ PY
     fi
     # What the install preflight would refuse is refused here, before a bundle
     # carries it to a machine (#531).
-    local rendered refusal variant
-    local -a runtime_configs
-    mapfile -t runtime_configs < "${dl}/runtime-configs"
+    local rendered refusal i found
+    local -a runtime_configs variants
+    mapfile -d '' -t runtime_configs < "${dl}/runtime-configs"
+    mapfile -d '' -t variants < "${dl}/variants"
     for rendered in "${dest}/config/runtime.yaml" "${runtime_configs[@]/#/"${dest}/projects/${profile}/config/"}"; do
         if ! refusal=$(preflight_runtime_config "${rendered}" 2>&1); then
             printf '%s\n' "${refusal//"${dest}/"/}" >&2
             die "no bundle was made: the install would refuse ${rendered#"${dest}/"}"
         fi
     done
-    # The install reads the profile without a YAML parser, so a name with a space
-    # in it, say, is one it cannot find: let it look each variant up.
-    for variant in $(_profile_variant_keys "${mp}"); do
-        if ! refusal=$(RUNTIME_VARIANT="${variant}" _resolve_variant_src "${dest}/projects/${profile}" 2>&1); then
-            printf '%s\n' "${refusal//"${dest}/"/}" >&2
-            die "no bundle was made: the install could not select variant '${variant}'"
+    # The install reads the profile without a YAML parser. Let it look up each
+    # variant the parser found, and hold it to the same file.
+    for ((i = 0; i < ${#variants[@]}; i += 2)); do
+        found=$(RUNTIME_VARIANT="${variants[i]}" _resolve_variant_src "${dest}/projects/${profile}" >/dev/null 2>&1
+            printf '%s' "${RESOLVED_VARIANT_SRC##*/}") || found=""
+        if [[ "${found}" != "${variants[i + 1]}" ]]; then
+            log_err "machine-profile.yaml: the install cannot read runtime_profiles.${variants[i]}, which names config/${variants[i + 1]}"
+            log_info "Write it as a plain line under runtime_profiles:, two spaces in, with LF line ends:"
+            log_info "    ${variants[i]}: config/${variants[i + 1]}"
+            log_info "with no space in the key or the path (rename a file that has one), and no quotes around the key, anchor or alias."
+            die "no bundle was made: the install could not select variant '${variants[i]}'"
         fi
     done
 
