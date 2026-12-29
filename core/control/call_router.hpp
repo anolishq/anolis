@@ -82,6 +82,11 @@ struct CallResult {
     // ending (#762). It says nothing about the device, so automation does not
     // count it as a failed call.
     bool automation_stopped = false;
+    // The provider's generation the call was checked against (#1131).
+    std::uint64_t checked_generation = 0;
+    // Whether the request may have reached the provider: true once it
+    // succeeded, or when the session's error says so (#1131).
+    bool may_have_been_written = false;
 };
 
 /**
@@ -148,6 +153,19 @@ public:
      * the affected device.
      */
     CallResult execute_call(const CallRequest &request, registry::ProviderRegistry &provider_registry);
+
+    /**
+     * @brief Whether a call that makes outputs safe may be sent once more,
+     *        to the provider published in place of the one it was checked
+     *        against (#1131).
+     *
+     * True when it did not succeed, nothing of it can have reached the
+     * provider, and the provider has been published again since, with a session
+     * and not withdrawn. Its caller sends it again, worked out from the new
+     * inventory; only it knows how the call was built.
+     */
+    bool may_send_again(const CallRequest &request, const CallResult &result,
+                        registry::ProviderRegistry &provider_registry) const;
 
     /**
      * @brief Validate device existence, selector resolution, and argument shape.

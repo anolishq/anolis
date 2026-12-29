@@ -26,6 +26,23 @@ commit messages only.
 
 ### Changed
 
+- A provider is withdrawn for a restart before its old process stops, and
+  published again with its new session and devices in one step (#1131). A call
+  that arrives while it is withdrawn is refused with `Provider not available`,
+  as during a restart before. A call checked against the old provider and
+  served on its session after the withdraw is refused as `UNAVAILABLE`,
+  "Provider <id> was withdrawn for a restart while this call waited; nothing
+  was sent", with no call record, where it failed as "Provider call failed:
+  Provider process not running"; under supervision that is a call whose
+  provider crashed while it waited. The tree still counts it as a failed call.
+- A call that makes outputs safe (the stop's calls, the startup safe state, a
+  re-assert, a hook on an entry to FAULT) that fails with nothing of it written
+  is sent once more if its provider was published again while it waited,
+  worked out from the new inventory: a zero is built from the new device's
+  function, and a function the new inventory lacks is a config failure (#1131).
+  A provider still down when the call fails is not retried, so 0.20.0's advice
+  stands: send the stop again once the provider is back.
+
 - **Breaking:** `GET /v0/automation/status` gives `execution_reason:
   engine_fault` when a tick throws, or when the same device call has failed
   `automation.max_consecutive_call_failures` times in a row (#575). Both gave

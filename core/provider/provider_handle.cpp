@@ -285,8 +285,10 @@ Result<Done> ProviderHandle::call(const std::string &device_id, const values::Fu
     anolis::deviceprovider::v1::Response resp;
     anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
     std::string message;
-    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch)) {
-        return ExchangeError{to_status(status), std::move(message)};
+    bool written = false;
+    if (!send_request(request, resp, request_id, status, std::nullopt, std::nullopt, &message, &may_dispatch,
+                      &written)) {
+        return ExchangeError{to_status(status), std::move(message), written};
     }
 
     if (!resp.has_call()) {
@@ -333,7 +335,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
                                   std::optional<std::chrono::milliseconds> lock_wait, std::optional<int> timeout_ms,
-                                  std::string *failure_message, const DispatchCheck *may_dispatch) {
+                                  std::string *failure_message, const DispatchCheck *may_dispatch, bool *written) {
     std::string message;
     const auto failed = [&](anolis::deviceprovider::v1::Status_Code code) {
         status = code;
@@ -378,7 +380,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         return false;
     }
 
-    if (!exchange_locked(request, response, request_id, status, timeout_ms, message)) {
+    if (!exchange_locked(request, response, request_id, status, timeout_ms, message, written)) {
         return failed(status);
     }
     return true;
@@ -387,7 +389,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
 bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &request,
                                      anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                      anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
-                                     std::string &message) {
+                                     std::string &message, bool *written) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
@@ -434,6 +436,9 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
                                        timeout_to_use)) {
         session_healthy_.store(false, std::memory_order_release);
         return fail(Status_Code_CODE_UNAVAILABLE, "Failed to write request: " + process_.client().last_error());
+    }
+    if (written != nullptr) {
+        *written = true;  // the provider may act on it from here on (#1131)
     }
 
     // Wait for response with request_id validation. On failure it has already

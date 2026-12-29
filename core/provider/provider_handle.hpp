@@ -184,19 +184,22 @@ private:
      *
      * With `may_dispatch`, asks it once the turn is held. If it refuses,
      * returns false with FAILED_PRECONDITION and sends nothing (#1004).
+     *
+     * With `written`, sets it once the whole request has been written; a write
+     * that fails leaves a truncated frame, which the provider cannot act on.
      */
     bool send_request(const anolis::deviceprovider::v1::Request &request,
                       anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                       anolis::deviceprovider::v1::Status_Code &status,
                       std::optional<std::chrono::milliseconds> lock_wait = std::nullopt,
                       std::optional<int> timeout_ms = std::nullopt, std::string *failure_message = nullptr,
-                      const DispatchCheck *may_dispatch = nullptr);
+                      const DispatchCheck *may_dispatch = nullptr, bool *written = nullptr);
 
     /** @brief The body of send_request(), run with the turn held; a failure's message goes to `message`. */
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
                          anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                          anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
-                         std::string &message);
+                         std::string &message, bool *written = nullptr);
 
     /** @brief start(), with `Hello` and `WaitReady` cut short at `deadline` when given. */
     bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake);
