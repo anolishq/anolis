@@ -383,9 +383,9 @@ private:
     // target is in it are skipped instead.
     // `skip_lost`: consult the unreachable probe. The startup run does not.
     EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr,
-                           bool skip_lost = true);
-    CallOutcome run_call(const runtime::ModeTransitionCallConfig &call);
-    CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec);
+                           bool skip_lost = true, bool stop = false);
+    CallOutcome run_call(const runtime::ModeTransitionCallConfig &call, bool stop);
+    CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec, bool stop);
 
     const registry::DeviceRegistry &registry_;
     CallRouter &call_router_;

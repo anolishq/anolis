@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+using anolis::provider::Priority;
 using anolis::provider::ProviderTurn;
 using anolis::provider::ProviderTurns;
 using namespace std::chrono_literals;
@@ -51,6 +52,35 @@ TEST(ProviderTurnTest, WaitersAreServedInTheOrderTheyArrived) {
     EXPECT_EQ(order, (std::vector<int>{0, 1, 2, 3, 4, 5}));
     EXPECT_EQ(turn.served(), static_cast<std::uint64_t>(kWaiters) + 1);
     EXPECT_EQ(turn.waiting(), 0u);
+}
+
+// #986: a stop's requests go ahead of all others that wait, in their own order,
+// and not of the one in progress.
+TEST(ProviderTurnTest, AStopsRequestsGoAheadOfEveryOtherWaiter) {
+    ProviderTurn turn;
+    auto in_progress = turn.take();
+
+    std::mutex order_mutex;
+    std::vector<int> order;
+    std::vector<std::thread> threads;
+    const std::vector<Priority> arrivals = {Priority::Rest, Priority::Stop, Priority::Rest, Priority::Stop};
+    for (int i = 0; i < 4; ++i) {
+        threads.emplace_back([&, i] {
+            auto held = turn.take(arrivals[static_cast<std::size_t>(i)]);
+            std::lock_guard<std::mutex> lock(order_mutex);
+            order.push_back(i);
+        });
+        wait_for_waiters(turn, static_cast<std::size_t>(i) + 1);
+    }
+    {
+        std::lock_guard<std::mutex> lock(order_mutex);
+        EXPECT_TRUE(order.empty()) << "a stop interrupted the exchange in progress";
+    }
+    in_progress = ProviderTurn::Held();
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(order, (std::vector<int>{1, 3, 0, 2}));
 }
 
 // #411: a bounded wait gives up while the turn is held, and leaves the queue

@@ -1,7 +1,7 @@
-// Answers Hello, GetHealth and every call, never DescribeDevice, and never
-// ReadSignals: a provider whose
-// read is stuck, so a test can hold the session the way a hung bus call does
-// (#411). What a read's first signal id says makes it answer otherwise (#986):
+// Answers Hello, GetHealth and every call but one to "stuck", never
+// DescribeDevice, and never ReadSignals: a provider whose read is stuck, so a
+// test can hold the session the way a hung bus call does (#411). What a read's
+// first signal id says makes it answer otherwise (#986):
 // "answer" at once, "late:<ms>" after that long, "error:<ms>" with an error
 // after that long, "wrong-id" with a request id it was never sent, "half" with
 // the first half of a frame, and "garbage" with a frame that is no reply.
@@ -80,7 +80,7 @@ int main() {
         if (request.has_read_signals() && how.empty()) {
             continue;  // stuck: never answers
         }
-        if (request.has_describe_device()) {
+        if (request.has_describe_device() || (request.has_call() && request.call().function_name() == "stuck")) {
             continue;
         }
         if (request.has_call()) {

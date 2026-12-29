@@ -726,9 +726,9 @@ time and with a controllable clock. The C++ SDK has no SIGTERM handler today.
   timeout is enough, so that the calls to the other providers do not wait for it
   again. A session whose framing it no longer trusts (a partial write, a partial
   or malformed frame) gets nothing more: the scheduler closes stdin, an
-  unplanned end (position 13). There is no second write path. The existing
-  `ProviderSupervisor::record_heartbeat` names a different thing, and one of the
-  two is renamed.
+  unplanned end (position 13). There is no second write path. The supervisor's
+  own `record_heartbeat` named a different thing, and is `record_seen` since
+  #986, which also put a software stop's calls ahead of all others that wait.
 - **Feeding.** The scheduler sends HeartbeatRequest every `T_h / 3`, and only
   while the runtime is making progress: its main loop (`Runtime::run`, every
   100 ms in every mode) has turned within `T_p`, and in AUTO its tick loop has
