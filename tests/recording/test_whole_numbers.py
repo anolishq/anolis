@@ -145,7 +145,8 @@ def test_an_int64_parameter_is_refused_or_set_as_sent(machine: Machine) -> None:
         assert (status, machine.parameter("batch")) == (200, held), (sent, reply)
 
 
-def test_a_deeply_nested_value_is_refused_and_the_runtime_stays_up(machine: Machine) -> None:
-    status, message, received = machine.call("[" * 200_000 + "]" * 200_000)
-    assert (status, message.endswith(", got an array"), received) == (400, True, [])
+def test_a_huge_value_is_named_by_its_type_and_the_runtime_stays_up(machine: Machine) -> None:
+    for sent, named in (("[" * 200_000 + "]" * 200_000, "an array"), ('"' + "7" * 200_000 + '"', "a string")):
+        status, message, received = machine.call(sent)
+        assert (status, message.endswith(f", got {named}"), received) == (400, True, []), message[:200]
     assert machine.call("7")[0] == 200

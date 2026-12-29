@@ -251,8 +251,9 @@ commit messages only.
   `int64` of 2^63 as -9223372036854775808, and 10.9 for an argument limited to 10
   as 10. An `int64` parameter in `POST /v0/parameters` took a number above
   2^63 - 1 as a negative one. Refused are a value that is not a number, has a
-  fraction or does not fit, which the OpenAPI file's `integer` already ruled out;
-  that file now gives the ranges too. A `function_id` of 0 was refused before, as
+  fraction or does not fit. The OpenAPI file's `integer`, and the minimum of 0
+  for a `uint64`, already ruled out some of these; the rest ran something other
+  than what was sent, which is unsafe. That file now gives the ranges too. A `function_id` of 0 was refused before, as
   a missing one. `7.0` is still a whole number, and an `int64` parameter now takes
   it as a call does; it was refused there.
 

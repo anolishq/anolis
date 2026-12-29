@@ -1422,6 +1422,7 @@ components:
         one above 2^53 in digits alone: with a fraction or an exponent it is
         read as a double. A client that holds numbers as doubles, as JavaScript
         does, rounds the two 64-bit maxima up by one, and values above 2^53 too.
+        It writes the smallest int64 as -9223372036854776000, which is refused.
       required: [type]
       properties:
         type:

@@ -477,9 +477,10 @@ names the field, the range and what was sent. The ranges are:
 - `uint64`: 0 to 2^64 - 1.
 
 `7.0` and `1e3` are whole numbers. A number written with a fraction or an
-exponent is read as a double, so above 2^53 it can be rounded before the runtime
-sees it: write a large one in digits alone. Written the other way, -2^63 is
-refused.
+exponent is read as a double, so one with more than 15 digits can be rounded
+before the runtime sees it, and lose its fraction: write a large one in digits
+alone. Written the other way, -2^63 is refused, and so is JavaScript's spelling
+of it, `-9223372036854776000`.
 
 A signal reading that arrives with no value has `"value": null`, in `/v0/state`
 and in `state_update` alike, whether or not it sets the value's type. Releases

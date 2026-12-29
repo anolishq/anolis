@@ -79,9 +79,12 @@ bool decode_integer(const nlohmann::json& json, const std::string& field, Int& v
         if (fits) read = static_cast<Int>(raw);
     }
     if (!fits || read < min) {
-        // An array or object is named by its type: dump() recurses into it.
-        error = std::format("'{}' must be a whole number from {} to {}, got {}", field, min, kMax,
-                            json.is_primitive() ? json.dump() : std::string("an ") + json.type_name());
+        // Named by type where it can be as long as the request, or nested so deep
+        // that dump(), which recurses, runs out of stack.
+        const std::string sent = json.is_string()       ? "a string"
+                                 : json.is_structured() ? std::string("an ") + json.type_name()
+                                                        : json.dump();
+        error = std::format("'{}' must be a whole number from {} to {}, got {}", field, min, kMax, sent);
         return false;
     }
     value = read;
