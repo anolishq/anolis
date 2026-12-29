@@ -831,6 +831,8 @@ TEST_F(HttpHandlersTest, PostCallReturnsTheProvidersResults) {
             results["infinite"].set_double_value(std::numeric_limits<double>::infinity());
             results["unset"].set_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
             results[""].set_bool_value(true);
+            // Covers the encoder only: a real provider's reply with text that is
+            // not UTF-8 fails to parse, and the call with it.
             results["bad\xff"].set_string_value("\xfe");
             return true;
         }));
