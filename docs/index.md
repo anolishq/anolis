@@ -30,16 +30,17 @@ Welcome to the Anolis documentation! Use this file as the canonical documentatio
 1. [cli.md](cli.md) - `anolis-runtime` options, environment variables and exit codes.
 2. [configuration-schema.md](configuration-schema.md) - Compact narrative map of schema sections.
 3. [observability.md](observability.md) - Telemetry to InfluxDB and the Grafana dashboards.
-4. [automation.md](automation.md) - Automation architecture, mode semantics, and operation.
-5. [automation-nodes.md](automation-nodes.md) - The behavior tree nodes and their ports.
-6. [providers.md](providers.md) - Provider model and runtime interaction rules.
-7. [safety.md](safety.md) - Safety boundaries and operational expectations.
-8. [rfcs/provider-declared-safe-state.md](rfcs/provider-declared-safe-state.md) - Accepted-with-revisions design for provider-owned safe state.
-9. [rfcs/stop-chain.md](rfcs/stop-chain.md) - Increments 1 to 5 of 6 implemented (1 to 4 in v0.1.53 and v0.1.55, 5 in anolis-workbench; the `/v0/estop` rename is not): observing the emergency stop, and the reset that follows it.
-10. [rfcs/derived-signals.md](rfcs/derived-signals.md) - Accepted for a first version, whose signals are read and not acted on: signals computed from other signals. Nothing implemented.
-11. [rfcs/controller-loss.md](rfcs/controller-loss.md) - Accepted: what a provider does when it loses its controller, and who may actuate until an operator recovers. Stage 1's provider side is implemented in the C++ SDK and the sim provider; tracked under #985.
-12. [rfcs/kernel.md](rfcs/kernel.md) - Accepted: the part of the runtime that decides whether a command may reach a device, as a library that knows nothing of protobuf, files, HTTP or processes. Steps 0 to 5 are done; tracked under #1009.
-13. [rfcs/control-placement.md](rfcs/control-placement.md) - Accepted, not implemented: which layer executes a function and which owns its policy or knowledge, from the timing it needs and the failures it must survive. Tracked under #1090.
+4. [telemetry-storage.md](telemetry-storage.md) - How much telemetry a runtime writes, what InfluxDB keeps of it, and planning the disk.
+5. [automation.md](automation.md) - Automation architecture, mode semantics, and operation.
+6. [automation-nodes.md](automation-nodes.md) - The behavior tree nodes and their ports.
+7. [providers.md](providers.md) - Provider model and runtime interaction rules.
+8. [safety.md](safety.md) - Safety boundaries and operational expectations.
+9. [rfcs/provider-declared-safe-state.md](rfcs/provider-declared-safe-state.md) - Accepted-with-revisions design for provider-owned safe state.
+10. [rfcs/stop-chain.md](rfcs/stop-chain.md) - Increments 1 to 5 of 6 implemented (1 to 4 in v0.1.53 and v0.1.55, 5 in anolis-workbench; the `/v0/estop` rename is not): observing the emergency stop, and the reset that follows it.
+11. [rfcs/derived-signals.md](rfcs/derived-signals.md) - Accepted for a first version, whose signals are read and not acted on: signals computed from other signals. Nothing implemented.
+12. [rfcs/controller-loss.md](rfcs/controller-loss.md) - Accepted: what a provider does when it loses its controller, and who may actuate until an operator recovers. Stage 1's provider side is implemented in the C++ SDK and the sim provider; tracked under #985.
+13. [rfcs/kernel.md](rfcs/kernel.md) - Accepted: the part of the runtime that decides whether a command may reach a device, as a library that knows nothing of protobuf, files, HTTP or processes. Steps 0 to 5 are done; tracked under #1009.
+14. [rfcs/control-placement.md](rfcs/control-placement.md) - Accepted, not implemented: which layer executes a function and which owns its policy or knowledge, from the timing it needs and the failures it must survive. Tracked under #1090.
 
 ## Contributor Reference
 

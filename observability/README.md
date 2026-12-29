@@ -158,6 +158,9 @@ influx bucket update \
 
 `--retention 0` keeps data forever.
 
+How much disk a retention period takes, and how to estimate it, is in
+[Telemetry storage](https://github.com/anolishq/anolis/blob/main/docs/telemetry-storage.md).
+
 Longer retention costs disk and, on a Raspberry Pi, SD-card wear, and long
 queries get slow on a small host. For months of history, run this stack on a
 separate monitoring host and point the runtime's `telemetry.influxdb.url` at

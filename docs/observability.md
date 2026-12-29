@@ -68,6 +68,11 @@ The formats of the first three are fixed by the
 [signal baseline](contracts/telemetry-timeseries-baseline.md#scope) lists both
 as out of scope.
 
+## How much it takes
+
+[Telemetry storage](telemetry-storage.md) covers estimating the rows a day, what
+InfluxDB keeps of them on disk, and how to plan the disk of a small host.
+
 ## Dashboards
 
 The bundled dashboards include **Signal History** and **Device Health**. Each
