@@ -41,6 +41,7 @@ class ProviderRegistry;
 namespace control {
 
 class CallRouter;
+struct CallResult;
 
 /**
  * @brief What a software stop would drive, by where its calls come from.
@@ -148,6 +149,9 @@ enum class FailureCause {
 };
 
 const char *failure_cause_to_string(FailureCause cause);
+
+/** @brief The cause of a call that CallRouter answered without success. */
+FailureCause cause_of(const CallResult &res);
 
 /** @brief Per-call outcome recorded while running the ladder. */
 struct CallOutcome {

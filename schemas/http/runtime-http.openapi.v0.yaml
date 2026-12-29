@@ -486,7 +486,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ModeResponse'
+                $ref: '#/components/schemas/SetModeResponse'
         "400":
           $ref: '#/components/responses/BadRequest'
         "409":
@@ -1586,6 +1586,65 @@ components:
           $ref: '#/components/schemas/Status'
         mode:
           $ref: '#/components/schemas/RuntimeMode'
+    SetModeResponse:
+      type: object
+      additionalProperties: false
+      required: [status, mode]
+      properties:
+        status:
+          $ref: '#/components/schemas/Status'
+        mode:
+          $ref: '#/components/schemas/RuntimeMode'
+        failed_actions:
+          type: array
+          description: >-
+            The mode-transition hook calls of this request that did not succeed,
+            in the order they came up, before_transition and after_transition
+            alike. The mode changed all the same. Empty when every call
+            succeeded, when no hook matched, and when the runtime was in this
+            mode already, since then no hook runs. If another change to FAULT
+            came first, also while this one was under way, the hook calls that
+            failed there are in the reply of that POST /v0/mode, or only in the
+            log if a software stop or the runtime itself made the change. So an
+            empty list does not show that the outputs are off. The runtime always
+            sends it;
+            it is not in `required` so that responses recorded before it existed
+            still validate.
+          items:
+            $ref: '#/components/schemas/FailedHookCall'
+    FailedHookCall:
+      type: object
+      description: >-
+        An EstopAction that did not succeed, with the may_have_run of a failed
+        POST /v0/call.
+      additionalProperties: false
+      required: [device_handle, function, success, error, cause, may_have_run]
+      properties:
+        device_handle:
+          type: string
+        function:
+          type: string
+          description: The function's name, or its id when the config gives no name.
+        success:
+          type: boolean
+          description: Always false.
+        error:
+          type: string
+        cause:
+          type: string
+          enum: [config, run]
+          description: >-
+            config: the call was refused before reaching its provider because
+            the device or function does not exist or an argument is invalid, and
+            fails the same way every time. Fix automation.mode_transition_hooks.
+            run: anything else, such as a provider that failed the call, the
+            e-stop latch, which holds an actuating call, or a function whose
+            allowed_modes leave out the mode, which the provider declares.
+        may_have_run:
+          type: boolean
+          description: >-
+            False only when the runtime knows that the call did not reach the
+            provider. True does not say that it ran: read the device's state.
     SetModeRequest:
       type: object
       additionalProperties: false

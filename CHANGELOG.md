@@ -45,6 +45,13 @@ commit messages only.
   calling again. It speaks for that request only, not for an earlier try. A
   client that validates responses against an older copy of the OpenAPI file
   refuses the new key.
+- The `200` response of `POST /v0/mode` has `failed_actions`, the mode-transition
+  hook calls of that change that did not succeed, each with `device_handle`,
+  `function`, `error`, `cause` and `may_have_run` (#1184). A change to `FAULT`
+  answered `200` with nothing else when the calls that turn the outputs off had
+  failed, so only the log said that an output may still be on. A call the e-stop
+  latch holds is listed too, with `may_have_run: false`. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
 
 - At startup, and after it restarts a provider, the runtime checks the devices,
   functions and signals the behavior tree names, and the literal `args` of its
