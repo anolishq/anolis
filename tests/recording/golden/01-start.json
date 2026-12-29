@@ -460,21 +460,25 @@
      "signals": [
       {
        "label": "count",
+       "poll_hint_hz": 10.0,
        "signal_id": "count",
        "value_type": "int64"
       },
       {
        "label": "label",
+       "poll_hint_hz": 10.0,
        "signal_id": "label",
        "value_type": "string"
       },
       {
        "label": "on",
+       "poll_hint_hz": 10.0,
        "signal_id": "on",
        "value_type": "bool"
       },
       {
        "label": "raw",
+       "poll_hint_hz": 10.0,
        "signal_id": "raw",
        "value_type": "bytes"
       },
@@ -485,12 +489,14 @@
       },
       {
        "label": "temp",
+       "poll_hint_hz": 10.0,
        "signal_id": "temp",
        "unit": "C",
        "value_type": "double"
       },
       {
        "label": "total",
+       "poll_hint_hz": 10.0,
        "signal_id": "total",
        "value_type": "uint64"
       }
@@ -533,6 +539,7 @@
      "signals": [
       {
        "label": "speed",
+       "poll_hint_hz": 10.0,
        "signal_id": "speed",
        "unit": "rpm",
        "value_type": "double"
