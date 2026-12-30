@@ -58,9 +58,7 @@ struct AutomationVersionRecord {
 /// A run record — append-only and immutable once closed.
 struct Run {
     std::string run_id;
-    /// What the operator called the run (#696). Serialized as `label` and, until
-    /// 0.21.0, as the deprecated `experiment_label` too.
-    /// DEPRECATED(remove-in: 0.21.0): drop the second sentence with the alias.
+    /// What the operator called the run (#696).
     std::optional<std::string> label;
     RunState state = RunState::Open;
     std::optional<CloseReason> close_reason;

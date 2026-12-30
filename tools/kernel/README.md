@@ -46,7 +46,7 @@ directly. It is in the history at `868f0b9`.
 Whether the authority the RFC proposes (D4) can be checked as the C++ that ships
 (D5). `authority.hpp` is a prototype of it, and `explore.cpp` takes it through
 every state it can reach by the actions of `tla/ModeDispatch.tla`, checking that
-model's invariants. It takes about 40 s, and exits 1 if a count or a result below
+model's invariants. It takes about two minutes, and exits 1 if a count or a result below
 is no longer what it finds.
 
 ```bash
@@ -56,20 +56,23 @@ g++ -std=c++20 -O2 explore.cpp -o explore && ./explore
 
 | Rules | Hook before the commit | Hook after it | Invariants |
 | --- | --- | --- | --- |
-| The code's | 2,246,082 states | 2,299,170 states | hold |
+| The code's | 6,341,806 states | 6,444,606 states | hold |
 
 These are what TLC finds for the model, as pinned in `tla/check.py`: since kernel
-step 9 (#1208) the model has the code's rules, and the invariant about a settled
-machine waits for the stop to finish as well. Until then the model's rules were
+step 9 (#1208) the model has the code's rules, the invariant about a settled
+machine waits for the stop to finish as well, and both judge the stop mark (#1196). Until then the model's rules were
 looser, and the program also explored those, reaching TLC's counts of the time
 (1,113,765 and 1,187,868). Equal counts are strong evidence that the two agree, not
 a proof.
 
-The program then drops nine rules one at a time: seven break an invariant, and two
-do not.
+The program then drops twelve rules one at a time: nine break an invariant, and
+three do not. Dropping the stop mark's rule breaks `NothingFromBeforeAStopActs`;
+a ladder that turns the output off only from AUTO (#1195) breaks
+`SafeWhileStopHolds`; letting the IDLE gate refuse a FAULT hook's call (#1207)
+breaks nothing.
 
 The calls explored are the tree's, and the hook's on leaving AUTO, with one
-provider, the modes and the stop. `authority.hpp` also judges an operator's call
+provider, the modes, the stop and its mark. `authority.hpp` also judges an operator's call
 and a safe-state call, but the model has no action for either, so nothing here
 tests that. There is no device loss and no stop chain. A check and the send after
 it are one step, so it says nothing about what can happen between them. Step 9 of

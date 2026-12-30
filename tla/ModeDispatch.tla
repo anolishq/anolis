@@ -33,14 +33,36 @@ VARIABLES
     faultLost,   \* history: a FAULT request ended without FAULT committing
     faultSeen,   \* per caller: the mark the recovery guard reads (#774)
     faultSince,  \* history, per caller: a FAULT was requested since this request began
-    autoWhileLatched  \* history: AUTO was committed while the stop latch held
+    autoWhileLatched, \* history: AUTO was committed while the stop latch held
+    askStale,    \* per asker: its stop mark is stale (#1196, #1200)
+    staleActed   \* history: something asked for before a stop acted after it
 
 vars == <<mode, output, latched, laddered, hookless, pc, from, target, prev,
-          tree, faultLost, faultSeen, faultSince, autoWhileLatched>>
+          tree, faultLost, faultSeen, faultSince, autoWhileLatched,
+          askStale, staleActed>>
+
+\* Whoever asks takes a stop mark: an ordinary caller as its request begins,
+\* the tree as its tick starts (i_actuation_latch.hpp). A FAULT request
+\* moves away from actuation and takes none that is judged.
+Askers == Ops \cup {"tree"}
+markVars == <<askStale, staleActed>>
+\* An asker that holds a mark now.
+Asking(h) == IF h = "tree" THEN tree # "idle" ELSE pc[h] \in {"before", "commit"}
 
 -----------------------------------------------------------------------------
 (* The guards under test. Each is replaced in a regression configuration   *)
 (* by the behaviour of a past or suspected bug.                            *)
+
+\* What a mark was taken for no longer acts: a stop has come since, or the one
+\* that held then has been cleared (IActuationLatch::is_stale, #1196, #1200).
+\* A stop does not engage while the latch holds here, so a mark in use at a
+\* clear was taken before the stop (and is stale already) or while it held (and
+\* is stale now): one bit per asker, set by both, is is_stale's answer.
+IsStale(h) == askStale[h]
+\* An actuating call and a move toward actuation are refused when stale.
+StaleRefused(h) == IsStale(h)
+\* Before #1200: the mark is not judged.
+StaleIgnored(h) == FALSE
 
 \* A transition out of AUTO has started and not yet finished its commit.
 LeavingAuto ==
@@ -50,7 +72,7 @@ LeavingAuto ==
 FaultPending == pc[Fault] \in {"before", "commit"}
 
 \* Checked with the provider's turn held, immediately before dispatch.
-TreeMayDispatch == mode = "AUTO" /\ ~LeavingAuto /\ ~latched
+TreeMayDispatch == mode = "AUTO" /\ ~LeavingAuto /\ ~latched /\ ~StaleRefused("tree")
 \* #762: only the latch was re-checked before dispatch.
 TreeDispatchLatchOnly == ~latched
 \* Without the e-stop re-check before dispatch.
@@ -98,12 +120,33 @@ HookMayCall == ~latched
 \* Hooks exempt from the latch, as the model had them.
 HookIgnoresLatch == TRUE
 
+\* The IDLE gate refuses a call in IDLE, but not a hook's call on a change to
+\* FAULT (CallRequest::sent_in_any_mode, #1207). The hook here leaves AUTO, so
+\* it is not one of the leaving hooks that the gate still holds.
+IdleGate(c) == c = Fault \/ mode # "IDLE"
+\* Before #1207: the gate refuses every hook's call in IDLE.
+IdleGateAll(c) == mode # "IDLE"
+
+\* The ladder turns the output off in any mode: with the declared safe state's
+\* calls and the calls of every hook that matches `to: FAULT`, which the stop
+\* makes itself whatever their `from` (#251, #1195, #1205, #1211).
+LadderDrives == TRUE
+\* Before #1205, with a safe state that drives no output: the hooks were those of
+\* the stop's own change to FAULT, chosen for the mode, and none in FAULT, where
+\* that change is a no-op.
+LadderDrivesOnEntry == mode = "AUTO"
+
+\* A move toward actuation whose request is stale does not commit (the stale
+\* request gate, actuation_gate.cpp).
+FreshMayCommit(c) == ~(TowardActuation(from[c], target[c]) /\ StaleRefused(c))
+
 OrdinaryMayCommit(c) == mode = from[c] /\ ~FaultPending /\ AutoGate(c) /\ IdleMayCommit(target[c])
-                        /\ RecoveryMayCommit(c)
+                        /\ RecoveryMayCommit(c) /\ FreshMayCommit(c)
 \* #763: an ordinary transition could commit during a pending FAULT. With the
 \* code's rules a FAULT request also marks it, which stops it as well, so
 \* dropping this guard alone breaks nothing (see README.md).
 OrdinaryIgnoresFault(c) == mode = from[c] /\ AutoGate(c) /\ IdleMayCommit(target[c]) /\ RecoveryMayCommit(c)
+                           /\ FreshMayCommit(c)
 
 FaultMayCommit(c) == TRUE
 \* #528: a concurrent change made the FAULT refuse.
@@ -125,6 +168,8 @@ Init ==
     /\ faultSeen = [c \in Callers |-> FALSE]
     /\ faultSince = [c \in Callers |-> FALSE]
     /\ autoWhileLatched = FALSE
+    /\ askStale = [h \in Askers |-> FALSE]
+    /\ staleActed = FALSE
 
 Begin(c, t) ==
     /\ pc[c] = "idle"
@@ -142,6 +187,8 @@ RequestOrdinary(c) ==
     /\ \E t \in Modes : <<mode, t>> \in Ordinary /\ IdleMayStart(t) /\ Begin(c, t)
     /\ faultSeen' = [faultSeen EXCEPT ![c] = FALSE]
     /\ faultSince' = [faultSince EXCEPT ![c] = FALSE]
+    /\ askStale' = [askStale EXCEPT ![c] = FALSE]
+    /\ UNCHANGED staleActed
 
 \* Every FAULT request is counted, in any mode, and every transition in
 \* progress when it is made is marked by it: the code counts FAULT requests
@@ -159,6 +206,7 @@ RequestFault ==
     /\ Begin(Fault, "FAULT")
     /\ faultSeen' = MarkOnFaultRequest
     /\ faultSince' = FaultRequestSince
+    /\ UNCHANGED markVars
 
 \* set_mode(FAULT) in FAULT is a no-op that returns at once, but still counts.
 RequestFaultInFault ==
@@ -167,6 +215,7 @@ RequestFaultInFault ==
     /\ faultSeen' = MarkOnFaultRequest
     /\ faultSince' = FaultRequestSince
     /\ UNCHANGED <<mode, output, latched, laddered, hookless, pc, from, target, prev, tree, faultLost, autoWhileLatched>>
+    /\ UNCHANGED markVars
 
 \* A before-hook is chosen by the snapshot taken at the request. Its call goes
 \* through the router too, and meets the IDLE gate if another exit from AUTO
@@ -174,10 +223,15 @@ RequestFaultInFault ==
 RunBefore(c) ==
     /\ pc[c] = "before"
     /\ pc' = [pc EXCEPT ![c] = "commit"]
-    /\ output' = IF HookAt = "before" /\ from[c] = "AUTO" /\ target[c] # "AUTO" /\ mode # "IDLE"
+    /\ output' = IF HookAt = "before" /\ from[c] = "AUTO" /\ target[c] # "AUTO" /\ IdleGate(c)
                     /\ HookMayCall
                  THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, laddered, hookless, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
+    /\ UNCHANGED markVars
+
+\* A mark is dead once its asker has committed, been refused or ended: it is
+\* reset then, here and in tools/kernel/explore alike.
+DropMark(h) == askStale' = [askStale EXCEPT ![h] = FALSE]
 
 CommitOrdinary(c) ==
     /\ pc[c] = "commit"
@@ -187,8 +241,10 @@ CommitOrdinary(c) ==
             /\ pc' = [pc EXCEPT ![c] = "after"]
             /\ autoWhileLatched' = (autoWhileLatched \/ (target[c] = "AUTO" /\ latched))
             /\ faultLost' = (faultLost \/ faultSince[c])
+            /\ staleActed' = (staleActed \/ (TowardActuation(from[c], target[c]) /\ IsStale(c)))
        ELSE /\ pc' = [pc EXCEPT ![c] = "idle"]
-            /\ UNCHANGED <<mode, prev, autoWhileLatched, faultLost>>
+            /\ UNCHANGED <<mode, prev, autoWhileLatched, faultLost, staleActed>>
+    /\ DropMark(c)
     /\ UNCHANGED <<output, latched, laddered, hookless, from, target, tree, faultSeen, faultSince>>
 
 CommitFault ==
@@ -202,22 +258,26 @@ CommitFault ==
             /\ faultLost' = TRUE
             /\ UNCHANGED <<mode, prev>>
     /\ UNCHANGED <<output, latched, laddered, hookless, from, target, tree, autoWhileLatched, faultSeen, faultSince>>
+    /\ UNCHANGED markVars
 
 \* An after-hook is chosen by the mode actually committed from. Its call goes
 \* through the router, whose IDLE gate refuses it (#776).
 RunAfter(c) ==
     /\ pc[c] = "after"
     /\ pc' = [pc EXCEPT ![c] = "idle"]
-    /\ output' = IF HookAt = "after" /\ prev[c] = "AUTO" /\ target[c] # "AUTO" /\ mode # "IDLE"
+    /\ output' = IF HookAt = "after" /\ prev[c] = "AUTO" /\ target[c] # "AUTO" /\ IdleGate(c)
                     /\ HookMayCall
                  THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, laddered, hookless, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
+    /\ UNCHANGED markVars
 
 \* The tick reads the mode once, then runs its nodes with no further check.
 TickStart ==
     /\ tree = "idle"
     /\ mode = "AUTO"
     /\ tree' = "node"
+    /\ askStale' = [askStale EXCEPT !["tree"] = FALSE]
+    /\ UNCHANGED staleActed
     /\ UNCHANGED <<mode, output, latched, laddered, hookless, pc, from, target, prev, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
 \* A node has entered the router and now waits for its provider's turn.
@@ -225,6 +285,7 @@ NodeWaits ==
     /\ tree = "node"
     /\ tree' = "wait"
     /\ UNCHANGED <<mode, output, latched, laddered, hookless, pc, from, target, prev, faultLost, autoWhileLatched, faultSeen, faultSince>>
+    /\ UNCHANGED markVars
 
 \* The provider's turn is held from the check to the send, and a hook's call
 \* takes a turn of its own (#1117), so one step can stand for a call's check and
@@ -233,7 +294,10 @@ NodeWaits ==
 Dispatch ==
     /\ tree = "wait"
     /\ output' = IF TreeMayDispatch THEN "driven" ELSE output
+    /\ staleActed' = (staleActed \/ (TreeMayDispatch /\ IsStale("tree")))
     /\ tree' \in {"node", "idle"}
+    \* A tick that ends drops its mark; one that runs another node keeps it.
+    /\ IF tree' = "idle" THEN DropMark("tree") ELSE UNCHANGED askStale
     /\ UNCHANGED <<mode, latched, laddered, hookless, pc, from, target, prev, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
 \* A restart that leaves AUTO uncovered. The branch that does this during AUTO
@@ -243,22 +307,30 @@ RestartDropsHook ==
     /\ mode # "AUTO"
     /\ hookless' = TRUE
     /\ UNCHANGED <<mode, output, latched, laddered, pc, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
+    /\ UNCHANGED markVars
 
+\* The stop is counted, so every mark in use from before it is stale.
 EngageStop ==
     /\ ~latched
     /\ latched' = TRUE
+    /\ askStale' = [h \in Askers |-> askStale[h] \/ Asking(h)]
+    /\ UNCHANGED staleActed
     /\ UNCHANGED <<mode, output, laddered, hookless, pc, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
 RunLadder ==
     /\ latched /\ ~laddered
     /\ laddered' = TRUE
-    /\ output' = "safe"
+    /\ output' = IF LadderDrives THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, hookless, pc, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
+    /\ UNCHANGED markVars
 
 ClearStop ==
     /\ latched /\ laddered
     /\ latched' = FALSE
     /\ laddered' = FALSE
+    \* A mark in use now was taken before the stop or while it held: stale.
+    /\ askStale' = [h \in Askers |-> askStale[h] \/ Asking(h)]
+    /\ UNCHANGED staleActed
     /\ UNCHANGED <<mode, output, hookless, pc, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
 Next ==
@@ -299,6 +371,11 @@ NoAutoEntryWhileLatched == ~autoWhileLatched
 
 \* After the stop's ladder has run, nothing drives the output until it clears.
 SafeWhileStopHolds == (latched /\ laddered) => output = "safe"
+
+\* K3: restoring permission after a stop admits nothing that was asked for
+\* before it and still waits: no tree call and no move toward actuation acts
+\* on a stale mark (#1196, #1200).
+NothingFromBeforeAStopActs == ~staleActed
 
 -----------------------------------------------------------------------------
 (* Reachability witnesses: each must be violated, or the model is vacuous. *)

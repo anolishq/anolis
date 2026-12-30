@@ -41,6 +41,11 @@ class ProviderRegistry;
 
 namespace control {
 
+namespace detail {
+struct PlanStep;
+struct WorkedPlan;
+}  // namespace detail
+
 class CallRouter;
 struct CallResult;
 
@@ -292,16 +297,10 @@ public:
     /**
      * @brief True on a thread that is inside trigger()'s FAULT entry. It holds
      *        the lock a hold() on the main loop takes, so it must not wait for
-     *        the disk there (#910).
+     *        the disk there (#910). trigger() has seen to the -> FAULT hook
+     *        calls by then, so the hooks of that entry make none (#1195).
      */
     bool entering_fault_on_this_thread() const;
-
-    /**
-     * @brief True on a thread that is inside trigger()'s FAULT entry after
-     *        trigger() has made the -> FAULT hook calls itself, so that the
-     *        hooks of that entry do not run a second time (#1195).
-     */
-    bool ran_fault_hooks_on_this_thread() const;
 
     // IActuationLatch
     bool is_engaged() const override;
@@ -310,14 +309,16 @@ public:
     /**
      * @brief Engage the latch, run the safe-state ladder, and (if automation) drive FAULT.
      *
-     * When the plan drives no actuating output (`EstopResult::drives_no_output`:
-     * nothing is declared, or a declared per-output plan drives none of them),
-     * nothing else drives those actuators (#251), so the matching `-> FAULT`
-     * mode-transition hooks are the plan: their calls are made here, as the
-     * ladder's are, before FAULT is entered. That is so in any mode, FAULT
-     * included. The latch holds the hooks of another change to FAULT that is
-     * under way, so without this their outputs would stay on (#1195). The latch
-     * refuses every other hook that actuates, on this FAULT entry and later ones.
+     * On an automation machine a stop does at least what a change to FAULT does
+     * (#1198), except on a lost device that the plan covers (#679). After the
+     * plan's calls it makes those of the `-> FAULT` hooks: for a device where
+     * the hooks do something that the plan does not, their whole sequence and
+     * then the plan's calls for that device again; then for the devices only the
+     * hooks name; then the same for lost devices. FAULT is entered last. That is
+     * so in any mode, FAULT included: the latch holds the hooks of another
+     * change to FAULT that is under way, so without this their outputs would
+     * stay on (#1195). The latch refuses every other hook that actuates, on this
+     * FAULT entry and later ones.
      */
     EstopResult trigger(const std::string &reason);
 
@@ -414,6 +415,15 @@ public:
      */
     EstopResult drive_safe_state(const AbsentDevices &absent = {});
 
+    /**
+     * @brief Where a `-> FAULT` hook and the safe state make other calls (#1198):
+     *        "provider/device/function with different arguments", or
+     *        "provider/device in a different order" for the same calls.
+     *
+     * The safe state has the last word where both are for the same output.
+     */
+    std::vector<std::string> hooks_unlike_safe_state(const runtime::ModeTransitionHooksConfig &hooks) const;
+
     /** @brief The outcome of `drive_safe_state()`; `ran` is false if it never ran a rung. */
     StartupSafeStateReport startup_report() const;
 
@@ -424,19 +434,36 @@ private:
     const char *unpersisted_consequence() const;
     // Clears restored_reason_ for a new stop, except while the store is missing. Needs mutex_.
     void reset_restored_reason();
-    // Works out the plan now and runs it. With `only_device` set, only entries
-    // whose target is that handle are run. With `absent` set, entries whose
-    // target is in it are skipped instead.
+    // Runs the plan. With `only_device` set, only entries whose target is that
+    // handle are run. With `absent` set, entries whose target is in it are
+    // skipped instead.
     // `skip_lost`: consult the unreachable probe. The startup run does not.
-    EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr,
-                           bool skip_lost = true, bool stop = false);
+    EstopResult run_ladder(const detail::WorkedPlan &plan, const std::string *only_device = nullptr,
+                           const AbsentDevices *absent = nullptr, bool skip_lost = true, bool stop = false);
+    CallOutcome run_step(const detail::PlanStep &step, bool skip_lost, bool stop);
+    // Whether the device-loss latch holds the device for a transport loss.
+    bool is_lost(const std::string &handle) const;
     // Gives the mode, and keeps the changes to FAULT unless the latch is set
     // already. Called with mutex_ held, just before the latch is set.
     automation::RuntimeMode read_mode_before_latch();
-    // Makes the -> FAULT hook calls as a stop's own. A device the ladder leaves
-    // out as lost is called: its return re-asserts nothing under such a plan.
-    // `pressed_in` is the mode read just before the latch.
-    void run_fault_hooks(automation::RuntimeMode pressed_in, std::vector<automation::FailedHookCall> &failed);
+    // One call of a -> FAULT hook, with the hook's `from`. `judged_in`: the mode its allowed_modes are
+    // judged in, or empty when they are not.
+    struct HookCall {
+        const runtime::ModeTransitionCallConfig *call;
+        std::string from;
+        std::string judged_in;
+    };
+    // The hook calls that count for a stop pressed in `pressed_in`, in the order
+    // of the config.
+    std::vector<HookCall> fault_hook_calls(automation::RuntimeMode pressed_in) const;
+    CallOutcome run_hook_call(const HookCall &hook);
+    // Makes the hook calls that the plan does not make, as trigger() says. `plan`
+    // is null when none could be worked out. A lost device is called too: its
+    // return re-asserts only the plan.
+    void run_fault_hooks(automation::RuntimeMode pressed_in, const detail::WorkedPlan *plan, EstopResult &result);
+    // Sends the plan's calls for `device` again. Each entry of `actions` then
+    // tells of its second call, or of both if that one failed.
+    void repeat_plan(const detail::WorkedPlan &plan, const std::string &device, EstopResult &result);
     CallOutcome run_call(const runtime::ModeTransitionCallConfig &call, bool stop);
     CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec, bool stop);
 
@@ -459,9 +486,7 @@ private:
     // it, and the CallRouter one that came while a call waited (#1196). Goes up
     // after latched_ is set, see IActuationLatch::stops().
     std::atomic<std::uint64_t> stops_{0};
-    // The thread running trigger()'s FAULT entry after its own hook calls; empty otherwise.
-    std::atomic<std::thread::id> fault_hooks_run_thread_{};
-    // The thread running trigger()'s FAULT entry, whatever the plan; empty otherwise.
+    // The thread running trigger()'s FAULT entry; empty otherwise.
     std::atomic<std::thread::id> fault_entry_thread_{};
     mutable std::mutex mutex_;                                 // serialize trigger()/clear(); guard metadata
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_

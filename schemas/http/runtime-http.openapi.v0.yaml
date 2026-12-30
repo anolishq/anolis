@@ -1054,8 +1054,10 @@ components:
         uncovered_actuating_functions:
           type: integer
           description: >-
-            Count of ACTUATE functions a POST /v0/estop would not drive. A
-            function is covered only by a hook, setpoint or zero call that
+            Count of ACTUATE functions the software safe state would not drive.
+            A FAULT mode-transition hook may drive one, and a POST /v0/estop
+            makes that call too. A
+            function is covered only by a safe_state hook, setpoint or zero call that
             targets it and passes the same dispatch check as the startup
             preflight; a zero also has to be buildable. Outside "hooks", each
             of these is reported as a not-driven action when the stop runs.
@@ -1068,7 +1070,8 @@ components:
             type: string
           description: >-
             The functions uncovered_actuating_functions counts, as
-            "provider/device/function": what a software stop leaves as it was.
+            "provider/device/function": what the software safe state leaves as
+            it was. A software stop still changes one that a FAULT hook drives.
     StartupSafeStateStatus:
       type: object
       additionalProperties: false
@@ -1177,7 +1180,10 @@ components:
             could not drive, for which nothing was sent (success false, cause
             config, error saying why). A setpoint that failed validation while
             another setpoint for the same function was sent is such an entry
-            too.
+            too. For a device that a FAULT hook drives as well, the calls are
+            sent again after the hook's. There is still one entry for each, and
+            it says how the output was left: success false if the second call
+            did not succeed, whatever the first did.
           items:
             $ref: '#/components/schemas/EstopAction'
         safe_state_achieved:
@@ -1186,8 +1192,9 @@ components:
             True only when there is at least one action and every action
             succeeded. False when any call failed, when an output is reported
             not driven, when nothing was issued, and when software_safe_state
-            is "none". Under hooks it covers only the calls the hooks make, so
-            it can be true while actuating functions no hook drives remain. A
+            is "none". Under hooks it covers only the calls of safe_state.hooks,
+            so it can be true while actuating functions none of them drives
+            remain. A
             call succeeds when its provider reports it OK, which confirms the
             command was accepted, not that the device was seen in the
             commanded state. The per-call outcomes, and the outputs not
@@ -1197,16 +1204,12 @@ components:
           type: array
           description: >-
             The FAULT mode-transition hook calls that this stop made and that
-            did not succeed, in the order they came up. A stop makes them
-            only on an automation machine and when its own plan drives no
-            actuating output, as with software_safe_state "none" and never with
-            safe_state.hooks. It then does so on every press, in FAULT too, and
-            in any mode; otherwise the
-            latch holds the actuating ones on purpose, also those for outputs
-            the plan leaves alone (uncovered_functions in
-            GET /v0/runtime/status), and none is listed. They are calls
-            of their own, beside those in actions. Empty when every call
-            succeeded and when no hook matched. So an empty list does not show
+            did not succeed, in the order they came up. On an automation machine
+            a stop makes those that its own plan does not make, after the plan's
+            calls, on every press, in FAULT too, and in any mode. A hook call
+            that the plan makes too is not listed here: its entry is in actions.
+            Empty when every call succeeded and when no hook matched. So an
+            empty list does not show
             that the outputs are off. The runtime always sends it; it is not in
             `required` so that replies recorded before it existed still validate.
           items:
@@ -1826,7 +1829,6 @@ components:
         - params
         - tag_scope
         - label
-        - experiment_label  # DEPRECATED(remove-in: 0.21.0)
       properties:
         schema_version: { type: integer }
         run_id:
@@ -1865,14 +1867,6 @@ components:
             - { type: string }
             - { type: "null" }
           description: What the operator called the run, or null.
-        experiment_label:
-          oneOf:
-            - { type: string }
-            - { type: "null" }
-          deprecated: true
-          description: >-
-            Deprecated alias of label, always equal to it; read label.
-            DEPRECATED(remove-in: 0.21.0).
     RunResponse:
       type: object
       additionalProperties: false

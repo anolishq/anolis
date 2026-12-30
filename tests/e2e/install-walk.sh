@@ -14,9 +14,10 @@
 #                              then this one's
 #   install-walk.sh next       the latest release, then this checkout's
 #                              install.sh and the runtime in ${WALK_RUNTIME},
-#                              built from it: configs the new runtime refuses
-#                              stop the upgrade, a good one upgrades, and
-#                              --rollback returns to the release
+#                              built from it: a project the new install.sh
+#                              refuses is not staged, configs the new runtime
+#                              refuses stop the upgrade, a good one upgrades,
+#                              and --rollback returns to the release
 #   install-walk.sh workbench  anolis-provision install from the released
 #                              workbench, and what its summary shows
 #   install-walk.sh safestate  a safe state that fails at run time warns; one
@@ -326,11 +327,11 @@ scenario_upgrade() {
 }
 
 # From the latest release to the runtime this checkout builds, the upgrade its
-# users make next. `released`, and the configs below, move with each release:
-# the release takes each of them, and this runtime refuses it.
+# users make next. `released`, and the project and configs below, move with
+# each release: the release takes each of them, and this checkout refuses it.
 scenario_next() {
-    local released=0.19.0 sim=0.5.0 runtime="${WALK_RUNTIME:-}" config=/opt/anolis/config/runtime.yaml
-    local old project bundle built run_id good="${LOGS}/runtime.good.yaml"
+    local released=0.20.0 sim=0.5.0 runtime="${WALK_RUNTIME:-}" config=/opt/anolis/config/runtime.yaml
+    local old project ghost bundle built run_id good="${LOGS}/runtime.good.yaml" tree=/opt/anolis/config/now-ms.xml
     [[ -x "${runtime}" ]] || fail "next: set WALK_RUNTIME to the anolis-runtime built from this checkout"
     built="$("${runtime}" --version | sed -n 's/^commit .*, build //p')"
     [[ -n "${built}" && "${built}" != "v${released}" ]] || fail "next: ${runtime} is not told apart by its build: '${built}'"
@@ -346,8 +347,24 @@ scenario_next() {
     api_post /v0/estop >/dev/null || fail "could not latch the e-stop on v${released}"
     pass "v${released}: run ${run_id} open and the e-stop latched"
 
+    # A profile that names a file the project does not have (#1047).
+    ghost="${LOGS}/project-ghost/e2e-sim"
+    rm -rf "${ghost}"
+    mkdir -p "$(dirname "${ghost}")"
+    cp -r "${project}" "${ghost}"
+    sed -i 's|^runtime_profiles:$|&\n  ghost: config/ghost.yaml|' "${ghost}/machine-profile.yaml"
+    run_install ghost-released "${old}" --stage "${LOGS}/ghost-released" --project "${ghost}"
+    run_install_failing ghost-next "${INSTALL_SH}" --stage "${LOGS}/ghost-next" --project "${ghost}"
+    expect_log ghost-next "runtime_profiles.ghost names 'config/ghost.yaml', but"
+
     bundle="$(bundle_with_runtime "${project}" "${runtime}")"
     cp "${config}" "${good}"
+    cat >"${tree}" <<'TREE'
+<root BTCPP_format="4"><BehaviorTree ID="MainTree">
+  <PeriodicPulseWindow enabled="true" interval_s="10" pulse_s="1" now_ms="" active="{active}"/>
+</BehaviorTree></root>
+TREE
+    chmod 644 "${tree}"
 
     # A kept config the new runtime refuses: the upgrade stops, says what to
     # change, and the machine stays on the release with its file as it was.
@@ -365,12 +382,12 @@ scenario_next() {
         systemctl restart anolis-runtime
         eventually 60 "${name}: after the refused upgrade the runtime is still v${released}" runtime_build_is "v${released}"
     done <<'CONFIGS'
-flat-telemetry-key|s/^telemetry:$/&\n  influx_org: anolis/|telemetry.influx_org is no longer accepted; use telemetry.influxdb.org
-behavior-tree-path|s/^automation:$/&\n  behavior_tree_path: tree.xml/|automation.behavior_tree_path is no longer accepted; use automation.behavior_tree
-undeclared-provider|$a health: {excluded_signals: [{device_handle: ghost0/dev0, signals: [x]}]}|device_handle 'ghost0/dev0' names no provider in providers[]
+merge-key|s/^polling:$/&\n  <<: {interval_ms: 1000}/|the YAML merge key '<<' in polling
+now-ms|/^automation:$/,/^  enabled:/ s#^  enabled: false$#  enabled: true\n  behavior_tree: /opt/anolis/config/now-ms.xml#|a port with name [now_ms] is found in the XML
 CONFIGS
 
     cat "${good}" >"${config}"
+    rm "${tree}"
     run_install next "${INSTALL_SH}" --local "${bundle}" --with-observability --keep-hostname
     eventually 60 "the runtime is this checkout's (${built})" runtime_build_is "${built}"
     data_dir_is /opt/anolis/anolis-data

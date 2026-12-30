@@ -427,10 +427,10 @@ header; see [install-sh.md](deploy/install-sh.md#after-installing).
 > `safe_state_achieved: false`: the runtime cannot
 > tell whether those hooks make the machine safe. The same holds when
 > `safety.safe_state` is declared but none of it can drive an actuating output
-> (#640). When the stop runs declared hooks, or drives at least one output
-> with a setpoint or a zero, the latch refuses those hooks and the stop alone
-> drives the outputs. The refusal message says so when the stop would drive
-> nothing.
+> (#640). A stop with a safe state of its own makes its calls first, and those of
+> the `-> FAULT` hooks that it leaves out after them
+> ([below](#a-safe-state-and-fault-hooks)). The refusal message says so when the stop
+> would drive nothing.
 
 ### AUTO to MANUAL
 
@@ -470,7 +470,7 @@ is the thing that has failed.
    software stop: it runs the declared safe-state ladder and
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
-   Its calls, and those of the `FAULT` hooks when no safe state is declared, go
+   Its calls, and those of the `FAULT` hooks that it makes, go
    ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
@@ -533,8 +533,8 @@ that is under way, so each output gets the stop's call last.
   back, a second press sends the calls to it.
 - **The calls have to be safe to repeat.** A hook that opens a valve for a moment or
   doses does so on every press.
-- **A device held as lost is called too**, unlike with a declared safe state: its
-  return re-asserts nothing here.
+- **A device held as lost is called too, last of all**, unlike by a declared safe state:
+  its return does not make the hooks' calls again.
 - **Give a hook that turns outputs off `to: FAULT`.** A stop makes the calls of every
   hook that matches `to: FAULT`, whatever its `from`: one with `from: AUTO` counts in
   `MANUAL` too.
@@ -575,12 +575,77 @@ with the next one and enters `FAULT`. **An empty list does not show that the out
 off.** It is empty when the calls worked, and also when no hook matched. The reply is
 the same in both cases, so check the outputs.
 
-**A declared `safety.safe_state` has to cover every output.** Once it drives any, or
-when it uses `safe_state.hooks` at all, the latch holds the actuating `FAULT` hooks,
-also those for outputs it leaves alone. With
-`safe_state.hooks` the stop can then report `safe_state_achieved: true` while such an
-output is still on. `uncovered_functions` in `GET /v0/runtime/status` names them, so
-look at it before you run the machine.
+### A safe state and FAULT hooks
+
+A stop does at least what a change to `FAULT` does (#1198), with one exception: a lost
+device that the safe state covers. On an automation machine
+whose `safety.safe_state` drives outputs, it makes its calls in this order:
+
+1. **The safe state's calls**, all of them. No hook delays them or keeps one from being
+   made.
+2. **For each device where a hook does something that the safe state does not: the hooks'
+   calls for it, in their order, and then the safe state's calls for it again.** So a mode
+   that a hook sets before an output stays before it, and the safe state has the last
+   word.
+3. **The hook calls for devices that only hooks name.**
+4. **The same for devices held as lost**, last, as each call to one can take a timeout.
+   The safe state's calls follow the hooks' here too: a device whose reads alone fail can
+   carry out a call, and never return.
+
+Which hooks count is the same as [above](#a-stop-without-a-declared-safe-state), and so
+is all that is said there about a press. **The stop keeps the hooks' order within a
+device, not between devices.**
+
+A device gets no extra call when the safe state covers its hooks: every call that a
+change to `FAULT` sends it stands in the safe state's calls for it, in the same order.
+Others may stand between them, so do not let one of those undo what the hook set before.
+The same call twice in a row counts once. With `zero_is_safe` the runtime picks the order
+of a device's zeros; if the startup log names the device, put the hook's calls in the
+order of the safe state, or declare `setpoints` or `hooks` instead. Two calls are the same when they go to the same function
+with the same arguments, where `0` is `0.0`. An argument that only one of the two gives
+makes them differ. The order counts because a board can ignore an output in the wrong
+mode.
+
+A hook call that only reads is left out, unless it stands among others that are made for
+that device. So one that wakes device A for a call to device B is left out if A has
+nothing else to do.
+
+- **An output that the safe state leaves running on purpose goes off if a `FAULT` hook
+  turns it off.** Take it out of the hook if it has to go on.
+- **What a `FAULT` hook switches on, a stop switches on too**, such as a vent, unless the
+  safe state sets that output.
+- **Where the two disagree on an output, it changes more than once**: the safe state's
+  value, the hook's, and the safe state's again. The startup log names a function that
+  both call with different arguments, and a device whose same calls stand in a different
+  order. Where an argument picks the output, as `relay_index` does, they may be for two
+  outputs.
+- **Do not let a `FAULT` hook leave a device worse off than the safe state at any point
+  of its sequence.** That is a worse value, but also a mode: a hook that sets the mode
+  first can bring an output back that the safe state had turned off, until its next call
+  turns it off again. If a call to that provider is not answered before the safe state
+  is sent again, the provider is given up and the device stays as the hook left it.
+  `safe_state_achieved` is `false` then.
+- **A lost device that the safe state covers is not called** (#679). Its return sends the
+  safe state. If only its reads fail, its calls can still work, and an output on it stays
+  on: a change to `FAULT` turns that off and a stop does not. The reply names the device as
+  "not called", so check it on the machine.
+- **A device that is really gone makes a press longer**, if a hook does something else
+  on it than the safe state. A safe state alone does not call a lost device (#679), but
+  the hooks' calls and the safe state's after them are tried. With boards that answered
+  "no ack" after 1 s, two hook calls and one safe-state call each, a press took 3 s for
+  one board and 9 s for three, and so did the next press. `FAULT` is entered after that.
+  The latch holds from the start, and all reachable devices get their calls first. A
+  change to `FAULT` makes the hooks' calls too, which took 2 s and 6 s.
+- **The safe state's calls have to be safe to repeat** here, within one press.
+- **`safe_state_achieved` speaks for the safe state only.** It is `false` when its call
+  could not be repeated after a hook's, since the hook's value may be on the output. The
+  call's entry in `actions` says so. Hook calls that did not succeed are in
+  `failed_actions`, except one the safe state makes too, whose entry is in `actions`. The
+  safe state is not repeated when no call of the hooks for that device was sent.
+- **At startup, and when a lost device returns, only the safe state's calls are made.** So
+  it is best to have every output in `safety.safe_state`: `uncovered_functions` in
+  `GET /v0/runtime/status` names those that it does not drive. A machine without
+  automation runs no hooks at all.
 
 ## Common Risks and Mitigations
 

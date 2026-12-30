@@ -223,22 +223,24 @@ Notes:
    which no call was sent. An entry that did not succeed has `may_have_run`, as
    an [error reply of `POST /v0/call`](#control) does: `false` when the call did
    not reach the provider or none was made (#1179). On an automation machine
-   it also drives `FAULT`. When its own plan drives no output, it makes the calls of
-   the `FAULT` hooks, on every press and in `FAULT` too (#1195), and
+   it also drives `FAULT`. After its own plan it makes the calls of the `FAULT` hooks
+   that the plan does not make, on every press and in `FAULT` too (#1195, #1198), and
    `failed_actions` lists those that did not succeed, as in the reply of
-   `POST /v0/mode` (#1193). It is empty when the stop's own plan drives any output
-   or uses `safe_state.hooks` at all: the latch then holds the `FAULT` hooks, also
-   those for outputs the plan leaves alone, which `uncovered_functions` in
-   `GET /v0/runtime/status` names. It is empty too when no hook matched. So an
+   `POST /v0/mode` (#1193). A call that the plan makes too is in `actions` only. For
+   a device that both drive, the plan's calls are sent again after the hooks'. Each
+   still has one entry in `actions`, which says how the output was left: it did not
+   succeed if the second call did not, with `after the calls of a FAULT hook` in
+   `error`. `failed_actions` is empty too when no hook matched. So an
    empty list does not show that the outputs are off
-   ([safety.md](safety.md#a-stop-without-a-declared-safe-state)). The response
+   ([safety.md](safety.md#a-safe-state-and-fault-hooks)). The response
    carries `safe_state_achieved`: `true` only when there is at least one
    action and every action succeeded, `false` when any call failed, when an
    output is reported not driven, when nothing was issued, or under `none`.
-   Under `hooks` it covers only the calls the hooks make, so it can be `true`
-   while actuating functions no hook drives remain
+   Under `hooks` it covers only the calls of `safe_state.hooks`, so it can be `true`
+   while actuating functions that none of them drives remain
    (`uncovered_actuating_functions` in
-   `GET /v0/runtime/status`, and `uncovered_functions` names them). A call succeeds when its provider reports it
+   `GET /v0/runtime/status`, and `uncovered_functions` names them). A `FAULT` hook may
+   drive those, which is no part of it. A call succeeds when its provider reports it
    OK; that confirms the command was accepted, not that the device was seen
    in the commanded state. The same verdict is logged when a returning
    device's safe state is re-asserted.
@@ -414,11 +416,9 @@ tied to a run by its time window.
 
 1. `POST /v0/runs` - open a run. Optional body: `label`, `params` (any
    object), `tag_scope`. Returns `409` while another run is open, and `500`
-   when the run cannot be written to the run log (no run opens). A run's
-   record carries `label` and, until 0.21.0, the same value as the deprecated
-   `experiment_label`. A request that sends `experiment_label` is refused with
-   `400`: send `label`.
-   <!-- DEPRECATED(remove-in: 0.21.0): drop the experiment_label sentence. -->
+   when the run cannot be written to the run log (no run opens). A request that
+   sends `experiment_label`, the old name of `label`, is refused with `400`: send
+   `label`.
 2. `GET /v0/runs` - list runs, newest first (`limit`, `offset`).
 3. `GET /v0/runs/{run_id}` - one run.
 4. `POST /v0/runs/{run_id}/close` - close a run; idempotent. Optional

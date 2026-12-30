@@ -13,6 +13,188 @@ commit messages only.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
+0.21.0 is a minor release because it has breaking changes (`docs/dependencies.md`:
+before 1.0, that bumps MINOR). Some change what a running machine does with the config
+it has. Read these notes before upgrading; the entries below have the detail.
+
+**Breaking, in short.** Each is explained below.
+
+With the config you have, the machine behaves differently:
+
+- A provider is given up after three unanswered requests in a row, not after one (#986).
+- A software stop also makes the calls of the `FAULT` hooks (#1195, #1198).
+- A `CallDevice` node that fails three times in a row ends in `FAULT` (#1177).
+
+Something is refused, or reads differently:
+
+- YAML merge keys in a runtime config (#1096), `now_ms` in a behavior tree (#817) and
+  run data nested deeper than 64 levels (#1182) are refused.
+- `install.sh` stops on a `runtime_profiles` entry it cannot use (#1047), and on an
+  uninstall that would delete recorded data (#1155).
+- `execution_reason` is `engine_fault` where it was `terminal_failure` (#575).
+- A run's record no longer has `experiment_label`, the old name of `label`
+  (anolishq/.github#205).
+
+**Upgrading.** `install.sh` checks the config the machine will run. If 0.21.0 refuses
+it, the install fails, says what to fix and puts the previous version back. It does not
+check the project's other variants. For those, and for an upgrade made any other way,
+run the new runtime's check on the machine first, with the installed API token in its
+environment:
+
+```bash
+sudo sh -c 'set -a; . /etc/anolis/runtime.env; <new anolis-runtime> --check-config <file>'
+```
+
+The check loads the behavior tree too. To go back, run `install.sh --rollback`.
+
+**Before you upgrade, look at three things in your config:**
+
+1. **Calls that take long**, such as a dose that one call carries out. See the next
+   paragraph.
+2. **`FAULT` hooks against `safety.safe_state`.** A stop now does what either of them
+   does. If a hook switches off something your safe state leaves running on purpose,
+   take it out of the hook.
+3. **Hooks without a `to`**, or with `"*"`. They run on a change to `FAULT` as well. One
+   that switches something on when leaving `MANUAL` needs `to: AUTO`.
+
+**A call can be carried out more than once after a timeout.** The runtime gave a
+provider up after one reply that did not come within `timeout_ms`. It now does so after
+three in a row (#986). A tree sends a failed call again, so a call that takes longer
+than `timeout_ms` can be carried out up to three times. In a test, a call that took 3 s
+with a `timeout_ms` of 2 s was carried out three times, where 0.20.0 carried it out
+once. For a call that is not safe to repeat, set the provider's `timeout_ms` longer than
+the call takes, or `controller_loss.executor_failures: 1` to have the old rule back. A
+pump that one call starts and another stops is not affected in this way.
+
+**A provider that hangs is noticed later.** At the default `timeout_ms` of 5 s, the
+runtime gives it up after 15 s, where it took 5 s. A tree that calls the provider all
+the time reaches `FAULT` then. If the tree has nothing to send meanwhile, the runtime
+restarts the provider and can stay in `AUTO`. Until then the outputs of that provider
+stay as they are, a heater included, unless the board has a watchdog of its own that
+switches them off. The tree waits on each of its calls to it.
+
+**`FAULT` does not reach a provider that hangs**, and nothing is sent again when it is
+back: its outputs stay as the restarted provider leaves them, as in 0.20.0. Send a
+software stop once it is `AVAILABLE`, and look at the outputs.
+
+A lower `timeout_ms` shortens that time. `executor_failures: 1` does too, but then one
+slow reply is enough: in a test with a `timeout_ms` of 2 s, a single reply that took 2.6
+s ended in `FAULT`, and with the default the machine stayed in `AUTO`.
+
+**What a software stop does differently:**
+
+- **Its calls go first.** They no longer wait behind the polls and the calls of the tree
+  and other clients (#986). With a simulated provider that takes 100 ms for each request
+  and six clients that read without a pause, a stop of three calls took 1.1 s, and 4.8 s
+  in 0.20.0. A request in progress is still finished first. During a stop, one
+  unanswered request is enough to give a provider up, as in 0.20.0, so that the others
+  get their calls.
+- **With automation on, it also makes the calls of your `FAULT` hooks**, for each device
+  where they do something that the safe state does not, and then the safe state's calls
+  for that device again (#1198). In 0.20.0 an output that only a hook turns off stayed
+  on, and the reply could still say `safe_state_achieved: true`. What a hook switches
+  on, a stop now switches on too. If the safe state makes every call of the hooks, in
+  the same order for each device, a stop sends what it sent before.
+- **Without a safe state, it makes the hooks' calls on every press**, in `IDLE` and
+  `FAULT` too (#1195). They have to be safe to repeat.
+- **A press can take longer** if a board is gone and a hook does something on it that
+  the safe state does not: 3 s for one such board and 9 s for three, with boards that
+  take 1 s to answer "no ack". A lost device that the safe state covers is still not
+  called, and costs no time.
+- **What was asked for before a stop no longer acts after the clear** (#1196). A waiting
+  call, a change to `AUTO`, one from `FAULT` or `IDLE` to `MANUAL`, or a parameter is
+  refused with `409`. Send it again if it is still wanted.
+- **A clear is refused with `409` if another stop came after it** (#910, #1196). Check
+  why that stop came, make the machine safe, then clear again.
+
+A software stop still does not replace a wired one. If a provider goes down during a
+stop, send the stop again once it is back. A device whose readings fail is taken for
+lost and not called, even if its commands would still work, as in 0.20.0. The reply
+names it as "not called": check it on the machine. With `safety.stop_chain`, an
+emergency stop that the runtime observes still does not turn off devices that keep their
+power: it makes no calls, and holds back those of the `FAULT` hooks (#1197).
+
+**`FAULT` and leaving `AUTO`:**
+
+- From `IDLE`, a change to `FAULT` now makes the calls of `before_transition` hooks
+  (#1207). An output that was on in `IDLE` stayed on.
+- Where a provider sets `min_interval_ms`, hooks into `FAULT` and out of `AUTO` are no
+  longer refused for it (#1201, #1212). The call that turns an output off was refused
+  right after the tree had written it, and `AUTO -> MANUAL` could be refused as well.
+- `AUTO` is refused with `409` while a device that came back after a loss is getting its
+  safe state again (#1165). Ask again a moment later.
+- **A `CallDevice` node that fails three times in a row now ends in `FAULT`**, even if
+  another node's calls to the same function work (#1177). Correct or remove the call, or
+  raise `automation.max_consecutive_call_failures`.
+
+**Refused now:**
+
+- A YAML merge key (`<<`) in a runtime config (#1096). 0.20.0 loaded such a config and
+  left the merged settings at their defaults, in `safety` too. Write the keys out.
+- `now_ms` on `PeriodicPulseWindow`, `RequestedPulseWindow` or `EmitOnChangeOrInterval`
+  in a behavior tree, also `now_ms=""` (#817). Groot2 can have written it. Remove the
+  attribute.
+- Run `params` and marker payloads nested deeper than 64 levels (#1182).
+- `install.sh --project` and `--stage` now put every file that `runtime_profiles` names
+  into the bundle, and check it (#1047). So they can stop on a variant that 0.20.0 left
+  out without a word. They also stop on an entry that names no file in `config/`, is
+  there twice, cannot be read as a plain `<key>: config/<file>` line, or names a file
+  that differs from the one with the same name in `config/`.
+- `install.sh --uninstall` stops when it finds recorded data under the prefix but
+  outside `<prefix>/anolis-data` (#1155). 0.20.0 deleted it. Move it away first. That is
+  a run or a latched stop anywhere, and any file at all in a `runtime.data_dir` of your
+  own there. It also stops when it cannot read `runtime.data_dir` in `runtime.yaml`, or
+  finds it empty or null: write the line plainly, or move that file out of the prefix.
+
+**Clients, dashboards and trees:**
+
+- `execution_reason` in `GET /v0/automation/status` is `engine_fault` when a tick throws
+  or calls keep failing (#575). It was `terminal_failure`, which now means only that the
+  tree itself ended in failure.
+- New keys in replies: `results` and `may_have_run` in `POST /v0/call`, `failed_actions`
+  in `POST /v0/mode` and `POST /v0/estop`, `preflight` and `tick_lateness` in the
+  automation status, `stale_after_ms` and `poll_hint_hz` in the capabilities. A client
+  that validates replies against an older OpenAPI file refuses them.
+- **Read `failed_actions` after a stop or a change to `FAULT`.** It names the hook calls
+  that did not work. An empty list does not show that the outputs are off.
+- **When a call fails, look at `may_have_run` before you send it again.** `true` means
+  that it may have been carried out.
+- A whole number that is wrong is refused with `400` (#1178). `true` as a `function_id`
+  ran function 1.
+- In InfluxDB, a name that ends in a backslash is now stored, with an `_` after it, and
+  other backslashes are stored once, not twice (#1029).
+- With telemetry on, there is a new InfluxDB measurement, `anolis_automation_health`
+  (#1106).
+
+**Exports of runs.** A run's record has only `label` now (anolishq/.github#205).
+anolis-telemetry-export 0.2.0 and its `scripts/fetch-run-manifest.py` read only the
+old name, `experiment_label`. With either of them, an export has no label, and its
+Grafana annotation shows the run id. Nothing fails, and the run itself keeps its
+label. Use 0.3.0 of both. `install.sh` keeps an exporter that is there already, even
+if your profile pins 0.3.0, so look at the version, and change it if it is older. The
+next commands are for a machine that was installed with `--with-telemetry-export`. The
+second one needs access to PyPI, or give it the wheel from the 0.3.0 release instead.
+
+```bash
+sudo /opt/anolis/telemetry-export/venv/bin/pip show anolis-telemetry-export
+sudo /opt/anolis/telemetry-export/venv/bin/pip install 'anolis-telemetry-export==0.3.0'
+sudo chown -R anolis:anolis /opt/anolis/telemetry-export
+sudo systemctl try-restart anolis-telemetry-export
+```
+
+The script is not part of the install: take it from the 0.3.0 tag of its repository.
+0.3.0 also calls the field `label` in the exports it writes, where 0.2.0 wrote
+`experiment_label`: a script or notebook of yours that reads saved exports has to look
+for both.
+
+**At startup:** a config that sets `runtime.startup_timeout_ms` below the sum of its
+providers' `hello_timeout_ms` and `ready_timeout_ms` now logs a warning, and the wait
+for a slow provider ends when that time is up (#754). Leave the key out, and the runtime
+allows for all of them. Stopping the runtime no longer waits out `polling.interval_ms`
+(#1168).
+
 ### Added
 
 - `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
@@ -62,15 +244,14 @@ commit messages only.
 - The reply of `POST /v0/estop` has `failed_actions`, the calls of the `FAULT`
   hooks that the stop made and that did not succeed (#1193). On a machine
   whose safe state drives no output, those hooks are all that turns the outputs
-  off, and the reply was the same whether they worked or not. It is `[]` when the
-  stop's own plan drives any output, since the latch then holds the hooks. A client that validates responses against an
+  off, and the reply was the same whether they worked or not. A call that the safe
+  state makes too is in `actions` only. A client that validates responses against an
   older copy of the OpenAPI file refuses the new key.
 - A failed action of `POST /v0/estop`, and of `startup_safe_state` in
   `GET /v0/runtime/status`, has `may_have_run`, with the meaning it has in an
   error reply of `POST /v0/call` (#1179). It is `false` when no call was made. A
   client that validates responses against an older copy of the OpenAPI file
   refuses the new key.
-
 - At startup, and after it restarts a provider, the runtime checks the devices,
   functions and signals the behavior tree names, and the literal `args` of its
   calls, against what the providers reported (#824). It also finds a call to a
@@ -80,6 +261,10 @@ commit messages only.
   is refused: such a tree still enters `AUTO`. A client that validates this
   response against a copy of the OpenAPI schema needs the new schema, which
   allows and requires the field.
+- The startup check of a behavior tree's names (#824) also finds a signal the
+  runtime does not poll, as its provider gives it no `poll_hint_hz` (#1173). It
+  logs a WARN and lists the signal in `preflight` with the cause
+  `signal_not_polled`.
 - `GET /v0/automation/status` gives `tick_lateness`, how late the behaviour
   tree's ticks started (#1106): the median, 99th percentile and largest over the
   last 60 s' worth of ticks, the ticks, missed ticks and largest of the current
@@ -93,10 +278,6 @@ commit messages only.
 - With telemetry on, each health snapshot also writes the same numbers to
   InfluxDB as `anolis_automation_health`, with `execution_status`, which says
   whether they are current or the last run's (#1106).
-- The startup check of a behavior tree's names (#824) also finds a signal the
-  runtime does not poll, as its provider gives it no `poll_hint_hz` (#1173). It
-  logs a WARN and lists the signal in `preflight` with the cause
-  `signal_not_polled`.
 
 ### Changed
 
@@ -107,25 +288,25 @@ commit messages only.
   commits, and the re-arm after the commit releases no device whose re-assert is
   still due or running: that device stays latched until AUTO is entered again. A
   device lost at the transport again does not hold AUTO back; it stays latched.
-- A provider that does not answer one request in time keeps its session (#986).
-  That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
-  when 3 reads and calls in a row go without an answer, or 3 reads or 3 calls in
-  a row for one device, is the provider marked unavailable, and restarted if its
-  `restart_policy` says so. One was enough, and a provider without a restart
-  policy then stayed down until the runtime was restarted.
-  `providers[].controller_loss.executor_failures` sets the number; 1 gives the
-  old behaviour. A late reply is discarded.
+- **Breaking:** a provider that does not answer one request in time keeps its session
+  (#986). That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
+  when 3 reads and calls in a row go without an answer, or 3 reads or 3 calls in a row
+  for one device, is the provider marked unavailable, and restarted if its
+  `restart_policy` says so. One was enough, and a provider without a restart policy then
+  stayed down until the runtime was restarted.
+  `providers[].controller_loss.executor_failures` sets the number; 1 gives the old
+  behaviour. A late reply is discarded.
 - A call that timed out may have been carried out, and the calls after it are no
   longer refused (#986). A tree sends a failed call again, so one whose replies do
   not come in time can be carried out up to 3 times before the provider is given
   up. For a call that is not safe to repeat, such as a dose, set `timeout_ms`
   longer than the call takes, or `executor_failures: 1`.
-- A provider that hangs is noticed after 15 s at the default `timeout_ms`, not
-  5 s (#986). In `AUTO`, a tree that calls it fails, and the machine enters
-  `FAULT` and runs its safe state, that much later. Until then each of the tree's
-  calls to it can hold up the tree, and its calls to other providers, for a
-  timeout or two. Stopping the runtime can take that much longer too. Choose
-  `timeout_ms` for how long the machine can wait.
+- A provider that hangs is noticed after 15 s at the default `timeout_ms`, not 5 s
+  (#986). In `AUTO`, a tree that calls it fails, and the machine enters `FAULT` and
+  makes the calls of its `FAULT` hooks, that much later. Until then each of the tree's
+  calls to it can hold up the tree, and its calls to other providers, for a timeout or
+  two. Stopping the runtime can take that much longer too. Choose `timeout_ms` for how
+  long the machine can wait.
 - While a software stop, a re-assert of the safe state or a mode change's hooks
   send their calls, and until startup has run its safe state, one request
   without an answer still ends the provider's session, so the other providers'
@@ -136,8 +317,35 @@ commit messages only.
   same provider (#986). They waited behind the polls, the tree's calls and other
   clients' calls that had come before them. A request in progress is still
   finished first. The same goes for the calls of the `FAULT` hooks that a stop makes
-  when no safe state is declared. The startup safe state, and the one sent again
-  when a device returns, wait their turn as before.
+  (#1195, #1198). The startup safe state, and the one sent again when a device returns,
+  wait their turn as before.
+- **Breaking:** a software stop on an automation machine without a declared safe state
+  makes the calls that it cuts short (#1195). When it came while another change to
+  `FAULT` was still sending its hooks, its latch refused the rest of those calls and the
+  stop made none itself, so an output could stay on. The stop now makes the calls of the
+  `-> FAULT` hooks on every press, in `FAULT` and `IDLE` too, and enters `FAULT` after
+  them. It makes those of a hook with `to: FAULT` whatever its `from`. For a hook
+  without a `to` and with `from: IDLE` or `from: MANUAL`, see `docs/safety.md`. They
+  pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do. These
+  hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
+  calls. An observed emergency stop still cuts such hooks short (#1197).
+- **Breaking:** a software stop turns off what a `FAULT` hook turns off, also on a
+  machine whose `safety.safe_state` leaves that output out (#1198). A change to `FAULT`
+  turned it off, and the stop left it on and could still report
+  `safe_state_achieved: true`. After the safe state's calls, the stop now makes the
+  hooks' calls for each device where they do something else, or the same in another
+  order, and the safe state's calls for that device again, so that the safe state has
+  the last word. **An output that your safe state leaves running on purpose now goes off
+  if a `FAULT` hook turns it off**, and what such a hook switches on, a stop switches on
+  too. A hook must not leave a device worse off than the safe state at any point of its
+  sequence, by a value or by a mode: if its next call is not answered, the device stays
+  so, and the reply says `safe_state_achieved: false`. The calls of such a safe state
+  have to be safe to repeat, and hook calls that failed are in `failed_actions`. A press
+  takes longer if such a device is really gone. A safe state that makes every call of
+  the hooks, in their order for each device, sends what it sent before, without the hook
+  calls that only read. The startup log names a function that both call with different
+  arguments, and a device whose same calls stand in a different order. A lost device
+  that the safe state covers is still not called (#679).
 - What was asked for before a stop, or while its latch held, and still waits
   when the stop is cleared no longer acts after the clear (#1196). An actuating
   call that waited for its provider through both could be sent, and turn on what
@@ -174,22 +382,21 @@ commit messages only.
   function, and a function the new inventory lacks is a config failure (#1131).
   A provider still down when the call fails is not retried, so 0.20.0's advice
   stands: send the stop again once the provider is back.
-
 - **Breaking:** `GET /v0/automation/status` gives `execution_reason:
-  engine_fault` when a tick throws, or when the same device call has failed
-  `automation.max_consecutive_call_failures` times in a row (#575). Both gave
+  engine_fault` when a tick throws, or when the calls to one device and function, or
+  those of one `CallDevice` node, have failed
+  `automation.max_consecutive_call_failures` times in a row (#575, #1177). Both gave
   `terminal_failure`, which now means only that the tree itself ended in
   `FAILURE` under `automation.on_terminal: stop`. A client that takes
   `terminal_failure` for a fault must look for `engine_fault`.
   `execution_status` is still `failed` for all of them.
 - **Breaking:** `PeriodicPulseWindow`, `RequestedPulseWindow` and
-  `EmitOnChangeOrInterval` no longer have a `now_ms` port (#817). It overrode the
-  clock for tests. A tree that sets it on a node it runs, `now_ms=""` included,
-  is refused at load and by `--check-config`: remove the attribute. Groot2 with its default
+  `EmitOnChangeOrInterval` no longer have a `now_ms` port (#817). It overrode the clock
+  for tests. A tree that sets it on a node it runs, `now_ms=""` included, is refused at
+  load and by `--check-config`: remove the attribute. Groot2 with its default
   preferences wrote `now_ms=""` when it saved with a node model that had the port.
 - `CallDevice`'s `args` defaults to an empty string, not `{}` (#817), so Groot2
   does not draw a new node as invalid. Either sends a call with no arguments.
-
 - `GET /v0/runtime/status` and `GET /v0/providers/health` list providers in
   order of provider id (#1131). The order was that of a hash map, and not
   specified.
@@ -197,6 +404,14 @@ commit messages only.
   `core/CMakeLists.txt`. It was v1.10.0. The new version adds controller-loss
   messages, which the runtime does not send yet. Providers built with an older
   version need no change.
+- **Breaking:** a run's record no longer has `experiment_label`, the deprecated second
+  name of `label` (anolishq/.github#205). It is gone from every reply that carries a run,
+  the OpenAPI file and the run log: read `label`. A stored record that has only the old
+  name is still read. anolis-telemetry-export 0.2.0 and its
+  `scripts/fetch-run-manifest.py` read only the old name. With either of them an export
+  has no label, and its Grafana annotation shows the run id. Nothing fails, and the run
+  keeps its label. Use 0.3.0 of both. `install.sh` keeps an exporter that is installed
+  already, also when the profile pins a newer one.
 - **Breaking:** a runtime config with a YAML merge key (`<<`) is refused, naming
   its place (#1096). It loaded with a warning, and every key the merge should
   have brought in was left at its default, in `safety` and `polling` too. Write
@@ -275,52 +490,43 @@ commit messages only.
   `FAULT -> MANUAL`, are refused as before.
 - A `before_transition` hook on a change from `IDLE` to `FAULT` makes its calls (#1207).
   The `IDLE` gate refused them, so an output that was on in `IDLE` stayed on, unless an
-  `after_transition` hook turned it off. A hook with `from: IDLE` and without `to: FAULT`
-  may switch something on when leaving `IDLE`, so its calls are still refused there. Such
-  a change now takes as long as its calls: until they are done the mode reads `IDLE` and
-  a change to `MANUAL` is refused. A hook without a `from` that switches something on now
-  does so from `IDLE` too. A software stop already did both (#1195). When someone goes to
-  `MANUAL` and `IDLE` while the `after_transition` hooks of a change to `FAULT` still run,
-  the rest of their calls are now sent as well.
+  `after_transition` hook turned it off. A hook with `from: IDLE` and without
+  `to: FAULT` may switch something on when leaving `IDLE`, so its calls are still
+  refused there. Such a change now takes as long as its calls: until they are done the
+  mode reads `IDLE` and a change to `MANUAL` is refused. A hook without a `from` that
+  switches something on now does so from `IDLE` too. A software stop does both as well
+  (#1195). When someone goes to `MANUAL` and `IDLE` while the `after_transition` hooks
+  of a change to `FAULT` still run, the rest of their calls are now sent as well.
 - A hook call on a change to `FAULT` is no longer refused by its function's
   `min_interval_ms` (#1201). When the output had been written shortly before, by the
   tree or by hand, the call that turns it off was refused and the output stayed on in
   `FAULT`. Such a call now passes `allowed_modes` too, unless its hook has `from: IDLE`
-  or `from: MANUAL` and does not name `to: FAULT`. A software stop already follows this
-  rule (#1195). A call of the tree or a client within the interval is refused as before,
-  also right after the hook. So is one of a hook on `FAULT -> MANUAL`, which can veto the
-  recovery until the interval is over. A hook that switches something on when leaving `MANUAL` and
-  has no `to` now does so on a change to `FAULT` within the interval as well: give it
-  `to: AUTO`.
-- The software stop's latch keeps a config directory whose path is not valid UTF-8 (#748).
-  Its file named the directory with the bad bytes replaced, so the runtime did not take it
-  for its own. The machine did start latched, but without the time of the stop. Another
-  project that shares the `data_dir` started latched too, although the stopped project was
-  still there. And a project with such a path could not lastingly clear the stop of one
-  that is gone: its every start latched again. The file now has the exact path as well, in
-  `config_dir_bytes`. Files written by an earlier version read as before. Any error while
-  the latch is saved is now logged with its reason, and no `.tmp` file stays behind.
-- A software stop on an automation machine without a declared safe state makes the calls
-  that it cuts short (#1195). When it came while another change to `FAULT` was still
-  sending its hooks, its latch refused the rest of those calls and the stop made none
-  itself, so an output could stay on. The stop now makes the calls of the
-  `-> FAULT` hooks on every press, in `FAULT` and `IDLE` too, and enters `FAULT` after
-  them. It makes those of a hook with `to: FAULT` whatever its `from`. For a hook without
-  a `to` and with `from: IDLE` or `from: MANUAL`, see `docs/safety.md`.
-  They pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do.
-  These hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
-  calls. An observed emergency stop still cuts such hooks short (#1197). Nothing changes
-  here for a machine whose `safety.safe_state` drives an output.
-- An internal error during one call of a software stop no longer keeps the calls after it
-  from being made (#1195). With a declared safe state the press also got a `500`, and the
-  stop did not enter `FAULT`. The call is now listed as failed with
-  `may_have_run: true`, and the stop goes on. It is the same when a device returns
-  and its safe state is sent again, and for the safe state at startup
-  (`safety.on_startup`). There such an error ended the runtime. Now it starts, logs an
-  `ERROR` and reports the call as failed in `startup_safe_state`. As with any call that
-  fails there, `AUTO` is not held back.
+  or `from: MANUAL` and does not name `to: FAULT`. A software stop follows the same rule
+  (#1195). A call of the tree or a client within the interval is refused as before, also
+  right after the hook. So is one of a hook on `FAULT -> MANUAL`, which can veto the
+  recovery until the interval is over. A hook that switches something on when leaving
+  `MANUAL` and has no `to` now does so on a change to `FAULT` within the interval as
+  well: give it `to: AUTO`.
+- The software stop's latch keeps a config directory whose path is not valid UTF-8
+  (#748). Its file named the directory with the bad bytes replaced, so the runtime did
+  not take it for its own. The machine did start latched, but without the time of the
+  stop. Another project that shares the `data_dir` started latched too, although the
+  stopped project was still there. And a project with such a path could not lastingly
+  clear the stop of one that is gone: its every start latched again. The file now has
+  the exact path as well, in `config_dir_bytes`. Files written by an earlier version
+  read as before. Any error while the latch is saved is now logged with its reason, and
+  no `.tmp` file stays behind.
+- An internal error during one call of a software stop no longer keeps the calls after
+  it from being made (#1195). With a declared safe state the press also got a `500`, and
+  the stop did not enter `FAULT`. The call is now listed as failed with
+  `may_have_run: true`, and the stop goes on. It is the same when a device returns and
+  its safe state is sent again, and for the safe state at startup (`safety.on_startup`).
+  There such an error ended the runtime. Now it starts, logs an `ERROR` and reports the
+  call as failed in `startup_safe_state`. As with any call that fails there, `AUTO` is
+  not held back.
 - The `warning` in the reply of `POST /v0/estop` no longer calls the hardware e-stop the
-  only path to a safe state when the stop has made the calls of the `FAULT` hooks (#1195).
+  only path to a safe state when the stop has made the calls of the `FAULT` hooks
+  (#1195).
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert
@@ -333,18 +539,17 @@ commit messages only.
   sign or a space, gets an `_` after it: `dev\` is `dev\_`. Any other backslash
   is stored once, as the API gives it, not twice. Rows already written keep the
   doubled name, so a query over both needs both names.
-- A device that stays unreachable, or fails every other read, no longer fills
-  the log (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600
-  lines an hour at one poll a second. Now a failure is logged at once if its
-  message is new or not seen for a minute, and repeats become one ERROR line a
-  minute. Either line gives the number of failed reads it stands for when there
-  is more than one. The first good read after a logged failure, or after 10 s or
-  more of failures, logs how long the device was gone and how many reads failed.
-  At most four different messages from a device count as new within a minute, so
-  messages that carry a changing value are limited too. The failed reads of an
-  outage under 10 s that had no line of its own are counted by the next failure
-  that is logged, and by no line if none follows. The return is logged at INFO, so with `logging.level` at `warn`
-  or `error` neither it nor its count shows.
+- A device that stays unreachable, or fails every other read, no longer fills the log
+  (#1144). Each failed read logged `ReadSignals failed` at ERROR, 3,600 lines an hour at
+  one poll a second. Now a failure is logged at once if its message is new or not seen
+  for a minute, and repeats become one ERROR line a minute. Either line gives the number
+  of failed reads it stands for when there is more than one. The first good read after a
+  logged failure, or after 10 s or more of failures, logs how long the device was gone
+  and how many reads failed. At most four different messages from a device count as new
+  within a minute, so messages that carry a changing value are limited too. The failed
+  reads of an outage under 10 s that had no line of its own are counted by the next
+  failure that is logged, and by no line if none follows. The return is logged at INFO,
+  so with `logging.level` at `warn` or `error` neither it nor its count shows.
 - A slow disk no longer holds up the runtime when it observes an emergency stop
   (#910). It wrote the software stop's latch, and with a run open the change to
   `FAULT`, to disk on its main loop. Until the disk had answered it raised no
@@ -394,18 +599,18 @@ commit messages only.
   x86-64) and succeeded, so the call was made with it. The refusal fails the node
   and is not a counted call failure: a `Sequence` stops there, and the runtime
   stays in `AUTO`.
-- A wrong whole number in a request is refused with `400`, and the message names
-  the field (#1178). It was changed to another number and used, and the reply was
-  `200`. In `POST /v0/call`, a `function_id` of 4294967303 ran function 7 and
-  `true` ran function 1; a `uint64` of -1 was sent as 18446744073709551615, an
-  `int64` of 2^63 as -9223372036854775808, and 10.9 for an argument limited to 10
-  as 10. An `int64` parameter in `POST /v0/parameters` took a number above
-  2^63 - 1 as a negative one. Refused are a value that is not a number, has a
-  fraction or does not fit. The OpenAPI file's `integer`, and the minimum of 0
-  for a `uint64`, already ruled out some of these; the rest ran something other
-  than what was sent, which is unsafe. That file now gives the ranges too. A `function_id` of 0 was refused before, as
-  a missing one. `7.0` is still a whole number, and an `int64` parameter now takes
-  it as a call does; it was refused there.
+- A wrong whole number in a request is refused with `400`, and the message names the
+  field (#1178). It was changed to another number and used, and the reply was `200`. In
+  `POST /v0/call`, a `function_id` of 4294967303 ran function 7 and `true` ran function
+  1; a `uint64` of -1 was sent as 18446744073709551615, an `int64` of 2^63 as
+  -9223372036854775808, and 10.9 for an argument limited to 10 as 10. An `int64`
+  parameter in `POST /v0/parameters` took a number above 2^63 - 1 as a negative one.
+  Refused are a value that is not a number, has a fraction or does not fit. The OpenAPI
+  file's `integer`, and the minimum of 0 for a `uint64`, already ruled out some of
+  these; the rest ran something other than what was sent, which is unsafe. That file now
+  gives the ranges too. A `function_id` of 0 was refused before, as a missing one. `7.0`
+  is still a whole number, and an `int64` parameter now takes it as a call does; it was
+  refused there.
 - `CallDevice` no longer sends a whole number from 2^63 to 2^64 - 1 in its `args`
   as a negative one (#1183). For an `int64` or `double` argument 2^64 - 1 went out
   as -1, inside limits of -10 to 10 too. Such a call is now refused and counts as
