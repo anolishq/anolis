@@ -62,9 +62,9 @@ struct CallRequest {
     // made (#648). Passes min_interval_ms (#1201). Never set from an HTTP call.
     bool fault_entry_hook = false;
     // True for such a call unless its hook is for leaving IDLE or MANUAL to any
-    // mode. Passes allowed_modes, so an output is turned off whatever the
-    // function allows (#1201). Never set from an HTTP call.
-    bool passes_allowed_modes = false;
+    // mode. Passes the IDLE gate (#1207) and allowed_modes (#1201), so an output
+    // is turned off whatever the mode. Never set from an HTTP call.
+    bool sent_in_any_mode = false;
     // True only for a software stop's own calls: they go ahead of every other
     // request that waits for the provider (#986). Narrower than `safe_state`, which the startup safe state and
     // re-asserts also set. Never set from an HTTP call.

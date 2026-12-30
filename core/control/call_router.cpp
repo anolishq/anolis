@@ -130,8 +130,9 @@ bool CallRouter::mode_gates_refuse(const CallRequest& request, CallResult& resul
         return true;
     }
     // Block control operations in IDLE mode. E-stop safe-state actions bypass
-    // gating so the ladder can still drive actuators to a safe state.
-    if (mode_manager_->is_idle()) {
+    // gating so the ladder can still drive actuators to a safe state, and so do
+    // most hooks on an entry to FAULT (#1207).
+    if (!request.sent_in_any_mode && mode_manager_->is_idle()) {
         result.error_message = "Control operations blocked in IDLE mode";
     } else if (!request.is_automated && manual_gating_policy_ == "BLOCK" &&
                mode_manager_->current_mode() == automation::RuntimeMode::AUTO) {
@@ -162,7 +163,7 @@ std::optional<std::string> CallRouter::modes_excluding(const registry::FunctionS
 
 bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry::FunctionSpec& spec,
                                       const std::string& resolved_function_name, CallResult& result) const {
-    if (request.safe_state || request.passes_allowed_modes) {
+    if (request.safe_state || request.sent_in_any_mode) {
         return false;
     }
     const std::string mode =
@@ -303,7 +304,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // manual, behaviour-tree and mode-hook calls alike: the runtime is the
     // protocol's authoritative enforcer. Safe-state calls are exempt so the
     // ladder can always drive outputs safe, and so are most hooks on an entry to
-    // FAULT (CallRequest::passes_allowed_modes). Without automation there is no
+    // FAULT (CallRequest::sent_in_any_mode). Without automation there is no
     // mode manager and the runtime is under manual control, so the call is judged
     // as MANUAL. AUTO may have ended since the first gate; that is not a refusal
     // of this function (#762).

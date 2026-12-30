@@ -266,14 +266,15 @@ commit messages only.
 
 ### Fixed
 
-- The software stop's latch keeps a config directory whose path is not valid UTF-8 (#748).
-  Its file named the directory with the bad bytes replaced, so the runtime did not take it
-  for its own. The machine did start latched, but without the time of the stop. Another
-  project that shares the `data_dir` started latched too, although the stopped project was
-  still there. And a project with such a path could not lastingly clear the stop of one
-  that is gone: its every start latched again. The file now has the exact path as well, in
-  `config_dir_bytes`. Files written by an earlier version read as before. Any error while
-  the latch is saved is now logged with its reason, and no `.tmp` file stays behind.
+- A `before_transition` hook on a change from `IDLE` to `FAULT` makes its calls (#1207).
+  The `IDLE` gate refused them, so an output that was on in `IDLE` stayed on, unless an
+  `after_transition` hook turned it off. A hook with `from: IDLE` and without `to: FAULT`
+  may switch something on when leaving `IDLE`, so its calls are still refused there. Such
+  a change now takes as long as its calls: until they are done the mode reads `IDLE` and
+  a change to `MANUAL` is refused. A hook without a `from` that switches something on now
+  does so from `IDLE` too. A software stop already did both (#1195). When someone goes to
+  `MANUAL` and `IDLE` while the `after_transition` hooks of a change to `FAULT` still run,
+  the rest of their calls are now sent as well.
 - A hook call on a change to `FAULT` is no longer refused by its function's
   `min_interval_ms` (#1201). When the output had been written shortly before, by the
   tree or by hand, the call that turns it off was refused and the output stayed on in
@@ -284,6 +285,14 @@ commit messages only.
   recovery until the interval is over. A hook that switches something on when leaving `MANUAL` and
   has no `to` now does so on a change to `FAULT` within the interval as well: give it
   `to: AUTO`.
+- The software stop's latch keeps a config directory whose path is not valid UTF-8 (#748).
+  Its file named the directory with the bad bytes replaced, so the runtime did not take it
+  for its own. The machine did start latched, but without the time of the stop. Another
+  project that shares the `data_dir` started latched too, although the stopped project was
+  still there. And a project with such a path could not lastingly clear the stop of one
+  that is gone: its every start latched again. The file now has the exact path as well, in
+  `config_dir_bytes`. Files written by an earlier version read as before. Any error while
+  the latch is saved is now logged with its reason, and no `.tmp` file stays behind.
 - A software stop on an automation machine without a declared safe state makes the calls
   that it cuts short (#1195). When it came while another change to `FAULT` was still
   sending its hooks, its latch refused the rest of those calls and the stop made none
@@ -396,6 +405,11 @@ commit messages only.
   a failed one, and the message has the number from the tree. A `uint64` argument
   takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
   check at start that compares a tree with the machine reports the same literals.
+- Stopping the runtime no longer waits for the rest of `polling.interval_ms` (#1168).
+  In `AUTO` the behavior tree went on calling devices for that time, on readings that
+  were no longer taken; it now ends at once. With an interval longer than the service's
+  stop timeout, the runtime could be killed before it had stopped its providers in
+  order. A poll in progress is still finished first.
 
 ## [0.20.0] - 2026-12-28
 
