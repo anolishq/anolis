@@ -26,7 +26,10 @@ commit messages only.
   are done. It got a `409`, as if they had come after it. It is the same when the
   emergency stop was pressed and released again while a press was making its calls: a
   clear sent after that releases both stops, as it already did when no press was
-  running.
+  running. If an emergency stop is observed during a press and someone then changes the
+  mode, the next press can also make the hooks for leaving the mode in which the
+  emergency stop was observed. One with `from: MANUAL` or `from: IDLE` and no
+  `to: FAULT` may switch something on.
 
 ## [0.21.0] - 2026-12-30
 

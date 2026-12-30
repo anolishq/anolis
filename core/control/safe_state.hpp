@@ -271,8 +271,9 @@ struct StartupSafeStateReport {
  * - reassert_for() and drive_safe_state() take neither, but for the report.
  *
  * Lock order: `mutex_` before the LatchWriter's two, the stop chain's (in the
- * clear guard) and the ModeManager's (its mode, read before the latch). The
- * logger's comes last of all. A latch write never takes `mutex_`.
+ * clear guard) and the ModeManager's (its mode, read before the latch, and again
+ * by a trigger() that had to wait). The logger's comes last of all. A latch write
+ * never takes `mutex_`.
  *
  * What the code relies on besides:
  * - `entries_at_latch_` is read without `mutex_` during a turn. It is written only
