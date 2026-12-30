@@ -35,7 +35,7 @@ struct Rules {
     bool tree_rechecks_leaving = true, tree_rechecks_mode = true, tree_rechecks_latch = true;
     bool fault_blocks_commit = true, commit_checks_cover = true, commit_checks_latch = true;
     bool idle_waits_at_commit = true, idle_waits_at_request = true, overtaken_refused = true,
-         fault_tolerates_move = true, stale_refused = true;
+         fault_tolerates_move = true, stale_refused = true, fault_hooks_pass_idle = true, ladder_any_mode = true;
 };
 struct Authority {
     Mode mode = Mode::Idle;
@@ -127,7 +127,10 @@ struct Authority {
         if (o == Origin::Hook && transitions[slot].overtaken &&
             toward_actuation(transitions[slot].from, transitions[slot].to))
             return Refusal::Overtaken;
-        if (mode == Mode::Idle) return Refusal::IdleMode;
+        // A hook's call on a change to FAULT passes the IDLE gate (#1207).
+        if (mode == Mode::Idle &&
+            !(o == Origin::Hook && r.fault_hooks_pass_idle && transitions[slot].to == Mode::Fault))
+            return Refusal::IdleMode;
         if (o == Origin::Operator && block_manual_in_auto && mode == Mode::Auto) return Refusal::ManualInAuto;
         if (actuating && stop_latched && r.tree_rechecks_latch) return Refusal::Latched;
         if (actuating && o != Origin::Hook && r.stale_refused && asked_stale) return Refusal::Stale;

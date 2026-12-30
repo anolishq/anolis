@@ -144,7 +144,9 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
         if (s.a.stop_latched && !s.laddered) {
             w = s;
             w.laddered = true;
-            w.driven = false;
+            // The ladder turns the output off in any mode (#1195, #1205); before,
+            // with a safe state that drove nothing, only from AUTO.
+            if (r.ladder_any_mode || s.a.mode == Mode::Auto) w.driven = false;
             push(w);
         }
         if (s.a.stop_latched && s.laddered) {
@@ -188,7 +190,9 @@ int main() {
           {"idle_waits_at_commit", &Rules::idle_waits_at_commit, nullptr, settled},
           {"overtaken_refused", &Rules::overtaken_refused, "FaultAlwaysCommits", "FaultAlwaysCommits"},
           {"fault_tolerates_move", &Rules::fault_tolerates_move, nullptr, nullptr},
-          {"stale_refused", &Rules::stale_refused, "NothingFromBeforeAStopActs", "NothingFromBeforeAStopActs"}}) {
+          {"stale_refused", &Rules::stale_refused, "NothingFromBeforeAStopActs", "NothingFromBeforeAStopActs"},
+          {"fault_hooks_pass_idle", &Rules::fault_hooks_pass_idle, nullptr, nullptr},
+          {"ladder_any_mode", &Rules::ladder_any_mode, "SafeWhileStopHolds", "SafeWhileStopHolds"}}) {
         Rules r;
         r.*(m.rule) = false;
         if (!std::strcmp(m.name, "idle_waits_at_commit")) r.idle_waits_at_request = true;
