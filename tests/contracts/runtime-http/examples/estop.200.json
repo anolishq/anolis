@@ -12,5 +12,6 @@
       "success": true
     }
   ],
-  "safe_state_achieved": true
+  "safe_state_achieved": true,
+  "failed_actions": []
 }

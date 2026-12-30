@@ -200,6 +200,7 @@
       "device_handle": "rig/heater0",
       "error": "cannot zero: no numeric required argument to drive to zero",
       "function": "service",
+      "may_have_run": false,
       "success": false
      },
      {
@@ -213,6 +214,7 @@
       "success": true
      }
     ],
+    "failed_actions": [],
     "fault_engaged": true,
     "latched": true,
     "safe_state_achieved": false,

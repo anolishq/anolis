@@ -1142,6 +1142,15 @@ components:
             reported not driven, with nothing sent; error says why). Fix
             safety.safe_state. run: anything else, such as a provider that
             failed the call.
+        may_have_run:
+          type: boolean
+          description: >-
+            Present on a call that did not succeed. False only when the runtime
+            knows that the call did not reach the provider, or made none. True
+            does not say that it ran: read the device's state. Take a failed
+            entry without this field as true. The runtime sends it with every
+            failed entry; it is not in `required` so that replies recorded
+            before it existed still validate.
     EstopResponse:
       type: object
       additionalProperties: false
@@ -1174,7 +1183,29 @@ components:
             call succeeds when its provider reports it OK, which confirms the
             command was accepted, not that the device was seen in the
             commanded state. The per-call outcomes, and the outputs not
-            driven, are in actions.
+            driven, are in actions. The calls in failed_actions are no part of
+            it.
+        failed_actions:
+          type: array
+          description: >-
+            The FAULT mode-transition hook calls that this stop let run and that
+            did not succeed, in the order they came up. A stop lets them run
+            only on an automation machine and when its own plan drives no
+            actuating output, as with software_safe_state "none" and never with
+            safe_state.hooks; otherwise the
+            latch holds the actuating ones on purpose, also those for outputs
+            the plan leaves alone (uncovered_functions in
+            GET /v0/runtime/status), and none is listed. They are calls
+            of their own, beside those in actions. Empty when every call
+            succeeded, when no hook matched, and when the runtime was in FAULT
+            already. If another change to FAULT came first, also while this stop
+            was under way, the hook calls that failed there are in the reply of
+            that POST /v0/mode or POST /v0/estop, or only in the log if the
+            runtime itself made the change. So an empty list does not show that
+            the outputs are off. The runtime always sends it; it is not in
+            `required` so that replies recorded before it existed still validate.
+          items:
+            $ref: '#/components/schemas/FailedHookCall'
         warning:
           type: string
           description: Present when software_safe_state is "none".
@@ -1604,9 +1635,9 @@ components:
             succeeded, when no hook matched, and when the runtime was in this
             mode already, since then no hook runs. If another change to FAULT
             came first, also while this one was under way, the hook calls that
-            failed there are in the reply of that POST /v0/mode, or only in the
-            log if a software stop or the runtime itself made the change. So an
-            empty list does not show that the outputs are off. The runtime always
+            failed there are in the reply of that POST /v0/mode or
+            POST /v0/estop, or only in the log if the runtime itself made the
+            change. So an empty list does not show that the outputs are off. The runtime always
             sends it;
             it is not in `required` so that responses recorded before it existed
             still validate.
@@ -1615,8 +1646,8 @@ components:
     FailedHookCall:
       type: object
       description: >-
-        An EstopAction that did not succeed, with the may_have_run of a failed
-        POST /v0/call.
+        A mode-transition hook call that did not succeed, in the shape of a
+        failed EstopAction.
       additionalProperties: false
       required: [device_handle, function, success, error, cause, may_have_run]
       properties:
