@@ -470,20 +470,23 @@ is the thing that has failed.
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
    What a client or the behaviour tree asked for before the stop, or while its
-   latch held, does not act after the clear: the clear says that the machine may
-   be operated again, not that an earlier command still counts (#1196). That goes
-   for an actuating call that waits for its provider, for the rest of a tree's
-   tick, for a change to `AUTO` or from `FAULT` or `IDLE` to `MANUAL` with its
-   hooks, and for a parameter. Each is refused, and has to be asked for again. A
-   clear that was sent before another stop does not release that one: check why it
-   came, make the machine safe, then clear again. It is the same for a stop
-   observed through `safety.stop_chain`.
+   latch held, and that still waits when the stop is cleared, does not act after
+   the clear: the clear says that the machine may be operated again, not that an
+   earlier command still counts (#1196). That goes for an actuating call that
+   waits for its provider, for the rest of a tree's tick, for a change to `AUTO`
+   or from `FAULT` or `IDLE` to `MANUAL` with its hooks, and for a parameter.
+   Each is refused, and has to be asked for again. A clear that was sent before
+   another stop does not release that one: check why it came, make the machine
+   safe, then clear again. It is the same for a stop observed through
+   `safety.stop_chain`.
    Only what makes outputs safe still acts: a stop's own calls, the other
    safe-state calls, and the hooks of a
    change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
    outputs off, so do not let one turn an output on.
    A call that was sent before the stop is not recalled, and a provider that did
-   not answer it in time may still carry it out.
+   not answer it in time may still carry it out. A request that a client sent
+   behind an unanswered one on the same connection can also act after the clear;
+   see note 2 on `POST /v0/estop` in the [HTTP API](http-api.md).
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
    has not come back) is not called: its entry is reported not driven

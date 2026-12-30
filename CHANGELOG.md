@@ -131,18 +131,18 @@ commit messages only.
   finished first. The same goes for the calls of the `FAULT` hooks that a stop makes
   when no safe state is declared. The startup safe state, and the one sent again
   when a device returns, wait their turn as before.
-- What was asked for before a stop, or while its latch held, no longer acts
-  after the clear (#1196). An actuating call that waited for its provider
-  through both could be sent, and turn on what the stop had turned off. It is
-  refused with `409`, "this call is from before a stop, or from while it held;
-  it was not sent", and so are the calls of a tree's tick that began before. A
-  request can also wait for a free HTTP thread: a change to `AUTO`, or from
-  `FAULT` or `IDLE` to `MANUAL`, and a parameter are then refused with `409`.
-  Send each again if it is still wanted. A clear does not release a stop that
-  came after it was sent: check why that stop came, make the machine safe, then
-  clear again. It is the same for a stop observed through `safety.stop_chain`.
-  Safe-state calls, and the hooks of a change to `FAULT`, out of `AUTO` or into
-  `IDLE`, are sent as before.
+- What was asked for before a stop, or while its latch held, and still waits
+  when the stop is cleared no longer acts after the clear (#1196). An actuating
+  call that waited for its provider through both could be sent, and turn on what
+  the stop had turned off. It is refused with `409`, "this call is from before a
+  stop, or from while it held; it was not sent", and so are the calls of a
+  tree's tick that began before. A request can also wait for a free HTTP thread:
+  a change to `AUTO`, or from `FAULT` or `IDLE` to `MANUAL`, and a parameter are
+  then refused with `409`. Send each again if it is still wanted. A clear does
+  not release a stop that came after it was sent: check why that stop came, make
+  the machine safe, then clear again. It is the same for a stop observed through
+  `safety.stop_chain`. Safe-state calls, and the hooks of a change to `FAULT`,
+  out of `AUTO` or into `IDLE`, are sent as before.
 - A call of the behavior tree that a software stop's latch refuses is not counted as a
   failed call (#1195). When a provider did not answer the stop in `AUTO`, the tree
   could reach the limit while the stop was still making its calls, and

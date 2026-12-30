@@ -18,9 +18,10 @@ namespace control {
  * @brief How the stop stood when something was asked for or decided.
  *
  * The rule (#1196): what a client or the behaviour tree asked for before a stop,
- * or while its latch held, does not act once the stop is cleared. The clear says
- * that the machine may be operated again, not that an earlier command still
- * counts. Only what makes outputs safe still acts.
+ * or while its latch held, and that still waits when the stop is cleared, does
+ * not act after the clear. The clear says that the machine may be operated
+ * again, not that an earlier command still counts. Only what makes outputs safe
+ * still acts.
  *
  * Whoever asks takes a mark (IActuationLatch::mark) as early as it can: the HTTP
  * server as a request arrives, the tree as a tick starts, the CallRouter as a
