@@ -558,9 +558,11 @@ that is under way, so each output gets the stop's call last.
 
 The reply lists the calls that did not succeed in `failed_actions` (#1193): an output
 such a call turns off may still be on, so check it on the machine and cut its power if
-it is. `may_have_run` says whether the call may have reached the device. **An empty
-list does not show that the outputs are off.** It is empty when the calls worked, and
-also when no hook matched. The reply is the same in both cases, so check the outputs.
+it is. `may_have_run` says whether the call may have reached the device. A call that
+ends in an internal error is listed too, with `may_have_run: true`, and the stop goes on
+with the next one and enters `FAULT`. **An empty list does not show that the outputs are
+off.** It is empty when the calls worked, and also when no hook matched. The reply is
+the same in both cases, so check the outputs.
 
 **A declared `safety.safe_state` has to cover every output.** Once it drives any, or
 when it uses `safe_state.hooks` at all, the latch holds the actuating `FAULT` hooks,

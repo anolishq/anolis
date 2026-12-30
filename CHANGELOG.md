@@ -269,7 +269,11 @@ commit messages only.
   They pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do.
   These hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
   calls. An observed emergency stop still cuts such hooks short (#1197). Nothing changes
-  for a machine whose `safety.safe_state` drives an output.
+  here for a machine whose `safety.safe_state` drives an output.
+- An internal error during one call of a software stop no longer keeps the calls after it
+  from being made (#1195). With a declared safe state the press also got a `500`, and the
+  stop did not enter `FAULT`. The call is now listed as failed with
+  `may_have_run: true`, and the stop goes on.
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert

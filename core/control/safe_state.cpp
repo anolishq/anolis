@@ -64,6 +64,41 @@ std::string build_zero_args(const registry::FunctionSpec &spec, std::map<std::st
     return {};
 }
 
+// What a declared call is reported as: its function by name, else by id.
+std::string function_of(const runtime::ModeTransitionCallConfig &call) {
+    return call.function_name.empty() ? std::to_string(call.function_id) : call.function_name;
+}
+
+// The outcome of `make`. One that throws is a call that failed, so that the
+// calls after it are still made. Whether it was written is not known then.
+template <typename Make>
+CallOutcome made_or_failed(const std::string &device_handle, const std::string &function, const Make &make) {
+    CallOutcome failed{device_handle, function, false, "Internal error during the call", FailureCause::Run, true, true};
+    try {
+        return make();
+    } catch (const std::exception &e) {
+        failed.error += std::string(": ") + e.what();
+    } catch (...) {
+        failed.error += ": not a std::exception";
+    }
+    return failed;
+}
+
+// Runs one step of a stop. One that throws is logged, so that the steps after
+// it still run and FAULT is entered (#1195). Returns whether it did not throw.
+template <typename Step>
+bool stop_step(const char *what, const Step &step) {
+    try {
+        step();
+        return true;
+    } catch (const std::exception &e) {
+        LOG_ERROR("[SafeState] E-stop: " << what << " ended with an exception: " << e.what());
+    } catch (...) {
+        LOG_ERROR("[SafeState] E-stop: " << what << " ended with an exception");
+    }
+    return false;
+}
+
 CallRequest to_call_request(const runtime::ModeTransitionCallConfig &call) {
     CallRequest request;
     request.device_handle = call.device_handle;
@@ -426,7 +461,7 @@ CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfi
 
     CallOutcome outcome;
     outcome.device_handle = call.device_handle;
-    outcome.function = call.function_name.empty() ? std::to_string(call.function_id) : call.function_name;
+    outcome.function = function_of(call);
     outcome.success = res.success;
     if (!res.success) {
         outcome.error = res.error_message;
@@ -521,9 +556,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
             continue;
         }
         const std::string function =
-            step.kind == PlanStep::Kind::Call
-                ? (step.call->function_name.empty() ? std::to_string(step.call->function_id) : step.call->function_name)
-                : step.spec.function_name;
+            step.kind == PlanStep::Kind::Call ? function_of(*step.call) : step.spec.function_name;
         // An entry for a device in `absent` is recorded, not run: one its
         // provider reports missing (anolishq/anolis#461), or one behind a stop
         // chain in force at startup (#483). Zero and not-driven entries check
@@ -546,10 +579,11 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
         }
         switch (step.kind) {
             case PlanStep::Kind::Call:
-                result.actions.push_back(run_call(*step.call, stop));
+                result.actions.push_back(made_or_failed(handle, function, [&] { return run_call(*step.call, stop); }));
                 break;
             case PlanStep::Kind::Zero:
-                result.actions.push_back(run_zero_call(handle, step.spec, stop));
+                result.actions.push_back(
+                    made_or_failed(handle, function, [&] { return run_zero_call(handle, step.spec, stop); }));
                 break;
             case PlanStep::Kind::NotDriven:
                 result.actions.push_back({handle, function, false, step.why, FailureCause::Config, false});
@@ -614,21 +648,26 @@ void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in,
                 }
                 for (const auto &call : hook.calls) {
                     matched = true;
-                    if (limited) {
-                        // In the mode a change to FAULT makes this call in.
-                        const std::string mode = after ? "FAULT" : hook.from;
-                        const auto inventory = registry_.inventory();
-                        const auto *spec = declared_function(*inventory, call);
-                        if (const auto modes = spec != nullptr ? CallRouter::modes_excluding(*spec, mode)
-                                                               : std::optional<std::string>{}) {
-                            not_driven(
-                                {call.device_handle, spec->function_name, false,
-                                 std::format("not called: allowed only in {}, and this hook runs in {}", *modes, mode),
-                                 FailureCause::Run, false});
-                            continue;
+                    auto outcome = made_or_failed(call.device_handle, function_of(call), [&] {
+                        if (limited) {
+                            // In the mode a change to FAULT makes this call in.
+                            const std::string mode = after ? "FAULT" : hook.from;
+                            const auto inventory = registry_.inventory();
+                            const auto *spec = declared_function(*inventory, call);
+                            if (const auto modes = spec != nullptr ? CallRouter::modes_excluding(*spec, mode)
+                                                                   : std::optional<std::string>{}) {
+                                return CallOutcome{
+                                    call.device_handle,
+                                    spec->function_name,
+                                    false,
+                                    std::format("not called: allowed only in {}, and this hook runs in {}", *modes,
+                                                mode),
+                                    FailureCause::Run,
+                                    false};
+                            }
                         }
-                    }
-                    auto outcome = run_call(call, true);
+                        return run_call(call, true);
+                    });
                     if (outcome.success) {
                         LOG_INFO("[SafeState] E-stop drove " << outcome.device_handle << "/" << outcome.function
                                                              << " (-> FAULT hook)");
@@ -696,30 +735,39 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     ++stops_;
     latched_at_ms_ = now_epoch_ms();
     reset_restored_reason();
-    LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
-    // On disk before the ladder runs, so a crash or restart mid-ladder still
-    // comes back latched (#482).
-    if (latch_store_ != nullptr) {
-        std::string error;
-        bool saved = false;
-        latch_writer_.submit([&] { saved = latch_store_->save(*latched_at_ms_, reason, error); }).get();
-        if (!saved) {
-            LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
-        } else {
-            found_only_ = false;
+    // From here on, whatever throws, the steps after it run and FAULT is entered:
+    // the latch refuses the tree's calls, which would otherwise stay in AUTO.
+    stop_step("saving the latch, which a restart may then lose,", [&] {
+        LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
+        // On disk before the ladder runs, so a crash or restart mid-ladder still
+        // comes back latched (#482).
+        if (latch_store_ != nullptr) {
+            std::string error;
+            bool saved = false;
+            latch_writer_.submit([&] { saved = latch_store_->save(*latched_at_ms_, reason, error); }).get();
+            if (!saved) {
+                LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
+            } else {
+                found_only_ = false;
+            }
         }
-    }
+    });
 
-    EstopResult result = run_ladder(nullptr, nullptr, true, true);
+    EstopResult result;
+    if (!stop_step("the ladder", [&] { result = run_ladder(nullptr, nullptr, true, true); })) {
+        result.drives_no_output = true;  // as far as is known, so the FAULT hooks are left
+    }
 
     // A skipped zero-rung call never reaches the CallRouter, so this is the
     // only place it is reported. Same shape as the re-assert path's warning.
-    for (const auto &action : result.actions) {
-        if (!action.success) {
-            LOG_WARN("[SafeState] E-stop did not drive " << action.device_handle << "/" << action.function << ": "
-                                                         << action.error);
+    stop_step("the ladder's log", [&] {
+        for (const auto &action : result.actions) {
+            if (!action.success) {
+                LOG_WARN("[SafeState] E-stop did not drive " << action.device_handle << "/" << action.function << ": "
+                                                             << action.error);
+            }
         }
-    }
+    });
 
     // On an automation machine, also drive FAULT: any->FAULT is always valid and
     // cannot be vetoed, so it stops the behavior tree and routes the operator to
@@ -737,7 +785,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         std::string err;
         const bool hooks_are_the_plan = result.drives_no_output;
         if (hooks_are_the_plan) {
-            run_fault_hooks(pressed_in, result.failed_hook_calls);
+            stop_step("the FAULT hooks", [&] { run_fault_hooks(pressed_in, result.failed_hook_calls); });
         }
         // Withdrawn however set_mode returns, so neither mark outlives it.
         struct ThreadMark {

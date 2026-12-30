@@ -1112,6 +1112,79 @@ TEST_F(EstopFaultHookTest, ADeviceHeldAsLostStillGetsTheHookCall) {
     EXPECT_TRUE(controller->trigger("test").failed_hook_calls.empty());
 }
 
+// An exception out of a call is a call that failed: the next one is still made
+// and FAULT is entered. Whether the provider got it is not known.
+TEST_F(EstopFaultHookTest, AHookCallThatThrowsIsListedAndTheRestOfTheStopStillRuns) {
+    RegisterActuator();
+    auto controller = make_controller();
+    Wire(*controller);
+    hooks.before_transition[0].calls.assign(3, make_call("sim0/heater", "set_output"));
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _))
+        .WillOnce(Throw(std::runtime_error("out of order")))
+        .WillOnce(Throw(7))
+        .WillOnce(Return(true));
+    const auto result = controller->trigger("test");
+    ASSERT_EQ(result.failed_hook_calls.size(), 2u);
+    for (const auto& failed : result.failed_hook_calls) {
+        EXPECT_EQ(failed.device_handle + "/" + failed.function, "sim0/heater/set_output");
+        EXPECT_TRUE(failed.may_have_run);
+    }
+    EXPECT_EQ(result.failed_hook_calls[0].error, "Internal error during the call: out of order");
+    EXPECT_TRUE(result.fault_ok);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+TEST_F(EstopFaultHookTest, ACallOfTheDeclaredSafeStateThatThrowsIsListedToo) {
+    RegisterActuator();
+    safety.safe_state.hooks.assign(2, make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    Wire(*controller);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _))
+        .WillOnce(Throw(std::runtime_error("out of order")))
+        .WillOnce(Return(true));
+    const auto result = controller->trigger("test");
+    ASSERT_EQ(result.actions.size(), 2u);
+    EXPECT_FALSE(result.actions[0].success);
+    EXPECT_TRUE(result.actions[0].may_have_run);
+    EXPECT_TRUE(result.actions[1].success);
+    EXPECT_FALSE(result.safe_state_achieved);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+TEST_F(EstopFaultHookTest, AZeroThatThrowsIsListedToo) {
+    RegisterActuator();
+    safety.safe_state.zero_is_safe = true;
+    auto controller = make_controller();
+    Wire(*controller);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Throw(std::runtime_error("no")));
+    const auto result = controller->trigger("test");
+    ASSERT_EQ(result.actions.size(), 1u);
+    EXPECT_TRUE(result.actions[0].may_have_run);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+// Without the ladder nothing is known to be driven, so the FAULT hooks are made.
+TEST_F(EstopFaultHookTest, ASaveAndALadderThatThrowDoNotEndTheStop) {
+    RegisterActuator();
+    safety.safe_state.hooks = {make_call("sim0/heater", "set_output")};
+    const auto data_dir = std::filesystem::path(::testing::TempDir()) / "anolis-1195-throws";
+    std::filesystem::remove_all(data_dir);
+    auto controller = make_controller();
+    controller->attach_latch_store(std::make_unique<control::LatchStore>(
+        data_dir, "cfg", [](const std::filesystem::path&, bool) -> bool { throw std::runtime_error("the disk"); }));
+    Wire(*controller);
+    controller->set_unreachable_probe([](const std::string&) -> bool { throw std::runtime_error("the probe"); });
+    std::ostringstream captured;
+    std::streambuf* old = std::cerr.rdbuf(captured.rdbuf());
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    const auto result = controller->trigger("test");
+    std::cerr.rdbuf(old);
+    EXPECT_FALSE(result.safe_state_achieved);
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+    EXPECT_THAT(captured.str(), HasSubstr("the ladder ended with an exception: the probe"));
+}
+
 TEST_F(EstopFaultHookTest, AFailedHookCallIsListedAndTheNextIsStillMade) {
     RegisterActuator();
     auto controller = make_controller();
