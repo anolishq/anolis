@@ -470,7 +470,7 @@ is the thing that has failed.
    software stop: it runs the declared safe-state ladder and
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
-   Its calls, and those of the `FAULT` hooks when no safe state is declared, go
+   Its calls, and those of the `FAULT` hooks that it makes, go
    ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
