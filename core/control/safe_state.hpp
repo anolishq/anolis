@@ -151,6 +151,10 @@ enum class FailureCause {
 
 const char *failure_cause_to_string(FailureCause cause);
 
+/** @brief The function a declared call names, or nullptr if the inventory has none such. */
+const registry::FunctionSpec *declared_function(const registry::Inventory &inventory,
+                                                const runtime::ModeTransitionCallConfig &call);
+
 /** @brief The cause of a call that CallRouter answered without success. */
 FailureCause cause_of(const CallResult &res);
 
@@ -412,9 +416,13 @@ private:
     // `skip_lost`: consult the unreachable probe. The startup run does not.
     EstopResult run_ladder(const std::string *only_device = nullptr, const AbsentDevices *absent = nullptr,
                            bool skip_lost = true, bool stop = false);
+    // Gives the mode, and keeps the changes to FAULT unless the latch is set
+    // already. Called with mutex_ held, just before the latch is set.
+    automation::RuntimeMode read_mode_before_latch();
     // Makes the -> FAULT hook calls as a stop's own. A device the ladder leaves
     // out as lost is called: its return re-asserts nothing under such a plan.
-    void run_fault_hooks(std::vector<automation::FailedHookCall> &failed);
+    // `pressed_in` is the mode read just before the latch.
+    void run_fault_hooks(automation::RuntimeMode pressed_in, std::vector<automation::FailedHookCall> &failed);
     CallOutcome run_call(const runtime::ModeTransitionCallConfig &call, bool stop);
     CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec, bool stop);
 
@@ -430,6 +438,9 @@ private:
     std::unique_ptr<PlanKeeper> plan_keeper_;
 
     std::atomic<bool> latched_{false};
+    // The changes to FAULT as read just before the latch was set: the latch cut
+    // short the hooks of those still running then, and of every one since (#1195).
+    automation::ModeManager::FaultEntries entries_at_latch_;
     // Counts trigger() and hold(), so clear() can tell a stop that came after it.
     std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry after its own hook calls; empty otherwise.

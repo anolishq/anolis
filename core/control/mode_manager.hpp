@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -119,12 +121,20 @@ public:
      */
     RuntimeMode current_mode() const;
 
-    /**
-     * The mode FAULT was entered from while the mode is FAULT, else the current
-     * mode: what the `from` of a -> FAULT hook is matched against for a software
-     * stop, which can come in FAULT too (#1195). One reading of both.
-     */
-    RuntimeMode fault_entered_from() const;
+    /** Changes to FAULT, each by the mode it came from (#1195). */
+    struct FaultEntries {
+        std::array<std::uint64_t, 4> committed{};  // so far
+        std::array<int, 4> in_after_callbacks{};   // committed, and still running their after-callbacks
+
+        static std::size_t index(RuntimeMode from) { return static_cast<std::size_t>(from); }
+    };
+
+    /** The mode and the changes to FAULT, in one reading. */
+    struct FaultReading {
+        RuntimeMode mode;
+        FaultEntries entries;
+    };
+    FaultReading fault_reading() const;
 
     /**
      * Check if currently in IDLE mode (thread-safe).
@@ -264,8 +274,8 @@ private:
 
     mutable std::mutex mutex_;
     RuntimeMode current_mode_;
-    RuntimeMode fault_entered_from_;  // at the last commit into FAULT
-    std::uint64_t auto_entries_;      // commits into AUTO, and starting in it
+    FaultEntries fault_entries_;
+    std::uint64_t auto_entries_;  // commits into AUTO, and starting in it
     // FAULT requests between validation and their commit (or return).
     int fault_requests_pending_ = 0;
     // Transitions out of AUTO between validation and their commit (or return).

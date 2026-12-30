@@ -491,13 +491,13 @@ Per principle 5, the software stop does not replace the hardware emergency stop
 or interlocks. A machine that declares no software safe-state
 (`safety.safe_state`) reports `software_safe_state: "none"` and still latches,
 but its ladder performs no safe-state actuation at all. On an automation machine
-the stop makes the calls of the matching `-> FAULT` hooks instead; it does not count
+the stop makes the calls of the `-> FAULT` hooks instead; it does not count
 them as a safe state.
 
 ### A stop without a declared safe state
 
 On an automation machine whose `safety.safe_state` drives no actuating output, the
-matching `-> FAULT` mode-transition hooks are what the stop has (#1195). It makes
+`-> FAULT` mode-transition hooks are what the stop has (#1195). It makes
 their calls itself, `before_transition` first and then `after_transition`, in the
 order of the config, and enters `FAULT` after the last one. They pass the gates that a
 declared safe state's calls pass: the latch, `IDLE`, `allowed_modes` and
@@ -511,10 +511,19 @@ that is under way, so each output gets the stop's call last.
   doses does so on every press.
 - **A device held as lost is called too**, unlike with a declared safe state: its
   return re-asserts nothing here.
-- **`from` is matched** against the mode the stop was pressed in, or in `FAULT`
-  against the mode `FAULT` was entered from. A machine whose only hook is
-  `from: AUTO` gets nothing from a stop in `MANUAL`; the log says "E-stop drove
-  nothing". Leave `from` out to cover every mode.
+- **Give a hook that turns outputs off `to: FAULT`.** A stop makes the calls of every
+  hook that matches `to: FAULT`, whatever its `from`: one with `from: AUTO` counts in
+  `MANUAL` too.
+- **A hook that leaves `to` out, or has `"*"`, and has `from: IDLE` or `from: MANUAL`**
+  may switch things on when leaving that mode. So a stop makes its calls only when the
+  machine leaves that mode with the stop, or when the stop cut short the hooks of a
+  change from that mode to `FAULT`. It leaves out a call that such a change would be
+  refused, by `IDLE` or `allowed_modes`. When `FAULT` was entered before and its hooks
+  are done, a press does not make these calls again. When no hook is left, the log says
+  "E-stop drove nothing".
+- **Of two hooks that contradict each other, the last one decides**, for example with
+  `from: AUTO` and `from: MANUAL`: a stop can make the calls of both. The startup log
+  warns of two such hooks that call one function with different arguments.
 - **A press takes as long as its calls**, in whatever mode it comes, with about one
   `timeout_ms` for each provider that does not answer. A provider that answers late
   for every device is not given up, so its times add up (#679). Presses queue: a second

@@ -96,6 +96,16 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventor
                                                         const control::CallRouter &call_router,
                                                         const AutomationConfig &automation);
 
+/**
+ * @brief The functions two FAULT hooks with different `from` call with
+ *        different arguments, one line each (#1195).
+ *
+ * A change to FAULT makes the calls of one of them; a software stop without a
+ * declared safe state can make both, and the last one decides. Report-only.
+ */
+std::vector<std::string> contradicting_fault_hooks(const registry::Inventory &inventory,
+                                                   const AutomationConfig &automation);
+
 /** @brief Outcome of the refuse-hookless evaluation. */
 struct HooklessAutoGate {
     bool refused = false;

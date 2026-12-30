@@ -729,6 +729,16 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
         }
     }
 
+    if (automation_on && plan.drives_no_output()) {
+        // The hooks are the stop's plan then, whatever their `from` (#1195).
+        for (const auto &function : contradicting_fault_hooks(*inventory, config_.automation)) {
+            LOG_WARN("[Runtime] preflight: two -> FAULT hooks with a different 'from' call "
+                     << function
+                     << " with different arguments; POST /v0/estop can make the calls of both, and the last one "
+                        "decides");
+        }
+    }
+
     // Stated unconditionally: "no software safe state" and "preflight did not run"
     // are otherwise indistinguishable, and the first is the one worth knowing.
     // Zero calls are derived from the live registry rather than declared; the
@@ -757,9 +767,8 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
             LOG_WARN(
                 "[Runtime] preflight: this machine declares '-> FAULT' mode-transition hooks but no "
                 "safety.safe_state. POST /v0/estop reads only safety.safe_state, so its ladder will drive NOTHING; "
-                "it makes only the calls of the '-> FAULT' hooks that match the mode it is pressed in, or in FAULT "
-                "the mode FAULT was entered from, and reports safe_state_achieved=false. Declare safety.safe_state to "
-                "give the e-stop a safe state of its own.");
+                "it makes only the calls of the '-> FAULT' hooks, and reports safe_state_achieved=false. Declare "
+                "safety.safe_state to give the e-stop a safe state of its own.");
         } else {
             LOG_WARN(
                 "[Runtime] preflight: no software safe-state is declared; POST /v0/estop will latch without driving "

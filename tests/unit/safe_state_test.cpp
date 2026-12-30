@@ -955,7 +955,7 @@ protected:
         call_router->set_actuation_latch(&controller);
         controller.set_mode_manager(&mode);
         auto& group = site == Site::Before ? hooks.before_transition : hooks.after_transition;
-        group.push_back({hook_from, "FAULT", true, {make_call("sim0/heater", "set_output")}});
+        group.push_back({hook_from, hook_to, true, {make_call("sim0/heater", "set_output")}});
         controller.set_transition_hooks(&hooks);
         if (site == Site::Before) {
             mode.on_before_mode_change(
@@ -999,6 +999,7 @@ protected:
 
     automation::ModeManager mode{automation::RuntimeMode::MANUAL};
     std::string hook_from = "*";
+    std::string hook_to = "FAULT";
     runtime::ModeTransitionHooksConfig hooks;
     std::vector<control::CallResult> hook_results;
 };
@@ -1039,24 +1040,65 @@ TEST_F(EstopFaultHookTest, EachStopMakesTheHookCallsInFaultToo) {
 }
 
 // `from` is matched against the mode FAULT was entered from, on a second stop too.
-TEST_F(EstopFaultHookTest, AStopInFaultMatchesTheModeFaultWasEnteredFrom) {
+TEST_F(EstopFaultHookTest, AHookToFaultIsMadeWhateverItsFrom) {
     RegisterActuator();
     hook_from = "IDLE";
     auto controller = make_controller();
     Wire(*controller);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Return(true));
+    controller->trigger("in MANUAL");
+    controller->trigger("in FAULT, from MANUAL");
+}
+
+// For leaving MANUAL to any mode: made for the change to FAULT the latch cut
+// short, on each press until it is cleared. Not again for one that went through.
+TEST_F(EstopFaultHookTest, AHookForLeavingAModeIsMadeWhereTheLatchCutItShort) {
+    RegisterActuator();
+    hook_from = "MANUAL";
+    hook_to = "";
+    auto controller = make_controller();
+    Wire(*controller, Site::After);
+    controller->hold("observed");  // StrictMock: no call() expected
+    ASSERT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Return(true));
+    controller->trigger("latched since MANUAL");
+    controller->trigger("again");
+    ::testing::Mock::VerifyAndClearExpectations(mock_provider.get());
+
+    ASSERT_EQ(controller->clear(), std::nullopt);
+    controller->trigger("in FAULT, nothing cut short");  // no call() expected
+}
+
+// The hook went through on an earlier change to FAULT, which the hold did not cut short.
+TEST_F(EstopFaultHookTest, AHookForLeavingAModeIsNotMadeForAChangeBeforeTheHold) {
+    RegisterActuator();
     std::string err;
+    for (const auto next :
+         {automation::RuntimeMode::FAULT, automation::RuntimeMode::MANUAL, automation::RuntimeMode::IDLE}) {
+        ASSERT_TRUE(mode.set_mode(next, err)) << err;
+    }
+    hook_from = "MANUAL";
+    hook_to = "";
+    auto controller = make_controller();
+    Wire(*controller, Site::After);
+    controller->hold("observed, in IDLE");
+    controller->trigger("in FAULT, from IDLE");  // StrictMock: no call() expected
+}
+
+// FAULT is never entered from FAULT, so this one is for leaving it.
+TEST_F(EstopFaultHookTest, AHookForLeavingFaultIsNeverMade) {
+    RegisterActuator();
+    hook_from = "FAULT";
+    hook_to = "";
+    auto controller = make_controller();
+    Wire(*controller);
     std::ostringstream captured;
     std::streambuf* old = std::cerr.rdbuf(captured.rdbuf());
     controller->trigger("in MANUAL");  // StrictMock: no call() expected
-    controller->trigger("in FAULT, from MANUAL");
+    controller->trigger("in FAULT");
     std::cerr.rdbuf(old);
-    EXPECT_THAT(captured.str(), HasSubstr("no -> FAULT hook matches MANUAL"));
-
-    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::MANUAL, err)) << err;
-    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::IDLE, err)) << err;
-    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Return(true));
-    controller->trigger("in IDLE");
-    controller->trigger("in FAULT, from IDLE");
+    EXPECT_THAT(captured.str(), HasSubstr("no -> FAULT hook matches FAULT"));
 }
 
 // The ladder leaves out a device held as lost, as its return re-asserts the

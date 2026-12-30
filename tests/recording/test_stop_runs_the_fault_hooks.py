@@ -33,6 +33,10 @@ TREE = """<root BTCPP_format="4"><BehaviorTree ID="MainTree">
   <CallDevice device_handle="rig/pump0" function_name="set_speed" args='json:{"rpm":100.0}'/>
 </BehaviorTree></root>"""
 
+IDLE_TREE = """<root BTCPP_format="4"><BehaviorTree ID="MainTree">
+  <ReadSignal device_handle="rig2/heater0" signal_id="temp" value="{t}"/>
+</BehaviorTree></root>"""
+
 
 def call(handle: str, function: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"device_handle": handle, "function_name": function, "args": args}
@@ -41,12 +45,13 @@ def call(handle: str, function: str, args: dict[str, Any]) -> dict[str, Any]:
 RIG_PUMP = call("rig/pump0", "set_speed", {"rpm": 0.0})
 HEATER = call("rig2/heater0", "set_duty", {"duty": 0})
 PUMP = call("rig2/pump0", "set_speed", {"rpm": 0.0})
+PUMP_ON = call("rig2/pump0", "set_speed", {"rpm": 100.0})
 BOTH = ["heater0/set_duty", "pump0/set_speed"]  # what rig2 gets from HEATER and PUMP
 SITES = ("before_transition", "after_transition")
 
 
-def hook(*calls: dict[str, Any], from_mode: str = "*") -> list[dict[str, Any]]:
-    return [{"from": from_mode, "to": "FAULT", "calls": list(calls)}]
+def hook(*calls: dict[str, Any], from_mode: str = "*", to: str = "FAULT") -> list[dict[str, Any]]:
+    return [{"from": from_mode, "to": to, "calls": list(calls)}]
 
 
 class Request(threading.Thread):
@@ -82,6 +87,16 @@ class Machine:
         whole = (self.directory / f"{provider}.jsonl").read_bytes().rpartition(b"\n")[0]
         calls = [json.loads(line).get("call") for line in whole.splitlines()]
         return [f"{sent['deviceId']}/{sent['functionName']}" for sent in calls if sent]
+
+    def speeds(self) -> list[float]:
+        """What rig2's pump was sent."""
+        whole = (self.directory / "rig2.jsonl").read_bytes().rpartition(b"\n")[0]
+        calls = [json.loads(line).get("call") for line in whole.splitlines()]
+        return [
+            sent["args"]["rpm"].get("doubleValue", 0.0)
+            for sent in calls
+            if sent and sent["functionName"] == "set_speed"
+        ]
 
     def spoil(self, handle: str, function: str, answer: dict[str, Any]) -> None:
         provider, _, device = handle.partition("/")
@@ -125,7 +140,7 @@ Start = Callable[..., Machine]
 
 @pytest.fixture
 def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start]:
-    """Starts a machine with these mode_transition_hooks, in MANUAL, and without a
+    """Starts a machine with these mode_transition_hooks, in `mode`, and without a
     declared safe state unless `safe_state` gives one."""
     provider = runtime_exe.resolve().parents[1] / "tests" / "recording" / f"scripted_provider{runtime_exe.suffix}"
     assert provider.exists(), f"build the scripted_provider target first: {provider} is missing"
@@ -137,6 +152,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         safe_state: dict[str, Any] | None = None,
         tree: str | None = None,
         restart_after_ms: int = 600_000,
+        mode: str = "MANUAL",
     ) -> Machine:
         scripts = {name: Script(tmp_path / f"{name}.json") for name in ("rig", "rig2")}
         settings = config(provider, scripts["rig"].path, tmp_path / "rig.jsonl", unique_port, tmp_path / "data")
@@ -160,7 +176,8 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
             fixture.capture.get_all_output() if fixture.capture else "no output"
         )
         machine = Machine(fixture, tmp_path, scripts)
-        machine.enter("MANUAL").done()
+        if mode != "IDLE":
+            machine.enter(mode).done()
         return machine
 
     yield _start
@@ -205,7 +222,7 @@ def test_a_stop_while_the_trees_own_fault_hangs(start: Start, site: str) -> None
     assert machine.received()[-2:] == BOTH, reply
     assert machine.mode() == "FAULT"
 
-    # Again, in FAULT: it is matched against AUTO, where FAULT was entered from.
+    # Again, in FAULT, whatever the hook's `from`.
     before = len(machine.received())
     machine.press().done()
     assert machine.received()[before:] == BOTH
@@ -227,6 +244,145 @@ def test_no_output_is_left_out_whenever_the_stop_comes(start: Start, site: str) 
         assert machine.received()[before:][-2:] == BOTH, f"round {number}"
         machine.clear()
         machine.enter("MANUAL").done()
+
+
+@pytest.mark.parametrize("to", ["FAULT", "*"])
+def test_a_stop_after_a_recovery_from_a_fault_that_still_hangs(start: Start, to: str) -> None:
+    """The hooks are `from: AUTO`, and the stop is pressed in MANUAL."""
+    machine = start({"after_transition": hook(RIG_PUMP, HEATER, PUMP, from_mode="AUTO", to=to)}, tree=IDLE_TREE)
+    machine.enter("AUTO").done()
+    machine.hang()
+    change = machine.enter("FAULT")
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    machine.enter("MANUAL").done()
+    assert machine.mode() == "MANUAL"
+    machine.press().done()
+    change.done()
+    assert machine.received() == BOTH
+    machine.press().done()
+    assert machine.received() == BOTH * 2, "a second press, after the stop's own change to FAULT"
+
+
+def test_a_stop_makes_the_hook_for_leaving_manual_that_it_cut_short(start: Start) -> None:
+    """`from: MANUAL` without a `to`, and the mode reads FAULT when the stop comes."""
+    machine = start({"after_transition": hook(RIG_PUMP, HEATER, PUMP, from_mode="MANUAL", to="*")})
+    machine.hang()
+    change = machine.enter("FAULT")
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    assert machine.mode() == "FAULT"
+    machine.press().done()
+    change.done()
+    assert machine.received() == BOTH
+
+
+@pytest.mark.parametrize(
+    ("site", "left", "pressed_in"),
+    [
+        ("after_transition", "IDLE", "MANUAL"),
+        ("after_transition", "IDLE", "AUTO"),
+        ("before_transition", "MANUAL", "AUTO"),
+    ],
+)
+def test_a_stop_does_not_switch_on_what_leaving_another_mode_does(
+    start: Start, site: str, left: str, pressed_in: str
+) -> None:
+    hooks: dict[str, Any] = {"before_transition": hook(PUMP), "after_transition": []}
+    hooks[site] = [*hooks[site], *hook(PUMP_ON, from_mode=left, to="*")]
+    machine = start(hooks, tree=IDLE_TREE)
+    if pressed_in == "AUTO":
+        machine.enter("AUTO").done()
+    before = len(machine.speeds())
+    machine.press().done()
+    assert machine.speeds()[before:] == [0.0]
+
+
+def test_a_stop_does_not_switch_on_again_what_was_turned_off_in_fault(start: Start) -> None:
+    """The change to FAULT came from MANUAL, and has made its calls."""
+    machine = start({"after_transition": hook(PUMP_ON, from_mode="MANUAL", to="*")})
+    machine.enter("FAULT").done()
+    pump = {"provider_id": "rig2", "device_id": "pump0", "function_id": 1}
+    off = {**pump, "args": {"rpm": {"type": "double", "double": 0.0}}}
+    requests.post(f"{machine.url}/v0/call", json=off, timeout=30).raise_for_status()
+    machine.press().done()
+    assert machine.speeds() == [100.0, 0.0]
+
+
+def test_a_stop_does_not_switch_on_again_while_later_hooks_hang(start: Start) -> None:
+    """As above, but the hooks after the change to FAULT still run."""
+    hooks = {
+        "before_transition": hook(PUMP_ON, from_mode="MANUAL", to="*"),
+        "after_transition": hook(RIG_PUMP),
+    }
+    machine = start(hooks)
+    machine.hang()
+    change = machine.enter("FAULT")
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    before = machine.speeds()
+    machine.press().done()
+    change.done()
+    assert before == [100.0], "control: made before the change"
+    assert machine.speeds() == before
+
+
+def test_the_startup_log_names_two_hooks_that_contradict_each_other(start: Start) -> None:
+    hooks = [*hook(PUMP, HEATER, from_mode="AUTO"), *hook(PUMP_ON, HEATER, from_mode="MANUAL")]
+    line = "two -> FAULT hooks with a different 'from' call rig2/"
+    machine = start({"before_transition": hooks})
+    assert machine.log().count(line) == 1
+    assert f"{line}pump0/set_speed (from: AUTO, then from: MANUAL)" in machine.log()
+    machine.press().done()
+    assert machine.speeds() == [0.0, 100.0], "the last one decides"
+
+
+def test_a_stop_in_idle_does_not_make_a_call_that_a_change_to_fault_is_refused(start: Start) -> None:
+    """`service` is allowed in MANUAL only, and the IDLE gate holds the hook before the change."""
+    service = call("rig2/heater0", "service", {})
+    hooks = {
+        "before_transition": hook(PUMP_ON, from_mode="IDLE", to="*"),
+        "after_transition": hook(service, HEATER, from_mode="IDLE", to="*"),
+    }
+    machine = start(hooks, mode="IDLE")
+    reply = machine.press().done()
+    assert machine.received() == ["heater0/set_duty"]
+    assert [(entry["function"], entry["may_have_run"], entry["error"]) for entry in reply["failed_actions"]] == [
+        ("service", False, "not called: allowed only in MANUAL, and this hook runs in FAULT")
+    ], reply
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="holds the latch's save with a named pipe")
+@pytest.mark.parametrize(
+    ("from_mode", "to", "changes"),  # the first change is before the stop
+    [
+        ("AUTO", "FAULT", ["AUTO", "MANUAL"]),
+        ("MANUAL", "*", ["AUTO", "MANUAL"]),
+        ("MANUAL", "*", ["AUTO", "MANUAL", "FAULT"]),
+        ("MANUAL", "*", ["MANUAL", "IDLE"]),
+    ],
+)
+def test_the_mode_changes_while_the_stop_saves_its_latch(
+    start: Start, from_mode: str, to: str, changes: list[str]
+) -> None:
+    # The first hook is for AUTO, which the runtime refuses without one.
+    hooks = {"before_transition": hook(RIG_PUMP), "after_transition": hook(HEATER, PUMP, from_mode=from_mode, to=to)}
+    machine = start(hooks, tree=IDLE_TREE)
+    machine.press().done()
+    (latch,) = (machine.directory / "data" / "estop").glob("*.json")
+    machine.clear()
+    machine.enter("MANUAL").done()
+    machine.enter(changes[0]).done()
+    before = len(machine.received())
+    pipe = latch.with_name(latch.name + ".tmp")
+    os.mkfifo(pipe)
+    stop = machine.press()
+    machine.until("the latch", lambda: machine.log().count("E-stop engaged") == 2)
+    for mode in changes[1:]:
+        machine.enter(mode).done()
+    assert machine.received()[before:] == [], "control: the latch holds the hooks"
+    assert stop.is_alive(), "control: the stop still waits for its save"
+    with pipe.open("rb") as reader:
+        reader.read()
+    stop.done()
+    assert machine.received()[before:] == BOTH
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="holds the latch's save with a named pipe")
@@ -326,9 +482,10 @@ def test_a_press_during_a_providers_restart_and_one_after(start: Start) -> None:
 
 
 def test_no_hook_that_matches_is_said_in_the_log(start: Start) -> None:
-    machine = start({"before_transition": hook(HEATER, PUMP, from_mode="AUTO")})
+    machine = start({"after_transition": hook(HEATER, PUMP, from_mode="IDLE", to="*")})
+    before = len(machine.received())  # from leaving IDLE at the start
     reply = machine.press().done()
-    assert (machine.received(), reply["failed_actions"]) == ([], [])
+    assert (machine.received()[before:], reply["failed_actions"]) == ([], [])
     line = "E-stop drove nothing: its plan drives no actuating output, and no -> FAULT hook matches MANUAL"
     machine.until("the log line", lambda: line in machine.log())
 
