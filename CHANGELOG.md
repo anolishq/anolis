@@ -13,7 +13,7 @@ commit messages only.
 
 ## [Unreleased]
 
-## [0.21.0] - Unreleased
+## [0.21.0] - 2026-12-30
 
 0.21.0 is a minor release because it has breaking changes (`docs/dependencies.md`:
 before 1.0, that bumps MINOR). Some change what a running machine does with the config
