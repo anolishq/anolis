@@ -25,6 +25,24 @@
     "latched": true,
     "software_safe_state": "hooks",
     "latched_at_epoch_ms": 1761400000000,
+    "background_calls": {
+      "of": "observed_stop",
+      "state": "done",
+      "started_epoch_ms": 1761400000001,
+      "skipped_devices": [
+        "bread0/dcmt0"
+      ],
+      "failed_actions": [
+        {
+          "device_handle": "sim0/pump0",
+          "function": "stop",
+          "success": false,
+          "error": "Timeout waiting for response",
+          "cause": "run",
+          "may_have_run": true
+        }
+      ]
+    },
     "uncovered_actuating_functions": 0,
     "uncovered_functions": []
   },

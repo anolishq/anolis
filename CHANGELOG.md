@@ -15,21 +15,33 @@ commit messages only.
 
 ### Fixed
 
+- An emergency stop that the runtime observes (`safety.stop_chain`) now turns off the
+  devices that still have power (#1197). It only held the latch and entered `FAULT`, so
+  a pump on another supply kept running, and so did every output when nobody had pressed
+  anything and only the stop's signal was lost. It now makes the calls of a
+  `POST /v0/estop`, those of the safe state and of the `-> FAULT` hooks. While the stop
+  is in force, the devices in `safety.stop_chain.devices` get none. While its status is
+  `unknown`, all get theirs, those in `devices` last. **Check that `devices` lists only
+  what the stop makes safe.** The latch and `FAULT` come at once and the calls follow in
+  the background, once for each device until the clear. A press takes over what is left,
+  and a clear waits. A stop found at startup still makes none, as `safety.on_startup`
+  decides there. A shutdown takes longer when it has to finish such calls.
+  `estop.background_calls` in `GET /v0/runtime/status` is new and tells of them: `of`,
+  `state`, `started_epoch_ms`, `skipped_devices` and `failed_actions`. A client that
+  validates responses against an older copy of the OpenAPI file refuses it.
 - `GET /v0/runtime/status` answers while a software stop makes its calls, and says that
   the latch holds (#1197). It waited until the last call was made, up to one
   `timeout_ms` for each provider that did not answer. An emergency stop observed
-  meanwhile no longer waits for those calls to enter `FAULT`, and the runtime then goes
-  on watching its providers and the signal to shut down. It still ends only after the
-  presses. Both still wait for a `FAULT` hook that only reads, when its provider does
-  not answer. A clear still waits until every stop has made its calls. When several
-  presses are waiting, a clear sent after the last one now releases the latch once they
-  are done. It got a `409`, as if they had come after it. It is the same when the
-  emergency stop was pressed and released again while a press was making its calls: a
-  clear sent after that releases both stops, as it already did when no press was
-  running. If an emergency stop is observed during a press and someone then changes the
-  mode, the next press can also make the hooks for leaving the mode in which the
-  emergency stop was observed. One with `from: MANUAL` or `from: IDLE` and no
-  `to: FAULT` may switch something on.
+  meanwhile now enters `FAULT` at once, and the runtime goes on watching its providers
+  and the signal to shut down. It still ends only after the presses. A clear still waits
+  until every stop has made its calls. When several presses are waiting, a clear sent
+  after the last one now releases the latch once they are done. It got a `409`, as if
+  they had come after it. It is the same when the emergency stop was pressed and
+  released again while a press was making its calls: a clear sent after that releases
+  both stops, as it already did when no press was running. If an emergency stop is
+  observed during a press and someone then changes the mode, the next press can also
+  make the hooks for leaving the mode in which the emergency stop was observed. One with
+  `from: MANUAL` or `from: IDLE` and no `to: FAULT` may switch something on.
 
 ## [0.21.0] - 2026-12-30
 

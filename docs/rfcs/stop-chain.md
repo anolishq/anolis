@@ -82,8 +82,11 @@ only increments 1 and 2 change behaviour.
    `unknown`, never `clear`. Prefer a contactor's mirror contact as the
    source, since it shows that power was removed and also shows a welded main
    contact, and wire it so that a broken wire reads as stopped. On `in_force`
-   or `unknown` the latch engages without running its ladder, so no calls go
-   to devices that may be unpowered. After startup, an automation machine with
+   or `unknown` the latch engages. While the status is `in_force`, no calls go
+   to the devices in `stop_chain.devices`, which may be unpowered. Until #1197
+   no device got any, so one on another supply kept running. Now the others get
+   the calls of a software stop, and with `unknown` all do, those in `devices`
+   last. After startup, an automation machine with
    HTTP enabled also enters FAULT; at startup the mode stays IDLE and AUTO is
    refused while the latch holds. The clear is refused with `409` until the
    status reads `clear`, so `SafeStateController::clear()` returns a reason
@@ -91,13 +94,16 @@ only increments 1 and 2 change behaviour.
 4. `stop_chain.devices` takes an optional `expect` per device, `power_loss` or
    `reports_estop` (#503). A device that contradicts it while the stop is in
    force raises "Stop not reaching *device*". The hold is the same either way.
+   A `reports_estop` device keeps its controller's power, so it could take a
+   call while the stop is in force. For now it gets none, as every device in
+   `devices` (#1197).
 5. The workbench shows the stop status and the devices in scope, and the
    existing two-step clear is the reset (anolishq/anolis-workbench#641,
    anolishq/anolis-workbench#644).
 
 The latch refuses every function not declared READ, CONFIG included, manual
 calls included. Safe-state calls are exempt, and so are the FAULT hook calls that a
-software stop makes itself (#251, #1195, #1198).
+stop, pressed or observed, makes itself (#251, #1195, #1197, #1198).
 
 The runtime never:
 

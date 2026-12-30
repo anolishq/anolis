@@ -50,7 +50,7 @@ It guarantees, on any host that drives it as D6 requires:
 | K1 | The kernel starts an exchange with a provider only when it holds that provider's turn, and a provider has one turn, whichever session is serving it. |
 | K2 | A command is sent only if, after its last wait, its caller still has permission and the provider's inventory is the one it was checked against. |
 | K3 | Once permission is withdrawn, no command that needed it is admitted. One already admitted is not recalled; the stop's own commands to that provider follow it. Permission is not restored while the stop's commands are still going out. Restoring it after a stop admits nothing that was asked for before and still waits: such a command, change toward actuation or clear does not act, and what makes outputs safe does (#1196). |
-| K4 | While the stop latch holds, only these are sent: the calls of a stop or of the startup safe state, re-asserts, reads, and the FAULT hook calls that stop makes itself. Only a clear releases the latch. It survives a restart if it could be saved; if not, that is logged. |
+| K4 | While the stop latch holds, only these are sent: the calls of a stop, pressed or observed, or of the startup safe state, re-asserts, reads, and the FAULT hook calls that stop makes itself. Only a clear releases the latch. It survives a restart if it could be saved; if not, that is logged. |
 | K5 | A FAULT request ends in FAULT, and no transition toward actuation overtakes it. |
 | K6 | AUTO is entered only unlatched, and only when the inventory has a declared way out (AUTO is then *covered*). If an inventory without one is published during AUTO, the kernel requests FAULT. |
 | K7 | A device that its provider reports lost is not driven by automation until it answers, its safe-state calls have been tried again and an operator re-enters AUTO. As [safety.md](../safety.md) says, losing the provider itself is not a device loss, but a device that a restarted provider no longer lists is (#801). |
@@ -209,7 +209,7 @@ send is covered by tests, not by this.
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never takes it (#1197) | first |
+| Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never waits for it: the calls of an observed stop take it later, on a thread of their own, and leave the rest to a press that comes meanwhile (#1197) | first |
 | Latch | reading or changing the latch, its time, the count of stops and who has the stop turn; for a clear or a hold also queueing its erase or save (#910) | for a moment, before or inside the stop turn, and never while waiting for it. Never across an exchange or a mode transition, nor across a write to disk once the thread for the saves runs |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
@@ -223,7 +223,7 @@ what keeps a clear from restoring permission halfway through a stop (K3). A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.
 
-The kernel starts no thread. The host runs four things:
+The kernel starts no thread. The host runs five things:
 
 - polling, one pass at a time per provider; today the state cache owns these
   threads;
@@ -235,7 +235,10 @@ The kernel starts no thread. The host runs four things:
   while the providers are up, as now; from #989, the shutdown gate decides which
   still go out;
 - the latch's saves and erases, in order and apart from the stop-chain check, so
-  a slow disk cannot hide a stop (#910). At shutdown the host finishes them.
+  a slow disk cannot hide a stop (#910). At shutdown the host finishes them;
+- the calls of an observed stop, apart from the stop-chain check, so a provider
+  that does not answer cannot hide the next change (#1197). At shutdown the host
+  finishes those to devices that the stop does not cut off.
 
 A host with one thread cannot keep them apart. For it, a polling pass can be run
 one exchange at a time, with the stop-chain check between them. That adds up to

@@ -154,6 +154,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         restart_after_ms: int = 600_000,
         mode: str = "MANUAL",
         stop_chain: dict[str, Any] | None = None,
+        automation: bool = True,
     ) -> Machine:
         scripts = {name: Script(tmp_path / f"{name}.json") for name in ("rig", "rig2")}
         settings = config(provider, scripts["rig"].path, tmp_path / "rig.jsonl", unique_port, tmp_path / "data")
@@ -164,7 +165,10 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         second["id"] = "rig2"
         second["args"] = ["--script", scripts["rig2"].path.as_posix(), "--log", (tmp_path / "rig2.jsonl").as_posix()]
         settings["providers"].append(second)
-        settings["automation"]["mode_transition_hooks"] = hooks
+        if automation:
+            settings["automation"]["mode_transition_hooks"] = hooks
+        else:
+            settings["automation"] = {"enabled": False}
         settings["safety"] = {"on_startup": "leave"}
         if safe_state is not None:
             settings["safety"]["safe_state"] = safe_state
@@ -179,7 +183,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
             fixture.capture.get_all_output() if fixture.capture else "no output"
         )
         machine = Machine(fixture, tmp_path, scripts)
-        if mode != "IDLE":
+        if automation and mode != "IDLE":
             machine.enter(mode).done()
         return machine
 

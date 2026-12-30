@@ -300,6 +300,19 @@ Notes:
    starts latched only if the stop chain still holds. A clear sent meanwhile
    waits for that write, and the latch holds until then. A stop observed while
    `POST /v0/estop` waits for its own write still waits with it.
+
+   Such a stop makes its calls in the background
+   ([safety.md](safety.md#a-stop-that-the-runtime-observes)), and
+   `estop.background_calls` in `GET /v0/runtime/status` tells of them (#1197):
+   `of`, whose calls they are, `observed_stop`; `state`, which is `running`,
+   `done`, `taken_over` by a `POST /v0/estop`, whose reply tells the rest, or
+   `dropped` by a shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those not
+   called because the emergency stop cuts them off; and `failed_actions`, in the
+   shape of the `/v0/estop` actions, for the safe state and the `FAULT` hooks
+   alike. `done` with an empty `failed_actions` does not show that the outputs
+   are off. The object stays until the next such calls, also after a clear, and
+   is absent when there have been none since the runtime started. Treat a value
+   of `of` or `state` that you do not know as calls you cannot describe.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and

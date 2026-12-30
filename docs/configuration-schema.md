@@ -372,10 +372,13 @@ Loading fails when the status signal or a device names a provider that is not in
    other than `OK` (including `UNSPECIFIED`), unregistered or not a bool is
    `unknown`, never `clear`.
 2. On `in_force` or `unknown`, at startup after the first poll or at any
-   time after, the software stop's latch engages without running its ladder.
-   An automation machine also enters `FAULT`, at startup once automation is
-   initialised; the latch refuses the actuating calls of its `-> FAULT` hooks,
-   and `AUTO` is refused while the latch holds.
+   time after, the software stop's latch engages. An automation machine also
+   enters `FAULT`, at startup once automation is initialised, and `AUTO` is
+   refused while the latch holds. After startup the runtime then makes the
+   calls of a software stop in the background, but not to the devices in
+   `devices` while the status is `in_force`; with `unknown` those come last
+   ([safety.md](safety.md#a-stop-that-the-runtime-observes)). List a device
+   only if the stop makes it safe.
 3. While `in_force` or `unknown`, `POST /v0/estop/clear` is refused. Releasing
    the stop never clears the latch: the operator clears it once it reads
    `clear`.

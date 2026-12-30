@@ -127,6 +127,14 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
         if (cap.restored_reason.has_value()) {
             estop["restored_reason"] = *cap.restored_reason;
         }
+        if (cap.background_calls.has_value()) {
+            const auto &calls = *cap.background_calls;
+            estop["background_calls"] = {{"of", calls.of},
+                                         {"state", control::background_state_to_string(calls.state)},
+                                         {"started_epoch_ms", calls.started_epoch_ms},
+                                         {"skipped_devices", calls.skipped_devices},
+                                         {"failed_actions", encode_actions(calls.failed_actions)}};
+        }
         response["estop"] = estop;
 
         // What safety.on_startup did when this runtime started (#362).

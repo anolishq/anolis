@@ -1051,6 +1051,8 @@ components:
             name: the project may have moved. Says which, with the reason
             stored with the stop.
             Absent after a clear or a fresh software stop.
+        background_calls:
+          $ref: '#/components/schemas/BackgroundCalls'
         uncovered_actuating_functions:
           type: integer
           description: >-
@@ -1072,6 +1074,44 @@ components:
             The functions uncovered_actuating_functions counts, as
             "provider/device/function": what the software safe state leaves as
             it was. A software stop still changes one that a FAULT hook drives.
+    BackgroundCalls:
+      type: object
+      additionalProperties: false
+      description: >-
+        The calls of a stop that nobody waits for a reply of. An observed
+        emergency stop makes the calls of a POST /v0/estop, except to devices
+        it cuts off. Absent until there were some, and then kept, also after a
+        clear, until the next ones.
+      required: [of, state, started_epoch_ms, skipped_devices, failed_actions]
+      properties:
+        of:
+          type: string
+          description: >-
+            Whose calls: "observed_stop". Accept a value you do not know.
+        state:
+          type: string
+          description: >-
+            "running"; "done"; "taken_over" by a POST /v0/estop, which makes
+            all of the calls and tells of them in its reply; or "dropped",
+            ended early by a shutdown or an internal error. Accept a value you do not know.
+        started_epoch_ms:
+          type: integer
+          description: Epoch milliseconds when the first of them was due.
+        skipped_devices:
+          type: array
+          description: >-
+            Devices in safety.stop_chain.devices that got no call, as the stop
+            in force cuts them off.
+          items:
+            type: string
+        failed_actions:
+          type: array
+          description: >-
+            The calls that did not succeed, of the safe state and of the FAULT
+            hooks. An output that one turns off may still be on. An empty list
+            does not show that the outputs are off.
+          items:
+            $ref: '#/components/schemas/EstopAction'
     StartupSafeStateStatus:
       type: object
       additionalProperties: false

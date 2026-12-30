@@ -1324,6 +1324,12 @@ void Runtime::run() {
     // The loop below holds for an observed stop, and must not wait for the
     // disk while the latch is written (#910).
     safe_state_controller_->start_latch_writer();
+    // Nor for the calls of that stop (#1197).
+    if (stop_chain_ && stop_chain_->configured()) {
+        safe_state_controller_->start_background_calls(
+            [this](const std::string &handle) { return stop_chain_->in_scope(handle); },
+            [this] { return stop_chain_->snapshot().state == control::StopChainState::InForce; });
+    }
 
     // Start BT tick loop if automation enabled
 #if ANOLIS_ENABLE_AUTOMATION
@@ -1464,6 +1470,12 @@ void Runtime::shutdown() {
     if (http_server_) {
         LOG_INFO("[Runtime] Stopping HTTP server");
         http_server_->stop();
+    }
+
+    // An observed stop's calls to devices that still have power (#1197), while
+    // the providers and the reads after each call are still there.
+    if (safe_state_controller_) {
+        safe_state_controller_->finish_background_calls();
     }
 
     // Stop health ingestion before its sink

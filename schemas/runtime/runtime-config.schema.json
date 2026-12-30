@@ -1134,7 +1134,7 @@
           "title": "Stop chain",
           "type": "object",
           "additionalProperties": true,
-          "description": "Observing the emergency stop (rfcs/stop-chain.md). The runtime only observes: it never drives the chain. While the status reads in force, or cannot be read, the software stop's latch holds, AUTO is refused, and the latch cannot be cleared. Absent means no stop is observed.",
+          "description": "Observing the emergency stop (rfcs/stop-chain.md). The runtime only observes: it never drives the chain. While the status reads in force, or cannot be read, the software stop's latch holds, AUTO is refused, and the latch cannot be cleared. The runtime then makes the calls of a software stop, but none to the listed devices while the stop is in force. Absent means no stop is observed.",
           "properties": {
             "status": {
               "title": "Stop status",
@@ -1162,7 +1162,7 @@
             "devices": {
               "title": "Devices behind the stop",
               "type": "array",
-              "description": "provider/device handles the stop removes power from. While the stop is in force, losing one of them is reported as the stop, not as a device fault. An entry is a handle, or a mapping with a handle and an optional expect.",
+              "description": "provider/device handles the stop removes power from. While the stop is in force, they get no calls, and losing one of them is reported as the stop, not as a device fault. Leave out a device that the stop does not make safe. An entry is a handle, or a mapping with a handle and an optional expect.",
               "items": {
                 "oneOf": [
                   {
