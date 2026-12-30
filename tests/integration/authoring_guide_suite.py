@@ -169,7 +169,7 @@ def check_holds_and_fails_safe(runtime: GuideTree) -> None:
 
 WRITE = r"Call succeeded: sim0/tempctl0/set_relay()"
 WRITE_REASON = r"Call succeeded: sim0/tempctl0/set_relay \(reason=(\w+)\)"
-FAILED_WRITE = r"Automation call sim0/tempctl0 set_relay failed \((\d+) in a row\)"
+FAILED_WRITE = r"Automation call sim0/tempctl0 set_relay failed \((\d+) in a row"
 
 
 def check_writes_every_tick(runtime: GuideTree) -> None:
@@ -329,19 +329,21 @@ def check_second_relay_helps(runtime: GuideTree) -> None:
 
 
 def check_one_refused_relay_reaches_fault(runtime: GuideTree) -> None:
-    """The other relay's writes reset the count, so they must be further apart than three failed ones."""
+    """However often the other relay's writes work and set the count of the function back."""
     edit(EXAMPLE / "hold-temperature.xml", 'relay="1"', 'relay="3"')
-    # The target stays 10 C above the reading, give or take 2: without a deadband there, relay 2 would be written
-    # every second or so.
-    runtime.begin_manual(AMBIENT + 8.0)
+    runtime.begin_manual(20.0)
     runtime.set_mode("AUTO")
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + 10.0
     high = True
     while runtime.mode() != "FAULT":
         assert time.monotonic() < deadline, runtime.log(FAILED_WRITE)
-        runtime.set_target(runtime.snapshot()[0] + (12.0 if high else 8.0))
+        # Both relays change with it, so each gate writes about once a second.
+        runtime.set_target(60.0 if high else 20.0)
         high = not high
         time.sleep(0.2)
+    # Each time the count of the function started again, because a write to relay 2 had worked.
+    failed = runtime.log(FAILED_WRITE)
+    assert [count for _, count in failed] == ["1", "1", "1"], failed
 
 
 CHECKS: dict[str, list[Callable[[GuideTree], None]]] = {

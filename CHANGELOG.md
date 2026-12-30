@@ -236,6 +236,16 @@ commit messages only.
   release stored deeper than 64 levels is now skipped. A run with no record left
   to read is not listed, and an event is left out of its run's events. The log
   names the run, and the record stays in its file.
+- **Breaking:** a `CallDevice` node whose calls are refused or fail
+  `automation.max_consecutive_call_failures` times in a row, 3 by default, puts
+  the runtime in `FAULT`, whatever other nodes do (#1177). Failures were counted
+  only by device and function. When one function drives several outputs, such as
+  the simulator's `set_relay`, a call that worked for one relay set the count back
+  for another that never answered, and the machine stayed in `AUTO` and said
+  `running`. That count stays, and either one is enough. A tree that lives with a
+  node that always fails now goes to `FAULT`: correct or remove the call, or raise
+  the limit. The log line and the `FAULT` reason name the node and the arguments.
+  `docs/providers.md` now asks for one function per output.
 
 ### Fixed
 
@@ -324,6 +334,12 @@ commit messages only.
   than what was sent, which is unsafe. That file now gives the ranges too. A `function_id` of 0 was refused before, as
   a missing one. `7.0` is still a whole number, and an `int64` parameter now takes
   it as a call does; it was refused there.
+- `CallDevice` no longer sends a whole number from 2^63 to 2^64 - 1 in its `args`
+  as a negative one (#1183). For an `int64` or `double` argument 2^64 - 1 went out
+  as -1, inside limits of -10 to 10 too. Such a call is now refused and counts as
+  a failed one, and the message has the number from the tree. A `uint64` argument
+  takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
+  check at start that compares a tree with the machine reports the same literals.
 
 ## [0.20.0] - 2026-12-28
 
