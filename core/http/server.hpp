@@ -94,6 +94,7 @@ struct HttpServerDependencies {
     const state::IDeviceLossLatch *device_loss_latch = nullptr;  // optional: per-device loss latch (#285)
     const control::StopChainMonitor *stop_chain = nullptr;       // optional: observed emergency stop (#483)
     health::StalenessPolicy staleness_policy;                    // #220: device-liveness thresholds
+    health::HealthReports *health_reports = nullptr;             // optional: bounds the wait for them (#454)
     // Optional (#698): the actuating functions no dispatchable AUTO->FAULT hook
     // call drives, as "provider/device/function". Set only with automation.
     std::function<std::vector<std::string>()> fault_uncovered_functions;
@@ -210,6 +211,7 @@ private:
     const state::IDeviceLossLatch *device_loss_latch_;  // optional: per-device loss latch (#285)
     const control::StopChainMonitor *stop_chain_;       // optional: observed emergency stop (#483)
     health::StalenessPolicy staleness_policy_;          // #220: device-liveness thresholds
+    health::HealthReports *health_reports_ = nullptr;   // #454
     std::function<std::vector<std::string>()> fault_uncovered_functions_;  // optional (#698)
 #if ANOLIS_ENABLE_AUTOMATION
     automation::BTRuntime *bt_runtime_;                              // optional

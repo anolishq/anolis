@@ -26,6 +26,7 @@
 #include "control/safe_state.hpp"
 #include "control/stop_chain.hpp"
 #include "events/event_emitter.hpp"
+#include "health/health_reports.hpp"
 #include "http/server.hpp"
 #include "provider/provider_session.hpp"  // Changed to interface
 #include "provider/provider_supervisor.hpp"
@@ -265,6 +266,8 @@ private:
     // Runs the book's due safe-state re-asserts, on no thread that may hold a
     // provider's turn (#427, kernel RFC D6). Joined by shutdown().
     std::thread reassert_thread_;
+    // For the endpoint and the task below, which it outlives (#454).
+    std::unique_ptr<health::HealthReports> health_reports_ = std::make_unique<health::HealthReports>();
     std::unique_ptr<http::HttpServer> http_server_;
     std::unique_ptr<telemetry::InfluxSink> telemetry_sink_;
     std::unique_ptr<telemetry::HealthSnapshotTask> health_snapshot_task_;
