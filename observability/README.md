@@ -1,6 +1,6 @@
 # Anolis Observability Stack
 
-A Docker Compose stack of InfluxDB 2.9 and Grafana 13.3.0 with the Anolis
+A Docker Compose stack of InfluxDB 2.10 and Grafana 13.4.1 with the Anolis
 dashboards provisioned. Use it for development, or on a separate monitoring
 host. It ships as the release asset `anolis-<version>-observability.tar.gz`
 and lives in `observability/` in the anolis repository.
@@ -155,10 +155,19 @@ To change retention on an existing bucket, select it by id. In
 ```bash
 influx bucket update \
   --id "$(influx bucket list --name anolis --hide-headers | cut -f1)" \
-  --retention 30d
+  --retention 30d --shard-group-duration 1d
 ```
 
-`--retention 0` keeps data forever.
+Give both. InfluxDB deletes whole shard groups, and changing the retention alone
+leaves their length as it was: 7 days in a bucket made to keep everything, so 30
+days would hold up to 37. InfluxDB also refuses a retention shorter than the shard
+group. The lengths it picks for a new bucket are `1h` for less than 2 days of
+retention, `1d` for less than 180 days, and `7d` from there.
+
+To keep data forever, use `--retention 0 --shard-group-duration 7d`.
+
+How much disk a retention period takes, and how to estimate it, is in
+[Telemetry storage](https://github.com/anolishq/anolis/blob/main/docs/telemetry-storage.md).
 
 Longer retention costs disk and, on a Raspberry Pi, SD-card wear, and long
 queries get slow on a small host. For months of history, run this stack on a

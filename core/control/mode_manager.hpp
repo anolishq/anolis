@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "control/i_actuation_latch.hpp"
+
 namespace anolis {
 
 namespace control {
@@ -180,6 +182,13 @@ public:
     std::optional<std::uint64_t> fault_requests_at_current_transition() const;
 
     /**
+     * How the stop stood when the transition running on this thread was asked
+     * for, as given to set_mode; empty outside one, or when none was given
+     * (#1196). Held per thread, not per ModeManager.
+     */
+    std::optional<control::StopMark> stop_mark_at_current_transition() const;
+
+    /**
      * Whether a FAULT has been requested since `fault_requests` was noted, in
      * any mode, the no-op one in FAULT included (#775).
      */
@@ -217,9 +226,12 @@ public:
      * @param error Output error message if transition fails
      * @param failed_hook_calls If given, gets each hook call of this request
      *        that did not succeed. It changes nothing about the transition.
+     * @param asked How the stop stood when a client asked for this, for its
+     *        callbacks (stop_mark_at_current_transition).
      * @return true if transition succeeded, false if blocked
      */
-    bool set_mode(RuntimeMode new_mode, std::string& error, std::vector<FailedHookCall>* failed_hook_calls = nullptr);
+    bool set_mode(RuntimeMode new_mode, std::string& error, std::vector<FailedHookCall>* failed_hook_calls = nullptr,
+                  std::optional<control::StopMark> asked = std::nullopt);
 
     /**
      * Where a hook callback adds a call that did not succeed: the list given to

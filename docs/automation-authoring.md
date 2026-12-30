@@ -182,7 +182,7 @@ without braces.
 A provider that dies leaves its last reading behind, still marked `OK`, so
 `CheckQuality` does not notice. One that hangs does too, for a `timeout_ms` or two:
 then the reading is gone, and the log says `Signal not found`. The write notices
-both: it fails, and three failures of one function in a row
+both: it fails, and [three failures in a row](automation.md#failed-calls)
 (`max_consecutive_call_failures`) put the runtime in `FAULT`. The fault hook cannot
 reach that device either. Only the device's own watchdog, or cutting its power,
 turns the heat off then.
@@ -376,12 +376,12 @@ than 15 °C below the target and goes off 5 °C below it. **Expect** relay 1 alo
   SubTree's `heat` to the main tree's. Leave it out and `Decide` still works, on
   a `heat` of its own. `SwitchRelay` then has no value to send: `BuildArgsJson`
   fails on every tick, nothing is written, and the mode stays `AUTO`.
-- **Failed calls are counted by device and function, not by arguments.** A
-  `set_relay` that works for relay 2 sets the count for relay 1 back to zero. So a
-  relay 1 that is always refused reaches `FAULT` only if relay 2 is not written while
-  three failures come in, which takes two seconds here. That is why `boost` has a
-  deadband too, and a wide one: switched at one temperature, relay 2 could be written
-  every second and `FAULT` would never come.
+- **Give each output its own `CallDevice`.** Here each use of `SwitchRelay` has one.
+  [Failures in a row are counted](automation.md#failed-calls) by device and function,
+  and by node. Both relays share the function `set_relay`, so a write that works for
+  relay 2 sets the first count back to zero, also when relay 1 is always refused. The
+  count of relay 1's own node goes on, and reaches `FAULT` after three. One node that
+  wrote both relays in turn would never get there.
 
 ## What is checked, and when
 
@@ -400,8 +400,8 @@ After each start, look at `preflight`. For the trees on this page `finding_count
 through the blackboard, so a mistake in them shows only in `AUTO`. That is why a tree
 that checks clean still needs a run on the simulator. In the last row:
 
-- a `CallDevice` that fails three times in a row, or a script that cannot run, ends
-  in `FAULT`;
+- a `CallDevice` that fails three times in a row, whatever other nodes do, or a
+  script that cannot run, ends in `FAULT`;
 - any other node only fails, and the mode stays `AUTO`. If that fails the whole tree,
   `GET /v0/automation/status` gives `execution_status: blocked` after about a second.
 

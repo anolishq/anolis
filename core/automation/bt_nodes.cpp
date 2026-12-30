@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <variant>
 
 #include "automation/parameter_manager.hpp"
@@ -247,8 +249,11 @@ std::string parse_call_args(std::string text, std::map<std::string, values::Valu
         for (auto &[key, value] : json_args.items()) {
             if (value.is_number_float()) {
                 args[key] = values::Value{value.get<double>()};
+            } else if (value.is_number_unsigned() && !std::in_range<int64_t>(value.get<uint64_t>())) {
+                // Beyond int64, which would make it negative (#1183). The
+                // router judges it against the argument's declared type.
+                args[key] = values::Value{value.get<uint64_t>()};
             } else if (value.is_number_integer()) {
-                // JSON integers could be int or uint - use int64 as safe default
                 args[key] = values::Value{value.get<int64_t>()};
             } else if (value.is_boolean()) {
                 args[key] = values::Value{value.get<bool>()};
@@ -318,6 +323,17 @@ BT::NodeStatus CallDeviceNode::tick() {
     request.function_name = function_name.value();
     request.is_automated = true;      // Mark as automated (BT) call to bypass manual gating
     request.is_behavior_tree = true;  // Subject to the device-loss latch (#285)
+    request.asked = services->tick_started;
+
+    // Empty until it is read, or when the node has no `args`.
+    std::string args_str;
+    const auto report = [&](bool success, const std::string &error) {
+        const auto fault = services->on_call_result(
+            {device_handle.value(), function_name.value(), success, error, UID(), fullPath(), args_str});
+        if (!fault.empty()) {
+            throw std::runtime_error(fault);
+        }
+    };
 
     // An args failure is a failed call: it is reported and counted like one,
     // so repeated failures reach FAULT, and no call goes out (#806).
@@ -326,10 +342,7 @@ BT::NodeStatus CallDeviceNode::tick() {
         setOutput("success", false);
         setOutput("error", reason);
         if (services->on_call_result) {
-            const auto fault = services->on_call_result(device_handle.value(), function_name.value(), false, reason);
-            if (!fault.empty()) {
-                throw std::runtime_error(fault);
-            }
+            report(false, reason);
         }
         return BT::NodeStatus::FAILURE;
     };
@@ -337,7 +350,6 @@ BT::NodeStatus CallDeviceNode::tick() {
     // Parse args JSON and convert to protobuf Value map. An absent port means
     // no arguments; a port that is present but cannot be read is a failure,
     // not an empty argument set.
-    std::string args_str = "{}";
     const auto args_port = config().input_ports.find("args");
     if (args_port != config().input_ports.end() && !means_no_call_args(args_port->second)) {
         auto read = getInput<std::string>("args");
@@ -345,10 +357,9 @@ BT::NodeStatus CallDeviceNode::tick() {
             return fail_args("args could not be read: " + read.error());
         }
         args_str = read.value();
-    }
-
-    if (const auto problem = parse_call_args(args_str, request.args); !problem.empty()) {
-        return fail_args(problem);
+        if (const auto problem = parse_call_args(args_str, request.args); !problem.empty()) {
+            return fail_args(problem);
+        }
     }
 
     // Get provider registry from blackboard
@@ -372,11 +383,7 @@ BT::NodeStatus CallDeviceNode::tick() {
             services->on_automation_stopped();
         }
     } else if (services->on_call_result) {
-        const auto fault = services->on_call_result(device_handle.value(), function_name.value(), result.success,
-                                                    result.error_message);
-        if (!fault.empty()) {
-            throw std::runtime_error(fault);
-        }
+        report(result.success, result.error_message);
     }
 
     if (result.success) {

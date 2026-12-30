@@ -293,6 +293,7 @@ public:
 
     // IActuationLatch
     bool is_engaged() const override;
+    std::uint64_t stops() const override { return stops_.load(); }
 
     /**
      * @brief Engage the latch, run the safe-state ladder, and (if automation) drive FAULT.
@@ -315,12 +316,13 @@ public:
      * emergency stop is in force or its status unknown (#483): both when the
      * clear arrives and when it takes effect. Refused too if a trigger() or
      * hold() came after it arrived, so it never releases a stop its sender
-     * could not have known of (#910). Returns the reason it was refused, or
-     * nullopt once the latch is released and its file's removal has succeeded
-     * or failed. Saves pending when it arrives finish before the latch is
-     * released.
+     * could not have known of (#910). `asked` is when it arrived, for a clear
+     * that waited before this call; unset, it arrives now. Returns the reason
+     * it was refused, or nullopt once the latch is released and its file's
+     * removal has succeeded or failed. Saves pending when it arrives finish
+     * before the latch is released.
      */
-    std::optional<std::string> clear();
+    std::optional<std::string> clear(const std::optional<StopMark> &asked = std::nullopt);
 
     /**
      * @brief Hold the latch for an observed emergency stop (#483).
@@ -441,7 +443,9 @@ private:
     // The changes to FAULT as read just before the latch was set: the latch cut
     // short the hooks of those still running then, and of every one since (#1195).
     automation::ModeManager::FaultEntries entries_at_latch_;
-    // Counts trigger() and hold(), so clear() can tell a stop that came after it.
+    // Counts trigger() and hold(), so clear() can tell a stop that came after
+    // it, and the CallRouter one that came while a call waited (#1196). Goes up
+    // after latched_ is set, see IActuationLatch::stops().
     std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry after its own hook calls; empty otherwise.
     std::atomic<std::thread::id> fault_hooks_run_thread_{};

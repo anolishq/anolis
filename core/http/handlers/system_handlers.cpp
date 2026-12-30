@@ -267,7 +267,7 @@ void HttpServer::handle_post_mode(const httplib::Request &req, httplib::Response
     // Attempt mode transition
     std::string error;
     std::vector<automation::FailedHookCall> failed_hook_calls;
-    if (!mode_manager_->set_mode(*new_mode, error, &failed_hook_calls)) {
+    if (!mode_manager_->set_mode(*new_mode, error, &failed_hook_calls, arrival_of(res))) {
         nlohmann::json response = make_error_response(StatusCode::FAILED_PRECONDITION, error);
         send_json(res, StatusCode::FAILED_PRECONDITION, response);
         return;
@@ -339,7 +339,7 @@ void HttpServer::handle_post_estop_clear(const httplib::Request &, httplib::Resp
     // Refused while an observed emergency stop is in force or its status is
     // unknown (#483): releasing the stop never clears anything, and a clear is
     // only meaningful once it is released.
-    if (const auto refusal = safe_state_->clear()) {
+    if (const auto refusal = safe_state_->clear(arrival_of(res))) {
         send_json(res, StatusCode::FAILED_PRECONDITION, make_error_response(StatusCode::FAILED_PRECONDITION, *refusal));
         return;
     }
@@ -476,6 +476,16 @@ void HttpServer::handle_post_parameters(const httplib::Request &req, httplib::Re
         nlohmann::json response =
             make_error_response(StatusCode::INVALID_ARGUMENT, std::string("Invalid value: ") + e.what());
         send_json(res, StatusCode::INVALID_ARGUMENT, response);
+        return;
+    }
+
+    // A tree in AUTO acts on the value at its next tick, and an older value would
+    // also undo one set since the clear (#1196).
+    if (const auto arrived = arrival_of(res); arrived && safe_state_ != nullptr && safe_state_->is_stale(*arrived)) {
+        send_json(res, StatusCode::FAILED_PRECONDITION,
+                  make_error_response(StatusCode::FAILED_PRECONDITION,
+                                      "Refused: this request is from before a stop, or from while it held; the "
+                                      "parameter was not changed"));
         return;
     }
 

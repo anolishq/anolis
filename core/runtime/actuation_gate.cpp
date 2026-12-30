@@ -1,6 +1,7 @@
 #include "runtime/actuation_gate.hpp"
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -42,6 +43,7 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
     request.function_name = call.function_name;
     request.is_automated = true;
     request.fault_entry_hook = next == automation::RuntimeMode::FAULT;
+    request.makes_safe = request.fault_entry_hook;
     for (const auto &[arg_name, arg_value] : call.args) {
         request.args[arg_name] = automation::parameter_to_value(arg_value);
     }
@@ -53,6 +55,9 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
     auto request = mode_hook_request(call, next);
     if (automation::ModeManager::moves_toward_actuation(prev, next)) {
         request.fault_requests_at_transition = mode_manager.fault_requests_at_current_transition();
+        request.asked = mode_manager.stop_mark_at_current_transition();
+    } else {
+        request.makes_safe = true;
     }
     return request;
 }
@@ -236,6 +241,23 @@ void install_estop_auto_gate(automation::ModeManager &mode_manager, const contro
         veto_reason =
             "refusing AUTO: the software stop's latch is engaged. Clear it (POST /v0/estop/clear) once the machine "
             "is safe, then enter AUTO.";
+        return false;
+    };
+    mode_manager.on_before_mode_change(check);
+    mode_manager.add_commit_guard(check);
+}
+
+void install_stale_request_gate(automation::ModeManager &mode_manager, const control::IActuationLatch &latch) {
+    const auto check = [&mode_manager, &latch](automation::RuntimeMode prev, automation::RuntimeMode next,
+                                               std::string &veto_reason) {
+        const auto asked = mode_manager.stop_mark_at_current_transition();
+        if (!asked || !automation::ModeManager::moves_toward_actuation(prev, next) || !latch.is_stale(*asked)) {
+            return true;
+        }
+        veto_reason = std::format(
+            "refusing {}: this request is from before a stop, or from while it held. Send it again if it is still "
+            "wanted.",
+            automation::mode_to_string(next));
         return false;
     };
     mode_manager.on_before_mode_change(check);

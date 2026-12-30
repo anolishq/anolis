@@ -25,6 +25,9 @@
  *   Fields: execution_status and the tick lateness fields of
  *           `GET /v0/automation/status` (#1106).
  *
+ * A new kind of row needs the storage estimator too
+ * (tools/telemetry-storage/telemetry_storage.py): no test fails for one added.
+ *
  * Provider-reported metrics arrive as an untyped string->string map. Only
  * keys in the allowlists below are written, parsed strictly to their declared
  * type; unknown keys and unparseable values are skipped so schema and series

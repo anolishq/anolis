@@ -15,6 +15,13 @@ commit messages only.
 
 ### Added
 
+- `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
+  runtime writes in a day, and what InfluxDB keeps of it for a retention period,
+  from a runtime config, the machine's signals and how often devices are called
+  (#442). It prints what it assumed, and takes a measured rate in place of its
+  assumption. It is in the repository only. [Telemetry
+  storage](docs/telemetry-storage.md) has the formula, what a real InfluxDB kept
+  on disk, and how to plan for it.
 - `examples/automation/`: a provider config, a runtime config and a behavior tree
   that run on the simulator (#820). The tree brings the temperature to a parameter
   you can change. Each release carries them as
@@ -124,6 +131,18 @@ commit messages only.
   finished first. The same goes for the `FAULT` hooks that a stop lets through
   when no safe state is declared. The startup safe state, and the one sent again
   when a device returns, wait their turn as before.
+- What was asked for before a stop, or while its latch held, no longer acts
+  after the clear (#1196). An actuating call that waited for its provider
+  through both could be sent, and turn on what the stop had turned off. It is
+  refused with `409`, "this call is from before a stop, or from while it held;
+  it was not sent", and so are the calls of a tree's tick that began before. A
+  request can also wait for a free HTTP thread: a change to `AUTO`, or from
+  `FAULT` or `IDLE` to `MANUAL`, and a parameter are then refused with `409`.
+  Send each again if it is still wanted. A clear does not release a stop that
+  came after it was sent: check why that stop came, make the machine safe, then
+  clear again. It is the same for a stop observed through `safety.stop_chain`.
+  Safe-state calls, and the hooks of a change to `FAULT`, out of `AUTO` or into
+  `IDLE`, are sent as before.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading
@@ -223,6 +242,16 @@ commit messages only.
   release stored deeper than 64 levels is now skipped. A run with no record left
   to read is not listed, and an event is left out of its run's events. The log
   names the run, and the record stays in its file.
+- **Breaking:** a `CallDevice` node whose calls are refused or fail
+  `automation.max_consecutive_call_failures` times in a row, 3 by default, puts
+  the runtime in `FAULT`, whatever other nodes do (#1177). Failures were counted
+  only by device and function. When one function drives several outputs, such as
+  the simulator's `set_relay`, a call that worked for one relay set the count back
+  for another that never answered, and the machine stayed in `AUTO` and said
+  `running`. That count stays, and either one is enough. A tree that lives with a
+  node that always fails now goes to `FAULT`: correct or remove the call, or raise
+  the limit. The log line and the `FAULT` reason name the node and the arguments.
+  `docs/providers.md` now asks for one function per output.
 
 ### Fixed
 
@@ -322,6 +351,12 @@ commit messages only.
   than what was sent, which is unsafe. That file now gives the ranges too. A `function_id` of 0 was refused before, as
   a missing one. `7.0` is still a whole number, and an `int64` parameter now takes
   it as a call does; it was refused there.
+- `CallDevice` no longer sends a whole number from 2^63 to 2^64 - 1 in its `args`
+  as a negative one (#1183). For an `int64` or `double` argument 2^64 - 1 went out
+  as -1, inside limits of -10 to 10 too. Such a call is now refused and counts as
+  a failed one, and the message has the number from the tree. A `uint64` argument
+  takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
+  check at start that compares a tree with the machine reports the same literals.
 
 ## [0.20.0] - 2026-12-28
 

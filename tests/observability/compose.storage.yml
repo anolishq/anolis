@@ -1,0 +1,17 @@
+# On top of compose.test.yml, for `just measure-storage` only: the dashboard
+# query suite does not use it, and runs with InfluxDB's own settings.
+#
+# InfluxDB writes its cache to a file after 10 minutes without a write, and
+# compacts a shard fully after 4 hours. measure_storage.py waits for both, so
+# they are cut to seconds here. They change when it compacts, not what it keeps.
+
+services:
+  influxdb:
+    environment:
+      - INFLUXD_STORAGE_CACHE_SNAPSHOT_WRITE_COLD_DURATION=10s
+      - INFLUXD_STORAGE_COMPACT_FULL_WRITE_COLD_DURATION=10s
+
+  tester:
+    # InfluxDB's files, to add up their sizes: its metrics leave out the index.
+    volumes_from:
+      - influxdb:ro

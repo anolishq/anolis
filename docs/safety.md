@@ -253,10 +253,11 @@ The runtime does enter FAULT autonomously in three cases:
   before anything has set it throws on that tick. A name nothing in the tree sets is
   refused when the tree loads (#809); one set by a node that has not run yet is not.
   The same path covers a device call that keeps going wrong: when calls to one device
-  and function are refused or fail `automation.max_consecutive_call_failures` times in
-  a row in one run (default 3, #678), the `CallDevice` node that makes the last of them
-  raises, and that tick enters FAULT. A success resets the count; a call refused
-  because AUTO is ending does not count (#762).
+  and function, or calls of one `CallDevice` node, are refused or fail
+  `automation.max_consecutive_call_failures` times in a row in one run (default 3,
+  #678, #1177), the node that makes the last of them raises, and that tick enters
+  FAULT. A success resets the counts it belongs to; a call refused because AUTO is
+  ending does not count (#762).
 - **A provider restart republishes an inventory that fails the refuse-hookless gate**
   while in AUTO (#233).
 - **An observed stop chain changes to `in_force` or `unknown`** after startup, on
@@ -468,6 +469,20 @@ is the thing that has failed.
    ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
+   What a client or the behaviour tree asked for before the stop, or while its
+   latch held, does not act after the clear: the clear says that the machine may
+   be operated again, not that an earlier command still counts (#1196). That goes
+   for an actuating call that waits for its provider, for the rest of a tree's
+   tick, for a change to `AUTO` or from `FAULT` or `IDLE` to `MANUAL` with its
+   hooks, and for a parameter. Each is refused, and has to be asked for again. A
+   clear that was sent before another stop does not release that one: check why it
+   came, make the machine safe, then clear again. It is the same for a stop
+   observed through `safety.stop_chain`.
+   Only what makes outputs safe still acts: safe-state calls, and the hooks of a
+   change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
+   outputs off, so do not let one turn an output on.
+   A call that was sent before the stop is not recalled, and a provider that did
+   not answer it in time may still carry it out.
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
    has not come back) is not called: its entry is reported not driven

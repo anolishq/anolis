@@ -70,8 +70,9 @@ struct AutomationVersion {
 /**
  * @brief A device call that failed in the current run (#678).
  *
- * `consecutive_failures` is the failures in a row so far; a success resets it
- * to 0 and keeps the last error.
+ * `consecutive_failures` is the failures in a row so far of the device and
+ * function; a success resets it to 0 and keeps the last error. The count by node
+ * (#1177) is not in it.
  */
 struct CallFailureView {
     std::string device_handle;  ///< provider/device

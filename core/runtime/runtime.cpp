@@ -829,6 +829,7 @@ bool Runtime::init_automation(std::string &error) {
         // A software stop's latch holds until a deliberate clear, so AUTO waits
         // for it too (#481).
         install_estop_auto_gate(*mode_manager_, *safe_state_controller_);
+        install_stale_request_gate(*mode_manager_, *safe_state_controller_);
     }
 
     // Create and initialize ParameterManager BEFORE HTTP server

@@ -222,8 +222,9 @@ public:
     void set_stop_on_terminal(bool stop);
 
     /**
-     * @brief How many failures in a row of the same device call fault the
-     * runtime (`automation.max_consecutive_call_failures`, default 3; #678).
+     * @brief How many failed calls in a row fault the runtime, of one device
+     * and function or at one CallDevice node
+     * (`automation.max_consecutive_call_failures`, default 3; #678, #1177).
      */
     void set_max_consecutive_call_failures(int limit);
 
@@ -231,11 +232,16 @@ public:
      * @brief Counts one device call's outcome and emits an
      * `automation_call_failed` event for a failure.
      *
-     * @return The fault reason once this call has failed the limit's number of
-     * times in a row, else empty. CallDeviceNode throws it.
+     * Two counts of failures in a row are kept. The one by device and function
+     * is exact when a function is one output, or all of them at once. The one
+     * by node is for a provider whose function picks the output by an argument:
+     * there a call that works for one output says nothing about another, and
+     * would set the first count back for ever (#1177).
+     *
+     * @return The fault reason once either count is at the limit, else empty.
+     * CallDeviceNode throws it.
      */
-    std::string record_call_result(const std::string& device_handle, const std::string& function, bool success,
-                                   const std::string& error);
+    std::string record_call_result(const DeviceCallOutcome& outcome);
 
     /// True when called on the tick loop thread, e.g. from a mode-change
     /// callback that a tick exception's FAULT transition dispatched.
@@ -320,8 +326,9 @@ private:
     uint64_t total_ticks_ = 0;
     std::string last_error_;
     uint64_t error_count_ = 0;
-    std::vector<CallFailureView> call_failures_;  // this run's failed device calls (#678)
-    TickLateness tick_lateness_;                  // this run's ticks (#1106)
+    std::vector<CallFailureView> call_failures_;            // this run's failed device calls (#678)
+    std::unordered_map<uint16_t, uint64_t> node_failures_;  // by node UID, failures since its last success (#1177)
+    TickLateness tick_lateness_;                            // this run's ticks (#1106)
 
     // Event emitter (optional, for error notifications)
     std::shared_ptr<events::EventEmitter> event_emitter_;
