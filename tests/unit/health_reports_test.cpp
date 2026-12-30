@@ -76,6 +76,15 @@ bool eventually(const std::function<bool()> &holds) {
     return false;
 }
 
+// Asks `provider`, which answers only once this request has given up.
+void leave_a_late_report(HealthReports &reports, const std::shared_ptr<Provider> &provider) {
+    provider->hang(true);
+    EXPECT_TRUE(reports.ask({{"a", provider}}).empty());
+    provider->hang(false);
+    ASSERT_TRUE(eventually([&] { return provider->answered == 1; }));
+    std::this_thread::sleep_for(100ms);  // its thread has yet to hand it in
+}
+
 }  // namespace
 
 TEST(HealthReportsTest, AProviderThatHangsHoldsUpNeitherTheReplyNorTheOthersReports) {
@@ -125,12 +134,8 @@ TEST(HealthReportsTest, AProviderIsAskedOnceAtATime) {
 // A provider that always needs longer than the wait still has a report.
 TEST(HealthReportsTest, ALateReportGoesToTheNextRequest) {
     const auto slow = std::make_shared<Provider>();
-    slow->hang(true);
-    HealthReports reports(50ms);
-    EXPECT_TRUE(reports.ask({{"a", slow}}).empty());
-    slow->hang(false);
-    ASSERT_TRUE(eventually([&] { return slow->answered == 1; }));
-    std::this_thread::sleep_for(50ms);  // its thread has yet to hand it in
+    HealthReports reports(200ms);
+    leave_a_late_report(reports, slow);
     slow->hang(true);
     const auto answers = reports.ask({{"a", slow}});
     ASSERT_EQ(answers.count("a"), 1u);
@@ -149,19 +154,20 @@ TEST(HealthReportsTest, AReportThatCameInTimeIsNotUsedAgain) {
     provider->hang(false);
 }
 
-TEST(HealthReportsTest, AnOldReportDoesNotStandInForAnError) {
+TEST(HealthReportsTest, ALateReportDoesNotStandInForAnError) {
     const auto provider = std::make_shared<Provider>();
-    HealthReports reports(10s);
-    EXPECT_EQ(reports.ask({{"a", provider}}).size(), 1u);
+    HealthReports reports(200ms);
+    leave_a_late_report(reports, provider);
     provider->fails = true;
     EXPECT_TRUE(reports.ask({{"a", provider}}).empty());
+    EXPECT_EQ(provider->asked, 2);
 }
 
 TEST(HealthReportsTest, AReplacementDoesNotGetTheOldProvidersReport) {
     const auto old_one = std::make_shared<Provider>();
     const auto new_one = std::make_shared<Provider>();
-    HealthReports reports(50ms);
-    EXPECT_EQ(reports.ask({{"a", old_one}}).size(), 1u);
+    HealthReports reports(200ms);
+    leave_a_late_report(reports, old_one);
     new_one->hang(true);
     EXPECT_TRUE(reports.ask({{"a", new_one}}).empty());
     new_one->hang(false);
