@@ -515,9 +515,16 @@ that is under way, so each output gets the stop's call last.
   against the mode `FAULT` was entered from. A machine whose only hook is
   `from: AUTO` gets nothing from a stop in `MANUAL`; the log says "E-stop drove
   nothing". Leave `from` out to cover every mode.
-- **A press takes as long as its calls**, with about one `timeout_ms` for each
-  provider that does not answer, in `FAULT` too. Presses queue: a second one starts
-  when the first has ended.
+- **A press takes as long as its calls**, in whatever mode it comes, with about one
+  `timeout_ms` for each provider that does not answer. A provider that answers late
+  for every device is not given up, so its times add up (#679). Presses queue: a second
+  one starts when the first has ended.
+- **Until its last call is made, a press shows little.** The latch holds from the start,
+  but `GET /v0/mode` still gives the mode from before unless the tree goes to `FAULT`
+  itself, and `GET /v0/runtime/status` answers only when the calls are done.
+- **An observed emergency stop makes no calls** (`safety.stop_chain`), and its latch
+  still cuts short the hooks of a change to `FAULT` that is under way, also for devices
+  outside its scope (#1197). A press after it makes the calls.
 - **One physical device behind two providers** can get its calls in either order. The
   runtime orders the calls to each provider, not between them.
 

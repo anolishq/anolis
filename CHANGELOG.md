@@ -226,14 +226,15 @@ commit messages only.
 
 ### Fixed
 
-- A software stop on an automation machine without a declared safe state no longer
-  keeps an output on (#1195). When it came while another change to `FAULT` was still
+- A software stop on an automation machine without a declared safe state makes the calls
+  that it cuts short (#1195). When it came while another change to `FAULT` was still
   sending its hooks, its latch refused the rest of those calls and the stop made none
-  itself. The stop now makes the calls of the matching `-> FAULT` hooks on every
-  press, in `FAULT` and `IDLE` too, and enters `FAULT` after them. They pass
-  `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do. These
-  hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
-  calls. Nothing changes for a machine whose `safety.safe_state` drives an output.
+  itself, so an output could stay on. The stop now makes the calls of the matching
+  `-> FAULT` hooks on every press, in `FAULT` and `IDLE` too, and enters `FAULT` after them.
+  They pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do.
+  These hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
+  calls. An observed emergency stop still cuts such hooks short (#1197). Nothing changes
+  for a machine whose `safety.safe_state` drives an output.
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert

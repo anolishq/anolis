@@ -1224,7 +1224,21 @@ TEST_F(EstopFaultHookTest, PressedInIdleRunsTheHooksOfBothSites) {
     EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
 }
 
-// The shared builder tags only calls into FAULT.
+// Without a stop, the IDLE gate still refuses that before_transition hook.
+TEST_F(EstopFaultHookTest, AnOrdinaryFaultEntryFromIdleHasItsBeforeHookRefused) {
+    RegisterActuator();
+    std::string err;
+    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::IDLE, err)) << err;
+    auto controller = make_controller();
+    Wire(*controller, Site::Before);
+    // StrictMock: no call() expected.
+
+    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::FAULT, err)) << err;
+    ASSERT_EQ(hook_results.size(), 1u);
+    EXPECT_FALSE(hook_results[0].success);
+    EXPECT_THAT(hook_results[0].error_message, HasSubstr("blocked in IDLE mode"));
+}
+
 // The per-output plan on an inventory shaped like provider-sim's (#640): two
 // relays whose only argument is a bool, a motor whose index starts at 1, and a
 // temperature setpoint whose zero is in range. Every function is ACTUATE.
