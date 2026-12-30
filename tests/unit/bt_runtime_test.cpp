@@ -1307,13 +1307,14 @@ TEST(BTRuntimeTest, AFaultReasonShowsLongArgumentsCut) {
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
     runtime.set_max_consecutive_call_failures(1);
 
-    // The 160th byte is the first half of a two-byte character.
+    // The 160th byte is the first half of a two-byte character, given as bytes
+    // since MSVC would store the character in the system's code page.
     const std::string start(159, 'x');
     const auto reason = [&](const std::string& args) {
         return runtime.record_call_result(call_outcome(1, "d", "f", false, "no", args));
     };
     EXPECT_EQ("automation call d f failed once (node Write1, args " + start + "... (100161 bytes)); last error: no",
-              reason(start + "\u00e9" + std::string(100000, 'y')));
+              reason(start + "\xc3\xa9" + std::string(100000, 'y')));
     EXPECT_EQ("automation call d f failed 2 times in a row (node Write1); last error: no", reason(""));
     EXPECT_EQ("automation call d f failed 3 times in a row (node Write1, args {  \"a\": 1 [31m}); last error: no",
               reason("{\n\t\"a\": 1\x1b[31m}"));
