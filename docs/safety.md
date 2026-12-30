@@ -417,8 +417,8 @@ header; see [install-sh.md](deploy/install-sh.md#after-installing).
 > only for the autonomous path; `POST /v0/estop` runs `safety.safe_state`, which
 > is a separate declaration the gate never checks. Declaring only the hook
 > leaves the software stop's ladder driving nothing. With nothing to drive, the
-> stop makes the calls of the `-> FAULT` hooks that match the mode it was pressed
-> in ([below](#a-stop-without-a-declared-safe-state)) and reports
+> stop makes the calls of the `-> FAULT` hooks itself
+> ([below](#a-stop-without-a-declared-safe-state)) and reports
 > `safe_state_achieved: false`: the runtime cannot
 > tell whether those hooks make the machine safe. The same holds when
 > `safety.safe_state` is declared but none of it can drive an actuating output
