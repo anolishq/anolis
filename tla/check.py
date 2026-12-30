@@ -128,8 +128,9 @@ MUST_FAIL = {
 # rule, and must still pass, so a later change that makes it matter is seen (it
 # then fails here and becomes a regression). Since kernel step 9 (#1208) the
 # model has the code's rules. The pending-FAULT guard at the commit (#763) and a
-# FAULT request marking every transition cover for each other, so each passes
-# alone; regressions/issue-763-without-the-mark.cfg drops both and fails.
+# FAULT request marking every transition each stop a move toward actuation from
+# committing while a FAULT is pending, so each passes alone;
+# regressions/issue-763-without-the-mark.cfg drops both and fails.
 UNREACHED = {
     "regressions/issue-763-ordinary-during-fault.cfg": (MODE_DISPATCH, "before", "a FAULT pending at the commit"),
     "unreached/fault-marks-recoveries-only.cfg": (MODE_DISPATCH, "before", "a FAULT request marks every transition"),
@@ -234,7 +235,8 @@ def check_unreached(tmp: Path, config: str, spec: str, hook: str, rule: str) -> 
     # A passing configuration with one substitution, so it checks every invariant.
     lines = [line for line in (HERE / config).read_text().splitlines() if not line.startswith("\\*")]
     substitutions = [line for line in lines if "<-" in line]
-    if [line for line in lines if "<-" not in line] != expected_lines(hook) or len(substitutions) != 1:
+    one = re.fullmatch(r"CONSTANT (\w+) <- (\w+)", substitutions[0]) if len(substitutions) == 1 else None
+    if [line for line in lines if "<-" not in line] != expected_lines(hook) or one is None or one[1] == one[2]:
         raise CheckError(f"{config} is not a passing configuration with one substitution")
     result = tlc(tmp, spec, config)
     if result.returncode != TLC_OK:

@@ -66,8 +66,11 @@ narrowing the guard loses.
 Some rules of the code reach no invariant here alone: each file in `unreached/` is
 a passing configuration that drops one, and must still pass, so a change that makes
 one matter is seen. The pending-FAULT guard at the commit (#763) and a FAULT
-request marking every transition, not only recoveries, cover for each other: a
-transition toward actuation that a FAULT request overtook is stopped by either. So
+request marking every transition, not only recoveries, cover for each other in
+what the invariants see: either stops a transition toward actuation from committing
+while a FAULT is pending. The mark does more (it stops such a transition after the
+FAULT has committed too) and the guard does more (it stops any ordinary commit while
+a FAULT is pending), and no invariant sees either difference. So
 `regressions/issue-763-ordinary-during-fault.cfg`, which drops the guard, now
 passes, and `check.py` lists it with the others; `tools/kernel/explore` finds the
 same of `fault_blocks_commit`. `regressions/issue-763-without-the-mark.cfg` drops
