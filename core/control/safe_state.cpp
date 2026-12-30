@@ -992,7 +992,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // Latched and counted at once, whatever another stop is doing. Then this one
     // waits for its turn to make its calls, and has no lock while it makes them.
     std::unique_lock<std::mutex> lock(mutex_);
-    const auto pressed_in = read_mode_before_latch();
+    auto pressed_in = read_mode_before_latch();
     latched_.store(true);
     ++stops_;
     const auto latched_at = now_epoch_ms();
@@ -1001,7 +1001,12 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     stop_step("the log", [&] { LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason))); });
     // In the order they came, so the newest is the last to save the latch.
     const auto turn_no = turns_taken_++;
-    turn_ended_.wait(lock, [&] { return turns_ended_ == turn_no; });
+    if (turns_ended_ != turn_no) {
+        turn_ended_.wait(lock, [&] { return turns_ended_ == turn_no; });
+        if (mode_manager_ != nullptr) {
+            pressed_in = mode_manager_->current_mode();  // the hooks that count are those for the mode by now
+        }
+    }
     lock.unlock();
     // However this returns, the next stop gets its turn, and a clear its end.
     struct Turn {

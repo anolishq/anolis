@@ -466,6 +466,27 @@ def test_two_presses_at_once_each_make_the_whole_sequence(start: Start) -> None:
     assert machine.received() == [*BOTH, "pump0/set_speed"] * 2
 
 
+def test_a_press_that_waited_makes_the_hooks_for_the_mode_by_then(start: Start) -> None:
+    """The first press makes the one for leaving MANUAL. By the second, FAULT was entered from IDLE."""
+    hooks = [
+        *hook(RIG_PUMP, PUMP),
+        *hook(PUMP_ON, from_mode="MANUAL", to="*"),
+        *hook(HEATER, from_mode="IDLE", to="*"),
+    ]
+    machine = start({"after_transition": hooks})
+    before = len(machine.speeds())
+    machine.hang()
+    presses = [machine.press()]
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    presses.append(machine.press())
+    machine.until("the second press", lambda: machine.log().count("E-stop engaged") == 2)
+    machine.enter("IDLE").done()
+    assert all(press.is_alive() for press in presses), "control: a press had ended"
+    for press in presses:
+        press.done()
+    assert machine.speeds()[before:] == [0.0, 100.0, 0.0]
+
+
 @pytest.mark.parametrize("to", ["FAULT", "*"])
 def test_a_clear_and_another_press_while_a_stop_waits_for_its_provider(start: Start, to: str) -> None:
     """What was asked for before a stop is not sent after the clear (#1196). A stop's

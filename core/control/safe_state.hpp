@@ -273,6 +273,13 @@ struct StartupSafeStateReport {
  * Lock order: `mutex_` before the LatchWriter's two, the stop chain's (in the
  * clear guard) and the ModeManager's (its mode, read before the latch). The
  * logger's comes last of all. A latch write never takes `mutex_`.
+ *
+ * What the code relies on besides:
+ * - `entries_at_latch_` is read without `mutex_` during a turn. It is written only
+ *   while the latch is free, and a clear waits for every turn.
+ * - `fault_entry_thread_` holds one thread, as one stop at a time has the turn.
+ * - `is_engaged()` and `stops()` have to stay lock-free: the ModeManager's guards
+ *   ask them under its lock.
  */
 class SafeStateController : public IActuationLatch {
 public:
@@ -336,6 +343,10 @@ public:
      * change to FAULT that is under way, so without this their outputs would
      * stay on (#1195). The latch refuses every other hook that actuates, on this
      * FAULT entry and later ones.
+     *
+     * Latches at once, and then waits until every trigger() before it has
+     * returned from its FAULT entry. The mode that decides which hooks count is
+     * that after the wait.
      */
     EstopResult trigger(const std::string &reason);
 
@@ -350,7 +361,8 @@ public:
      * that waited before this call; unset, it arrives now. Returns the reason
      * it was refused, or nullopt once the latch is released and its file's
      * removal has succeeded or failed. Saves pending when it arrives finish
-     * before the latch is released.
+     * before the latch is released, and so does every trigger() that has come,
+     * with up to a timeout for each provider that does not answer.
      */
     std::optional<std::string> clear(const std::optional<StopMark> &asked = std::nullopt);
 
@@ -498,6 +510,8 @@ private:
     std::atomic<bool> latched_{false};
     // The changes to FAULT as read just before the latch was set: the latch cut
     // short the hooks of those still running then, and of every one since (#1195).
+    // Written under mutex_ while the latch is free. So a turn reads it without: a
+    // clear waits for every turn.
     automation::ModeManager::FaultEntries entries_at_latch_;
     // Counts trigger() and hold(), so clear() can tell a stop that came after
     // it, and the CallRouter one that came while a call waited (#1196). Goes up

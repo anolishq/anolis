@@ -560,7 +560,9 @@ that is under way, so each output gets the stop's call last.
   one starts when the first has ended.
 - **Until its last call is made, a press shows little.** The latch holds from the start,
   but `GET /v0/mode` still gives the mode from before, unless the tree goes to `FAULT`
-  itself or an emergency stop is observed meanwhile. `GET /v0/runtime/status` says at once that the latch holds.
+  itself or an emergency stop is observed meanwhile. `GET /v0/runtime/status` says at once
+  that the latch holds, and so does the log, where a press that waits stands before the
+  results of the one before it.
 - **An observed emergency stop makes no calls** (`safety.stop_chain`), and its latch
   still cuts short the hooks of a change to `FAULT` that is under way, also for devices
   outside its scope (#1197). A press after it makes the calls.
