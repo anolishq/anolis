@@ -1683,10 +1683,6 @@ TEST_F(CallRouterTest, SafeStateBypassesLatch) {
 // latch_refuses answers what execute_call's e-stop latch check would, without
 // dispatching anything, so a FAULT-entry hook can skip a call the latch holds
 // instead of logging its refusal (#648).
-struct AdmittingLatch : StubLatch {
-    bool admits_fault_entry_hooks() const override { return true; }
-};
-
 TEST_F(CallRouterTest, LatchRefusesAnswersAsExecuteCallWould) {
     RegisterMockDeviceWithReadAndActuate();
     StubLatch latch;
@@ -1709,20 +1705,6 @@ TEST_F(CallRouterTest, LatchRefusesAnswersAsExecuteCallWould) {
     EXPECT_FALSE(router->latch_refuses(safe));
     // Left for execute_call to report.
     EXPECT_FALSE(router->latch_refuses(unknown));
-}
-
-TEST_F(CallRouterTest, LatchRefusesLetsAFaultEntryHookThroughWhenTheLatchAdmitsOne) {
-    RegisterMockDeviceWithReadAndActuate();
-    AdmittingLatch latch;
-    latch.engaged = true;
-    router->set_actuation_latch(&latch);
-
-    control::CallRequest hook;
-    hook.device_handle = "sim0/dev1";
-    hook.function_name = "reset";
-    EXPECT_TRUE(router->latch_refuses(hook));
-    hook.fault_entry_hook = true;
-    EXPECT_FALSE(router->latch_refuses(hook));
 }
 
 TEST_F(CallRouterTest, SafeStateBypassesIdleGating) {

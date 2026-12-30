@@ -68,15 +68,6 @@ public:
         const bool cleared = mark.latched && !is_engaged();
         return cleared || stops() != mark.stops;
     }
-
-    /**
-     * @brief True while the e-stop's own FAULT entry may run `-> FAULT` hooks.
-     *
-     * CallRouter lets a request marked `fault_entry_hook` through the engaged
-     * latch only while this holds. The runtime's latch never admits them: a
-     * stop that relies on those hooks makes their calls as its own (#1195).
-     */
-    virtual bool admits_fault_entry_hooks() const { return false; }
 };
 
 }  // namespace control

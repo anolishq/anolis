@@ -57,7 +57,6 @@ constexpr const char *kTooSoon = "may be called once every";
 struct StopLatch : control::IActuationLatch {
     std::atomic<bool> engaged{false};
     std::atomic<std::uint64_t> count{0};
-    bool admits_hooks = false;
     // Run when the router asks for the second time: its question just before
     // the call waits for its provider's turn.
     std::function<void()> just_before_the_wait;
@@ -70,7 +69,6 @@ struct StopLatch : control::IActuationLatch {
         return engaged.load();
     }
     std::uint64_t stops() const override { return count.load(); }
-    bool admits_fault_entry_hooks() const override { return admits_hooks; }
     void come_and_be_cleared() {
         engaged = true;
         ++count;
@@ -268,22 +266,17 @@ TEST_F(RefusalOrderTest, AHooksCallOnArrival) {
     expect_refused(from_hook(request("sim0/dev1", "free")), kInvalid, "level");
 }
 
-// The stop lets a hook on an entry to FAULT past its latch only when it says so
-// (#251). Every other rule still applies to that hook.
-TEST_F(RefusalOrderTest, AFaultEntryHooksCallPassesOnlyTheLatch) {
-    stop.engaged = true;
-    const auto entry = [](control::CallRequest req) {
-        req.is_automated = true;
-        req.fault_entry_hook = true;
-        return req;
-    };
-    stop.admits_hooks = true;
-    expect_refused(entry(with_level(request("sim0/dev1", "free"))), kPrecondition, kIdle);
+// A hook on an entry to FAULT is held by the latch like any other call: a stop
+// that needs one makes its call itself (#1195).
+TEST_F(RefusalOrderTest, TheLatchHoldsAFaultEntryHook) {
+    auto hook = from_hook(with_level(request("sim0/dev1", "free")));
+    hook.fault_entry_hook = true;
+    hook.makes_safe = true;
     set_mode(RuntimeMode::MANUAL);
-    expect_refused(entry(request("sim0/dev1", "fault_only")), kPrecondition, kAllowedOnly);
-    expect_refused(entry(request("sim0/dev1", "free")), kInvalid, "level");
-    stop.admits_hooks = false;
-    expect_refused(entry(request("sim0/dev1", "free")), kPrecondition, kLatched);
+    stop.engaged = true;
+    expect_refused(hook, kPrecondition, kLatched);
+    stop.engaged = false;
+    EXPECT_TRUE(router.execute_call(hook, providers).success);
 }
 
 // After a wait the stop latch is asked first, ahead of the mode: the one way

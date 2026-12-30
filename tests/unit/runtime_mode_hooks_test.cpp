@@ -323,7 +323,7 @@ TEST_F(SilentProviderTest, WithThreeAllowedTheFirstMissedReadDoesNot) {
 
 // #986: requests that wait for bread0 when the stop comes are served after its
 // first call. That is a declared safe_state call, or a FAULT hook, before or after
-// the change, which the stop lets through when nothing is declared (#251).
+// the change, whose call the stop makes itself when nothing is declared (#1195).
 enum class StopCalls { Declared, HookBefore, HookAfter };
 
 void expect_the_stop_goes_first(const std::string &name, StopCalls calls) {

@@ -312,8 +312,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Refuse actuating calls while the e-stop latch is engaged. Fail closed:
     // only a function declared READ passes (registry::is_actuating), so CONFIG
     // and unclassified functions are refused too. Safe-state actions are
-    // unaffected, and so is a FAULT-entry hook while the latch admits one (the
-    // e-stop's own FAULT entry under rung none, #251).
+    // unaffected.
     if (latch_holds(request, *func_spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
         result.status_code = values::Status::FailedPrecondition;
@@ -472,7 +471,7 @@ CallResult CallRouter::execute_making_safe(const CallRequest& request, registry:
 
 bool CallRouter::latch_holds(const CallRequest& request, const registry::FunctionSpec& spec) const {
     return !request.safe_state && actuation_latch_ != nullptr && actuation_latch_->is_engaged() &&
-           registry::is_actuating(spec) && !(request.fault_entry_hook && actuation_latch_->admits_fault_entry_hooks());
+           registry::is_actuating(spec);
 }
 
 bool CallRouter::latch_refuses(const CallRequest& request) const {
