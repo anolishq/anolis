@@ -34,6 +34,8 @@ Something is refused, or reads differently:
 - `install.sh` stops on a `runtime_profiles` entry it cannot use (#1047), and on an
   uninstall that would delete recorded data (#1155).
 - `execution_reason` is `engine_fault` where it was `terminal_failure` (#575).
+- A run's record no longer has `experiment_label`, the old name of `label`
+  (anolishq/.github#205).
 
 **Upgrading.** `install.sh` checks the config the machine will run. If 0.21.0 refuses
 it, the install fails, says what to fix and puts the previous version back. It does not
@@ -161,6 +163,22 @@ power: it makes no calls, and holds back those of the `FAULT` hooks (#1197).
   other backslashes are stored once, not twice (#1029).
 - With telemetry on, there is a new InfluxDB measurement, `anolis_automation_health`
   (#1106).
+
+**Exports of runs.** A run's record has only `label` now (anolishq/.github#205).
+anolis-telemetry-export 0.2.0 and its `scripts/fetch-run-manifest.py` read only the old
+name, `experiment_label`. With either of them, an export has no label, and its Grafana
+annotation shows the run id. Nothing fails, and the run itself keeps its label. Use
+0.3.0 of both. `install.sh` keeps an exporter that is there already, even if your
+profile pins 0.3.0, so look at the version, and change it if it is older:
+
+```bash
+sudo /opt/anolis/telemetry-export/venv/bin/pip show anolis-telemetry-export
+sudo /opt/anolis/telemetry-export/venv/bin/pip install 'anolis-telemetry-export==0.3.0'
+sudo chown -R anolis:anolis /opt/anolis/telemetry-export
+sudo systemctl try-restart anolis-telemetry-export
+```
+
+The script is not part of the install: take it from the 0.3.0 tag of its repository.
 
 **At startup:** a config that sets `runtime.startup_timeout_ms` below the sum of its
 providers' `hello_timeout_ms` and `ready_timeout_ms` now logs a warning, and the wait
