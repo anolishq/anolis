@@ -16,7 +16,7 @@ HealthSnapshotTask::HealthSnapshotTask(int interval_ms, std::string runtime_name
                                        registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,
                                        provider::ProviderSupervisor *supervisor, InfluxSink &sink,
                                        health::StalenessPolicy staleness_policy,
-                                       AutomationHealthSource automation_health)
+                                       AutomationHealthSource automation_health, health::HealthReports *reports)
     : interval_ms_(interval_ms),
       runtime_name_(std::move(runtime_name)),
       provider_registry_(provider_registry),
@@ -24,7 +24,8 @@ HealthSnapshotTask::HealthSnapshotTask(int interval_ms, std::string runtime_name
       supervisor_(supervisor),
       sink_(sink),
       staleness_policy_(std::move(staleness_policy)),
-      automation_health_(std::move(automation_health)) {}
+      automation_health_(std::move(automation_health)),
+      reports_(reports) {}
 
 HealthSnapshotTask::~HealthSnapshotTask() { stop(); }
 
@@ -70,8 +71,8 @@ void HealthSnapshotTask::loop() {
             }
         }
 
-        auto snapshot =
-            health::collect_providers_health(provider_registry_, state_cache_, supervisor_, staleness_policy_);
+        auto snapshot = health::collect_providers_health(provider_registry_, state_cache_, supervisor_,
+                                                         staleness_policy_, std::nullopt, reports_);
 
         const int64_t timestamp_ms = now_ms();
 

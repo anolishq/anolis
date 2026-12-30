@@ -42,6 +42,7 @@ set(ANOLIS_UNIT_TEST_SOURCES
     influx_sink_test.cpp
     health_line_protocol_test.cpp
     health_snapshot_test.cpp
+    health_reports_test.cpp
     run_journal_test.cpp
     signal_handler_test.cpp
     child_signals_test.cpp

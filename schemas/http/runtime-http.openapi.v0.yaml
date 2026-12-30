@@ -2415,6 +2415,10 @@ components:
           description: Number of provider-reported devices in UNREACHABLE or FAULT state.
           type: integer
         reported:
+          description: >-
+            The provider's own report. Null when it is not available, answered
+            with an error, or has not answered within a second; a later answer
+            goes to the requests of the next 30 s, until there is a newer one.
           oneOf:
             - $ref: '#/components/schemas/ReportedProviderHealth'
             - type: "null"

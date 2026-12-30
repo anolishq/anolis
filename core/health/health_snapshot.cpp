@@ -1,4 +1,4 @@
-#include "health_snapshot.hpp"
+#include "health/health_snapshot.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -9,6 +9,7 @@
 #include "../provider/provider_supervisor.hpp"
 #include "../registry/device_registry.hpp"
 #include "../state/state_cache.hpp"
+#include "health/health_reports.hpp"
 #include "health_metrics.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/provider_registry.hpp"
@@ -106,7 +107,7 @@ std::vector<std::string> unmatched_excluded_signals(
 std::vector<ProviderHealthSnapshot> collect_providers_health(
     registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,
     provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
-    std::optional<std::chrono::system_clock::time_point> fixed_now) {
+    std::optional<std::chrono::system_clock::time_point> fixed_now, HealthReports *reports) {
     using namespace std::chrono;
     using SupervisionSnapshot = provider::ProviderSupervisor::ProviderSupervisionSnapshot;
 
@@ -120,6 +121,16 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
 
     // Each provider's session and its devices from one inventory (#1131).
     const auto inventory = provider_registry.inventory();
+    std::map<std::string, provider::ProviderReport> answers;
+    if (reports != nullptr) {
+        HealthReports::Sessions available;
+        for (const auto &[provider_id, published] : inventory->providers()) {
+            if (published.session != nullptr && published.session->is_available()) {
+                available[provider_id] = published.session;
+            }
+        }
+        answers = reports->ask(available);
+    }
     for (const auto &[provider_id, published] : inventory->providers()) {
         if (published.session == nullptr) {
             continue;
@@ -137,7 +148,11 @@ std::vector<ProviderHealthSnapshot> collect_providers_health(
         // provider's report is left out, and the rows below still come from
         // the state cache, rather than this request waiting out the call.
         std::optional<provider::ProviderReport> reported;
-        if (provider->is_available()) {
+        if (reports != nullptr) {
+            if (const auto answer = answers.find(provider_id); answer != answers.end()) {
+                reported = std::move(answer->second);
+            }
+        } else if (provider->is_available()) {
             auto read = provider->health(kGetHealthSessionWait);
             if (read) {
                 reported = std::move(read.value());

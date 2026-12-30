@@ -177,6 +177,7 @@ HttpServer::HttpServer(const runtime::HttpConfig &config, int polling_interval_m
       device_loss_latch_(dependencies.device_loss_latch),
       stop_chain_(dependencies.stop_chain),
       staleness_policy_(dependencies.staleness_policy),
+      health_reports_(dependencies.health_reports),
       fault_uncovered_functions_(std::move(dependencies.fault_uncovered_functions))
 #if ANOLIS_ENABLE_AUTOMATION
       ,

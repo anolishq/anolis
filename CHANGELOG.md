@@ -409,6 +409,13 @@ commit messages only.
   were no longer taken; it now ends at once. With an interval longer than the service's
   stop timeout, the runtime could be killed before it had stopped its providers in
   order. A poll in progress is still finished first.
+- A provider that hangs no longer holds up `GET /v0/providers/health`, or the health
+  written to InfluxDB, for its whole `timeout_ms` (#454). Every provider was asked in
+  turn. They are now asked together, and the reply waits at most a second for them.
+  For one that has not answered by then `reported` is `null`. If its answer comes later,
+  the requests of the next 30 s get it until there is a newer one, so a provider that
+  always needs longer than a second still has a report. It is given up as before, after
+  three health requests without an answer.
 
 ## [0.20.0] - 2026-12-28
 

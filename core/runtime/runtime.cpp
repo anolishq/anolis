@@ -1194,6 +1194,7 @@ bool Runtime::init_http(std::string &error) {
         dependencies.staleness_policy = {config_.polling.interval_ms, config_.health.staleness.warn_after_ms,
                                          config_.health.staleness.stale_after_ms};
         dependencies.staleness_policy.excluded_signals = config_.health.excluded_signals;
+        dependencies.health_reports = health_reports_.get();
         http_server_ =
             std::make_unique<http::HttpServer>(config_.http, config_.polling.interval_ms, std::move(dependencies));
 
@@ -1255,7 +1256,8 @@ bool Runtime::init_telemetry(std::string & /*error*/) {
 #endif
                 health_snapshot_task_ = std::make_unique<telemetry::HealthSnapshotTask>(
                     config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *state_cache_,
-                    supervisor_.get(), *telemetry_sink_, std::move(health_policy), std::move(automation_health));
+                    supervisor_.get(), *telemetry_sink_, std::move(health_policy), std::move(automation_health),
+                    health_reports_.get());
                 health_snapshot_task_->start();
             }
         }
@@ -1461,6 +1463,10 @@ void Runtime::shutdown() {
         LOG_INFO("[Runtime] Stopping health snapshot task");
         health_snapshot_task_->stop();
     }
+
+    // Both that ask for the providers' health have ended; the providers are
+    // still up for a question in progress.
+    health_reports_->stop();
 
     // Stop telemetry sink
     if (telemetry_sink_) {
