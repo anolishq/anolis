@@ -18,11 +18,11 @@
 
 #include "control/call_router.hpp"
 #include "control/i_actuation_latch.hpp"
-#include "control/i_device_loss_latch.hpp"
 #include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
+#include "state/i_device_loss_latch.hpp"
 #include "state/state_cache.hpp"
 
 using namespace anolis;
@@ -70,7 +70,7 @@ struct StopLatch : control::IActuationLatch {
     bool admits_fault_entry_hooks() const override { return admits_hooks; }
 };
 
-struct LossLatch : control::IDeviceLossLatch {
+struct LossLatch : state::IDeviceLossLatch {
     std::set<std::string> handles;
     bool is_latched(const std::string &handle) const override { return handles.count(handle) != 0; }
     std::vector<std::string> latched() const override { return {handles.begin(), handles.end()}; }

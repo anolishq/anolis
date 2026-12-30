@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "runs/run_types.hpp"
@@ -162,6 +163,9 @@ private:
     std::optional<std::string> open_run_id_;
     uint64_t mint_counter_ = 0;                           // disambiguates ids minted within the same ms
     std::unordered_map<std::string, uint64_t> next_seq_;  // open run_id -> next event sequence
+
+    // Runs whose list_events() has said that it leaves some out. Requires mutex_ held.
+    mutable std::unordered_set<std::string> too_deep_events_logged_;
 
     // Bounded queue, so that recording an event never waits. A separate mutex (never held
     // during file I/O) keeps enqueueing from ever blocking on a journal flush.

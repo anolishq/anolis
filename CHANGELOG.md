@@ -15,6 +15,13 @@ commit messages only.
 
 ### Added
 
+- `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
+  runtime writes in a day, and what InfluxDB keeps of it for a retention period,
+  from a runtime config, the machine's signals and how often devices are called
+  (#442). It prints what it assumed, and takes a measured rate in place of its
+  assumption. It is in the repository only. [Telemetry
+  storage](docs/telemetry-storage.md) has the formula, what a real InfluxDB kept
+  on disk, and how to plan for it.
 - `examples/automation/`: a provider config, a runtime config and a behavior tree
   that run on the simulator (#820). The tree brings the temperature to a parameter
   you can change. Each release carries them as
@@ -86,6 +93,10 @@ commit messages only.
 - With telemetry on, each health snapshot also writes the same numbers to
   InfluxDB as `anolis_automation_health`, with `execution_status`, which says
   whether they are current or the last run's (#1106).
+- The startup check of a behavior tree's names (#824) also finds a signal the
+  runtime does not poll, as its provider gives it no `poll_hint_hz` (#1173). It
+  logs a WARN and lists the signal in `preflight` with the cause
+  `signal_not_polled`.
 
 ### Changed
 
@@ -211,9 +222,23 @@ commit messages only.
   do. It also stops on a `runtime.yaml` the installer cannot read, such as one
   with an alias, a quoted key or its `runtime` block on one line, and names the
   part: write it more plainly, or move the file out of the prefix.
+- **Breaking:** a run's `params` and a marker's `payload` nested deeper than 64
+  levels are refused with `400` (#1182). The object itself is the first level. A
+  release build crashed on a depth of about 65,000 to 75,000, without running a
+  hook or a safe state, so an output could stay on. A value just below that was
+  stored, and could then crash the runtime at each start. A record that an older
+  release stored deeper than 64 levels is now skipped. A run with no record left
+  to read is not listed, and an event is left out of its run's events. The log
+  names the run, and the record stays in its file.
 
 ### Fixed
 
+- A device that comes back from a transport loss has its safe state re-asserted
+  (#1164). When a read the device answered with an error followed its return,
+  and the poll thread and a call's own read handled the three, the re-assert
+  could be skipped, and `MANUAL -> AUTO` then released a device that might still
+  be running its last command. Each device's loss is now kept in one place, told
+  of each read in the order the reads were decided (#1165).
 - Telemetry with a device, signal, provider, parameter or runtime name that ends
   in a backslash is stored (#1029). InfluxDB refused the whole batch it was in.
   In InfluxDB a backslash at the end of a name, or just before a comma, an equals

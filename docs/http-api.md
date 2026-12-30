@@ -362,11 +362,12 @@ Notes:
    file that is valid UTF-8 this is the exact text `automation_version.digest`
    hashes. JSON carries only UTF-8, so other files are served with U+FFFD in
    place of the invalid sequences and do not hash to the digest.
-6. `GET /v0/automation/status`. `preflight` lists the devices, functions,
-   signals and call arguments in the automation definition that the machine does
-   not have, and counts what was not checked
-   ([automation.md](automation.md#names-checked-against-the-machine)). `tick_lateness` says how late
-   automation's ticks started ([tick lateness](automation.md#tick-lateness)).
+6. `GET /v0/automation/status`. `preflight` lists what in the automation
+   definition does not fit the machine: devices, functions, signals and call
+   arguments. It also counts what was not checked
+   ([automation.md](automation.md#names-checked-against-the-machine)).
+   `tick_lateness` says how late automation's ticks started
+   ([tick lateness](automation.md#tick-lateness)).
 
 ### Runs
 
@@ -392,6 +393,13 @@ tied to a run by its time window.
 6. `POST /v0/runs/{run_id}/events` - add an operator marker: `type` (required,
    your own vocabulary, such as `feed` or `sample`), optional `payload` object
    and `occurred_at_epoch_ms`. Returns `409` on a closed run.
+
+A run's `params` and a marker's `payload` may be nested 64 levels deep. The
+object itself is the first level, and each object or array inside another adds
+one. A deeper one is refused with `400`. An older release may have stored one:
+that record is skipped. A run with no record left to read is not listed, and an
+event is left out of its run's events, which shows as a gap in `sequence`. The log
+names the run, and the record stays in its file.
 
 Without a run journal, every `/v0/runs` route answers `503` UNAVAILABLE.
 `status.message` is `Run registry unavailable: <reason>` when the runtime knows

@@ -44,7 +44,6 @@
 #endif
 
 #include "control/call_router.hpp"
-#include "control/device_loss_latch.hpp"
 #include "control/safe_state.hpp"
 #include "control/stop_chain.hpp"
 #include "events/event_emitter.hpp"
@@ -56,6 +55,7 @@
 #include "registry/provider_registry.hpp"
 #include "runs/run_journal.hpp"
 #include "runtime/config.hpp"
+#include "state/device_loss_book.hpp"
 #include "state/state_cache.hpp"
 #include "telemetry/influx_sink.hpp"
 
@@ -2053,7 +2053,8 @@ protected:
         state_cache = std::make_unique<state::StateCache>(*registry, 100);
         call_router = std::make_unique<control::CallRouter>(*registry, *state_cache);
         provider_registry = std::make_unique<registry::ProviderRegistry>(*registry);
-        latch = std::make_unique<control::DeviceLossLatch>();
+        latch = std::make_unique<state::DeviceLossBook>();
+        latch->initialize({"bread0/dcmt0"});
 
         runtime::HttpConfig http_config;
         http_config.enabled = true;
@@ -2090,7 +2091,7 @@ protected:
     std::unique_ptr<state::StateCache> state_cache;
     std::unique_ptr<control::CallRouter> call_router;
     std::unique_ptr<registry::ProviderRegistry> provider_registry;
-    std::unique_ptr<control::DeviceLossLatch> latch;
+    std::unique_ptr<state::DeviceLossBook> latch;
     std::unique_ptr<HttpServer> server;
     std::unique_ptr<httplib::Client> client;
 };
@@ -2105,7 +2106,7 @@ TEST_F(HttpRuntimeStatusLatchTest, ReportsEmptyArrayWhenNothingIsLatched) {
 }
 
 TEST_F(HttpRuntimeStatusLatchTest, ReportsLatchedDeviceHandles) {
-    latch->apply_reachability_edge("bread0/dcmt0", false, anolis::values::Status::Unavailable, 1);
+    latch->read_failed("bread0/dcmt0", anolis::values::Status::Unavailable, false);
 
     const auto json = get_status();
     ASSERT_TRUE(json["device_loss_latched"].is_array());
@@ -2114,11 +2115,11 @@ TEST_F(HttpRuntimeStatusLatchTest, ReportsLatchedDeviceHandles) {
 }
 
 TEST_F(HttpRuntimeStatusLatchTest, ClearsAfterRelease) {
-    latch->apply_reachability_edge("bread0/dcmt0", false, anolis::values::Status::Unavailable, 1);
+    latch->read_failed("bread0/dcmt0", anolis::values::Status::Unavailable, false);
     ASSERT_EQ(1u, get_status()["device_loss_latched"].size());
 
-    latch->apply_reachability_edge("bread0/dcmt0", true, anolis::values::Status::Ok, 2);
-    latch->release_reachable();
+    latch->read_succeeded("bread0/dcmt0");
+    latch->rearm();
 
     EXPECT_TRUE(get_status()["device_loss_latched"].empty());
 }

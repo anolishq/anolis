@@ -28,10 +28,13 @@ namespace automation {
 class ModeManager;
 }
 
+namespace state {
+class IDeviceLossLatch;
+}  // namespace state
+
 namespace control {
 
 class IActuationLatch;
-class IDeviceLossLatch;
 
 /**
  * @brief High-level request for executing a device function.
@@ -146,7 +149,7 @@ public:
      * stranding the operator in AUTO with no way to re-arm. That is #251's shape,
      * and refusing a zeroing command from a hook has no safety value anyway.
      */
-    void set_device_loss_latch(const IDeviceLossLatch *latch);
+    void set_device_loss_latch(const state::IDeviceLossLatch *latch);
 
     /**
      * @brief Execute a validated device function call.
@@ -237,8 +240,8 @@ private:
     state::StateCache &state_cache_;
     automation::ModeManager *mode_manager_ = nullptr;  // optional
     std::string manual_gating_policy_ = "BLOCK";
-    const IActuationLatch *actuation_latch_ = nullptr;     // optional e-stop latch view
-    const IDeviceLossLatch *device_loss_latch_ = nullptr;  // optional per-device loss latch view
+    const IActuationLatch *actuation_latch_ = nullptr;            // optional e-stop latch view
+    const state::IDeviceLossLatch *device_loss_latch_ = nullptr;  // optional per-device loss latch view
 
     // The last record logged for each behaviour-tree call, keyed by device
     // handle and function: the tree repeats a call every tick, so it is logged

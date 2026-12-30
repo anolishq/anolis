@@ -183,6 +183,10 @@ inline std::string escape_field_string(const std::string &s) {
     return result;
 }
 
+// A new kind of row, here or in health_line_protocol.hpp, needs the storage
+// estimator too (tools/telemetry-storage/telemetry_storage.py). A changed one
+// fails SinkRowsTest; nothing fails for one that is only added.
+
 /**
  * @brief Format a StateUpdateEvent as InfluxDB line protocol
  *

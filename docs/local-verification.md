@@ -115,7 +115,8 @@ files in `tests/recording/golden/`. CI runs it on Linux only. It needs the runti
 and the `scripted_provider` target from the same build, and no provider-sim.
 
 The same command also checks, in about 7 s, what a failed `POST /v0/call` says
-about whether the call may have run, against the provider's own log.
+about whether the call may have run, against the provider's own log. In about
+13 s more it checks that run data nested too deeply is refused or skipped.
 
 A change that means to alter behaviour runs it once more with `--record` and
 commits the new files, so the review shows what changed for a client.

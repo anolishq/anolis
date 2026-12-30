@@ -547,7 +547,7 @@ void HttpServer::handle_get_automation_tree(const httplib::Request &, httplib::R
 #if ANOLIS_ENABLE_AUTOMATION
 namespace {
 
-// The names the definition uses that the machine lacks (#824).
+// What in the definition does not fit the machine (#824).
 nlohmann::json preflight_json(const automation::DefinitionCheck &check) {
     constexpr size_t kMaxFindings = 64;  // maxItems in the OpenAPI schema
     const auto or_null = [](const std::optional<std::string> &text) {

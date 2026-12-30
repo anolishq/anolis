@@ -141,3 +141,18 @@ test-observability *args:
     trap '"${compose[@]}" down -v >/dev/null 2>&1' EXIT
     "${compose[@]}" up -d --wait --quiet-pull
     "${compose[@]}" run --rm tester "$@"
+
+# Not a test and not in CI: docs/telemetry-storage.md holds the last figures. It
+# takes minutes, and InfluxDB runs with the settings of compose.storage.yml.
+[doc("Measure what InfluxDB keeps on disk for the runtime's rows (needs Docker).")]
+[positional-arguments]
+measure-storage *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    compose=(docker compose -p anolis-storage --env-file tests/observability/compose.test.env
+        -f observability/docker-compose.observability.yml -f tests/observability/compose.test.yml
+        -f tests/observability/compose.storage.yml)
+    trap '"${compose[@]}" down -v >/dev/null 2>&1' EXIT
+    "${compose[@]}" up -d --wait --quiet-pull influxdb
+    "${compose[@]}" run --rm --no-deps --entrypoint uv tester \
+        run --frozen --extra dev python -m tests.observability.measure_storage "$@"
