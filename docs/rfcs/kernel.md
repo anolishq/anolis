@@ -210,7 +210,7 @@ send is covered by tests, not by this.
 | Lock | Held for | Taken |
 | --- | --- | --- |
 | Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never takes it (#1197) | first |
-| Latch | reading or changing the latch, its time, the count of stops and who has the stop turn; for a clear or a hold also queueing its erase or save (#910) | for a moment, before or inside the stop turn, and never while waiting for it. Never across an exchange, a mode transition or a write to disk |
+| Latch | reading or changing the latch, its time, the count of stops and who has the stop turn; for a clear or a hold also queueing its erase or save (#910) | for a moment, before or inside the stop turn, and never while waiting for it. Never across an exchange or a mode transition, nor across a write to disk once the thread for the saves runs |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 

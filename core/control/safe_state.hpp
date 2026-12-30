@@ -270,9 +270,9 @@ struct StartupSafeStateReport {
  *   decides and releases the latch under the same lock, so no stop comes between.
  * - reassert_for() and drive_safe_state() take neither, but for the report.
  *
- * Lock order: `mutex_` before the LatchWriter's, the stop chain's (in the clear
- * guard) and the ModeManager's (its mode, read before the latch), each a leaf. A
- * latch write never takes `mutex_`.
+ * Lock order: `mutex_` before the LatchWriter's two, the stop chain's (in the
+ * clear guard) and the ModeManager's (its mode, read before the latch). The
+ * logger's comes last of all. A latch write never takes `mutex_`.
  */
 class SafeStateController : public IActuationLatch {
 public:

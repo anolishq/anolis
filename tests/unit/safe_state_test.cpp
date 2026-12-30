@@ -2624,6 +2624,27 @@ TEST_F(SlowDiskTest, AHoldDuringAPressLeavesThePressOnDisk) {
     EXPECT_THAT(latch_file(), HasSubstr("operator"));
 }
 
+// The HTTP server is up before the thread that writes the latch.
+TEST_F(SlowDiskTest, AHoldAfterTheWriterStartsWaitsForAPressThatSavesSinceBefore) {
+    std::string error;
+    ASSERT_TRUE(control::LatchStore(data_dir, "/no/such/project").save(1, "before a move", error)) << error;
+    controller->attach_latch_store(std::make_unique<control::LatchStore>(
+        data_dir, "cfg", [this](const std::filesystem::path&, bool) { return sync(); }));
+    ASSERT_TRUE(controller->is_engaged());
+    const int before = writes_reaching_disk();
+    stall(true);
+    auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
+    ASSERT_TRUE(write_is_stalled(before));
+    controller->start_latch_writer();
+    EXPECT_TRUE(returns_while_stalled([this] { controller->hold("observed"); }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(writes_reaching_disk(), before + 1) << "two saves at once";
+    stall(false);
+    stopped.get();
+    controller.reset();
+    EXPECT_THAT(latch_file(), HasSubstr("operator"));
+}
+
 TEST_F(SlowDiskTest, AHoldDuringAClearLatchesAtOnceAndIsSavedAfterTheErase) {
     attach();
     controller->hold("before");
