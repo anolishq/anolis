@@ -293,6 +293,37 @@ TEST(HeartbeatSenderTest, ObserveIsSentAgainWhenItsReplyWasLostAndNotWhenRefused
     EXPECT_EQ(refusing->beats, 0);
 }
 
+// A replacement does not wait for the heartbeat that was due to the old session.
+TEST(HeartbeatSenderTest, AReplacementIsAskedAtOnce) {
+    const auto first = std::make_shared<RecordingSession>();
+    const auto second = std::make_shared<RecordingSession>();
+    std::atomic<bool> replaced{false};
+    HeartbeatSender sender("p", 60s, [&] { return replaced ? second : first; }, [] { return std::nullopt; });
+    sender.start();
+    ASSERT_TRUE(eventually([&] { return first->observes >= 1; }));
+    replaced = true;
+    EXPECT_TRUE(eventually([&] { return second->observes >= 1; })) << "the next heartbeat is due in 20 s";
+    sender.stop();
+}
+
+// One that waits for the provider's turn when the runtime stops is not sent.
+TEST(HeartbeatSenderTest, AHeartbeatThatWaitsWhenTheSenderStopsIsNotSent) {
+    const auto session = std::make_shared<RecordingSession>();
+    std::atomic<bool> waiting{false};
+    std::atomic<bool> stop_asked{false};
+    session->before_dispatch = [&] {
+        waiting = true;
+        eventually([&] { return stop_asked.load(); });
+    };
+    HeartbeatSender sender("p", 300ms, [&] { return session; }, [] { return std::nullopt; });
+    sender.start();
+    ASSERT_TRUE(eventually([&] { return waiting.load(); }));
+    sender.request_stop();
+    stop_asked = true;
+    sender.stop();
+    EXPECT_EQ(session->beats, 0);
+}
+
 TEST(HeartbeatSenderTest, StoppingDoesNotWaitForTheNextHeartbeat) {
     const auto session = std::make_shared<RecordingSession>();
     HeartbeatSender sender("p", 60s, [&] { return session; }, [] { return std::nullopt; });
