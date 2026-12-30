@@ -295,19 +295,27 @@ TEST_F(RefusalOrderTest, AFaultEntryHookPassesTheMinimumIntervalAndNoOtherCallDo
     expect_refused(from_tree(call), kPrecondition, kTooSoon);
 }
 
-// #1201: only a request that says so passes allowed_modes, and no other gate.
-TEST_F(RefusalOrderTest, AFaultEntryHookPassesAllowedModesOnlyWhenItSaysSo) {
+// #1201, #1207: only a request that says so passes allowed_modes and the IDLE
+// gate, and not the latch.
+TEST_F(RefusalOrderTest, AFaultEntryHookIsSentInAnyModeOnlyWhenItSaysSo) {
     auto hook = from_hook(with_level(request("sim0/dev1", "auto_only")));
     hook.fault_entry_hook = true;
     set_mode(RuntimeMode::MANUAL);
     expect_refused(hook, kPrecondition, kAllowedOnly);
-    hook.passes_allowed_modes = true;
+    hook.sent_in_any_mode = true;
     const auto passed = router.execute_call(hook, providers);
     EXPECT_TRUE(passed.success) << passed.error_message;
     stop.engaged = true;
     expect_refused(hook, kPrecondition, kLatched);
     stop.engaged = false;
-    set_mode(RuntimeMode::IDLE);
+    // IDLE refuses it on arrival and once it has waited.
+    mock->while_waiting_for_session = [this] { set_mode(RuntimeMode::IDLE); };
+    const auto waited = router.execute_call(hook, providers);
+    EXPECT_TRUE(waited.success) << waited.error_message;
+    mock->while_waiting_for_session = nullptr;
+    const auto arrived = router.execute_call(hook, providers);
+    EXPECT_TRUE(arrived.success) << arrived.error_message;
+    hook.sent_in_any_mode = false;
     expect_refused(hook, kPrecondition, kIdle);
 }
 

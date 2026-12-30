@@ -183,7 +183,9 @@ With telemetry on, the same numbers go to InfluxDB with each health snapshot, as
 
 Control-operation guardrails in current runtime:
 
-1. `IDLE` blocks control operations at `CallRouter`.
+1. `IDLE` blocks control operations at `CallRouter`. Exempt are safe-state calls and
+   the hook calls of a change to `FAULT`, except those of a hook with `from: IDLE` or
+   `from: MANUAL` and without `to: FAULT` (#1207).
 2. `AUTO` applies manual-call gating policy (`BLOCK`/`OVERRIDE`).
 3. `FAULT` is primarily a recovery mode; transition constraints apply, but control calls are not globally blocked by `CallRouter`.
 

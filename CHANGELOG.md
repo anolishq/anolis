@@ -266,6 +266,12 @@ commit messages only.
 
 ### Fixed
 
+- A `before_transition` hook on a change from `IDLE` to `FAULT` makes its calls (#1207).
+  The `IDLE` gate refused them, so an output that was on in `IDLE` stayed on, unless an
+  `after_transition` hook turned it off. A hook with `from: IDLE` and without `to: FAULT`
+  may switch something on when leaving `IDLE`, so its calls are still refused there. Such
+  a change now takes as long as its calls, and a hook without a `from` that switches
+  something on now does so from `IDLE` too. A software stop already did both (#1195).
 - A hook call on a change to `FAULT` is no longer refused by its function's
   `min_interval_ms` (#1201). When the output had been written shortly before, by the
   tree or by hand, the call that turns it off was refused and the output stayed on in

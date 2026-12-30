@@ -1,5 +1,6 @@
 """A hook call on an entry into FAULT passes its function's min_interval_ms, and
-its allowed_modes too unless the hook is for leaving IDLE or MANUAL (#1201).
+its allowed_modes too unless the hook is for leaving IDLE or MANUAL (#1201). The
+same calls pass the IDLE gate (#1207).
 
 The provider logs each request before it answers, so its log is the record of
 the calls it received.
@@ -13,6 +14,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 import requests
 
@@ -100,6 +102,8 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         settings = config(provider, script.path, log, unique_port, tmp_path / "data")
         settings["automation"]["mode_transition_hooks"] = hooks
         settings["safety"] = {"on_startup": "leave"}
+        # A provider that is lost stays away for the rest of the test.
+        settings["providers"][0]["restart_policy"]["backoff_ms"] = [600_000] * 3
         whole = f'<root BTCPP_format="4"><BehaviorTree ID="MainTree">{tree}</BehaviorTree></root>'
         (tmp_path / "tree.xml").write_text(whole, encoding="utf-8")
         settings["automation"]["behavior_tree"] = (tmp_path / "tree.xml").as_posix()
@@ -200,3 +204,60 @@ def test_a_clients_and_a_trees_call_right_after_the_hook_are_refused(start: Star
     # The node's own line: the client's refusal is logged as well.
     assert "[CallDeviceNode] Call failed: set_speed may be called once every 60000 ms" in machine.log()
     assert set(machine.speeds()) == {OFF}
+
+
+@pytest.mark.parametrize("by", ["change", "stop"])
+@pytest.mark.parametrize(
+    ("site", "from_mode", "to", "hook_is_made"),
+    [
+        (BEFORE, "*", "FAULT", True),
+        (BEFORE, "IDLE", "FAULT", True),
+        (BEFORE, "*", "*", True),
+        (BEFORE, "IDLE", "*", False),
+        (AFTER, "*", "FAULT", True),
+        (AFTER, "IDLE", "FAULT", True),
+        (AFTER, "*", "*", True),
+        (AFTER, "IDLE", "*", True),  # made in FAULT
+    ],
+)
+@pytest.mark.parametrize(("by_hand", "by_hook"), [(ON, OFF), (OFF, ON)], ids=["off", "on"])
+def test_what_the_hook_sends_from_idle(
+    start: Start, by: str, site: str, from_mode: str, to: str, hook_is_made: bool, by_hand: float, by_hook: float
+) -> None:
+    """A change to FAULT and a stop send the same."""
+    # IDLE refuses the hooks for every change before IDLE -> MANUAL, at the start.
+    machine = start({site: pump(by_hook, from_mode, to, fail_on_error=False)}, {})
+    machine.by_hand(by_hand).raise_for_status()
+    machine.enter("IDLE")
+    before = machine.speeds()
+    machine.make_safe(by)
+    assert machine.speeds()[len(before) :] == ([by_hook] if hook_is_made else []), machine.log()[-2000:]
+
+
+def test_idle_still_refuses_every_other_call(start: Start) -> None:
+    """The same hook, before a change that is not to FAULT, and a client."""
+    machine = start({BEFORE: pump(OFF, to="*", fail_on_error=False)}, {})
+    machine.enter("IDLE")
+    before = machine.speeds()
+    refused = machine.by_hand(ON)
+    assert (refused.status_code, "blocked in IDLE mode" in refused.text) == (409, True), refused.text
+    (failed,) = machine.enter("MANUAL")
+    assert (failed["error"], failed["may_have_run"]) == ("Control operations blocked in IDLE mode", False)
+    assert machine.speeds() == before
+
+
+def test_a_change_from_idle_while_the_provider_is_gone(start: Start) -> None:
+    """FAULT is entered at once, and the reply names the call."""
+    machine = start({BEFORE: pump(OFF)}, {})
+    machine.enter("IDLE")
+    assert machine.fixture.process_info is not None
+    (provider,) = psutil.Process(machine.fixture.process_info.process.pid).children()
+    provider.kill()
+    deadline = time.monotonic() + 15
+    while "crashed" not in machine.log():
+        assert time.monotonic() < deadline, machine.log()[-3000:]
+        time.sleep(0.01)
+    began = time.monotonic()
+    (failed,) = machine.enter("FAULT")
+    assert time.monotonic() - began < 1.0
+    assert "not available" in failed["error"] and failed["may_have_run"] is False, failed
