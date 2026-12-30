@@ -156,6 +156,10 @@ std::vector<std::pair<std::string, registry::FunctionSpec>> actuating_functions_
 
 }  // namespace
 
+bool leaves_for_any_mode(const runtime::ModeTransitionHookConfig &hook) {
+    return hook.to != "FAULT" && (hook.from == "IDLE" || hook.from == "MANUAL");
+}
+
 const registry::FunctionSpec *declared_function(const registry::Inventory &inventory,
                                                 const runtime::ModeTransitionCallConfig &call) {
     const auto *device = inventory.find_device(call.device_handle);
@@ -679,9 +683,6 @@ std::vector<SafeStateController::HookCall> SafeStateController::fault_hook_calls
     // latch. That is one from the mode the stop was pressed in or the mode now,
     // or one whose hooks the latch cut short.
     const auto now = mode_manager_->fault_reading();
-    const auto leaves_for_any_mode = [](const runtime::ModeTransitionHookConfig &hook) {
-        return hook.to != "FAULT" && (hook.from == "IDLE" || hook.from == "MANUAL");
-    };
     const auto left_for_fault = [&](RuntimeMode from, bool after) {
         const auto mode = automation::ModeManager::FaultEntries::index(from);
         return pressed_in == from || now.mode == from ||

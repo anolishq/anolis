@@ -59,8 +59,12 @@ struct CallRequest {
     bool safe_state = false;
     // True for a mode-transition hook call on an entry into FAULT. The e-stop
     // latch refuses it like any other call; the runtime then notes it as not
-    // made (#648). Never set from an HTTP call.
+    // made (#648). Passes min_interval_ms (#1201). Never set from an HTTP call.
     bool fault_entry_hook = false;
+    // True for such a call unless its hook is for leaving IDLE or MANUAL to any
+    // mode. Passes allowed_modes, so an output is turned off whatever the
+    // function allows (#1201). Never set from an HTTP call.
+    bool passes_allowed_modes = false;
     // True only for a software stop's own calls: they go ahead of every other
     // request that waits for the provider (#986). Narrower than `safe_state`, which the startup safe state and
     // re-asserts also set. Never set from an HTTP call.

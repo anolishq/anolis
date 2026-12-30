@@ -1384,8 +1384,10 @@ components:
             Empty means every mode. Enforced: a call in any other mode is
             refused with FAILED_PRECONDITION, whether manual, from the behavior
             tree or from a mode-transition hook. Software-stop and startup
-            safe-state calls are exempt. A runtime without automation judges
-            calls as MANUAL.
+            safe-state calls are exempt, and so are the hook calls of a change
+            to FAULT, except those of a hook with from IDLE or MANUAL that does
+            not name FAULT as its to. A runtime without automation judges calls
+            as MANUAL.
         min_interval_ms:
           type: integer
           minimum: 0
@@ -1393,7 +1395,7 @@ components:
             Minimum milliseconds between dispatched calls to the function; 0
             means none. Enforced: a call that arrives sooner is refused with
             FAILED_PRECONDITION and the time remaining, not deferred.
-            Safe-state calls are exempt.
+            Safe-state calls and the hook calls of a change to FAULT are exempt.
         requires_lease:
           type: boolean
           description: >-

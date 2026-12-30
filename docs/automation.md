@@ -195,19 +195,26 @@ it in `CallRouter`, as the protocol requires (#566). `GET
 
 1. `allowed_modes`: a call in any other mode is refused with
    `FAILED_PRECONDITION`, naming the modes and the current one. This holds for
-   manual calls, the behavior tree and mode-transition hooks alike. Empty means
-   every mode. A runtime without automation has no mode and judges calls as
-   `MANUAL`.
+   manual calls, the behavior tree and mode-transition hooks, but not for most
+   hooks on a change to `FAULT` (see below). Empty means every mode. A runtime
+   without automation has no mode and judges calls as `MANUAL`.
 2. `min_interval_ms`: a call that arrives sooner than this after the last one
    dispatched to that function is refused with `FAILED_PRECONDITION` and the
-   time remaining. It is refused, not deferred: retrying is the caller's
-   decision.
+   time remaining, unless it is exempt (see below). It is refused, not deferred:
+   retrying is the caller's decision.
 3. `requires_lease`: protocol v1 leases are not implemented. Discovery logs a
    WARN naming each function that sets it, and the function is called without a
    lease.
 
 Software-stop and startup safe-state calls are exempt from `allowed_modes` and
-`min_interval_ms`, so the ladder can always drive outputs safe.
+`min_interval_ms`, so the ladder can always drive outputs safe. The hook calls of a
+change to `FAULT` are exempt too (#1201), with one exception: a hook with `from: IDLE`
+or `from: MANUAL` and without `to: FAULT` still has to be allowed by `allowed_modes`.
+Without a declared safe state, a software stop makes the hook calls by the same rule.
+An exempt call still counts: a call of the tree or a client within the interval after
+it is refused, and so is one of a hook of another change. So a `before_transition` hook
+on `FAULT -> MANUAL` that calls the same function vetoes the recovery until the interval
+is over, unless it has `fail_on_error: false`.
 
 ## Runtime Parameters
 
