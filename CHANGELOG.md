@@ -165,11 +165,13 @@ power: it makes no calls, and holds back those of the `FAULT` hooks (#1197).
   (#1106).
 
 **Exports of runs.** A run's record has only `label` now (anolishq/.github#205).
-anolis-telemetry-export 0.2.0 and its `scripts/fetch-run-manifest.py` read only the old
-name, `experiment_label`. With either of them, an export has no label, and its Grafana
-annotation shows the run id. Nothing fails, and the run itself keeps its label. Use
-0.3.0 of both. `install.sh` keeps an exporter that is there already, even if your
-profile pins 0.3.0, so look at the version, and change it if it is older:
+anolis-telemetry-export 0.2.0 and its `scripts/fetch-run-manifest.py` read only the
+old name, `experiment_label`. With either of them, an export has no label, and its
+Grafana annotation shows the run id. Nothing fails, and the run itself keeps its
+label. Use 0.3.0 of both. `install.sh` keeps an exporter that is there already, even
+if your profile pins 0.3.0, so look at the version, and change it if it is older. The
+next commands are for a machine that was installed with `--with-telemetry-export`. The
+second one needs access to PyPI, or give it the wheel from the 0.3.0 release instead.
 
 ```bash
 sudo /opt/anolis/telemetry-export/venv/bin/pip show anolis-telemetry-export
@@ -179,6 +181,9 @@ sudo systemctl try-restart anolis-telemetry-export
 ```
 
 The script is not part of the install: take it from the 0.3.0 tag of its repository.
+0.3.0 also calls the field `label` in the exports it writes, where 0.2.0 wrote
+`experiment_label`: a script or notebook of yours that reads saved exports has to look
+for both.
 
 **At startup:** a config that sets `runtime.startup_timeout_ms` below the sum of its
 providers' `hello_timeout_ms` and `ready_timeout_ms` now logs a warning, and the wait
