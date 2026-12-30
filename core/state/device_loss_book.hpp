@@ -26,6 +26,10 @@
  *   is running is due again, and nothing is due after stop() (#427).
  * While the runtime shuts down no loss is decided and no event is said (#350).
  *
+ * One rule is new (D9, #1165): a device whose re-assert is due or running
+ * holds AUTO back, unless it is latched by a transport loss again, and a
+ * re-arm does not release it.
+ *
  * Threading: every member takes `mutex_`, a leaf. StateCache calls it under
  * its own lock; wait_due() waits on it alone.
  */
@@ -111,9 +115,19 @@ public:
 
     /**
      * @brief MANUAL -> AUTO: release every latched device whose newest edge is
-     *        not a transport loss, and return them, sorted.
+     *        not a transport loss and whose re-assert is neither due nor running
+     *        (D9), and return them, sorted. One whose re-assert is due or
+     *        running stays latched until the operator enters AUTO again.
      */
     std::vector<std::string> rearm();
+
+    /**
+     * @brief The devices that hold AUTO back (D9), sorted: each whose re-assert
+     *        is due or running, unless it is latched with a transport loss as its
+     *        newest edge. Such a device stays latched, so the tree cannot drive
+     *        it, and its re-assert runs as before.
+     */
+    std::vector<std::string> holding_auto_back() const;
 
     /** @brief Take the next device whose re-assert is due, in the order asked. */
     std::optional<std::string> take_due();
@@ -157,6 +171,7 @@ private:
     void apply_return(Record &record, const std::string &handle, Change &change);
     void ask(const std::string &handle, Change &change);
     std::optional<std::string> take_due_locked();
+    bool is_due(const std::string &handle) const;
 
     const Release release_;
     mutable std::mutex mutex_;

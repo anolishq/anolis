@@ -134,13 +134,26 @@ std::vector<std::string> DeviceLossBook::rearm() {
     std::vector<std::string> released;
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto &[handle, record] : records_) {
-        if (record.latched && !record.newest_transport_loss) {
+        if (record.latched && !record.newest_transport_loss && !record.running && !is_due(handle)) {
             record.latched = false;
             released.push_back(handle);
         }
     }
     std::sort(released.begin(), released.end());
     return released;
+}
+
+std::vector<std::string> DeviceLossBook::holding_auto_back() const {
+    std::vector<std::string> out;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto &[handle, record] : records_) {
+        const bool transport_lost = record.latched && record.newest_transport_loss;
+        if ((record.running || is_due(handle)) && !transport_lost) {
+            out.push_back(handle);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 std::optional<std::string> DeviceLossBook::take_due() {
@@ -152,6 +165,10 @@ std::optional<std::string> DeviceLossBook::wait_due() {
     std::unique_lock<std::mutex> lock(mutex_);
     due_changed_.wait(lock, [this] { return stopping_ || !due_.empty(); });
     return take_due_locked();
+}
+
+bool DeviceLossBook::is_due(const std::string &handle) const {
+    return std::find(due_.begin(), due_.end(), handle) != due_.end();
 }
 
 std::optional<std::string> DeviceLossBook::take_due_locked() {
