@@ -142,6 +142,36 @@ Key supervision fields:
 5. `supervision.circuit_open`
 6. `supervision.next_restart_in_ms`
 
+## Watching the runtime
+
+The polls go on when the behavior tree hangs, so to a provider a stalled runtime
+looks like a working one. A provider whose `Hello` says `supports_will: "true"`
+can watch for it (#987). The runtime then sends it a heartbeat every third of
+`controller_loss.heartbeat_timeout_ms`, and only while it makes progress:
+
+- its main loop has turned within `progress_timeout_ms`;
+- in `AUTO`, its tick loop has too. A tick that waits for a provider's reply makes
+  progress for as long as that exchange may take, twice that provider's
+  `timeout_ms`. One that waits for another request to the same provider makes
+  progress for at most the heartbeat timeout.
+
+When no heartbeat has come for the heartbeat timeout, the provider reports the
+loss of its controller in its answer to the next one, and the runtime logs a
+warning. **Nothing else happens: no output changes, and the machine is not made
+safe.** This is the first stage of the
+[controller-loss RFC](rfcs/controller-loss.md), which measures how soon a stall is
+noticed before a provider may act on one.
+
+The runtime logs a warning when it withholds a provider's heartbeats, with the
+loop that is stalled, and a line when they go on. When it stops, it logs how many heartbeats
+each provider answered, the time between two, and how long each part of the
+exchange took.
+
+A heartbeat goes ahead of the polls and calls that wait for the provider, and
+behind a software stop's. One without an answer in time counts towards
+`executor_failures` beside the reads and calls that had none, but heartbeats alone
+never end a session. `controller_loss.policy: disabled` sends the provider none.
+
 ## Building a Provider
 
 Build it on [anolis-provider-sdk](https://github.com/anolishq/anolis-provider-sdk),

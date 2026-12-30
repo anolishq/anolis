@@ -27,6 +27,8 @@
 #include "control/stop_chain.hpp"
 #include "events/event_emitter.hpp"
 #include "http/server.hpp"
+#include "provider/heartbeat_sender.hpp"
+#include "provider/loop_progress.hpp"
 #include "provider/provider_session.hpp"  // Changed to interface
 #include "provider/provider_supervisor.hpp"
 #include "provider/provider_turn.hpp"
@@ -133,6 +135,14 @@ private:
     // Staged initialization helpers
     /** @brief A handle for a provider as configured, not started: at boot and for each restart. */
     std::shared_ptr<provider::ProviderHandle> make_provider(const provider::ProviderConfig &config);
+
+    /** @brief Start each provider's heartbeats (#987), once the main loop is about to turn. */
+    void start_heartbeats();
+    /** @brief End them, and wait for an exchange in progress. */
+    void stop_heartbeats();
+    /** @brief Why the runtime makes no progress now, or nothing when it does (#987). */
+    std::optional<std::string> stalled(std::chrono::milliseconds progress_timeout,
+                                       std::chrono::milliseconds heartbeat_timeout) const;
     bool init_providers(std::chrono::steady_clock::time_point deadline, std::string &error);
     /**
      * @brief Dry-run every config-declared hook / safe-state call against the
@@ -281,6 +291,9 @@ private:
     automation::MissingReports missing_reports_;
 #endif
     std::unique_ptr<provider::ProviderSupervisor> supervisor_;
+    provider::LoopProgress main_progress_;  // the main loop's, for the heartbeat (#987)
+    // One per provider that is to observe the runtime; only while run() loops.
+    std::vector<std::unique_ptr<provider::HeartbeatSender>> heartbeats_;
 
     std::atomic<bool> running_{false};
 };

@@ -57,7 +57,8 @@ ProviderTurn::Held::~Held() {
     }
 }
 
-ProviderTurn::ProviderTurn(std::shared_ptr<const MakingSafe> making_safe) : making_safe_(std::move(making_safe)) {
+ProviderTurn::ProviderTurn(std::shared_ptr<const MakingSafe> making_safe, std::shared_ptr<LoopProgress> tick_progress)
+    : making_safe_(std::move(making_safe)), tick_progress_(std::move(tick_progress)) {
     annotate_create(&tsan_tag_);
 }
 
@@ -72,6 +73,10 @@ void ProviderTurn::hold(const Ticket &ticket) {
 }
 
 ProviderTurn::Held ProviderTurn::take(Priority priority) {
+    LoopProgress *progress = progress_here();
+    if (progress != nullptr) {
+        progress->waits_for_turn();
+    }
     annotate_pre_lock(&tsan_tag_, 0);
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -79,11 +84,18 @@ ProviderTurn::Held ProviderTurn::take(Priority priority) {
         served_cv_.wait(lock, [&] { return is_next(ticket); });
         hold(ticket);
     }
+    if (progress != nullptr) {
+        progress->exchange_begins(std::chrono::milliseconds(exchange_limit_ms_));
+    }
     annotate_post_lock(&tsan_tag_, 0);
     return Held(this);
 }
 
 ProviderTurn::Held ProviderTurn::take_within(std::chrono::milliseconds max_wait) {
+    LoopProgress *progress = progress_here();
+    if (progress != nullptr) {
+        progress->waits_for_turn();
+    }
     annotate_pre_lock(&tsan_tag_, kTryLock);
     bool served = false;
     {
@@ -99,14 +111,23 @@ ProviderTurn::Held ProviderTurn::take_within(std::chrono::milliseconds max_wait)
         }
     }
     if (!served) {
+        if (progress != nullptr) {
+            progress->exchange_ends();
+        }
         annotate_post_lock(&tsan_tag_, kTryLock | kTryLockFailed);
         return Held();
+    }
+    if (progress != nullptr) {
+        progress->exchange_begins(std::chrono::milliseconds(exchange_limit_ms_));
     }
     annotate_post_lock(&tsan_tag_, kTryLock);
     return Held(this);
 }
 
 void ProviderTurn::give_back() {
+    if (LoopProgress *progress = progress_here()) {
+        progress->exchange_ends();
+    }
     annotate_pre_unlock(&tsan_tag_);
     {
         std::lock_guard<std::mutex> lock(mutex_);

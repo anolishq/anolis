@@ -688,6 +688,9 @@ void BTRuntime::tick_loop() {
 
     LOG_INFO("[BTRuntime] Tick loop started (period: " << tick_period.count() << "ms)");
     tick_thread_id_.store(std::this_thread::get_id(), std::memory_order_release);
+    if (progress_ != nullptr) {
+        progress_->watch_this_thread();
+    }
 
     // Which entry to AUTO the current run belongs to, so the loop starts a new
     // run for each (#378), also when the mode left AUTO and came back between
@@ -701,6 +704,10 @@ void BTRuntime::tick_loop() {
     };
 
     while (running_) {
+        if (progress_ != nullptr) {
+            progress_->turned();  // whether or not it ticks (#987)
+        }
+
         // Check if we're in AUTO mode
         if (mode_manager_.current_mode() != RuntimeMode::AUTO) {
             // Not in AUTO mode, skip tick
@@ -900,6 +907,9 @@ void BTRuntime::tick_loop() {
     }
 
     end_lateness_run();
+    if (progress_ != nullptr) {
+        progress_->unwatch();
+    }
     tick_thread_id_.store(std::thread::id{}, std::memory_order_release);
     LOG_INFO("[BTRuntime] Tick loop exiting");
 }

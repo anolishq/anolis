@@ -72,6 +72,8 @@ const std::map<std::string, std::function<json(const RuntimeConfig &)>> &applied
          [](const auto &c) { return c.providers.at(0).ready_timeout_ms; }},
         {"#/$defs/controller_loss/properties/executor_failures",
          [](const auto &c) { return c.providers.at(0).executor_failures; }},
+        {"#/$defs/controller_loss/properties/policy",
+         [](const auto &c) { return c.providers.at(0).controller_loss_policy; }},
         {"#/$defs/restart_policy/properties/enabled",
          [](const auto &c) { return c.providers.at(0).restart_policy.enabled; }},
         {"#/$defs/restart_policy/properties/max_attempts",

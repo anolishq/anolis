@@ -27,6 +27,8 @@ namespace provider {
 namespace {
 // What GetHealth's timeouts are counted under.
 constexpr const char *kHealth = "health";
+// SetWill's and Heartbeat's (#987).
+constexpr const char *kHeartbeat = "heartbeat";
 }  // namespace
 
 ProviderHandle::ProviderHandle(const std::string &provider_id, const std::string &executable_path,
@@ -115,6 +117,9 @@ bool ProviderHandle::start_impl(std::optional<std::chrono::steady_clock::time_po
     handshake.provider_name = hello_response.provider_name();
     handshake.provider_version = hello_response.provider_version();
     handshake.metadata.insert(hello_response.metadata().begin(), hello_response.metadata().end());
+
+    const auto will = handshake.metadata.find("supports_will");
+    supports_will_.store(will != handshake.metadata.end() && will->second == "true", std::memory_order_release);
 
     bool supports_ready = hello_response.metadata().count("supports_wait_ready") &&
                           hello_response.metadata().at("supports_wait_ready") == "true";
@@ -343,6 +348,61 @@ Result<ProviderReport> ProviderHandle::health(std::optional<std::chrono::millise
     return to_provider_report(resp.get_health());
 }
 
+Result<HeartbeatReply> ProviderHandle::controller_exchange(const anolis::deviceprovider::v1::Request &request,
+                                                           anolis::deviceprovider::v1::Response &response,
+                                                           const DispatchCheck &may_dispatch) {
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    std::string message;
+    Trace trace;
+    if (!send_request(request, response, request.request_id(), status, std::nullopt, std::nullopt, &message,
+                      &may_dispatch, &trace, Priority::Heartbeat)) {
+        return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
+    }
+    HeartbeatReply reply;
+    reply.queue_wait = trace.queue_wait;
+    reply.write = trace.write;
+    reply.written_at = trace.written_at;
+    reply.reply =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - trace.written_at);
+    return reply;
+}
+
+Result<HeartbeatReply> ProviderHandle::observe_controller(std::chrono::milliseconds heartbeat_timeout,
+                                                          const DispatchCheck &may_dispatch) {
+    anolis::deviceprovider::v1::Request request;
+    request.set_request_id(next_request_id_.fetch_add(1, std::memory_order_relaxed));
+    auto *will = request.mutable_set_will();
+    // One will per session, so the same one again after a lost reply.
+    will->set_generation(1);
+    will->set_heartbeat_timeout_ms(static_cast<uint32_t>(heartbeat_timeout.count()));
+    will->set_regime(anolis::deviceprovider::v1::REGIME_OBSERVE);
+
+    anolis::deviceprovider::v1::Response response;
+    return controller_exchange(request, response, may_dispatch);
+}
+
+Result<HeartbeatReply> ProviderHandle::heartbeat(const DispatchCheck &may_dispatch) {
+    anolis::deviceprovider::v1::Request request;
+    request.set_request_id(next_request_id_.fetch_add(1, std::memory_order_relaxed));
+    request.mutable_heartbeat();
+
+    anolis::deviceprovider::v1::Response response;
+    auto reply = controller_exchange(request, response, may_dispatch);
+    if (reply && response.heartbeat().has_report()) {
+        const auto &report = response.heartbeat().report();
+        ControllerLoss loss;
+        loss.episode = report.episode();
+        if (report.has_started_at()) {
+            loss.started_at =
+                std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                    std::chrono::seconds(report.started_at().seconds()) +
+                    std::chrono::nanoseconds(report.started_at().nanos())));
+        }
+        reply.value().loss = loss;
+    }
+    return reply;
+}
+
 bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &request,
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
@@ -367,6 +427,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         return failed(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
     }
 
+    const auto asked = std::chrono::steady_clock::now();
     ProviderTurn::Held held;
     if (!lock_wait) {
         held = turn_->take(priority);
@@ -385,6 +446,11 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
     if (!session_healthy_.load(std::memory_order_acquire)) {
         message = "Provider session not healthy";
         return failed(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    }
+
+    if (trace != nullptr) {
+        trace->queue_wait =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - asked);
     }
 
     // The last wait before the send is over, so this is the check that counts.
@@ -445,6 +511,7 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     }
 
     // Send frame
+    const auto write_begins = std::chrono::steady_clock::now();
     if (!process_.client().write_frame(reinterpret_cast<const uint8_t *>(serialized.data()), serialized.size(),
                                        timeout_to_use)) {
         session_healthy_.store(false, std::memory_order_release);
@@ -452,6 +519,8 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     }
     if (trace != nullptr) {
         trace->written = true;  // the provider may act on it from here on (#1131)
+        trace->written_at = std::chrono::steady_clock::now();
+        trace->write = std::chrono::duration_cast<std::chrono::microseconds>(trace->written_at - write_begins);
     }
 
     // Wait for response with request_id validation. On failure it has already
@@ -460,7 +529,8 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     const std::string counted_as = request.has_read_signals() ? "read " + request.read_signals().device_id()
                                    : request.has_call()       ? "call " + request.call().device_id()
                                    : request.has_get_health() ? kHealth
-                                                              : "";
+                                   : request.has_heartbeat() || request.has_set_will() ? kHeartbeat
+                                                                                       : "";
     if (!wait_for_response(response, request_id, timeout_to_use, starting, counted_as, status, message, trace)) {
         return false;
     }
@@ -587,9 +657,16 @@ void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, const st
         trace->no_reply = true;
     }
     overdue_.insert(request_id);
-    int in_a_row = ++timeouts_by_request_[counted_as];
+    // A heartbeat counts only beside a read or a call that was missed too: a
+    // provider is not ended for its heartbeats alone (#987).
+    const bool heartbeat = counted_as == kHeartbeat;
+    int in_a_row = heartbeat ? 0 : ++timeouts_by_request_[counted_as];
     if (counted_as != kHealth) {
-        in_a_row = std::max(in_a_row, ++device_timeouts_);
+        ++device_timeouts_;
+        device_request_missed_ = device_request_missed_ || !heartbeat;
+        if (device_request_missed_) {
+            in_a_row = std::max(in_a_row, device_timeouts_);
+        }
     }
     const bool making_safe = turn_->making_safe();
     if (counted_as.empty() || making_safe || in_a_row >= timeouts_to_end_) {
@@ -603,9 +680,13 @@ void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, const st
 }
 
 void ProviderHandle::answered(const std::string &counted_as) {
+    if (counted_as == kHeartbeat) {
+        return;  // says nothing about the devices (#987)
+    }
     timeouts_by_request_.erase(counted_as);
     if (counted_as != kHealth) {
         device_timeouts_ = 0;
+        device_request_missed_ = false;
     }
 }
 

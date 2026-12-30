@@ -115,6 +115,20 @@ public:
     /** @brief GetHealth, converted; with `max_wait`, waits at most that for a busy session (#411). */
     Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override;
 
+    bool supports_controller_loss() const override { return supports_will_.load(std::memory_order_acquire); }
+    /** @brief Issue `SetWill` for the observe regime (#987). */
+    Result<HeartbeatReply> observe_controller(std::chrono::milliseconds heartbeat_timeout,
+                                              const DispatchCheck &may_dispatch) override;
+    /**
+     * @brief Issue `Heartbeat` (#987).
+     *
+     * One without a reply in time counts towards the requests in a row that end
+     * the session, so heartbeats among them do not make a hung provider take
+     * longer to notice. Heartbeats alone never end it, and a reply resets no
+     * count: a provider can answer heartbeats while its devices are stuck.
+     */
+    Result<HeartbeatReply> heartbeat(const DispatchCheck &may_dispatch) override;
+
 private:
     /**
      * @brief The last error an exchange or a start step recorded, for start()'s own failure.
@@ -135,6 +149,7 @@ private:
 
     ProviderProcess process_;
     std::atomic<bool> session_healthy_{false};
+    std::atomic<bool> supports_will_{false};
     std::atomic<uint32_t> next_request_id_;
     // Who may make the next exchange (#1117): held for each one, and by stop().
     std::shared_ptr<ProviderTurn> turn_;
@@ -147,6 +162,7 @@ private:
     // left out of the inventory, where no stop reaches it.
     std::set<uint64_t> overdue_;
     int device_timeouts_ = 0;
+    bool device_request_missed_ = false;              // one of those was a read or a call, not a heartbeat (#987)
     std::map<std::string, int> timeouts_by_request_;  // "read <device>", "call <device>" or "health"
     const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.
@@ -177,7 +193,16 @@ private:
     struct Trace {
         bool written = false;   // the whole request was written (#1131)
         bool no_reply = false;  // and no reply came in time (#986)
+        // How long each part took (#987).
+        std::chrono::microseconds queue_wait{0};
+        std::chrono::microseconds write{0};
+        std::chrono::steady_clock::time_point written_at;
     };
+
+    /** @brief SetWill's and Heartbeat's exchange, with what it took. */
+    Result<HeartbeatReply> controller_exchange(const anolis::deviceprovider::v1::Request &request,
+                                               anolis::deviceprovider::v1::Response &response,
+                                               const DispatchCheck &may_dispatch);
 
     /**
      * @brief Serialize, send, and validate one ADPP request/response exchange.

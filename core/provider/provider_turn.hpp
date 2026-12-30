@@ -5,9 +5,9 @@
  * @brief One provider's turn: who may make the next exchange (kernel RFC, D6; #1117).
  *
  * Held for one exchange. A software stop's own requests go ahead of every other
- * waiter (#986); an exchange in progress is not interrupted. Otherwise first
- * come, first served: waiters are served in the order they arrived, so polling
- * cannot starve a call.
+ * waiter (#986), and a heartbeat ahead of the rest (#987); an exchange in
+ * progress is not interrupted. Otherwise first come, first served: waiters are served in the order they arrived, so
+ * polling cannot starve a call.
  *
  * Order of locks (D6): the stop lock, then a turn, then state. The kernel's
  * state locks may be taken while a turn is held; no thread waits for a turn
@@ -27,6 +27,8 @@
 #include <set>
 #include <string>
 #include <utility>
+
+#include "provider/loop_progress.hpp"
 
 namespace anolis {
 namespace provider {
@@ -67,7 +69,8 @@ private:
 
 /** @brief Who goes first among those that wait for a provider's turn, the first named first (#986). */
 enum class Priority {
-    Stop,  // a software stop's own calls, and the read after each, which the stop waits for
+    Stop,       // a software stop's own calls, and the read after each, which the stop waits for
+    Heartbeat,  // so that polling cannot starve it (#987)
     Rest,
 };
 
@@ -91,8 +94,14 @@ public:
         ProviderTurn *turn_ = nullptr;
     };
 
-    /** @brief `making_safe` is shared by all of a runtime's turns; without one it is never active. */
-    explicit ProviderTurn(std::shared_ptr<const MakingSafe> making_safe = nullptr);
+    /**
+     * @brief `making_safe` is shared by all of a runtime's turns; without one it is never active.
+     *
+     * `tick_progress` is shared too: the turn tells it when the tick loop's
+     * thread waits for this turn, and holds it (#987).
+     */
+    explicit ProviderTurn(std::shared_ptr<const MakingSafe> making_safe = nullptr,
+                          std::shared_ptr<LoopProgress> tick_progress = nullptr);
     ~ProviderTurn();
     ProviderTurn(const ProviderTurn &) = delete;
     ProviderTurn &operator=(const ProviderTurn &) = delete;
@@ -112,6 +121,9 @@ public:
     /** @brief Whether calls that make the machine safe are being sent, to this provider or another (#986). */
     bool making_safe() const { return making_safe_ != nullptr && making_safe_->active(); }
 
+    /** @brief How long one exchange may take: its write and its reply each have the provider's timeout (#987). */
+    void set_exchange_limit(std::chrono::milliseconds limit) { exchange_limit_ms_ = limit.count(); }
+
     /** @brief How many wait for the turn now, not counting its holder. For tests. */
     std::size_t waiting() const;
 
@@ -128,8 +140,14 @@ private:
     // Leaves the queue as the holder. Under mutex_.
     void hold(const Ticket &ticket);
     void give_back();
+    // The tick loop's progress, when this is its thread; null otherwise.
+    LoopProgress *progress_here() const {
+        return tick_progress_ != nullptr && tick_progress_->on_loop_thread() ? tick_progress_.get() : nullptr;
+    }
 
     const std::shared_ptr<const MakingSafe> making_safe_;
+    const std::shared_ptr<LoopProgress> tick_progress_;
+    std::atomic<std::chrono::milliseconds::rep> exchange_limit_ms_{0};
     mutable std::mutex mutex_;
     std::condition_variable served_cv_;
     std::uint64_t next_ticket_ = 0;
@@ -156,7 +174,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         auto &turn = turns_[provider_id];
         if (!turn) {
-            turn = std::make_shared<ProviderTurn>(making_safe_);
+            turn = std::make_shared<ProviderTurn>(making_safe_, tick_progress_);
         }
         return turn;
     }
@@ -164,7 +182,11 @@ public:
     /** @brief While the result lives, one timeout ends any provider's session (#986). */
     MakingSafe::Scope make_safe() { return MakingSafe::Scope(making_safe_); }
 
+    /** @brief The tick loop's progress, which every turn tells of that loop's exchanges (#987). */
+    const std::shared_ptr<LoopProgress> &tick_progress() const { return tick_progress_; }
+
 private:
+    const std::shared_ptr<LoopProgress> tick_progress_ = std::make_shared<LoopProgress>();
     const std::shared_ptr<MakingSafe> making_safe_ = std::make_shared<MakingSafe>();
     std::mutex mutex_;
     std::map<std::string, std::shared_ptr<ProviderTurn>> turns_;

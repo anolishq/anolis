@@ -127,6 +127,8 @@ add_library(anolis_provider STATIC
     provider/device_codec.cpp
     provider/health_codec.cpp
     provider/provider_turn.cpp
+    provider/loop_progress.cpp
+    provider/heartbeat_sender.cpp
 )
 
 target_include_directories(anolis_provider PUBLIC

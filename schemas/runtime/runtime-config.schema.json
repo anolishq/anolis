@@ -405,9 +405,31 @@
     },
     "controller_loss": {
       "title": "Controller loss",
-      "description": "When the runtime gives up on a provider that does not answer.",
+      "description": "When the runtime gives up on a provider that does not answer, and whether the provider watches for the loss of the runtime.",
       "type": "object",
       "properties": {
+        "policy": {
+          "title": "Controller loss policy",
+          "description": "Whether a provider that supports it watches for the loss of the runtime. With observe, the runtime sends it heartbeats while it makes progress, and the provider reports when none came for heartbeat_timeout_ms; no output changes. With disabled, it gets none.",
+          "type": "string",
+          "enum": [
+            "observe",
+            "disabled"
+          ],
+          "default": "observe"
+        },
+        "heartbeat_timeout_ms": {
+          "title": "Heartbeat timeout",
+          "description": "How long (ms) the provider waits for a heartbeat before it reports the loss of the runtime, at least 300. The runtime sends one every third of it. Unset, three times the provider's timeout_ms.",
+          "type": "integer",
+          "minimum": 300
+        },
+        "progress_timeout_ms": {
+          "title": "Progress timeout",
+          "description": "How long (ms) the main loop, and in AUTO the behavior tree's tick loop, may go without progress before the runtime sends no heartbeat. At least 200, and twice the tick period. Unset, a third of the heartbeat timeout, or that least value if it is longer.",
+          "type": "integer",
+          "minimum": 200
+        },
         "executor_failures": {
           "title": "Missed replies allowed",
           "description": "How many reads and calls in a row, over all its devices or for one device's reads or calls, the provider may leave unanswered for timeout_ms before the runtime ends its session, at least 1. With 1, the first one ends it.",

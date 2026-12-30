@@ -5,7 +5,11 @@
 // "answer" at once, "late:<ms>" after that long, "error:<ms>" with an error
 // after that long, "wrong-id" with a request id it was never sent, "half" with
 // the first half of a frame, and "garbage" with a frame that is no reply.
+// With `--will` it says it supports controller loss (#987), accepts SetWill and
+// answers heartbeats, each with a loss report; `--refuse-will` refuses SetWill,
+// and `--stuck-heartbeats` never answers a heartbeat.
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -65,7 +69,9 @@ void write_response(const anolis::deviceprovider::v1::Response &response) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    const std::vector<std::string> args(argv + 1, argv + argc);
+    const auto given = [&args](const char *name) { return std::find(args.begin(), args.end(), name) != args.end(); };
 #ifdef _WIN32
     // Protobuf framing is binary; text mode can corrupt bytes (e.g., 0x1A EOF).
     _setmode(_fileno(stdin), _O_BINARY);
@@ -114,6 +120,27 @@ int main() {
             hello->set_protocol_version("v1");
             hello->set_provider_name("stalled-read-helper");
             hello->set_provider_version("0.0.1");
+            if (given("--will")) {
+                (*hello->mutable_metadata())["supports_will"] = "true";
+            }
+        } else if (request.has_set_will() && given("--will")) {
+            if (given("--refuse-will") || request.set_will().generation() != 1 ||
+                request.set_will().regime() != anolis::deviceprovider::v1::REGIME_OBSERVE ||
+                request.set_will().calls_size() != 0) {
+                response.mutable_status()->set_code(anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT);
+                response.mutable_status()->set_message("no");
+            } else {
+                response.mutable_set_will();
+            }
+        } else if (request.has_heartbeat() && given("--will")) {
+            if (given("--stuck-heartbeats")) {
+                continue;
+            }
+            auto *beat = response.mutable_heartbeat();
+            beat->set_regime(anolis::deviceprovider::v1::REGIME_OBSERVE);
+            beat->mutable_report()->set_episode(4);
+            beat->mutable_report()->mutable_started_at()->set_seconds(1000);
+            beat->mutable_report()->mutable_started_at()->set_nanos(500000000);
         } else if (request.has_read_signals()) {
             response.mutable_read_signals()->set_device_id(request.read_signals().device_id());
             if (how == "wrong-id") {

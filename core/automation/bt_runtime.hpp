@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // BehaviorTree.CPP includes
@@ -16,6 +17,7 @@
 #include "automation/bt_services.hpp"
 #include "automation/definition_check.hpp"
 #include "automation/tick_lateness.hpp"
+#include "provider/loop_progress.hpp"
 
 // BehaviorTree.CPP forward declarations
 namespace BT {
@@ -211,6 +213,9 @@ public:
         std::function<void(const std::string& locus, const std::string& message, int64_t occurred_at_epoch_ms)>;
     void set_fault_sink(FaultSink sink);
 
+    /** @brief Where the tick loop says that it turns (#987). Set before start(). */
+    void set_progress(std::shared_ptr<provider::LoopProgress> progress) { progress_ = std::move(progress); }
+
     /**
      * @brief What the tick loop does once the root returns SUCCESS or FAILURE (#596).
      *
@@ -333,6 +338,7 @@ private:
     // Event emitter (optional, for error notifications)
     std::shared_ptr<events::EventEmitter> event_emitter_;
     FaultSink fault_sink_;
+    std::shared_ptr<provider::LoopProgress> progress_;  // set_progress(); null when nothing asks
 
     std::atomic<uint64_t> next_event_id_{1};
 };

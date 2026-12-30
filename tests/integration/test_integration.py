@@ -26,6 +26,7 @@ from tests.integration.automation_suite import (
     get_automation_status,
 )
 from tests.integration.concurrency_stress_suite import StressTestRunner
+from tests.integration.controller_loss_suite import CONTROLLER_LOSS_CHECKS, ControllerLossTester
 from tests.integration.core_suite import CORE_CHECKS, CoreFeatureTester
 from tests.integration.device_loss_suite import DEVICE_LOSS_CHECKS, DeviceLossTester
 from tests.integration.estop_suite import (
@@ -102,6 +103,29 @@ def test_device_loss_suite(
     check_fn,
 ) -> None:
     tester = DeviceLossTester(runtime_exe, provider_exe, port=unique_port)
+    try:
+        tester.start_runtime()
+        check_fn(tester)
+    finally:
+        tester.cleanup()
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize(
+    ("_check_name", "check_fn"),
+    CONTROLLER_LOSS_CHECKS,
+    ids=[name for name, _ in CONTROLLER_LOSS_CHECKS],
+)
+def test_controller_loss_suite(
+    runtime_exe: Path,
+    provider_exe: Path,
+    unique_port: int,
+    tmp_path: Path,
+    _check_name: str,
+    check_fn,
+) -> None:
+    tester = ControllerLossTester(runtime_exe, provider_exe, port=unique_port, directory=tmp_path)
     try:
         tester.start_runtime()
         check_fn(tester)

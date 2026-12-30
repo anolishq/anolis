@@ -133,6 +133,17 @@ Controller loss fields:
    `WaitReady` and discovery), while a software stop, a re-assert or a mode
    change's hooks run, and until startup has run its safe state.
    See [Provider Supervision](providers.md#provider-supervision).
+2. `policy` (`observe` or `disabled`, default `observe`): with `observe`, a
+   provider that supports it reports when the runtime's heartbeats stop. No
+   output changes. See [Watching the runtime](providers.md#watching-the-runtime).
+3. `heartbeat_timeout_ms` (int, optional, >= 300, default three times the
+   provider's `timeout_ms`): how long the provider waits for a heartbeat. The
+   runtime sends one every third of it.
+4. `progress_timeout_ms` (int, optional): how long the main loop, or in `AUTO`
+   the tick loop, may go without progress before the runtime sends no heartbeat.
+   At least 200, and at least twice the tick period. The default is a third of
+   the heartbeat timeout, or that least value when it is longer. The schema
+   checks only the 200.
 
 Restart policy fields:
 

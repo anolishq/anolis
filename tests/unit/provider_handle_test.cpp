@@ -812,6 +812,91 @@ TEST_F(ProviderTimeoutTest, HealthRequestsAloneCountToo) {
     handle.stop();
 }
 
+// Heartbeats (#987): the helper supports controller loss with --will.
+class ProviderHeartbeatTest : public ProviderTimeoutTest {
+protected:
+    static std::unique_ptr<anolis::provider::ProviderHandle> handle(std::vector<std::string> args) {
+        return std::make_unique<anolis::provider::ProviderHandle>("stalled", kStalledReadProviderPath, std::move(args),
+                                                                  kTimeoutMs, 1000, 1000, 1000, nullptr, 3);
+    }
+    static bool yes() { return true; }
+};
+
+TEST_F(ProviderHeartbeatTest, OnlyAProviderThatSaysSoSupportsIt) {
+    ASSERT_TRUE(started(handle_));
+    EXPECT_FALSE(handle_.supports_controller_loss());
+    handle_.stop();
+    auto will = handle({"--will"});
+    ASSERT_TRUE(started(*will));
+    EXPECT_TRUE(will->supports_controller_loss());
+    will->stop();
+}
+
+TEST_F(ProviderHeartbeatTest, ObservesAndReportsTheLossOnce) {
+    auto will = handle({"--will"});
+    ASSERT_TRUE(started(*will));
+    const auto observed = will->observe_controller(900ms, yes);
+    ASSERT_TRUE(observed.ok()) << observed.error().message;
+    EXPECT_FALSE(observed.value().loss.has_value());
+    const auto beat = will->heartbeat(yes);
+    ASSERT_TRUE(beat.ok()) << beat.error().message;
+    ASSERT_TRUE(beat.value().loss.has_value());
+    EXPECT_EQ(beat.value().loss->episode, 4u);
+    ASSERT_TRUE(beat.value().loss->started_at.has_value());
+    EXPECT_EQ(beat.value().loss->started_at->time_since_epoch(), std::chrono::milliseconds(1000500));
+    will->stop();
+}
+
+TEST_F(ProviderHeartbeatTest, IsNotSentWhenItsCheckRefusesOnceItHasTheTurn) {
+    auto will = handle({"--will", "--stuck-heartbeats"});
+    ASSERT_TRUE(started(*will));
+    const auto beat = will->heartbeat([] { return false; });
+    ASSERT_FALSE(beat.ok());
+    EXPECT_FALSE(beat.error().may_have_been_written);
+    EXPECT_FALSE(beat.error().no_reply);
+    will->stop();
+}
+
+// A provider that answers everything but heartbeats is as useful as before.
+TEST_F(ProviderHeartbeatTest, MissedHeartbeatsAloneNeverEndTheSession) {
+    auto will = handle({"--will", "--stuck-heartbeats"});
+    ASSERT_TRUE(started(*will));
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+        EXPECT_TRUE(will->is_available()) << "heartbeat " << i;
+    }
+    EXPECT_TRUE(will->read("dev0", {"answer"}).ok());
+    will->stop();
+}
+
+// Or a provider that hangs would take twice as long to notice.
+TEST_F(ProviderHeartbeatTest, AMissedHeartbeatCountsBesideMissedReads) {
+    auto will = handle({"--will", "--stuck-heartbeats"});
+    ASSERT_TRUE(started(*will));
+    EXPECT_TRUE(failed_read(*will, {}).no_reply);
+    EXPECT_TRUE(failed_read(*will, {}).no_reply);
+    EXPECT_TRUE(will->is_available());
+    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_FALSE(will->is_available());
+    will->stop();
+}
+
+// Controller-loss RFC, position 13: a reader that answers heartbeats while a
+// handler is stuck on its bus is still given up.
+TEST_F(ProviderHeartbeatTest, AnsweredHeartbeatsDoNotHideReadsThatAreStuck) {
+    auto will = handle({"--will"});
+    ASSERT_TRUE(started(*will));
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(will->is_available()) << "read " << i;
+        EXPECT_TRUE(failed_read(*will, {}).no_reply);
+        if (i < 2) {
+            EXPECT_TRUE(will->heartbeat(yes).ok());
+        }
+    }
+    EXPECT_FALSE(will->is_available());
+    will->stop();
+}
+
 class ProviderMakingSafeTest : public ProviderTimeoutTest {
 protected:
     anolis::provider::ProviderTurns turns_;

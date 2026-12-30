@@ -613,6 +613,25 @@ bool validate_config(const RuntimeConfig &config, std::string &error) {
             error = "Provider '" + provider.id + "' controller_loss.executor_failures must be >= 1";
             return false;
         }
+        if (provider.controller_loss_policy != "observe" && provider.controller_loss_policy != "disabled") {
+            error = "Provider '" + provider.id + "' controller_loss.policy must be 'observe' or 'disabled', not '" +
+                    provider.controller_loss_policy + "'";
+            return false;
+        }
+        if (provider.heartbeat_timeout_ms && *provider.heartbeat_timeout_ms < 300) {
+            error = "Provider '" + provider.id + "' controller_loss.heartbeat_timeout_ms must be >= 300";
+            return false;
+        }
+        if (provider.progress_timeout_ms) {
+            const int least = provider::least_progress_timeout_ms(tick_period_ms(config));
+            if (*provider.progress_timeout_ms < least) {
+                error = std::format(
+                    "Provider '{}' controller_loss.progress_timeout_ms must be >= {}, twice the period of the slower "
+                    "of the main loop and the tick loop",
+                    provider.id, least);
+                return false;
+            }
+        }
 
         // Validate restart policy
         if (provider.restart_policy.enabled) {
@@ -1063,9 +1082,19 @@ bool load_config(const std::string &config_path, RuntimeConfig &config, std::str
                     if (!ensure_mapping(loss, provider_path + ".controller_loss", error)) {
                         return false;
                     }
-                    warn_unknown_keys(loss, provider_path + ".controller_loss", {"executor_failures"});
+                    warn_unknown_keys(loss, provider_path + ".controller_loss",
+                                      {"policy", "executor_failures", "heartbeat_timeout_ms", "progress_timeout_ms"});
                     if (loss["executor_failures"]) {
                         provider.executor_failures = loss["executor_failures"].as<int>();
+                    }
+                    if (loss["policy"]) {
+                        provider.controller_loss_policy = loss["policy"].as<std::string>();
+                    }
+                    if (loss["heartbeat_timeout_ms"]) {
+                        provider.heartbeat_timeout_ms = loss["heartbeat_timeout_ms"].as<int>();
+                    }
+                    if (loss["progress_timeout_ms"]) {
+                        provider.progress_timeout_ms = loss["progress_timeout_ms"].as<int>();
                     }
                 }
 
