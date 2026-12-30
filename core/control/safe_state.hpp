@@ -255,16 +255,18 @@ struct StartupSafeStateReport {
  *
  * Threading: `is_engaged()` and `stops()` are lock-free. There is one lock,
  * `mutex_`. It guards the latch's metadata and whose turn it is to make a stop's
- * calls. It is held for moments only: never over a call, a wait for the disk or a
- * change of mode. So whoever sets the latch, counts a stop, or reads the status
- * waits for no provider.
+ * calls. It is held for moments only: never over a call or a change of mode, nor
+ * over a wait for the disk once start_latch_writer() has its thread. So whoever
+ * sets the latch, counts a stop, or reads the status waits for no provider.
+ * Without that thread a hold() or a clear() writes the latch under the lock.
  *
- * - trigger() latches and counts under the lock, then waits for its turn
- *   (`calls_running_`). It has the turn, and no lock, from its save to its FAULT
- *   entry, so two stops never mix their calls.
+ * - trigger() latches and counts under the lock, then waits for its turn. Turns
+ *   go in the order the stops came. It has the turn, and no lock, from its save
+ *   to its FAULT entry, so two stops never mix their calls, and the latch on disk
+ *   ends as the newest one's.
  * - hold() latches and counts under the lock, and enters FAULT without it. It
  *   makes no calls and takes no turn.
- * - clear() waits until no stop has calls left to make (`stops_with_calls_`), then
+ * - clear() waits until every turn taken has ended, then
  *   decides and releases the latch under the same lock, so no stop comes between.
  * - reassert_for() and drive_safe_state() take neither, but for the report.
  *
@@ -504,9 +506,9 @@ private:
     // The thread running trigger()'s FAULT entry; empty otherwise.
     std::atomic<std::thread::id> fault_entry_thread_{};
     mutable std::mutex mutex_;                                 // see the class comment
-    std::condition_variable calls_changed_;                    // with mutex_: the two below changed
-    int stops_with_calls_ = 0;                                 // trigger()s not yet done; guarded by mutex_
-    bool calls_running_ = false;                               // one of them has its turn; guarded by mutex_
+    std::condition_variable turn_ended_;                       // with mutex_
+    std::uint64_t turns_taken_ = 0;                            // one for each trigger(); guarded by mutex_
+    std::uint64_t turns_ended_ = 0;                            // also the number of the turn now; guarded by mutex_
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_

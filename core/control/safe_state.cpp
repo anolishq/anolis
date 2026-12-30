@@ -999,9 +999,9 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     latched_at_ms_ = latched_at;
     reset_restored_reason();
     stop_step("the log", [&] { LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason))); });
-    ++stops_with_calls_;
-    calls_changed_.wait(lock, [this] { return !calls_running_; });
-    calls_running_ = true;
+    // In the order they came, so the newest is the last to save the latch.
+    const auto turn_no = turns_taken_++;
+    turn_ended_.wait(lock, [&] { return turns_ended_ == turn_no; });
     lock.unlock();
     // However this returns, the next stop gets its turn, and a clear its end.
     struct Turn {
@@ -1012,10 +1012,9 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         ~Turn() {
             {
                 std::lock_guard<std::mutex> done(controller.mutex_);
-                controller.calls_running_ = false;
-                --controller.stops_with_calls_;
+                ++controller.turns_ended_;
             }
-            controller.calls_changed_.notify_all();
+            controller.turn_ended_.notify_all();
         }
     } const turn(*this);
 
@@ -1131,7 +1130,7 @@ std::optional<std::string> SafeStateController::clear(const std::optional<StopMa
     std::unique_lock<std::mutex> lock(mutex_);
     // Nor before every stop that has come has made its calls: a clear between
     // two of them would let others in (kernel RFC, K3).
-    calls_changed_.wait(lock, [this] { return stops_with_calls_ == 0; });
+    turn_ended_.wait(lock, [this] { return turns_ended_ == turns_taken_; });
     if (clear_guard_) {
         if (auto refusal = clear_guard_()) {
             return refuse(std::move(*refusal));

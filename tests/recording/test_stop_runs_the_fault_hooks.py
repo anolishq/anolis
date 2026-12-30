@@ -569,6 +569,19 @@ def test_a_press_during_a_providers_restart_and_one_after(start: Start) -> None:
     assert (machine.received("rig"), machine.received()) == (["pump0/set_speed"], BOTH * 2)
 
 
+def test_a_provider_that_restarts_during_a_press_gets_its_call(start: Start) -> None:
+    """While the press waits for the other provider."""
+    machine = start({"before_transition": hook(PUMP, RIG_PUMP)}, restart_after_ms=100)
+    machine.spoil("rig2/pump0", "set_speed", SILENT)
+    press = machine.press()
+    machine.until("the call that hangs", lambda: machine.received() != [])
+    machine.process("rig").kill()
+    machine.until("the restart", lambda: "Provider rig restarted and devices rediscovered" in machine.log())
+    assert press.is_alive(), "control: the press had ended"
+    assert [entry["device_handle"] for entry in press.done()["failed_actions"]] == ["rig2/pump0"]
+    assert machine.received("rig") == ["pump0/set_speed"]
+
+
 def test_no_hook_that_matches_is_said_in_the_log(start: Start) -> None:
     machine = start({"after_transition": hook(HEATER, PUMP, from_mode="IDLE", to="*")})
     before = len(machine.received())  # from leaving IDLE at the start

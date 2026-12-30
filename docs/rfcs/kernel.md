@@ -205,11 +205,12 @@ Equal counts are strong evidence that the two agree, not a proof. Device loss
 and a second provider are added as that code lands. The gap between check and
 send is covered by tests, not by this.
 
-### D6. Three locks, and the host brings the threads. Proposed
+### D6. Four locks, and the host brings the threads. Proposed
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop, a turn too | the calls of one stop, from its save to its FAULT entry. The latch and the count come before it, and a hold never takes it (#1197) | first |
+| Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never takes it (#1197) | first |
+| Latch | reading or changing the latch, its time, the count of stops and who has the stop turn; for a clear or a hold also queueing its erase or save (#910) | for a moment, before or inside the stop turn, and never while waiting for it. Never across an exchange, a mode transition or a write to disk |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 

@@ -1851,9 +1851,9 @@ protected:
             });
     }
 
-    std::future<control::EstopResult> press() {
+    std::future<control::EstopResult> press(const std::string& reason = "test") {
         const auto before = controller->stops();
-        auto stop = std::async(std::launch::async, [this] { return controller->trigger("test"); });
+        auto stop = std::async(std::launch::async, [this, reason] { return controller->trigger(reason); });
         EXPECT_TRUE(soon([&] { return controller->stops() > before; })) << "the stop was not counted at once";
         return stop;
     }
@@ -1935,6 +1935,43 @@ TEST_F(EstopThatWaitsTest, TwoStopsDoNotMixTheirCalls) {
     first.get();
     second.get();
     EXPECT_EQ(got, (std::vector<std::string>{"relay0", "motor0", "relay0", "motor0"}));
+}
+
+// The latch on disk ends as the newest press's, as the status shows it. Between two
+// turns it is that of the press before, which latches a restart as well.
+TEST_F(EstopThatWaitsTest, WaitingStopsSaveTheLatchInTheOrderTheyCame) {
+    const auto dir = std::filesystem::path(::testing::TempDir()) / "anolis-1197-waiting-stops";
+    std::filesystem::remove_all(dir);
+    std::atomic<int> failures{0};
+    controller->attach_latch_store(std::make_unique<control::LatchStore>(
+        dir, "cfg", [&](const std::filesystem::path&, bool) { return failures == 0 || failures-- == 0; }));
+    controller->start_latch_writer();
+    const auto on_disk = [&] { return control::LatchStore(dir, "cfg").load(); };
+    for (int round = 0; round < 10; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            let_go = false;
+            got.clear();
+        }
+        std::vector<std::future<control::EstopResult>> stops;
+        stops.push_back(press("press 0"));
+        wait_for_the_first_call();
+        for (int i = 1; i < 5; ++i) {
+            stops.push_back(press("press " + std::to_string(i)));
+        }
+        EXPECT_THAT(on_disk().detail, HasSubstr("press 0")) << "what a crash now would leave";
+        // One of those that wait cannot save. Later ones do so all the same.
+        failures = round % 2;
+        go_on();
+        for (auto& stop : stops) {
+            stop.get();
+        }
+        const auto file = on_disk();
+        EXPECT_THAT(file.detail, HasSubstr("press 4"));
+        EXPECT_EQ(file.latched_at_epoch_ms, controller->capability().latched_at_epoch_ms);
+        EXPECT_EQ(controller->clear(), std::nullopt);
+    }
+    controller.reset();
 }
 
 // Not only for the one that makes its calls now. Many clears wait, as any of them
