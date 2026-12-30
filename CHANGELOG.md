@@ -300,7 +300,9 @@ commit messages only.
   repeat, and hook calls that failed are in `failed_actions`. A press takes longer if
   such a device is really gone. A safe state that makes every call of the hooks, in
   their order for each device, sends what it sent before, without the hook calls that
-  only read. The startup log names where a hook and the safe state differ.
+  only read. The startup log names a function that both call with different arguments, and
+  a device whose same calls stand in a different order. A lost device that the safe state
+  covers is still not called (#679).
 - An internal error during one call of a software stop no longer keeps the calls after it
   from being made (#1195). With a declared safe state the press also got a `500`, and the
   stop did not enter `FAULT`. The call is now listed as failed with

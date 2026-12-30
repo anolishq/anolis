@@ -577,7 +577,8 @@ the same in both cases, so check the outputs.
 
 ### A safe state and FAULT hooks
 
-A stop does at least what a change to `FAULT` does (#1198). On an automation machine
+A stop does at least what a change to `FAULT` does (#1198), with one exception: a lost
+device that the safe state covers. On an automation machine
 whose `safety.safe_state` drives outputs, it makes its calls in this order:
 
 1. **The safe state's calls**, all of them. No hook delays them or keeps one from being
@@ -597,7 +598,10 @@ device, not between devices.**
 
 A device gets no extra call when the safe state covers its hooks: every call that a
 change to `FAULT` sends it stands in the safe state's calls for it, in the same order.
-Others may stand between them. Two calls are the same when they go to the same function
+Others may stand between them, so do not let one of those undo what the hook set before.
+The same call twice in a row counts once. With `zero_is_safe` the runtime picks the order
+of a device's zeros; if the startup log names the device, put the hook's calls in the
+order of the safe state, or declare `setpoints` or `hooks` instead. Two calls are the same when they go to the same function
 with the same arguments, where `0` is `0.0`. An argument that only one of the two gives
 makes them differ. The order counts because a board can ignore an output in the wrong
 mode.
@@ -621,6 +625,10 @@ nothing else to do.
   turns it off again. If a call to that provider is not answered before the safe state
   is sent again, the provider is given up and the device stays as the hook left it.
   `safe_state_achieved` is `false` then.
+- **A lost device that the safe state covers is not called** (#679). Its return sends the
+  safe state. If only its reads fail, its calls can still work, and an output on it stays
+  on: a change to `FAULT` turns that off and a stop does not. The reply names the device as
+  "not called", so check it on the machine.
 - **A device that is really gone makes a press longer**, if a hook does something else
   on it than the safe state. A safe state alone does not call a lost device (#679), but
   the hooks' calls and the safe state's after them are tried. With boards that answered

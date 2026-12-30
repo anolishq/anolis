@@ -310,14 +310,15 @@ public:
      * @brief Engage the latch, run the safe-state ladder, and (if automation) drive FAULT.
      *
      * On an automation machine a stop does at least what a change to FAULT does
-     * (#1198). After the plan's calls it makes those of the `-> FAULT` hooks: for
-     * a device where the hooks do something that the plan does not, their whole
-     * sequence and then the plan's calls for that device again; then for the
-     * devices only the hooks name; then the same for lost devices. FAULT is
-     * entered last. That is so in any mode, FAULT included: the latch holds the
-     * hooks of another change to FAULT that is under way, so without this their
-     * outputs would stay on (#1195). The latch refuses every other hook that
-     * actuates, on this FAULT entry and later ones.
+     * (#1198), except on a lost device that the plan covers (#679). After the
+     * plan's calls it makes those of the `-> FAULT` hooks: for a device where
+     * the hooks do something that the plan does not, their whole sequence and
+     * then the plan's calls for that device again; then for the devices only the
+     * hooks name; then the same for lost devices. FAULT is entered last. That is
+     * so in any mode, FAULT included: the latch holds the hooks of another
+     * change to FAULT that is under way, so without this their outputs would
+     * stay on (#1195). The latch refuses every other hook that actuates, on this
+     * FAULT entry and later ones.
      */
     EstopResult trigger(const std::string &reason);
 
