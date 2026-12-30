@@ -490,15 +490,26 @@ one is enough:
   used twice has two nodes.
 
 A success sets back both counts it belongs to, and a new `AUTO` run starts from
-zero. An output that fails now and then but works in between stays in `AUTO`.
+zero. An output that fails now and then but works in between stays in `AUTO`. How
+far apart the failures are does not matter: a node that runs once an hour is at the
+limit after three hours without a success.
 
-**Give each output its own `CallDevice`.** One node that writes several outputs in
-turn, with such a function, reaches neither count when one of them always fails.
+**Catching a failure does not keep the machine in `AUTO`.** A `Fallback`, a
+`ForceSuccess` or a `Retry` keeps the tree going, and the call still counts. A
+`Fallback` whose first way never works ends in `FAULT`, even though the second one
+does.
+
+**Give each output one `CallDevice`.** One node that writes several outputs in
+turn, with such a function, can miss both counts when one of them always fails. Two
+nodes that write the same output within the function's `min_interval_ms` end in
+`FAULT`, as the second is refused each time.
 
 The log line of each failed call has both counts, the node and the arguments, and
-so has `last_error` in `GET /v0/automation/status` after the `FAULT`. Arguments
-over 160 bytes are cut. `call_failures` there has only the first count, so it can
-say 1 when a node has ended the run.
+`last_error` in `GET /v0/automation/status` has the one that was reached, the node
+and the arguments after the `FAULT`. So do not put a secret in an argument. Arguments
+over 160 bytes are cut there, but the error text that follows can quote them in full.
+`call_failures` has only the first count, so it can say 1 when a node has ended the
+run.
 
 ### Underscore attributes
 

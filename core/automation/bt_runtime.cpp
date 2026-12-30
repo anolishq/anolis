@@ -362,18 +362,23 @@ std::string sent_nothing_writes(const BT::Tree &tree) {
 }
 
 // Which node made a failed call, and with what, for the log and the fault
-// reason. The arguments are cut at a character, since a tree can send any text.
+// reason. A tree can send any text, so the arguments are cut at a character and
+// kept on one line.
 std::string made_by(const DeviceCallOutcome &outcome) {
     constexpr size_t kShown = 160;
-    if (outcome.args.size() <= kShown) {
-        return "node " + outcome.node + (outcome.args.empty() ? "" : ", args " + outcome.args);
+    if (outcome.args.empty()) {
+        return "node " + outcome.node;
     }
-    size_t cut = kShown;
-    while (cut > 0 && (static_cast<unsigned char>(outcome.args[cut]) & 0xC0) == 0x80) {
+    size_t cut = std::min(outcome.args.size(), kShown);
+    while (cut < outcome.args.size() && cut > 0 && (static_cast<unsigned char>(outcome.args[cut]) & 0xC0) == 0x80) {
         --cut;
     }
-    return std::format("node {}, args {}... ({} bytes)", outcome.node, outcome.args.substr(0, cut),
-                       outcome.args.size());
+    std::string shown = outcome.args.substr(0, cut);
+    std::replace_if(shown.begin(), shown.end(), [](unsigned char c) { return c < 0x20 || c == 0x7F; }, ' ');
+    if (cut < outcome.args.size()) {
+        shown += std::format("... ({} bytes)", outcome.args.size());
+    }
+    return std::format("node {}, args {}", outcome.node, shown);
 }
 
 }  // namespace
@@ -455,8 +460,8 @@ std::string BTRuntime::record_call_result(const DeviceCallOutcome &outcome) {
     }
     const auto count = consecutive < limit ? at_node : consecutive;
     const std::string times = count == 1 ? "once" : std::format("{} times in a row", count);
-    return std::format("automation call {} {} failed {}{} ({}); last error: {}", device_handle, function, times,
-                       consecutive < limit ? " at one node" : "", by, error);
+    return std::format("automation call {} {} failed {}{}; last error: {}", device_handle, function, times,
+                       consecutive < limit ? " at " + by : " (" + by + ")", error);
 }
 
 bool BTRuntime::on_tick_thread() const {

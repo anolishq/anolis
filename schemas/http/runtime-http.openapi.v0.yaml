@@ -1972,8 +1972,8 @@ components:
             reports "failed" (execution_reason "engine_fault"), moves the
             runtime to FAULT and emits an automation_fault event, and so does
             automation.max_consecutive_call_failures failed calls in a row, of
-            one device and function (see call_failures) or at one CallDevice
-            node. A definition
+            one device and function (see call_failures) or of one call node
+            of the definition. A definition
             that fails to load is not a status either: the runtime does not
             start.
         execution_reason:
@@ -2198,8 +2198,9 @@ components:
             Failures in a row so far of this device and function, whichever
             node made the calls. A success resets it to 0 and keeps last_error.
             At automation.max_consecutive_call_failures (default 3) the runtime
-            enters FAULT. It also does when one CallDevice node reaches that
-            limit while other nodes' calls of the same function work: this
+            enters FAULT. It also does when one call node of the definition
+            reaches that limit while other nodes' calls of the same function
+            work: this
             count can then be 1, and the status's last_error names the node.
         last_error:
           type: string

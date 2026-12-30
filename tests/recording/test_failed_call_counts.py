@@ -128,7 +128,7 @@ def test_a_node_that_always_fails_ends_in_fault(run: Callable[[str], Machine], n
     machine.wait("FAULT", lambda: machine.mode() == "FAULT")
     assert len(machine.failures()) == 3, machine.failures()
     status = machine.status()
-    assert "heater0 pick failed 3 times in a row at one node (node " in status["last_error"], status["last_error"]
+    assert "heater0 pick failed 3 times in a row at node " in status["last_error"], status["last_error"]
     assert "Broken" in status["last_error"]
     # The other node's calls work, so the count by device and function does not get there.
     (entry,) = status["call_failures"]

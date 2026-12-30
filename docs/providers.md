@@ -191,7 +191,8 @@ function:
   ([automation](automation.md#failed-calls)).
 - **The software stop's zero** (`safety.safe_state.zero_is_safe`) sends 0 for every
   required number, the index too. That is refused, or it drives only the output
-  with index 0.
+  with index 0. A function that also requires a boolean or a text, such as
+  `set_relay`, gets no zero at all.
 - **The software stop's coverage** also goes by device and function. A setpoint or
   hook for relay 1 counts for the whole function: relay 2 is not listed as
   uncovered, and the stop can report `safe_state_achieved: true` while relay 2 is

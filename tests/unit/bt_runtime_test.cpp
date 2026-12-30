@@ -1278,7 +1278,7 @@ TEST(BTRuntimeTest, FailuresAtOneNodeAddUpWhileAnotherNodesCallsWork) {
     ASSERT_EQ(1U, runtime.status().call_failures.size()) << "one entry for a device and function, as before";
     EXPECT_EQ(0U, runtime.status().call_failures[0].consecutive_failures);
     EXPECT_EQ(
-        "automation call sim0/t set_relay failed 3 times in a row at one node (node Write3, args c); last error: "
+        "automation call sim0/t set_relay failed 3 times in a row at node Write3, args c; last error: "
         "refused",
         fails(3, "c"));
     EXPECT_EQ(1U, runtime.status().call_failures[0].consecutive_failures);
@@ -1295,8 +1295,8 @@ TEST(BTRuntimeTest, FailuresAtOneNodeAddUpWhileAnotherNodesCallsWork) {
     EXPECT_NE("", fails(6, "x"));
 }
 
-// anolis#1177: a tree can send any text, so what is shown of it is bounded and
-// never ends inside a character.
+// anolis#1177: a tree can send any text, so what is shown of it is bounded,
+// never ends inside a character and stays on one line.
 TEST(BTRuntimeTest, AFaultReasonShowsLongArgumentsCut) {
     using namespace anolis::automation;
     anolis::registry::DeviceRegistry registry;
@@ -1315,6 +1315,8 @@ TEST(BTRuntimeTest, AFaultReasonShowsLongArgumentsCut) {
     EXPECT_EQ("automation call d f failed once (node Write1, args " + start + "... (100161 bytes)); last error: no",
               reason(start + "\u00e9" + std::string(100000, 'y')));
     EXPECT_EQ("automation call d f failed 2 times in a row (node Write1); last error: no", reason(""));
+    EXPECT_EQ("automation call d f failed 3 times in a row (node Write1, args {  \"a\": 1 [31m}); last error: no",
+              reason("{\n\t\"a\": 1\x1b[31m}"));
 }
 
 namespace {
