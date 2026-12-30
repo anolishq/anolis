@@ -35,11 +35,11 @@ Something is refused, or reads differently:
   uninstall that would delete recorded data (#1155).
 - `execution_reason` is `engine_fault` where it was `terminal_failure` (#575).
 
-**Upgrading.** `install.sh` checks the config the machine will run. If 0.21.0
-refuses it, the install fails, says what to fix and puts the previous version back.
-It does not check the project's other variants. For those, and for an upgrade made
-any other way, run the new runtime's check on the machine first, with the installed
-API token in its environment:
+**Upgrading.** `install.sh` checks the config the machine will run. If 0.21.0 refuses
+it, the install fails, says what to fix and puts the previous version back. It does not
+check the project's other variants. For those, and for an upgrade made any other way,
+run the new runtime's check on the machine first, with the installed API token in its
+environment:
 
 ```bash
 sudo sh -c 'set -a; . /etc/anolis/runtime.env; <new anolis-runtime> --check-config <file>'
@@ -54,8 +54,8 @@ The check loads the behavior tree too. To go back, run `install.sh --rollback`.
 2. **`FAULT` hooks against `safety.safe_state`.** A stop now does what either of them
    does. If a hook switches off something your safe state leaves running on purpose,
    take it out of the hook.
-3. **Hooks without a `to`**, or with `"*"`. They run on a change to `FAULT` as well.
-   One that switches something on when leaving `MANUAL` needs `to: AUTO`.
+3. **Hooks without a `to`**, or with `"*"`. They run on a change to `FAULT` as well. One
+   that switches something on when leaving `MANUAL` needs `to: AUTO`.
 
 **A call can be carried out more than once after a timeout.** The runtime gave a
 provider up after one reply that did not come within `timeout_ms`. It now does so after
@@ -66,18 +66,25 @@ once. For a call that is not safe to repeat, set the provider's `timeout_ms` lon
 the call takes, or `controller_loss.executor_failures: 1` to have the old rule back. A
 pump that one call starts and another stops is not affected in this way.
 
-**A provider that hangs is noticed later.** At the default `timeout_ms` of 5 s, a tree
-whose provider stops answering reaches `FAULT` after 15 s, where it took 5 s. Until then
-the outputs of that provider stay as they are, a heater included, and its calls hold up
-the tree. A lower `timeout_ms` shortens that. So does `executor_failures: 1`, at the
-price of a restart, or of a provider that stays down, after one slow reply.
+**A provider that hangs is noticed later.** At the default `timeout_ms` of 5 s, the
+runtime gives it up after 15 s, where it took 5 s. A tree that calls the provider all
+the time reaches `FAULT` then. If the tree has nothing to send meanwhile, the runtime
+restarts the provider and can stay in `AUTO`. Until then the outputs of that provider
+stay as they are, a heater included, unless the board has a watchdog of its own that
+switches them off. The tree waits on each of its calls to it.
+
+A lower `timeout_ms` shortens that time. `executor_failures: 1` does too, but then one
+slow reply is enough: in a test with a `timeout_ms` of 2 s, a single reply that took 2.6
+s ended in `FAULT`, and with the default the machine stayed in `AUTO`.
 
 **What a software stop does differently:**
 
 - **Its calls go first.** They no longer wait behind the polls and the calls of the tree
   and other clients (#986). With a simulated provider that takes 100 ms for each request
   and six clients that read without a pause, a stop of three calls took 1.1 s, and 4.8 s
-  in 0.20.0. A request in progress is still finished first.
+  in 0.20.0. A request in progress is still finished first. During a stop, one
+  unanswered request is enough to give a provider up, as in 0.20.0, so that the others
+  get their calls.
 - **With automation on, it also makes the calls of your `FAULT` hooks**, for each device
   where they do something that the safe state does not, and then the safe state's calls
   for that device again (#1198). In 0.20.0 an output that only a hook turns off stayed
@@ -92,8 +99,9 @@ price of a restart, or of a provider that stays down, after one slow reply.
   called, and costs no time.
 - **What was asked for before a stop no longer acts after the clear** (#1196). A waiting
   call, a change to `AUTO`, one from `FAULT` or `IDLE` to `MANUAL`, or a parameter is
-  refused with `409`. Send it
-  again if it is still wanted.
+  refused with `409`. Send it again if it is still wanted.
+- **A clear is refused with `409` if another stop came after it** (#910, #1196). Check
+  why that stop came, make the machine safe, then clear again.
 
 A software stop still does not replace a wired one. If a provider goes down during a
 stop, send the stop again once it is back. A device whose readings fail is taken for
@@ -119,26 +127,30 @@ power: it makes no calls, and holds back those of the `FAULT` hooks (#1197).
 
 - A YAML merge key (`<<`) in a runtime config (#1096). 0.20.0 loaded such a config and
   left the merged settings at their defaults, in `safety` too. Write the keys out.
-- `now_ms` on `PeriodicPulseWindow`, `RequestedPulseWindow` or
-  `EmitOnChangeOrInterval` in a behavior tree, also `now_ms=""` (#817). Groot2 can have
-  written it. Remove the attribute.
+- `now_ms` on `PeriodicPulseWindow`, `RequestedPulseWindow` or `EmitOnChangeOrInterval`
+  in a behavior tree, also `now_ms=""` (#817). Groot2 can have written it. Remove the
+  attribute.
 - Run `params` and marker payloads nested deeper than 64 levels (#1182).
-- `install.sh --project` and `--stage` stop on a `runtime_profiles` entry that names no
-  file in `config/`, or that they cannot read (#1047). 0.20.0 could leave such a file
-  out without a word.
-- `install.sh --uninstall` stops when it finds runs or a latched stop under the prefix
-  but outside `<prefix>/anolis-data` (#1155). 0.20.0 deleted them. Move them away first.
+- `install.sh --project` and `--stage` now put every file that `runtime_profiles` names
+  into the bundle, and check it (#1047). So they can stop on a variant that 0.20.0 left
+  out without a word. They also stop on an entry that names no file in `config/`, is
+  there twice, cannot be read as a plain `<key>: config/<file>` line, or names a file
+  that differs from the one with the same name in `config/`.
+- `install.sh --uninstall` stops when it finds recorded data under the prefix but
+  outside `<prefix>/anolis-data` (#1155). 0.20.0 deleted it. Move it away first. That is
+  a run or a latched stop anywhere, and any file at all in a `runtime.data_dir` of your
+  own there. It also stops when it cannot read `runtime.data_dir` in `runtime.yaml`, or
+  finds it empty or null: write the line plainly, or move that file out of the prefix.
 
 **Clients, dashboards and trees:**
 
-- `execution_reason` in `GET /v0/automation/status` is `engine_fault` when
-  a tick throws or calls keep failing (#575). It was `terminal_failure`, which now means
-  only that the tree itself ended in failure.
-- New keys in replies: `results` and `may_have_run` in `POST /v0/call`,
-  `failed_actions` in `POST /v0/mode` and `POST /v0/estop`, `preflight` and
-  `tick_lateness` in the automation status, `stale_after_ms` and `poll_hint_hz` in the
-  capabilities. A client that validates replies against an older OpenAPI file refuses
-  them.
+- `execution_reason` in `GET /v0/automation/status` is `engine_fault` when a tick throws
+  or calls keep failing (#575). It was `terminal_failure`, which now means only that the
+  tree itself ended in failure.
+- New keys in replies: `results` and `may_have_run` in `POST /v0/call`, `failed_actions`
+  in `POST /v0/mode` and `POST /v0/estop`, `preflight` and `tick_lateness` in the
+  automation status, `stale_after_ms` and `poll_hint_hz` in the capabilities. A client
+  that validates replies against an older OpenAPI file refuses them.
 - **Read `failed_actions` after a stop or a change to `FAULT`.** It names the hook calls
   that did not work. An empty list does not show that the outputs are off.
 - **When a call fails, look at `may_have_run` before you send it again.** `true` means
@@ -147,6 +159,8 @@ power: it makes no calls, and holds back those of the `FAULT` hooks (#1197).
   ran function 1.
 - In InfluxDB, a name that ends in a backslash is now stored, with an `_` after it, and
   other backslashes are stored once, not twice (#1029).
+- With telemetry on, there is a new InfluxDB measurement, `anolis_automation_health`
+  (#1106).
 
 **At startup:** a config that sets `runtime.startup_timeout_ms` below the sum of its
 providers' `hello_timeout_ms` and `ready_timeout_ms` now logs a warning, and the wait
