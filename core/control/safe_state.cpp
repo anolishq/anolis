@@ -430,6 +430,20 @@ SafeStatePlan plan_safe_state(const registry::Inventory &inventory, const CallRo
     return work_out_plan(inventory, call_router, safety).summary;
 }
 
+std::optional<std::string> warning_for(const EstopResult &result) {
+    if (result.kind == SafeStateKind::None) {
+        return "No software safe state is declared. This stop made only the calls of the FAULT hooks, if there are "
+               "any, and does not know whether they make the machine safe. Check the outputs, or use the hardware "
+               "e-stop";
+    }
+    if (result.no_plan) {
+        return "The declared software safe state could not be worked out, and none of its calls was made. This stop "
+               "made only the calls of the FAULT hooks, if there are any. Check the outputs, or use the hardware "
+               "e-stop";
+    }
+    return std::nullopt;
+}
+
 const char *failure_cause_to_string(FailureCause cause) {
     switch (cause) {
         case FailureCause::Run:
@@ -570,25 +584,32 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
         // A device held for a transport loss is not called: each call to it
         // would wait out its timeout, and a stop with seven of them took 33 s
         // to reach FAULT (#679). Its return re-asserts the safe state.
-        // Recorded as not driven, so not achieved.
-        if (skip_lost && step.kind != PlanStep::Kind::NotDriven && unreachable_ && unreachable_(handle)) {
-            result.actions.push_back({handle, function, false,
-                                      "not called: " + handle + " is unreachable; its return re-asserts the safe state",
-                                      FailureCause::Run, false});
-            continue;
-        }
-        switch (step.kind) {
-            case PlanStep::Kind::Call:
-                result.actions.push_back(made_or_failed(handle, function, [&] { return run_call(*step.call, stop); }));
-                break;
-            case PlanStep::Kind::Zero:
-                result.actions.push_back(
-                    made_or_failed(handle, function, [&] { return run_zero_call(handle, step.spec, stop); }));
-                break;
-            case PlanStep::Kind::NotDriven:
-                result.actions.push_back({handle, function, false, step.why, FailureCause::Config, false});
-                break;
-        }
+        // Recorded as not driven, so not achieved. If that cannot be told, the
+        // device is called: at worst that is a timeout, and not calling it
+        // could leave an output on.
+        const auto lost = [&] {
+            try {
+                return unreachable_ && unreachable_(handle);
+            } catch (const std::exception &e) {
+                LOG_WARN("[SafeState] Calling " << handle << ", not knowing whether it is unreachable: " << e.what());
+                return false;
+            }
+        };
+        result.actions.push_back(made_or_failed(handle, function, [&]() -> CallOutcome {
+            if (step.kind == PlanStep::Kind::NotDriven) {
+                return {handle, function, false, step.why, FailureCause::Config, false};
+            }
+            if (skip_lost && lost()) {
+                return {handle,
+                        function,
+                        false,
+                        "not called: " + handle + " is unreachable; its return re-asserts the safe state",
+                        FailureCause::Run,
+                        false};
+            }
+            return step.kind == PlanStep::Kind::Call ? run_call(*step.call, stop)
+                                                     : run_zero_call(handle, step.spec, stop);
+        }));
     }
     // No fall-through at run time: a call that failed then mostly failed on
     // transport, and another call would go to the same device. The verdict
@@ -755,7 +776,15 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
 
     EstopResult result;
     if (!stop_step("the ladder", [&] { result = run_ladder(nullptr, nullptr, true, true); })) {
-        result.drives_no_output = true;  // as far as is known, so the FAULT hooks are left
+        // No plan could be worked out, and nothing was sent: once there is one,
+        // each of its steps is guarded. The FAULT hooks are what is left.
+        const auto &declared = safety_.safe_state;
+        result.kind = !declared.hooks.empty()       ? SafeStateKind::Hooks
+                      : !declared.setpoints.empty() ? SafeStateKind::Setpoints
+                      : declared.zero_is_safe       ? SafeStateKind::Zero
+                                                    : SafeStateKind::None;
+        result.no_plan = true;
+        result.drives_no_output = true;
     }
 
     // A skipped zero-rung call never reaches the CallRouter, so this is the

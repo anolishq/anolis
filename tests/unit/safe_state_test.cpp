@@ -23,6 +23,7 @@
 #include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "registry/provider_registry.hpp"
 #include "runtime/actuation_gate.hpp"
 #include "runtime/config.hpp"
@@ -1163,26 +1164,97 @@ TEST_F(EstopFaultHookTest, AZeroThatThrowsIsListedToo) {
     EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
 }
 
-// Without the ladder nothing is known to be driven, so the FAULT hooks are made.
-TEST_F(EstopFaultHookTest, ASaveAndALadderThatThrowDoNotEndTheStop) {
+TEST_F(EstopFaultHookTest, ASaveThatThrowsDoesNotEndTheStop) {
     RegisterActuator();
-    safety.safe_state.hooks = {make_call("sim0/heater", "set_output")};
     const auto data_dir = std::filesystem::path(::testing::TempDir()) / "anolis-1195-throws";
     std::filesystem::remove_all(data_dir);
     auto controller = make_controller();
     controller->attach_latch_store(std::make_unique<control::LatchStore>(
         data_dir, "cfg", [](const std::filesystem::path&, bool) -> bool { throw std::runtime_error("the disk"); }));
     Wire(*controller);
-    controller->set_unreachable_probe([](const std::string&) -> bool { throw std::runtime_error("the probe"); });
-    std::ostringstream captured;
-    std::streambuf* old = std::cerr.rdbuf(captured.rdbuf());
     EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
-    const auto result = controller->trigger("test");
-    std::cerr.rdbuf(old);
-    EXPECT_FALSE(result.safe_state_achieved);
+    EXPECT_TRUE(controller->trigger("test").fault_ok);
     EXPECT_TRUE(controller->is_engaged());
     EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
-    EXPECT_THAT(captured.str(), HasSubstr("the ladder ended with an exception: the probe"));
+}
+
+// A device that may be lost or not is called. The plan stays in charge, so the
+// FAULT hook is not made after it.
+TEST_F(EstopFaultHookTest, AnUnreachableProbeThatThrowsHalfwayLeavesThePlanInCharge) {
+    RegisterActuator();
+    safety.safe_state.hooks.assign(2, make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    Wire(*controller);
+    int asked = 0;
+    controller->set_unreachable_probe([&asked](const std::string&) -> bool {
+        if (++asked == 2) {
+            throw std::runtime_error("halfway");
+        }
+        return false;
+    });
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Return(true));
+    const auto result = controller->trigger("test");
+    EXPECT_EQ(result.kind, control::SafeStateKind::Hooks);
+    EXPECT_EQ(result.actions.size(), 2u);
+    EXPECT_TRUE(result.safe_state_achieved);
+    EXPECT_EQ(control::warning_for(result), std::nullopt);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+// Without a plan the FAULT hooks are what is left. A build with
+// ANOLIS_CHECK_INVENTORY has a place for the plan to throw.
+TEST_F(EstopFaultHookTest, AStopThatCannotWorkOutItsPlanMakesTheFaultHooks) {
+    if (!registry::check::enabled()) {
+        GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY can make the plan throw";
+    }
+    RegisterActuator();
+    safety.safe_state.hooks = {make_call("sim0/heater", "set_output")};
+    auto controller = make_controller();
+    Wire(*controller);
+    controller->prepare_plan();
+    safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));  // no longer the plan that is kept
+    const auto previous = registry::check::set_difference_handler(
+        [](const char*, const std::string&, const std::string&) { throw std::runtime_error("no plan"); });
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    const auto result = controller->trigger("test");
+    registry::check::set_difference_handler(previous);
+    EXPECT_EQ(result.kind, control::SafeStateKind::Hooks) << "what is declared";
+    EXPECT_TRUE(result.actions.empty());
+    EXPECT_FALSE(result.safe_state_achieved);
+    EXPECT_THAT(control::warning_for(result).value_or(""), HasSubstr("could not be worked out"));
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+TEST(EstopWarningTest, SaysWhatTheStopDidWithoutAPlan) {
+    control::EstopResult result;
+    EXPECT_THAT(control::warning_for(result).value_or(""),
+                AllOf(HasSubstr("No software safe state is declared"), HasSubstr("the calls of the FAULT hooks")));
+    result.kind = control::SafeStateKind::Zero;
+    EXPECT_EQ(control::warning_for(result), std::nullopt);
+    result.no_plan = true;
+    EXPECT_THAT(control::warning_for(result).value_or(""),
+                AllOf(HasSubstr("could not be worked out"), Not(HasSubstr("is declared"))));
+}
+
+// The startup run and a re-assert report such a call too, and go on.
+TEST_F(SafeStateTest, ACallThatThrowsAtStartupOrInAReassertIsReported) {
+    RegisterActuator();
+    safety.safe_state.hooks.assign(2, make_call("sim0/heater", "set_output"));
+    auto controller = make_controller();
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _))
+        .WillOnce(Throw(std::runtime_error("out of order")))
+        .WillOnce(Return(true))
+        .WillOnce(Throw(std::runtime_error("out of order")))
+        .WillOnce(Return(true));
+    controller->drive_safe_state();
+    const auto startup = controller->startup_report();
+    ASSERT_EQ(startup.failed_actions.size(), 1u);
+    EXPECT_TRUE(startup.failed_actions[0].may_have_run);
+    EXPECT_FALSE(startup.safe_state_achieved);
+    const auto again = controller->reassert_for("sim0/heater");
+    ASSERT_EQ(again.actions.size(), 2u);
+    EXPECT_FALSE(again.actions[0].success);
+    EXPECT_TRUE(again.actions[1].success);
 }
 
 TEST_F(EstopFaultHookTest, AFailedHookCallIsListedAndTheNextIsStillMade) {

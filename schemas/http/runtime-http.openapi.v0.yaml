@@ -1213,7 +1213,10 @@ components:
             $ref: '#/components/schemas/FailedHookCall'
         warning:
           type: string
-          description: Present when software_safe_state is "none".
+          description: >-
+            Present when software_safe_state is "none", and when an internal
+            error kept the stop from working out the declared one, so that none
+            of its calls was made.
         fault_engaged:
           type: boolean
           description: Present on automation machines; whether the FAULT transition succeeded.

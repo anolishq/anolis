@@ -273,7 +273,13 @@ commit messages only.
 - An internal error during one call of a software stop no longer keeps the calls after it
   from being made (#1195). With a declared safe state the press also got a `500`, and the
   stop did not enter `FAULT`. The call is now listed as failed with
-  `may_have_run: true`, and the stop goes on.
+  `may_have_run: true`, and the stop goes on. It is the same when a device returns
+  and its safe state is sent again, and for the safe state at startup
+  (`safety.on_startup`). There such an error ended the runtime. Now it starts, logs an
+  `ERROR` and reports the call as failed in `startup_safe_state`. As with any call that
+  fails there, `AUTO` is not held back.
+- The `warning` in the reply of `POST /v0/estop` no longer calls the hardware e-stop the
+  only path to a safe state when the stop has made the calls of the `FAULT` hooks (#1195).
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert

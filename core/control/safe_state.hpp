@@ -203,6 +203,9 @@ struct EstopResult {
     bool safe_state_achieved = false;
     // The plan drives no actuating output (SafeStatePlan::drives_no_output).
     bool drives_no_output = false;
+    // An internal error kept a stop from working out its plan. `kind` is then
+    // what is declared, and none of its calls was made.
+    bool no_plan = false;
     bool fault_requested = false;  // automation machine: FAULT drive attempted
     bool fault_ok = false;
     // The -> FAULT hook calls this stop made, because its plan drives no
@@ -210,6 +213,9 @@ struct EstopResult {
     // verdict.
     std::vector<automation::FailedHookCall> failed_hook_calls;
 };
+
+/** @brief What the reply of a stop warns of, or nothing. */
+std::optional<std::string> warning_for(const EstopResult &result);
 
 /** @brief Snapshot for GET /v0/runtime/status. */
 struct EstopCapability {
