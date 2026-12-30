@@ -165,7 +165,7 @@ noticed before a provider may act on one.
 The runtime logs a warning when it withholds a provider's heartbeats, with the
 loop that is stalled, and a line when they go on. When it stops, it logs how many heartbeats
 each provider answered, the time between two, and how long each part of the
-exchange took.
+exchange took, and the longest time between two turns of each loop.
 
 A heartbeat goes ahead of the polls and calls that wait for the provider, and
 behind a software stop's. One without an answer in time counts towards

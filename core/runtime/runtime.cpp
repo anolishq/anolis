@@ -361,6 +361,11 @@ void Runtime::stop_heartbeats() {
     for (const auto &heartbeat : heartbeats_) {
         heartbeat->stop();
     }
+    if (!heartbeats_.empty()) {
+        LOG_INFO("[Heartbeat] Longest time between two turns: main loop "
+                 << main_progress_.longest_interval().count() << " ms, tick loop "
+                 << provider_turns_.tick_progress()->longest_interval().count() << " ms");
+    }
     heartbeats_.clear();
 }
 

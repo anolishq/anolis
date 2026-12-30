@@ -146,15 +146,21 @@ void HeartbeatSender::beat(ProviderSession &session) {
     replies_.add(beat.reply);
     if (beat.loss) {
         ++losses_;
-        LOG_WARN("[Heartbeat] Provider '"
-                 << provider_id_ << "' had no heartbeat for " << heartbeat_timeout_.count()
-                 << " ms and reports the loss of its controller (loss " << beat.loss->episode << " of this session)"
-                 << (last_written_ ? std::format("; the last one before this went out {} ms earlier",
-                                                 std::chrono::duration_cast<std::chrono::milliseconds>(beat.written_at -
-                                                                                                       *last_written_)
-                                                     .count())
-                                   : std::string())
-                 << ". It changed no output.");
+        std::string when;
+        if (last_written_) {
+            when += std::format(
+                "; the last one before this went out {} ms earlier",
+                std::chrono::duration_cast<std::chrono::milliseconds>(beat.written_at - *last_written_).count());
+        }
+        if (beat.loss->started_at) {
+            when += std::format("; it declared the loss {} ms ago",
+                                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now() -
+                                                                                      *beat.loss->started_at)
+                                    .count());
+        }
+        LOG_WARN("[Heartbeat] Provider '" << provider_id_ << "' had no heartbeat for " << heartbeat_timeout_.count()
+                                          << " ms and reports the loss of its controller (loss " << beat.loss->episode
+                                          << " of this session)" << when << ". It changed no output.");
     }
     last_written_ = beat.written_at;
     // On the beat, or at once when a wait has made this one late.
