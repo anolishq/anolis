@@ -122,13 +122,15 @@ public:
     /**
      * @brief Issue `Heartbeat` (#987).
      *
-     * It holds the session for a moment only: a reply that does not come within
-     * 100 ms is left for the next exchange to take in, and a loss it reports is
-     * handed back by a later heartbeat. So one the provider does not answer
-     * neither ends the session nor counts towards the requests that do, and a
-     * stop does not wait for it. While three are unanswered no more is sent.
+     * It waits 100 ms for the reply. One that comes later is left for the next
+     * exchange to take in, and a loss it reports is handed back by the next
+     * heartbeat. So one the provider does not answer neither ends the session
+     * nor counts towards the requests that do, and holds up a stop for a moment
+     * only. While three are unanswered no more is sent.
      */
     Result<HeartbeatReply> heartbeat(const DispatchCheck &may_dispatch) override;
+    /** @brief How long a heartbeat waits for its reply. For tests; before the handle is shared. */
+    void set_heartbeat_reply_wait(std::chrono::milliseconds wait) { heartbeat_reply_wait_ = wait; }
 
 private:
     /**
@@ -163,12 +165,12 @@ private:
     // left out of the inventory, where no stop reaches it.
     std::set<uint64_t> overdue_;
     int device_timeouts_ = 0;
-    bool device_request_missed_ = false;              // one of those was a read or a call, not a heartbeat (#987)
     std::map<std::string, int> timeouts_by_request_;  // "read <device>", "call <device>" or "health"
-    // Those of overdue_ that are heartbeats, and a loss that a late reply to one
-    // reported (#987). Only under the turn.
+    // Those of overdue_ that are heartbeats, and the losses that late replies to
+    // them reported (#987). Only under the turn.
     std::set<uint64_t> heartbeats_overdue_;
-    std::optional<ControllerLoss> late_loss_;
+    std::vector<ControllerLoss> late_losses_;
+    std::chrono::milliseconds heartbeat_reply_wait_{100};
     const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.
     mutable std::mutex error_mutex_;
@@ -202,7 +204,7 @@ private:
         std::chrono::microseconds queue_wait{0};
         std::chrono::microseconds write{0};
         std::chrono::steady_clock::time_point written_at;
-        std::optional<ControllerLoss> loss;  // one this heartbeat's reply reports, or an earlier late one
+        std::vector<ControllerLoss> losses;  // for HeartbeatReply
     };
 
     /**

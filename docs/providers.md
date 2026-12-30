@@ -174,8 +174,9 @@ exchange took, and the longest time between two turns of each loop.
 A heartbeat goes ahead of the polls and calls that wait for the provider, and
 behind a software stop's. It waits at most 100 ms for its answer; one that comes
 later is taken in with the next exchange. So a provider that does not answer its
-heartbeats keeps its session, they do not count towards `executor_failures`, and a
-software stop does not wait for them. While three have no answer no more are sent.
+heartbeats keeps its session, they do not count towards `executor_failures`, and
+one in progress holds up a software stop for that moment only. While three have no
+answer no more are sent. A provider that answers one with an error gets no more.
 `controller_loss.policy: disabled` sends the provider none.
 
 ## Building a Provider

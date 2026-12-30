@@ -29,9 +29,8 @@ namespace provider {
 namespace {
 // What GetHealth's timeouts are counted under.
 constexpr const char *kHealth = "health";
-// How long SetWill and Heartbeat hold the session for their reply (#987), and
-// how many may have none before no more is sent.
-constexpr int kHeartbeatReplyMs = 100;
+// How many SetWill and Heartbeat requests may have no reply before no more is
+// sent (#987).
 constexpr std::size_t kMostHeartbeatsOverdue = 3;
 
 bool is_heartbeat(const anolis::deviceprovider::v1::Request &request) {
@@ -379,11 +378,13 @@ Result<HeartbeatReply> ProviderHandle::controller_exchange(const anolis::devicep
     std::string message;
     Trace trace;
     if (!send_request(request, response, request.request_id(), status, std::nullopt, std::nullopt, &message,
-                      &may_dispatch, &trace, Priority::Heartbeat)) {
+                      &may_dispatch, &trace, Priority::Heartbeat) &&
+        !trace.no_reply) {
         return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
     }
     HeartbeatReply reply;
-    reply.loss = trace.loss;
+    reply.answered = !trace.no_reply;
+    reply.losses = std::move(trace.losses);
     reply.queue_wait = trace.queue_wait;
     reply.write = trace.write;
     reply.written_at = trace.written_at;
@@ -421,7 +422,10 @@ bool ProviderHandle::is_late_reply(const anolis::deviceprovider::v1::Response &r
     }
     if (heartbeats_overdue_.erase(response.request_id()) > 0) {
         if (const auto loss = loss_in(response)) {
-            late_loss_ = loss;
+            late_losses_.push_back(*loss);
+        }
+        if (response.status().code() != anolis::deviceprovider::v1::Status_Code_CODE_OK) {
+            LOG_WARN("[" << process_.provider_id() << "] Refused a heartbeat: " << response.status().message());
         }
     } else {
         LOG_INFO("[" << process_.provider_id() << "] Discarded the late reply to request " << response.request_id());
@@ -572,6 +576,9 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
         trace->written = true;  // the provider may act on it from here on (#1131)
         trace->written_at = std::chrono::steady_clock::now();
         trace->write = std::chrono::duration_cast<std::chrono::microseconds>(trace->written_at - write_begins);
+        if (is_heartbeat(request)) {
+            trace->losses = std::exchange(late_losses_, {});
+        }
     }
 
     // Wait for response with request_id validation. On failure it has already
@@ -583,15 +590,13 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
                                                               : "";
     const bool heartbeat = is_heartbeat(request);
     if (!wait_for_response(response, request_id,
-                           heartbeat ? std::min(kHeartbeatReplyMs, timeout_to_use) : timeout_to_use, heartbeat,
+                           heartbeat ? static_cast<int>(heartbeat_reply_wait_.count()) : timeout_to_use, heartbeat,
                            starting, counted_as, status, message, trace)) {
         return false;
     }
     if (heartbeat && trace != nullptr) {
-        // Each reply carries a loss once, so an earlier one waits its turn.
-        trace->loss = loss_in(response);
-        if (!trace->loss) {
-            trace->loss = std::exchange(late_loss_, std::nullopt);
+        if (const auto loss = loss_in(response)) {
+            trace->losses.push_back(*loss);
         }
     }
 

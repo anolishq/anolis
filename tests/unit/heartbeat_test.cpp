@@ -67,10 +67,7 @@ public:
         if (refuse) {
             return anolis::provider::ExchangeError{anolis::values::Status::InvalidArgument, "no"};
         }
-        if (lose_first_observe && observes == 1) {
-            return anolis::provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "", true, true};
-        }
-        return written();
+        return written(!late);
     }
     Result<HeartbeatReply> heartbeat(const anolis::provider::DispatchCheck &may_dispatch) override {
         if (before_dispatch) {
@@ -80,20 +77,25 @@ public:
             return anolis::provider::ExchangeError{anolis::values::Status::FailedPrecondition, "", false};
         }
         ++beats;
-        return written();
+        if (refuse_beats) {
+            return anolis::provider::ExchangeError{anolis::values::Status::InvalidArgument, "no"};
+        }
+        return written(!late);
     }
 
     bool supports = true;
     bool refuse = false;
-    bool lose_first_observe = false;
+    bool refuse_beats = false;
+    bool late = false;  // no answer in time
     std::function<void()> before_dispatch;
     std::atomic<int> observes{0};
     std::atomic<int> beats{0};
     std::atomic<std::chrono::milliseconds> asked_timeout{0ms};
 
 private:
-    static HeartbeatReply written() {
+    static HeartbeatReply written(bool answered) {
         HeartbeatReply reply;
+        reply.answered = answered;
         reply.written_at = Clock::now();
         return reply;
     }
@@ -273,24 +275,32 @@ TEST(HeartbeatSenderTest, AReplacementSessionIsAskedToObserveToo) {
     EXPECT_EQ(second->observes, 1);
 }
 
-TEST(HeartbeatSenderTest, ObserveIsSentAgainWhenItsReplyWasLostAndNotWhenRefused) {
-    const auto lost = std::make_shared<RecordingSession>();
-    lost->lose_first_observe = true;
-    HeartbeatSender sender("p", 300ms, [&] { return lost; }, [] { return std::nullopt; });
+// The provider has the request, and its silence timer may run already: waiting
+// for the answer would have it report a loss.
+TEST(HeartbeatSenderTest, HeartbeatsFollowARequestToObserveThatHasNoAnswerYet) {
+    const auto slow = std::make_shared<RecordingSession>();
+    slow->late = true;
+    HeartbeatSender sender("p", 300ms, [&] { return slow; }, [] { return std::nullopt; });
     sender.start();
-    EXPECT_TRUE(eventually([&] { return lost->beats >= 1; }));
+    EXPECT_TRUE(eventually([&] { return slow->beats >= 2; }));
     sender.stop();
-    EXPECT_EQ(lost->observes, 2);
+    EXPECT_EQ(slow->observes, 1);
+}
 
-    const auto refusing = std::make_shared<RecordingSession>();
-    refusing->refuse = true;
-    HeartbeatSender refused("p", 300ms, [&] { return refusing; }, [] { return std::nullopt; });
-    refused.start();
-    ASSERT_TRUE(eventually([&] { return refusing->observes >= 1; }));
-    std::this_thread::sleep_for(300ms);
-    refused.stop();
-    EXPECT_EQ(refusing->observes, 1);
-    EXPECT_EQ(refusing->beats, 0);
+// Or it would be asked again at every look, ahead of the polls.
+TEST(HeartbeatSenderTest, AProviderThatAnswersWithAnErrorIsNotAskedAgain) {
+    for (const bool to_observe : {true, false}) {
+        const auto refusing = std::make_shared<RecordingSession>();
+        refusing->refuse = to_observe;
+        refusing->refuse_beats = !to_observe;
+        HeartbeatSender sender("p", 300ms, [&] { return refusing; }, [] { return std::nullopt; });
+        sender.start();
+        ASSERT_TRUE(eventually([&] { return (to_observe ? refusing->observes : refusing->beats) >= 1; }));
+        std::this_thread::sleep_for(400ms);
+        sender.stop();
+        EXPECT_EQ(refusing->observes, 1);
+        EXPECT_EQ(refusing->beats, to_observe ? 0 : 1);
+    }
 }
 
 // A replacement does not wait for the heartbeat that was due to the old session.

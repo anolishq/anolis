@@ -114,73 +114,75 @@ void HeartbeatSender::step() {
     if (observed_.lock() != session) {
         observe(session);
     } else {
-        beat(*session);
+        beat(session);
     }
 }
 
 void HeartbeatSender::observe(const std::shared_ptr<ProviderSession> &session) {
-    const auto reply = session->observe_controller(heartbeat_timeout_, may_send_);
-    if (reply) {
-        observed_ = session;
-        last_written_ = reply.value().written_at;
-        due_ = reply.value().written_at + interval_;
-        LOG_INFO("[Heartbeat] Provider '" << provider_id_ << "' reports when no heartbeat has come for "
-                                          << heartbeat_timeout_.count() << " ms; one is sent every "
-                                          << interval_.count() << " ms");
+    const auto sent = session->observe_controller(heartbeat_timeout_, may_send_);
+    if (!sent) {
+        not_sent(session, sent.error());
         return;
     }
-    // One without a reply is sent again, and one that was not sent as soon as it
-    // may be. The provider's own refusal stands for the session.
-    if (reply.error().no_reply || reply.error().code == values::Status::DeadlineExceeded) {
-        due_ = Clock::now() + interval_;
-    }
-    if (reply.error().may_have_been_written && !reply.error().no_reply && session->is_available()) {
-        refused_ = session;
-        LOG_WARN("[Heartbeat] Provider '" << provider_id_ << "' says it supports controller loss but refused to "
-                                          << "observe this runtime: " << reply.error().message);
-    }
+    // Without an answer yet too: the provider has it, and its timer may run. A
+    // refusal that comes late is logged by the session.
+    observed_ = session;
+    last_written_ = sent.value().written_at;
+    due_ = sent.value().written_at + interval_;
+    LOG_INFO("[Heartbeat] Provider '" << provider_id_ << "' reports when no heartbeat has come for "
+                                      << heartbeat_timeout_.count() << " ms; one is sent every " << interval_.count()
+                                      << " ms");
 }
 
-void HeartbeatSender::beat(ProviderSession &session) {
-    const auto reply = session.heartbeat(may_send_);
-    if (!reply) {
-        // Sent without an answer yet, or not sent since too many have none. One
-        // its check refused goes out as soon as the runtime makes progress.
-        if (reply.error().no_reply || reply.error().code == values::Status::DeadlineExceeded) {
-            ++missed_;
-            due_ = Clock::now() + interval_;
-        }
+void HeartbeatSender::beat(const std::shared_ptr<ProviderSession> &session) {
+    const auto sent = session->heartbeat(may_send_);
+    if (!sent) {
+        not_sent(session, sent.error());
         return;
     }
-    const auto &beat = reply.value();
-    ++answered_;
+    const auto &beat = sent.value();
     if (last_written_) {
         intervals_.add(std::chrono::duration_cast<std::chrono::microseconds>(beat.written_at - *last_written_));
     }
     queue_waits_.add(beat.queue_wait);
     writes_.add(beat.write);
-    replies_.add(beat.reply);
-    if (beat.loss) {
+    if (beat.answered) {
+        ++answered_;
+        replies_.add(beat.reply);
+    } else {
+        ++missed_;
+    }
+    for (const auto &loss : beat.losses) {
         ++losses_;
         std::string when;
-        if (last_written_) {
-            when += std::format(
-                "; the last one before this went out {} ms earlier",
-                std::chrono::duration_cast<std::chrono::milliseconds>(beat.written_at - *last_written_).count());
-        }
-        if (beat.loss->started_at) {
-            when += std::format("; it declared the loss {} ms ago",
-                                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now() -
-                                                                                      *beat.loss->started_at)
-                                    .count());
+        if (loss.started_at) {
+            when = std::format(", {} ms ago", std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                  std::chrono::system_clock::now() - *loss.started_at)
+                                                  .count());
         }
         LOG_WARN("[Heartbeat] Provider '" << provider_id_ << "' had no heartbeat for " << heartbeat_timeout_.count()
-                                          << " ms and reports the loss of its controller (loss " << beat.loss->episode
-                                          << " of this session)" << when << ". It changed no output.");
+                                          << " ms and reports the loss of its controller (loss " << loss.episode
+                                          << " of this session" << when << "). It changed no output.");
     }
     last_written_ = beat.written_at;
     // On the beat, or at once when a wait has made this one late.
     due_ = std::max(due_ + interval_, beat.written_at);
+}
+
+void HeartbeatSender::not_sent(const std::shared_ptr<ProviderSession> &session, const ExchangeError &error) {
+    if (error.may_have_been_written) {
+        // The provider answered with an error, or the session ended.
+        due_ = Clock::now() + interval_;
+        if (session->is_available()) {
+            refused_ = session;
+            LOG_WARN("[Heartbeat] Provider '" << provider_id_ << "' says it supports controller loss but refused: "
+                                              << error.message << ". It gets no more heartbeats.");
+        }
+    } else if (error.code == values::Status::DeadlineExceeded) {
+        ++held_back_;  // too many have no answer
+        due_ = Clock::now() + interval_;
+    }
+    // One its check refused goes out as soon as the runtime makes progress.
 }
 
 void HeartbeatSender::note_stall(const std::optional<std::string> &why) {
@@ -195,12 +197,13 @@ void HeartbeatSender::note_stall(const std::optional<std::string> &why) {
 }
 
 void HeartbeatSender::log_measurements() const {
-    if (answered_ + missed_ == 0) {
+    if (answered_ + missed_ + held_back_ == 0) {
         return;
     }
-    LOG_INFO("[Heartbeat] Provider '" << provider_id_ << "': " << answered_ << " heartbeats answered, " << missed_
-                                      << " not in time, " << losses_ << " losses reported. Between two: "
-                                      << intervals_.summary() << ". Wait for the turn: " << queue_waits_.summary()
+    LOG_INFO("[Heartbeat] Provider '" << provider_id_ << "': " << answered_ << " heartbeats answered in time, "
+                                      << missed_ << " not, " << held_back_ << " held back, " << losses_
+                                      << " losses reported. Between two: " << intervals_.summary()
+                                      << ". Wait for the turn: " << queue_waits_.summary()
                                       << ". Write: " << writes_.summary() << ". Reply: " << replies_.summary());
 }
 

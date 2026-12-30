@@ -820,6 +820,17 @@ protected:
         return std::make_unique<anolis::provider::ProviderHandle>("stalled", kStalledReadProviderPath, std::move(args),
                                                                   kTimeoutMs, 1000, 1000, 1000, nullptr, 3);
     }
+    // One whose heartbeats wait long enough for an answer on a slow host too.
+    static std::unique_ptr<anolis::provider::ProviderHandle> patient(std::vector<std::string> args) {
+        auto made = handle(std::move(args));
+        made->set_heartbeat_reply_wait(10s);
+        return made;
+    }
+    // Whether a heartbeat was sent and has no answer.
+    static bool unanswered(anolis::provider::ProviderHandle &handle) {
+        const auto beat = handle.heartbeat(yes);
+        return beat.ok() && !beat.value().answered;
+    }
     static bool yes() { return true; }
 };
 
@@ -838,17 +849,22 @@ TEST_F(ProviderHeartbeatTest, OnlyAProviderThatSaysSoSupportsIt) {
 }
 
 TEST_F(ProviderHeartbeatTest, ObservesAndReportsTheLossOnce) {
-    auto will = handle({"--will"});
+    auto will = patient({"--will"});
     ASSERT_TRUE(started(*will));
     const auto observed = will->observe_controller(900ms, yes);
     ASSERT_TRUE(observed.ok()) << observed.error().message;
-    EXPECT_FALSE(observed.value().loss.has_value());
+    EXPECT_TRUE(observed.value().answered);
+    EXPECT_TRUE(observed.value().losses.empty());
     const auto beat = will->heartbeat(yes);
     ASSERT_TRUE(beat.ok()) << beat.error().message;
-    ASSERT_TRUE(beat.value().loss.has_value());
-    EXPECT_EQ(beat.value().loss->episode, 4u);
-    ASSERT_TRUE(beat.value().loss->started_at.has_value());
-    EXPECT_EQ(beat.value().loss->started_at->time_since_epoch(), std::chrono::milliseconds(1000500));
+    EXPECT_TRUE(beat.value().answered);
+    ASSERT_EQ(beat.value().losses.size(), 1u);
+    EXPECT_EQ(beat.value().losses[0].episode, 4u);
+    ASSERT_TRUE(beat.value().losses[0].started_at.has_value());
+    EXPECT_EQ(beat.value().losses[0].started_at->time_since_epoch(), std::chrono::milliseconds(1000500));
+    const auto after = will->heartbeat(yes);
+    ASSERT_TRUE(after.ok());
+    EXPECT_TRUE(after.value().losses.empty()) << "reported twice";
     will->stop();
 }
 
@@ -867,12 +883,12 @@ TEST_F(ProviderHeartbeatTest, IsNotSentWhenItsCheckRefusesOnceItHasTheTurn) {
 TEST_F(ProviderHeartbeatTest, MissedHeartbeatsDoNotCountTowardsTheEndOfTheSession) {
     auto will = handle({"--will", "--stuck-heartbeats"});
     ASSERT_TRUE(started(*will));
-    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
-    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(unanswered(*will));
+    EXPECT_TRUE(unanswered(*will));
     EXPECT_TRUE(failed_read(*will, {}).no_reply);
     EXPECT_TRUE(failed_read(*will, {}).no_reply);
     EXPECT_TRUE(will->is_available());
-    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(unanswered(*will));
     EXPECT_TRUE(will->is_available());
     EXPECT_TRUE(failed_read(*will, {}).no_reply);
     EXPECT_FALSE(will->is_available());
@@ -888,7 +904,7 @@ TEST_F(ProviderHeartbeatTest, AMissedHeartbeatNeitherHoldsUpAStopNorEndsTheSessi
     ASSERT_TRUE(started(will));
     const auto making_safe = turns.make_safe();
     const auto began = std::chrono::steady_clock::now();
-    EXPECT_TRUE(will.heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(unanswered(will));
     EXPECT_LT(std::chrono::steady_clock::now() - began, 5s) << "it waited out the provider's timeout";
     EXPECT_TRUE(will.is_available());
     const auto called =
@@ -902,7 +918,7 @@ TEST_F(ProviderHeartbeatTest, NoMoreAreSentWhileThreeHaveNoAnswer) {
     auto will = handle({"--will", "--slow-heartbeats"});
     ASSERT_TRUE(started(*will));
     for (int i = 0; i < 3; ++i) {
-        EXPECT_TRUE(will->heartbeat(yes).error().no_reply) << "heartbeat " << i;
+        EXPECT_TRUE(unanswered(*will)) << "heartbeat " << i;
     }
     const auto fourth = will->heartbeat(yes);
     ASSERT_FALSE(fourth.ok());
@@ -910,28 +926,29 @@ TEST_F(ProviderHeartbeatTest, NoMoreAreSentWhileThreeHaveNoAnswer) {
     EXPECT_TRUE(will->is_available());
     // The answers have come: the next one takes them in and goes out.
     std::this_thread::sleep_for(2500ms);
-    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(unanswered(*will));
     EXPECT_TRUE(will->is_available());
     will->stop();
 }
 
-// A provider reports a loss once, so the report must not go with a late reply.
+// A provider reports a loss once, so the report must not go with a late reply,
+// nor when every reply is late.
 TEST_F(ProviderHeartbeatTest, ALossInALateReplyComesWithTheNext) {
     for (const bool read_between : {false, true}) {
-        auto will = handle({"--will", "--slow-first-heartbeat"});
+        auto will = handle({"--will", read_between ? "--slow-first-heartbeat" : "--slow-heartbeats"});
         ASSERT_TRUE(started(*will));
-        EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+        EXPECT_TRUE(unanswered(*will));
         std::this_thread::sleep_for(1000ms);
         if (read_between) {
             EXPECT_TRUE(will->read("dev0", {"answer"}).ok());
         }
         const auto next = will->heartbeat(yes);
         ASSERT_TRUE(next.ok()) << next.error().message;
-        ASSERT_TRUE(next.value().loss.has_value()) << "read between: " << read_between;
-        EXPECT_EQ(next.value().loss->episode, 4u);
+        ASSERT_EQ(next.value().losses.size(), 1u) << "read between: " << read_between;
+        EXPECT_EQ(next.value().losses[0].episode, 4u);
         const auto after = will->heartbeat(yes);
         ASSERT_TRUE(after.ok());
-        EXPECT_FALSE(after.value().loss.has_value()) << "reported twice";
+        EXPECT_TRUE(after.value().losses.empty()) << "reported twice";
         will->stop();
     }
 }
@@ -939,7 +956,7 @@ TEST_F(ProviderHeartbeatTest, ALossInALateReplyComesWithTheNext) {
 // Controller-loss RFC, position 13: a reader that answers heartbeats while a
 // handler is stuck on its bus is still given up.
 TEST_F(ProviderHeartbeatTest, AnsweredHeartbeatsDoNotHideReadsThatAreStuck) {
-    auto will = handle({"--will"});
+    auto will = patient({"--will"});
     ASSERT_TRUE(started(*will));
     for (int i = 0; i < 3; ++i) {
         EXPECT_TRUE(will->is_available()) << "read " << i;
@@ -948,7 +965,8 @@ TEST_F(ProviderHeartbeatTest, AnsweredHeartbeatsDoNotHideReadsThatAreStuck) {
         ASSERT_FALSE(read.ok());
         EXPECT_TRUE(read.error().no_reply);
         if (i < 2) {
-            EXPECT_TRUE(will->heartbeat(yes).ok());
+            const auto beat = will->heartbeat(yes);
+            EXPECT_TRUE(beat.ok() && beat.value().answered);
         }
     }
     EXPECT_FALSE(will->is_available());

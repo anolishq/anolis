@@ -72,7 +72,8 @@ private:
     // One look: arm a new session, or send the heartbeat that is due.
     void step();
     void observe(const std::shared_ptr<ProviderSession> &session);
-    void beat(ProviderSession &session);
+    void beat(const std::shared_ptr<ProviderSession> &session);
+    void not_sent(const std::shared_ptr<ProviderSession> &session, const ExchangeError &error);
     void note_stall(const std::optional<std::string> &why);
     void log_measurements() const;
 
@@ -91,12 +92,13 @@ private:
     // The sender's thread only, until it has been joined.
     std::weak_ptr<ProviderSession> asked_;     // the session `due_` is for
     std::weak_ptr<ProviderSession> observed_;  // the session that observes this runtime
-    std::weak_ptr<ProviderSession> refused_;   // one that refused to, not asked again
+    std::weak_ptr<ProviderSession> refused_;   // one that answered with an error, not asked again
     std::chrono::steady_clock::time_point due_;
     std::optional<std::chrono::steady_clock::time_point> last_written_;
     std::optional<std::chrono::steady_clock::time_point> stalled_since_;
     std::uint64_t answered_ = 0;
     std::uint64_t missed_ = 0;
+    std::uint64_t held_back_ = 0;  // not sent, since too many had no answer
     std::uint64_t losses_ = 0;
     DurationSamples intervals_;
     DurationSamples queue_waits_;

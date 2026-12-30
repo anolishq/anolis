@@ -47,9 +47,11 @@ struct ControllerLoss {
     std::optional<std::chrono::system_clock::time_point> started_at;
 };
 
-/** @brief A provider's answer to a heartbeat, and how long each part of the exchange took (#987). */
+/** @brief A heartbeat that was sent, and how long each part of the exchange took (#987). */
 struct HeartbeatReply {
-    std::optional<ControllerLoss> loss;  // a loss this heartbeat ended
+    bool answered = false;  // in time; a later answer is taken in by a later exchange
+    // What this answer reports, and answers that came late since the last heartbeat.
+    std::vector<ControllerLoss> losses;
     std::chrono::microseconds queue_wait{0};
     std::chrono::microseconds write{0};
     std::chrono::microseconds reply{0};
@@ -129,15 +131,15 @@ public:
      *
      * The observe regime of the controller-loss RFC: the provider only reports,
      * and changes no output. The same again is accepted and changes nothing.
-     * Nothing is sent when `may_dispatch` refuses once the turn is held.
-     * Returns how long the exchange took.
+     * Fails when nothing was sent, as when `may_dispatch` refuses once the turn
+     * is held, and when the provider answered with an error.
      */
     virtual Result<HeartbeatReply> observe_controller(std::chrono::milliseconds /*heartbeat_timeout*/,
                                                       const DispatchCheck & /*may_dispatch*/) {
         return ExchangeError{values::Status::Unimplemented, "controller loss is not supported", false};
     }
 
-    /** @brief Tell the provider that the runtime makes progress, asking `may_dispatch` as a call does (#987). */
+    /** @brief Tell the provider that the runtime makes progress (#987). Fails as observe_controller() does. */
     virtual Result<HeartbeatReply> heartbeat(const DispatchCheck & /*may_dispatch*/) {
         return ExchangeError{values::Status::Unimplemented, "controller loss is not supported", false};
     }
