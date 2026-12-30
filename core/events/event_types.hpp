@@ -188,10 +188,11 @@ struct AutomationFaultEvent {
  * @brief A device call automation made was refused or failed (#678).
  *
  * One per failed call, whether the router refused it before any provider saw
- * it or the provider failed it. `consecutive_failures` counts this call's
- * failures in a row in the current run; at
+ * it or the provider failed it. `consecutive_failures` counts the failures in a
+ * row of this device and function in the current run; at
  * automation.max_consecutive_call_failures the runtime enters FAULT, which an
- * `automation_fault` event reports.
+ * `automation_fault` event reports. So does a CallDevice node that reaches the
+ * limit on its own, which this count does not show (#1177).
  */
 struct AutomationCallFailedEvent {
     uint64_t event_id;

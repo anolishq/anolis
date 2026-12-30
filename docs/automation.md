@@ -474,6 +474,44 @@ which go together.
 
 Use runtime capability metadata and parameter constraints to keep BT logic generic.
 
+### Failed calls
+
+Three failed calls in a row (`automation.max_consecutive_call_failures`) put the
+runtime in `FAULT`: by then an output is out of the tree's control. A call that
+the runtime refuses counts like one that fails. Two counts are kept, and either
+one is enough:
+
+- **By device and function**, whichever node made the calls. For a provider that
+  gives [each output its own function](providers.md#one-function-per-output),
+  this is a count for each output.
+- **By `CallDevice` node**, whatever it calls. Some functions pick the output by an
+  argument, such as `relay_index`, and the runtime cannot see that. There a call
+  that works for relay 2 sets the first count back for relay 1. A node that fails
+  three times in a row does not do its job, whatever other nodes do. A `SubTree`
+  used twice has two nodes.
+
+A success sets back both counts it belongs to, and a new `AUTO` run starts from
+zero. An output that fails now and then but works in between stays in `AUTO`. How
+far apart the failures are does not matter: at the default limit, three failed runs
+hours apart are enough if none in between worked.
+
+**Catching a failure does not keep the machine in `AUTO`.** A `Fallback`, a
+`ForceSuccess` or a `RetryUntilSuccessful` can keep the tree going, and the call still
+counts. A `Fallback` whose first way is a call that never works ends in `FAULT`, even
+though the second one does.
+
+**Give each output its own `CallDevice`.** One node that writes several outputs in
+turn, with such a function, can miss both counts when one of them always fails. Two
+nodes that write the same output within the function's `min_interval_ms` end in
+`FAULT`, as the second is refused each time.
+
+The log line of each failed call has both counts, the node and the arguments, and
+`last_error` in `GET /v0/automation/status` has the one that was reached, the node
+and the arguments after the `FAULT`. So do not put a secret in an argument. Arguments
+over 160 bytes are cut there, but the error text that follows can quote them in full.
+`call_failures` has only the first count, so it can say 1 when a node has ended the
+run.
+
 ### Underscore attributes
 
 Any node may carry these attributes, and no others that start with `_`:

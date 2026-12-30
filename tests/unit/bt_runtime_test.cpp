@@ -1192,6 +1192,17 @@ TEST(BTRuntimeTest, EachFailedCallEmitsAnEventAndIsCountedInStatus) {
     std::filesystem::remove(tree_path, ec);
 }
 
+namespace {
+
+// How a call of the node `Write<uid>` ended.
+anolis::automation::DeviceCallOutcome call_outcome(uint16_t uid, const std::string& device, const std::string& function,
+                                                   bool success, const std::string& error,
+                                                   const std::string& args = "{}") {
+    return {device, function, success, error, uid, "Write" + std::to_string(uid), args};
+}
+
+}  // namespace
+
 // anolis#678: the count is per device call and in a row: a success resets it,
 // keeping the last error, and another call's failures do not add to it.
 TEST(BTRuntimeTest, ASuccessResetsTheCallFailureCount) {
@@ -1203,23 +1214,25 @@ TEST(BTRuntimeTest, ASuccessResetsTheCallFailureCount) {
     ModeManager mode_manager(RuntimeMode::MANUAL);
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
 
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt1", "set_pwm", false, "brake engaged"));
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt1", "set_pwm", false, "brake engaged"));
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt1", "set_pwm", true, ""));
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt0", "set_pwm", false, "other"));
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt0", "set_pwm", false, "other"));
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt1", "set_pwm", false, "brake engaged"));
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt1", "set_pwm", false, "brake engaged"));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(1, "bread0/dcmt1", "set_pwm", false, "brake engaged")));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(1, "bread0/dcmt1", "set_pwm", false, "brake engaged")));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(1, "bread0/dcmt1", "set_pwm", true, "")));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(2, "bread0/dcmt0", "set_pwm", false, "other")));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(2, "bread0/dcmt0", "set_pwm", false, "other")));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(1, "bread0/dcmt1", "set_pwm", false, "brake engaged")));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(1, "bread0/dcmt1", "set_pwm", false, "brake engaged")));
 
     auto status = runtime.status();
     ASSERT_EQ(2u, status.call_failures.size());
     EXPECT_EQ(2u, status.call_failures[0].consecutive_failures);
     EXPECT_EQ(2u, status.call_failures[1].consecutive_failures);
 
-    EXPECT_EQ("automation call bread0/dcmt1 set_pwm failed 3 times in a row; last error: brake engaged",
-              runtime.record_call_result("bread0/dcmt1", "set_pwm", false, "brake engaged"));
+    EXPECT_EQ(
+        "automation call bread0/dcmt1 set_pwm failed 3 times in a row (node Write1, args {}); last error: brake "
+        "engaged",
+        runtime.record_call_result(call_outcome(1, "bread0/dcmt1", "set_pwm", false, "brake engaged")));
 
-    EXPECT_EQ("", runtime.record_call_result("bread0/dcmt0", "set_pwm", true, ""));
+    EXPECT_EQ("", runtime.record_call_result(call_outcome(2, "bread0/dcmt0", "set_pwm", true, "")));
     status = runtime.status();
     EXPECT_EQ(0u, status.call_failures[1].consecutive_failures);
     EXPECT_EQ("other", status.call_failures[1].last_error);
@@ -1236,8 +1249,75 @@ TEST(BTRuntimeTest, CallFailureLimitOfOneFaultsOnTheFirstFailure) {
     BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
     runtime.set_max_consecutive_call_failures(1);
 
-    EXPECT_EQ("automation call ghost0/pump0 dose_on failed once; last error: refused",
-              runtime.record_call_result("ghost0/pump0", "dose_on", false, "refused"));
+    EXPECT_EQ("automation call ghost0/pump0 dose_on failed once (node Write1, args {}); last error: refused",
+              runtime.record_call_result(call_outcome(1, "ghost0/pump0", "dose_on", false, "refused")));
+}
+
+// anolis#1177: a node's failures add up to FAULT although another node's calls
+// of the same function work. Only the node's own success sets its count back.
+TEST(BTRuntimeTest, FailuresAtOneNodeAddUpWhileAnotherNodesCallsWork) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::registry::ProviderRegistry provider_registry{registry};
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
+    const auto works = [&](uint16_t uid) {
+        return runtime.record_call_result(call_outcome(uid, "sim0/t", "set_relay", true, ""));
+    };
+    const auto fails = [&](uint16_t uid, const std::string& args) {
+        return runtime.record_call_result(call_outcome(uid, "sim0/t", "set_relay", false, "refused", args));
+    };
+
+    // Whatever the arguments: the node is what does not do its job.
+    EXPECT_EQ("", fails(3, "a"));
+    EXPECT_EQ("", works(2));
+    EXPECT_EQ("", fails(3, "b"));
+    EXPECT_EQ("", works(2));
+    ASSERT_EQ(1U, runtime.status().call_failures.size()) << "one entry for a device and function, as before";
+    EXPECT_EQ(0U, runtime.status().call_failures[0].consecutive_failures);
+    EXPECT_EQ(
+        "automation call sim0/t set_relay failed 3 times in a row at node Write3, args c; last error: "
+        "refused",
+        fails(3, "c"));
+    EXPECT_EQ(1U, runtime.status().call_failures[0].consecutive_failures);
+
+    // A node that works in between never gets there.
+    EXPECT_EQ("", works(3));
+    for (int i = 0; i < 20; ++i) {
+        EXPECT_EQ("", fails(3, "bad"));
+        EXPECT_EQ("", works(3));
+    }
+    // Failures of different nodes in a row still count together.
+    EXPECT_EQ("", fails(4, "x"));
+    EXPECT_EQ("", fails(5, "x"));
+    EXPECT_NE("", fails(6, "x"));
+}
+
+// anolis#1177: a tree can send any text, so what is shown of it is bounded,
+// never ends inside a character and stays on one line.
+TEST(BTRuntimeTest, AFaultReasonShowsLongArgumentsCut) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::registry::ProviderRegistry provider_registry{registry};
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, nullptr);
+    runtime.set_max_consecutive_call_failures(1);
+
+    // The 160th byte is the first half of a two-byte character, given as bytes
+    // since MSVC would store the character in the system's code page.
+    const std::string start(159, 'x');
+    const auto reason = [&](const std::string& args) {
+        return runtime.record_call_result(call_outcome(1, "d", "f", false, "no", args));
+    };
+    EXPECT_EQ("automation call d f failed once (node Write1, args " + start + "... (100161 bytes)); last error: no",
+              reason(start + "\xc3\xa9" + std::string(100000, 'y')));
+    EXPECT_EQ("automation call d f failed 2 times in a row (node Write1); last error: no", reason(""));
+    EXPECT_EQ("automation call d f failed 3 times in a row (node Write1, args {  \"a\": 1 [31m}); last error: no",
+              reason("{\n\t\"a\": 1\x1b[31m}"));
 }
 
 namespace {

@@ -95,7 +95,7 @@ protected:
         services.call_router = call_router_.get();
         services.provider_registry = &provider_registry_;
         services.parameter_manager = &parameter_manager_;
-        services.on_call_result = [this](const std::string &, const std::string &, bool, const std::string &) {
+        services.on_call_result = [this](const anolis::automation::DeviceCallOutcome &) {
             ++calls_reported_;
             return std::string();
         };

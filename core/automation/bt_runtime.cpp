@@ -361,6 +361,26 @@ std::string sent_nothing_writes(const BT::Tree &tree) {
     return {};
 }
 
+// Which node made a failed call, and with what, for the log and the fault
+// reason. A tree can send any text, so the arguments are cut at a character and
+// kept on one line.
+std::string made_by(const DeviceCallOutcome &outcome) {
+    constexpr size_t kShown = 160;
+    if (outcome.args.empty()) {
+        return "node " + outcome.node;
+    }
+    size_t cut = std::min(outcome.args.size(), kShown);
+    while (cut < outcome.args.size() && cut > 0 && (static_cast<unsigned char>(outcome.args[cut]) & 0xC0) == 0x80) {
+        --cut;
+    }
+    std::string shown = outcome.args.substr(0, cut);
+    std::replace_if(shown.begin(), shown.end(), [](unsigned char c) { return c < 0x20 || c == 0x7F; }, ' ');
+    if (cut < outcome.args.size()) {
+        shown += std::format("... ({} bytes)", outcome.args.size());
+    }
+    return std::format("node {}, args {}", outcome.node, shown);
+}
+
 }  // namespace
 
 BTRuntime::BTRuntime(state::StateCache &state_cache, control::CallRouter &call_router,
@@ -394,18 +414,22 @@ void BTRuntime::set_max_consecutive_call_failures(int limit) {
     max_consecutive_call_failures_.store(limit < 1 ? 1 : limit, std::memory_order_release);
 }
 
-std::string BTRuntime::record_call_result(const std::string &device_handle, const std::string &function, bool success,
-                                          const std::string &error) {
+std::string BTRuntime::record_call_result(const DeviceCallOutcome &outcome) {
+    const auto &device_handle = outcome.device_handle;
+    const auto &function = outcome.function;
+    const auto &error = outcome.error;
     const int64_t now_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count();
     uint64_t consecutive = 0;
+    uint64_t at_node = 0;
     {
         std::lock_guard<std::mutex> lock(health_mutex_);
         auto it = std::find_if(call_failures_.begin(), call_failures_.end(), [&](const CallFailureView &f) {
             return f.device_handle == device_handle && f.function == function;
         });
-        if (success) {
+        if (outcome.success) {
+            node_failures_.erase(outcome.node_uid);
             // A success resets the count; the last error stays visible.
             if (it != call_failures_.end()) {
                 it->consecutive_failures = 0;
@@ -419,21 +443,25 @@ std::string BTRuntime::record_call_result(const std::string &device_handle, cons
         consecutive = ++it->consecutive_failures;
         it->last_error = error;
         it->last_failure_at_epoch_ms = now_ms;
+        at_node = ++node_failures_[outcome.node_uid];
     }
 
-    LOG_WARN("[BTRuntime] Automation call " << device_handle << " " << function << " failed (" << consecutive
-                                            << " in a row): " << error);
+    const std::string by = made_by(outcome);
+    LOG_WARN(std::format("[BTRuntime] Automation call {} {} failed ({} in a row; {} in a row at {}): {}", device_handle,
+                         function, consecutive, at_node, by, error));
     if (event_emitter_) {
         event_emitter_->emit(events::AutomationCallFailedEvent{next_event_id_.fetch_add(1), device_handle, function,
                                                                error, consecutive, now_ms});
     }
 
     const auto limit = static_cast<uint64_t>(max_consecutive_call_failures_.load(std::memory_order_acquire));
-    if (consecutive < limit) {
+    if (consecutive < limit && at_node < limit) {
         return "";
     }
-    const std::string times = consecutive == 1 ? "once" : std::to_string(consecutive) + " times in a row";
-    return "automation call " + device_handle + " " + function + " failed " + times + "; last error: " + error;
+    const auto count = consecutive < limit ? at_node : consecutive;
+    const std::string times = count == 1 ? "once" : std::format("{} times in a row", count);
+    return std::format("automation call {} {} failed {}{}; last error: {}", device_handle, function, times,
+                       consecutive < limit ? " at " + by : " (" + by + ")", error);
 }
 
 bool BTRuntime::on_tick_thread() const {
@@ -883,6 +911,7 @@ void BTRuntime::reset_run_status_locked() {
     ticks_since_progress_ = 0;
     last_error_.clear();
     call_failures_.clear();
+    node_failures_.clear();
 }
 
 void BTRuntime::populate_blackboard(BT::Tree &tree) {
@@ -900,10 +929,7 @@ void BTRuntime::populate_blackboard(BT::Tree &tree) {
     services.call_router = &call_router_;
     services.provider_registry = &provider_registry_;
     services.parameter_manager = parameter_manager_;
-    services.on_call_result = [this](const std::string &device_handle, const std::string &function, bool success,
-                                     const std::string &error) {
-        return record_call_result(device_handle, function, success, error);
-    };
+    services.on_call_result = [this](const DeviceCallOutcome &outcome) { return record_call_result(outcome); };
     services.on_automation_stopped = [this] { tick_saw_automation_stopped_.store(true); };
     blackboard->set(kBTServiceContextKey, services);
 }

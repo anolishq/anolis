@@ -253,12 +253,14 @@ Fields:
    entered again or a definition is loaded. Either way the result is logged
    once per change.
 6. `max_consecutive_call_failures` (int, at least 1, default 3): how many
-   times in a row the same device call (device and function) may be refused
-   or fail in one run before the runtime enters FAULT. FAULT runs the
-   `AUTO -> FAULT` hooks, and the reason names the call and its last error.
-   A success resets the count, and so does entering AUTO. Each failure is an
-   `automation_call_failed` event and an entry in
-   `GET /v0/automation/status`'s `call_failures`.
+   calls in a row may be refused or fail in one run before the runtime enters
+   FAULT. It is the limit for two counts: the calls of one device and function,
+   and the calls of one `CallDevice` node of the tree
+   ([Failed calls](automation.md#failed-calls)). FAULT runs the
+   `AUTO -> FAULT` hooks, and the reason names the call, its node, its arguments
+   and its last error. A success resets the counts it belongs to, and entering
+   AUTO resets all. Each failure is an `automation_call_failed` event and counts
+   in `GET /v0/automation/status`'s `call_failures`.
 7. `parameters` (array)
 8. `mode_transition_hooks` (optional object)
 
@@ -321,6 +323,10 @@ function:
   the function, and the stop reports nothing for the refused setpoint. The
   run can be achieved.
 - Nothing drives the function: it is reported not driven, as in step 3.
+
+The runtime cannot tell that such a function drives several outputs
+([One function per output](providers.md#one-function-per-output)). An output with
+no setpoint of its own is therefore not reported, and stays as it is.
 
 A not-driven entry makes `safe_state_achieved` false. In the startup run
 (`safety.on_startup: safe_state`), `install.sh` fails the install on it.
