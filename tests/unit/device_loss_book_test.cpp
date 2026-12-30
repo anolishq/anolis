@@ -110,8 +110,7 @@ TEST(DeviceLossBookTest, ARearmKeepsADeviceThatHasNotComeBack) {
 TEST(DeviceLossBookTest, AReassertDueOrRunningHoldsAutoBackAndIsNotReleased) {
     DeviceLossBook book;
     book.initialize({kDev, "p0/running", "p0/lost-again", "p0/done"});
-    for (const std::string handle :
-         {kDev, std::string("p0/running"), std::string("p0/lost-again"), std::string("p0/done")}) {
+    for (const auto &handle : std::vector<std::string>{kDev, "p0/running", "p0/lost-again", "p0/done"}) {
         book.read_failed(handle, Status::Unavailable, false);
         book.read_succeeded(handle);
     }

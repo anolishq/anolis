@@ -830,6 +830,8 @@ bool Runtime::init_automation(std::string &error) {
         // for it too (#481).
         install_estop_auto_gate(*mode_manager_, *safe_state_controller_);
         install_stale_request_gate(*mode_manager_, *safe_state_controller_);
+        // AUTO waits for a returning device's safe-state re-assert (D9).
+        install_device_loss_auto_gate(*mode_manager_, *device_loss_book_);
     }
 
     // Create and initialize ParameterManager BEFORE HTTP server
@@ -874,8 +876,16 @@ bool Runtime::init_automation(std::string &error) {
             for (const auto &handle : released) {
                 LOG_WARN("[Runtime] re-armed " << handle << " for automation (MANUAL -> AUTO)");
             }
+            // One whose re-assert came due between the commit and here stays
+            // latched until the operator enters AUTO again (D9).
             for (const auto &handle : device_loss_book_->latched()) {
-                LOG_WARN("[Runtime] " << handle << " stays latched: still unreachable at MANUAL -> AUTO");
+                if (device_loss_book_->is_transport_lost(handle)) {
+                    LOG_WARN("[Runtime] " << handle << " stays latched: still unreachable at MANUAL -> AUTO");
+                } else {
+                    LOG_WARN("[Runtime] " << handle
+                                          << " stays latched: its safe state was being re-asserted at MANUAL -> "
+                                             "AUTO; enter AUTO again once it has finished");
+                }
             }
             if (!released.empty()) {
                 LOG_INFO("[Runtime] " << released.size()

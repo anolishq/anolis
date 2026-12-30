@@ -16,6 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <iterator>
 #include <string>
 #include <thread>
 
@@ -139,12 +140,17 @@ void return_motor0(anolis::runtime::Runtime &runtime, const Rig &rig) {
 
 }  // namespace
 
-// AUTO asked for while a returning device's re-assert runs is refused, and the
-// refusal names the device. Once the re-assert has finished, AUTO is entered
-// and the re-arm releases the device.
+std::string read_file(const std::filesystem::path &path) {
+    std::ifstream in(path);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// AUTO asked for while a returning device's re-assert runs is refused before
+// the transition's hooks run, and the refusal names the device. Once the
+// re-assert has finished, AUTO is entered and the re-arm releases the device.
 TEST(RuntimeAutoWaitsTest, AutoAskedForDuringAReassertIsRefused) {
     const auto rig = fresh_rig("anolis-d9-during");
-    anolis::runtime::Runtime runtime(config_for(rig, false));
+    anolis::runtime::Runtime runtime(config_for(rig, true));
     ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
     std::string error;
     ASSERT_TRUE(runtime.initialize(error)) << error;
@@ -156,6 +162,8 @@ TEST(RuntimeAutoWaitsTest, AutoAskedForDuringAReassertIsRefused) {
     EXPECT_FALSE(mode->set_mode(RuntimeMode::AUTO, error)) << "AUTO was entered while motor0's re-assert ran";
     EXPECT_NE(error.find(kMotor), std::string::npos) << error;
     EXPECT_EQ(mode->current_mode(), RuntimeMode::MANUAL);
+    EXPECT_EQ(read_file(rig.p2() / "calls").find("gpio0/"), std::string::npos)
+        << "the MANUAL -> AUTO hook ran for a refused request";
 
     std::filesystem::remove(rig.bread0() / "hold_call");
     ASSERT_TRUE(eventually([&] { return !runtime.get_device_loss_book().is_running(kMotor); }));
