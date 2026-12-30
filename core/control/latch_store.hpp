@@ -9,7 +9,9 @@
  * separate ones, and an install has one. The workbench starts every project it
  * launches with the same working directory, and its template gives every
  * project the same runtime.name, so neither could key it. The directory is
- * stored in the file; a file that names another directory counts as corrupt.
+ * stored in the file; a file that names another directory counts as corrupt. One
+ * that is not UTF-8 is stored as its bytes in hex too, in `config_dir_bytes`
+ * (#748).
  *
  * Moving a project changes its directory, so its file is no longer found by
  * name (#1013). load() therefore reads the other files beside it too, and
@@ -59,13 +61,16 @@ public:
     /// Flushes a file, or with `directory` set a directory, to storage; true on success.
     using SyncFn = std::function<bool(const std::filesystem::path &path, bool directory)>;
 
+    /// Makes a path of the bytes recorded in a file. On Windows that throws for bytes the code page lacks.
+    using ToPathFn = std::function<std::filesystem::path(const std::string &recorded)>;
+
     /**
      * @brief The store for the runtime whose config file lives in `config_dir`.
      *
-     * `sync` stands in for the platform sync, for tests; left empty, the
-     * platform sync is used.
+     * `sync` and `to_path` stand in for the platform's, for tests; left empty,
+     * the platform's are used.
      */
-    LatchStore(const std::filesystem::path &data_dir, std::string config_dir, SyncFn sync = {});
+    LatchStore(const std::filesystem::path &data_dir, std::string config_dir, SyncFn sync = {}, ToPathFn to_path = {});
 
     /** @brief `<data_dir>/estop/<16 hex digits of FNV-1a over config_dir>.json`. */
     static std::filesystem::path path_for(const std::filesystem::path &data_dir, const std::string &config_dir);
@@ -90,6 +95,7 @@ public:
 
     /**
      * @brief Write the latch durably. On failure `error` says why and no file is left half-written.
+     * It does not throw: a stop saves its latch before it makes its calls (#748).
      * `found` marks a latch taken over from another file, with no stop on this project itself.
      */
     bool save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error, bool found = false) const;
@@ -113,6 +119,7 @@ private:
     std::filesystem::path file_;
     std::string config_dir_;
     SyncFn sync_;
+    ToPathFn to_path_;
     std::vector<Other> others_;
     bool others_uncleared_ = false;           // others_ holds one that no clear has noted yet
     std::string others_unread_;               // why the directory could not be listed, if it could not
