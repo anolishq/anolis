@@ -45,8 +45,9 @@ The stop's ladder turns the output off in any mode: a declared safe state's call
 do, and the stop makes the calls of every hook that matches `to: FAULT` itself,
 whatever their `from` (#1195, #1205, #1211).
 `regressions/issue-1195-ladder-hooks-on-entry.cfg` has the ladder of before, which
-with a safe state that drives nothing turned it off only from AUTO: a stop while
-the tree's FAULT runs its hooks, which the latch refuses, leaves the output on. A
+with a safe state that drives nothing turned it off only from AUTO: a stop that
+refuses the hook of a change out of AUTO, the tree's FAULT or an ordinary one,
+leaves the output on once that change has committed. A
 hook's call on a change to FAULT passes the IDLE gate (#1207). The model's hook
 leaves AUTO, and IDLE waits for a FAULT's after-hooks from AUTO, so the gate never
 meets one: `unreached/fault-hooks-meet-idle-gate.cfg` drops the rule and passes,
