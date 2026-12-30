@@ -6,12 +6,14 @@
 
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifndef _WIN32
@@ -130,6 +132,44 @@ TEST(LatchStoreTest, ConfigDirBytesThatAreNotHexFailTowardHeld) {
         LatchStore store(fresh_dir("latch-bad-hex"), "/srv/rig/config");
         write_raw(store, R"({"latched": true, "config_dir": "/srv/rig/config", "config_dir_bytes": )" + bytes + "}");
         EXPECT_EQ(store.load().state, PersistedLatch::State::Unreadable);
+    }
+}
+
+// On Windows a path cannot be made of bytes the code page lacks, as after a
+// change of the code page. Not knowing whether the project is there latches.
+TEST(LatchStoreTest, ARecordedDirectoryNoPathCanBeMadeOfFailsTowardHeld) {
+    const auto dir = fresh_dir("latch-no-path");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, project(dir, "stopped")).save(5, "operator", error)) << error;
+    const std::string other = project(dir, "other");
+    ASSERT_EQ(LatchStore(dir, other).load().state, PersistedLatch::State::Absent) << "control: it is still there";
+
+    LatchStore store(dir, other, {}, [](const std::string &) -> std::filesystem::path {
+        throw std::system_error(std::make_error_code(std::errc::illegal_byte_sequence));
+    });
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
+    EXPECT_EQ(loaded.latched_at_epoch_ms, 5);
+    EXPECT_NE(loaded.detail.find("which could not be checked"), std::string::npos) << loaded.detail;
+}
+
+// exists() would stop at the NUL and find the directory before it.
+TEST(LatchStoreTest, ARecordedDirectoryWithANulFailsTowardHeld) {
+    const auto dir = fresh_dir("latch-nul");
+    const std::string there = project(dir, "a");
+    std::string hex;
+    for (const unsigned char c : there) {
+        hex += std::format("{:02x}", c);
+    }
+    for (const auto &named : {nlohmann::json{{"config_dir", there + std::string("\0x", 2)}},
+                              nlohmann::json{{"config_dir", there}, {"config_dir_bytes", hex + "0078"}}}) {
+        SCOPED_TRACE(named.dump());
+        auto record = named;
+        record["latched"] = true;
+        write_raw(LatchStore(dir, there), record.dump());
+        const auto loaded = LatchStore(dir, project(dir, "b")).load();
+        EXPECT_EQ(loaded.state, PersistedLatch::State::Unreadable);
+        EXPECT_NE(loaded.detail.find("does not name a config directory"), std::string::npos) << loaded.detail;
     }
 }
 

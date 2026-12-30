@@ -52,19 +52,28 @@ bool sync_path(const std::filesystem::path &path, bool directory) {
 #endif
 }
 
+// `path` for a message. On Windows string() throws for a name the code page lacks.
+std::string shown(const std::filesystem::path &path) {
+    try {
+        return path.string();
+    } catch (const std::exception &) {
+        return "(a name that cannot be shown)";
+    }
+}
+
 // The latch record in `path`, or nullopt with the reason in `why`.
 std::optional<nlohmann::json> read_record(const std::filesystem::path &path, std::string &why) {
     std::ifstream in(path, std::ios::binary);
     std::stringstream buffer;
     buffer << in.rdbuf();
     if (!in.good() && !in.eof()) {
-        why = std::format("the latch file {} is present but could not be read", path.string());
+        why = std::format("the latch file {} is present but could not be read", shown(path));
         return std::nullopt;
     }
     auto doc = nlohmann::json::parse(buffer.str(), nullptr, false);
     if (doc.is_discarded() || !doc.is_object() || !doc.contains("latched") || !doc["latched"].is_boolean() ||
         !doc["latched"].get<bool>()) {
-        why = std::format("the latch file {} is present but not a valid latch record", path.string());
+        why = std::format("the latch file {} is present but not a valid latch record", shown(path));
         return std::nullopt;
     }
     return doc;
@@ -110,14 +119,17 @@ void record_dir(nlohmann::json &doc, const std::string &dir) {
 }
 
 std::optional<std::string> recorded_dir(const nlohmann::json &doc) {
-    if (doc.contains("config_dir_bytes")) {
-        const auto &hex = doc["config_dir_bytes"];
-        return hex.is_string() ? from_hex(hex.get<std::string>()) : std::nullopt;
-    }
-    if (!doc.contains("config_dir") || !doc["config_dir"].is_string()) {
+    const bool in_bytes = doc.contains("config_dir_bytes");
+    const char *const key = in_bytes ? "config_dir_bytes" : "config_dir";
+    if (!doc.contains(key) || !doc[key].is_string()) {
         return std::nullopt;
     }
-    return doc["config_dir"].get<std::string>();
+    auto dir = std::optional(doc[key].get<std::string>());
+    if (in_bytes) {
+        dir = from_hex(*dir);
+    }
+    // No directory has a NUL in its name, and a check would stop at it and find another.
+    return dir && dir->find('\0') == std::string::npos ? dir : std::nullopt;
 }
 
 // Whether the record was written for a stop found in another file (save).
@@ -202,8 +214,16 @@ std::optional<int64_t> write_time(const std::filesystem::path &path) {
 // The file's name in a mark. One that is not UTF-8 would read back as another,
 // and the clear it stands for would be lost.
 std::string mark_name(const std::filesystem::path &path) {
-    auto name = path.filename().string();
-    return is_utf8(name) ? name : "bytes " + to_hex(name);
+    const auto file = path.filename();
+    const auto bytes = [&native = file.native()] {
+        return "bytes " + to_hex({reinterpret_cast<const char *>(native.data()), native.size() * sizeof(native[0])});
+    };
+    try {
+        auto name = file.string();
+        return is_utf8(name) ? name : bytes();
+    } catch (const std::system_error &) {
+        return bytes();  // a name the code page lacks, on Windows
+    }
 }
 
 // Always false; `error` stays empty if there is no memory for the reason.
@@ -218,10 +238,12 @@ bool save_threw(std::string &error, const char *what) noexcept {
 
 }  // namespace
 
-LatchStore::LatchStore(const std::filesystem::path &data_dir, std::string config_dir, SyncFn sync)
+LatchStore::LatchStore(const std::filesystem::path &data_dir, std::string config_dir, SyncFn sync, ToPathFn to_path)
     : file_(path_for(data_dir, config_dir)),
       config_dir_(std::move(config_dir)),
-      sync_(sync ? std::move(sync) : SyncFn(sync_path)) {}
+      sync_(sync ? std::move(sync) : SyncFn(sync_path)),
+      to_path_(to_path ? std::move(to_path)
+                       : [](const std::string &recorded) -> std::filesystem::path { return recorded; }) {}
 
 std::filesystem::path LatchStore::path_for(const std::filesystem::path &data_dir, const std::string &config_dir) {
     // FNV-1a, 64-bit: stable across builds and platforms, unlike std::hash.
@@ -341,17 +363,29 @@ void LatchStore::load_others(PersistedLatch &result) {
         }
         if (mark && std::ranges::find(cleared, *mark) != cleared.end()) {
             result.not_applied.push_back(std::format(
-                "the latch file {} was cleared here before; a project that moved still needs it", path.string()));
+                "the latch file {} was cleared here before; a project that moved still needs it", shown(path)));
             others_.push_back({path, mark});
             continue;
         }
         if (doc) {
             if (const auto recorded = recorded_dir(*doc)) {
-                std::error_code dir_ec;
-                std::error_code same_ec;
-                const bool there = std::filesystem::exists(*recorded, dir_ec);
-                const bool same = there && std::filesystem::equivalent(*recorded, config_dir_, same_ec);
-                const auto stop = std::format("the latch file {} records a software stop for {}{}", path.string(),
+                bool there = false;
+                bool same = false;
+                std::optional<std::string> unchecked;
+                try {
+                    const auto recorded_path = to_path_(*recorded);
+                    std::error_code dir_ec;
+                    std::error_code same_ec;
+                    there = std::filesystem::exists(recorded_path, dir_ec);
+                    same = there && std::filesystem::equivalent(recorded_path, config_dir_, same_ec);
+                    if (dir_ec) {
+                        unchecked = dir_ec.message();
+                    }
+                } catch (const std::exception &e) {
+                    there = false;
+                    unchecked = e.what();
+                }
+                const auto stop = std::format("the latch file {} records a software stop for {}{}", shown(path),
                                               *recorded, recorded_reason(*doc));
                 if (there && !same) {
                     if (!recorded_found(*doc)) {
@@ -372,13 +406,13 @@ void LatchStore::load_others(PersistedLatch &result) {
                 found.latched_at_epoch_ms = recorded_time(*doc);
                 if (same) {
                     found.detail = stop + ", which is this config directory under another name";
-                } else if (dir_ec) {
-                    found.detail = std::format("{}, which could not be checked: {}", stop, dir_ec.message());
+                } else if (unchecked) {
+                    found.detail = std::format("{}, which could not be checked: {}", stop, *unchecked);
                 } else {
                     found.detail = stop + ", which no longer exists";
                 }
             } else {
-                found.detail = std::format("the latch file {} does not name a config directory", path.string());
+                found.detail = std::format("the latch file {} does not name a config directory", shown(path));
             }
         }
         add(found);
@@ -455,7 +489,7 @@ bool LatchStore::note_others_cleared(std::string &error) {
         if (other.mark) {
             marks.push_back(*other.mark);
         } else {
-            unmarked = std::format("cannot read the write time of {}", other.file.string());
+            unmarked = std::format("cannot read the write time of {}", shown(other.file));
         }
     }
     nlohmann::json doc = {{"schema_version", kSchemaVersion}, {"cleared", marks}};
