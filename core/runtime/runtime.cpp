@@ -734,8 +734,8 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
         for (const auto &function : contradicting_fault_hooks(*inventory, config_.automation)) {
             LOG_WARN("[Runtime] preflight: two -> FAULT hooks with a different 'from' call "
                      << function
-                     << " with different arguments; POST /v0/estop can make the calls of both, and the last one "
-                        "decides");
+                     << " with different arguments; POST /v0/estop can make the calls of both. If they are for the "
+                        "same output, the last one decides");
         }
     }
 

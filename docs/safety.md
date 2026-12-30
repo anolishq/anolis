@@ -257,7 +257,8 @@ The runtime does enter FAULT autonomously in three cases:
   `automation.max_consecutive_call_failures` times in a row in one run (default 3,
   #678, #1177), the node that makes the last of them raises, and that tick enters
   FAULT. A success resets the counts it belongs to; a call refused because AUTO is
-  ending (#762) or because of a software stop (#1195) does not count.
+  ending (#762), or because of a stop, pressed or observed (#1195, #1196), does not
+  count.
 - **A provider restart republishes an inventory that fails the refuse-hookless gate**
   while in AUTO (#233).
 - **An observed stop chain changes to `in_force` or `unknown`** after startup, on
@@ -538,11 +539,14 @@ that is under way, so each output gets the stop's call last.
   machine leaves that mode with the stop, or when the stop cut short the hooks of a
   change from that mode to `FAULT`. It leaves out a call that such a change would be
   refused, by `IDLE` or `allowed_modes`. When `FAULT` was entered before and its hooks
-  are done, a press does not make these calls again. When no hook is left, the log says
-  "E-stop drove nothing".
+  are done, a press does not make these calls again. When an observed emergency stop
+  cut the hooks short, a press makes them only until the clear. When no hook is left,
+  the log says "E-stop drove nothing".
 - **Of two hooks that contradict each other, the last one decides**, for example with
   `from: AUTO` and `from: MANUAL`: a stop can make the calls of both. The startup log
-  warns of two such hooks that call one function with different arguments.
+  names two such hooks that call one function with different arguments. Where an
+  argument picks the output, as `relay_index` does, they may be for two outputs and
+  not contradict each other.
 - **A press takes as long as its calls**, in whatever mode it comes, with about one
   `timeout_ms` for each provider that does not answer. A provider that answers late
   for every device is not given up, so its times add up (#679). Presses queue: a second

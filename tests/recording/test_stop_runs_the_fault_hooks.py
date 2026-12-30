@@ -413,6 +413,19 @@ def test_a_stop_whose_save_is_slow_while_the_other_change_commits(start: Start) 
     assert machine.received()[before:] == BOTH
 
 
+@pytest.mark.parametrize("site", SITES)
+def test_a_provider_that_hangs_costs_a_press_one_timeout(start: Start, site: str) -> None:
+    """Whatever the number of calls to it, and with no other change under way."""
+    machine = start({site: hook(RIG_PUMP, {**HEATER, "device_handle": "rig/heater0"}, RIG_PUMP, PUMP)})
+    machine.hang()
+    machine.spoil("rig/heater0", "set_duty", SILENT)
+    stop = machine.press()
+    reply = stop.done()
+    assert [entry["device_handle"] for entry in reply["failed_actions"]] == ["rig/pump0", "rig/heater0", "rig/pump0"]
+    assert TIMEOUT_S <= stop.took < 2 * TIMEOUT_S, reply
+    assert machine.received() == ["pump0/set_speed"]
+
+
 def test_an_output_turned_on_by_hand_in_fault_is_turned_off(start: Start) -> None:
     machine = start({"before_transition": hook(PUMP)})
     machine.enter("FAULT").done()

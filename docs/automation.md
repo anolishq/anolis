@@ -481,8 +481,8 @@ Use runtime capability metadata and parameter constraints to keep BT logic gener
 Three failed calls in a row (`automation.max_consecutive_call_failures`) put the
 runtime in `FAULT`: by then an output is out of the tree's control. A call that
 the runtime refuses counts like one that fails, except one it refuses because of a
-software stop or because `AUTO` is ending. Two counts are kept, and either
-one is enough:
+stop, pressed or observed, or because `AUTO` is ending. Two counts are kept, and
+either one is enough:
 
 - **By device and function**, whichever node made the calls. For a provider that
   gives [each output its own function](providers.md#one-function-per-output),

@@ -143,9 +143,9 @@ commit messages only.
   the machine safe, then clear again. It is the same for a stop observed through
   `safety.stop_chain`. Safe-state calls, and the hooks of a change to `FAULT`,
   out of `AUTO` or into `IDLE`, are sent as before.
-- A call of the behavior tree that a software stop's latch refuses is not counted as a
-  failed call (#1195). When a provider did not answer the stop in `AUTO`, the tree
-  could reach the limit while the stop was still making its calls, and
+- A call of the behavior tree that the latch of a stop refuses, pressed or observed, is
+  not counted as a failed call (#1195). When a provider did not answer the stop in
+  `AUTO`, the tree could reach the limit while the stop was still making its calls, and
   `GET /v0/automation/status` then gave `engine_fault` as if the tree had failed.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
