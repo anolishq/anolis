@@ -99,6 +99,7 @@ MUST_FAIL = {
     "regressions/issue-776-idle-checked-at-request-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/stop-latch-not-rechecked.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
     "regressions/settled-ignores-stop.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-763-without-the-mark.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/device-loss-issue-1164.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-issue-285.cfg": (DEVICE_LOSS, "NoTreeCallToLatched"),
     "regressions/device-loss-issue-403.cfg": (DEVICE_LOSS, "LatchAgreesAtRest"),
@@ -122,16 +123,22 @@ MUST_FAIL = {
     "witnesses/device-loss-in-auto.cfg": (DEVICE_LOSS, "NeverInAuto"),
 }
 
-# Rules of the code that no invariant of the model reaches: each configuration
-# drops one and must still pass, so a later change that makes one matter is
-# seen (it then fails here and becomes a regression). Since kernel step 9
-# (#1208) the model has the code's rules; the #763 guard became one of these,
-# because the overtaken rule refuses what it did.
+# Rules of the code that no invariant of the model reaches alone: each
+# configuration is a passing one with exactly one substitution, which drops one
+# rule, and must still pass, so a later change that makes it matter is seen (it
+# then fails here and becomes a regression). Since kernel step 9 (#1208) the
+# model has the code's rules. The pending-FAULT guard at the commit (#763) and a
+# FAULT request marking every transition cover for each other, so each passes
+# alone; regressions/issue-763-without-the-mark.cfg drops both and fails.
 UNREACHED = {
-    "regressions/issue-763-ordinary-during-fault.cfg": (MODE_DISPATCH, "a FAULT pending at the commit"),
-    "unreached/fault-marks-recoveries-only.cfg": (MODE_DISPATCH, "a FAULT request marks every transition"),
-    "unreached/overtaken-refuses-all.cfg": (MODE_DISPATCH, "only a move toward actuation is refused overtaken"),
-    "unreached/hook-ignores-latch.cfg": (MODE_DISPATCH, "the latch refuses a hook's call"),
+    "regressions/issue-763-ordinary-during-fault.cfg": (MODE_DISPATCH, "before", "a FAULT pending at the commit"),
+    "unreached/fault-marks-recoveries-only.cfg": (MODE_DISPATCH, "before", "a FAULT request marks every transition"),
+    "unreached/overtaken-refuses-all.cfg": (
+        MODE_DISPATCH,
+        "before",
+        "only a move toward actuation is refused overtaken",
+    ),
+    "unreached/hook-ignores-latch.cfg": (MODE_DISPATCH, "before", "the latch refuses a hook's call"),
 }
 
 WEAKENING = re.compile(r"\b(ACTION_CONSTRAINTS?|CONSTRAINTS?|CHECK_DEADLOCK)\b")
@@ -223,7 +230,12 @@ def check_must_fail(tmp: Path, config: str, spec: str, invariant: str) -> None:
     print(f"ok   {config}: fails on {invariant}")
 
 
-def check_unreached(tmp: Path, config: str, spec: str, rule: str) -> None:
+def check_unreached(tmp: Path, config: str, spec: str, hook: str, rule: str) -> None:
+    # A passing configuration with one substitution, so it checks every invariant.
+    lines = [line for line in (HERE / config).read_text().splitlines() if not line.startswith("\\*")]
+    substitutions = [line for line in lines if "<-" in line]
+    if [line for line in lines if "<-" not in line] != expected_lines(hook) or len(substitutions) != 1:
+        raise CheckError(f"{config} is not a passing configuration with one substitution")
     result = tlc(tmp, spec, config)
     if result.returncode != TLC_OK:
         raise CheckError(
@@ -278,8 +290,8 @@ def main() -> int:
                 check_passing(tmp, config, spec, expected, states)
             for config, (spec, invariant) in MUST_FAIL.items():
                 check_must_fail(tmp, config, spec, invariant)
-            for config, (spec, rule) in UNREACHED.items():
-                check_unreached(tmp, config, spec, rule)
+            for config, (spec, hook, rule) in UNREACHED.items():
+                check_unreached(tmp, config, spec, hook, rule)
     except CheckError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

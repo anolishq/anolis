@@ -58,19 +58,23 @@ nothing, and a latch restored at startup are not modelled.
 A FAULT request made while already in FAULT returns at once, as `set_mode` does.
 Every FAULT request, in any mode, still marks the transitions it overlaps, and
 stops one toward actuation, such as a recovery from FAULT (#774). A lost FAULT is judged by a history of FAULT requests that the
-recovery's guard does not read. In the passing configurations the guard's mark
-and that history always agree, so those runs only show the guard is in place;
-the two #774 regressions show what dropping or narrowing it loses.
+recovery's guard does not read. The guard's mark covers more than that history:
+every transition in progress is marked, while the history counts only FAULT
+requests that overlap a recovery. The two #774 regressions show what dropping or
+narrowing the guard loses.
 
-Some rules of the code reach no invariant here: each file in `unreached/` drops
-one and must still pass, so a change that makes one matter is seen. A FAULT
-request marking every transition, not only recoveries, protects an entry hook that
-actuates, which the model does not have (#775). Refusing only a move toward
-actuation as overtaken, and the latch refusing a hook's call, refuse more and change
-no output. The pending-FAULT guard at the commit (#763) became one of these with
-the code's rules: the overtaken rule refuses what it did, so
-`regressions/issue-763-ordinary-during-fault.cfg` now passes, and `check.py` lists
-it with the others. `tools/kernel/explore` finds the same of `fault_blocks_commit`. There is one
+Some rules of the code reach no invariant here alone: each file in `unreached/` is
+a passing configuration that drops one, and must still pass, so a change that makes
+one matter is seen. The pending-FAULT guard at the commit (#763) and a FAULT
+request marking every transition, not only recoveries, cover for each other: a
+transition toward actuation that a FAULT request overtook is stopped by either. So
+`regressions/issue-763-ordinary-during-fault.cfg`, which drops the guard, now
+passes, and `check.py` lists it with the others; `tools/kernel/explore` finds the
+same of `fault_blocks_commit`. `regressions/issue-763-without-the-mark.cfg` drops
+both and fails, with the hook before the commit: AUTO commits while a FAULT is
+pending, the tree drives, and FAULT commits after the leave-AUTO hook was chosen
+for MANUAL. Refusing only a move toward actuation as overtaken, and the latch
+refusing a hook's call, refuse more and change no output. There is one
 FAULT caller, so a FAULT requested while another FAULT runs its after-hooks is
 not modelled. A restart that faults a machine in AUTO and a transition vetoed by
 a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
@@ -149,6 +153,9 @@ mismatch.
 - `CONSTRAINT`, `ACTION_CONSTRAINT` and `CHECK_DEADLOCK` are not allowed.
 - `regressions/`, `witnesses/` and `unreached/` are append-only. CI fails if an
   existing file changes. Add a new one instead, and say why in the PR.
+- A configuration listed under `UNREACHED` in `check.py` must be a passing
+  configuration with exactly one substitution. Moving an expectation from
+  `MUST_FAIL` to `UNREACHED` changes no file, so the PR must say so and why.
 - A new invariant needs a regression that makes it fail. The invariant set is pinned
   in `check.py`.
 - `check.py` requires the exact content of every passing configuration. Invariant

@@ -100,8 +100,9 @@ HookIgnoresLatch == TRUE
 
 OrdinaryMayCommit(c) == mode = from[c] /\ ~FaultPending /\ AutoGate(c) /\ IdleMayCommit(target[c])
                         /\ RecoveryMayCommit(c)
-\* #763: an ordinary transition could commit during a pending FAULT. Only
-\* that guard is dropped, so the regression fails for #763 alone.
+\* #763: an ordinary transition could commit during a pending FAULT. With the
+\* code's rules a FAULT request also marks it, which stops it as well, so
+\* dropping this guard alone breaks nothing (see README.md).
 OrdinaryIgnoresFault(c) == mode = from[c] /\ AutoGate(c) /\ IdleMayCommit(target[c]) /\ RecoveryMayCommit(c)
 
 FaultMayCommit(c) == TRUE
