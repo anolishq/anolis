@@ -292,7 +292,7 @@ def test_a_stop_with_a_declared_safe_state_says_which_calls_may_have_run(start: 
     machine = start({"before_transition": to_fault(PUMP_OFF, HEATER_OFF)}, {"hooks": [PUMP_OFF, unknown, HEATER_OFF]})
     machine.break_call(PUMP_OFF)
     reply, received = machine.stop()
-    assert received == ["pump0/set_speed", "heater0/set_duty"], "the latch holds the FAULT hooks"
+    assert received == ["pump0/set_speed", "heater0/set_duty"], "the FAULT hooks make the same calls"
     pump, absent, heater = reply["actions"]
     assert pump == failure(PUMP_OFF, pump["error"], may_have_run=True)
     assert absent == failure(unknown, absent["error"], cause="config", may_have_run=False)

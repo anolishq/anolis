@@ -30,6 +30,7 @@ INVARIANTS = (
     "NoAutoWhenHookless",
     "NoAutoEntryWhileLatched",
     "SafeWhileStopHolds",
+    "NothingFromBeforeAStopActs",
 )
 
 DEVICE_LOSS_INVARIANTS = (
@@ -71,8 +72,8 @@ def device_loss_lines(delivery: str, release: str, invariants: tuple[str, ...]) 
 # Exact text and state counts. A narrowed guard or a shrunken model shows up as a
 # changed number in the diff, which a reviewer has to explain.
 PASSING = {
-    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 2246082),
-    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 2299170),
+    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 6341806),
+    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 6444606),
     "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 3384),
     "device-loss-inorder-return.cfg": (
         DEVICE_LOSS,
@@ -100,6 +101,7 @@ MUST_FAIL = {
     "regressions/stop-latch-not-rechecked.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
     "regressions/settled-ignores-stop.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-763-without-the-mark.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-1196-stale-mark-ignored.cfg": (MODE_DISPATCH, "NothingFromBeforeAStopActs"),
     "regressions/device-loss-issue-1164.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-issue-285.cfg": (DEVICE_LOSS, "NoTreeCallToLatched"),
     "regressions/device-loss-issue-403.cfg": (DEVICE_LOSS, "LatchAgreesAtRest"),
@@ -178,9 +180,11 @@ def java(tmp: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=HERE, capture_output=True, text=True, check=False)
 
 
-def tlc(tmp: Path, spec: str, config: str, *flags: str) -> subprocess.CompletedProcess[str]:
+def tlc(tmp: Path, spec: str, config: str, *flags: str, workers: str = "auto") -> subprocess.CompletedProcess[str]:
     meta = tmp / config.replace("/", "-")
-    return java(tmp, "tlc2.TLC", "-workers", "1", "-metadir", str(meta), *flags, "-config", config, spec)
+    # Distinct-state counts, and whether every state passes, do not depend on
+    # the number of workers; which violated invariant is found first does.
+    return java(tmp, "tlc2.TLC", "-workers", workers, "-metadir", str(meta), *flags, "-config", config, spec)
 
 
 def check_no_weakening() -> None:
@@ -222,7 +226,9 @@ def check_passing(tmp: Path, config: str, spec: str, expected: list[str], states
 
 
 def check_must_fail(tmp: Path, config: str, spec: str, invariant: str) -> None:
-    result = tlc(tmp, spec, config)
+    # One worker, so the invariant reported is the same every run: a regression
+    # can break two at the same depth (issue-239 does), and several workers race.
+    result = tlc(tmp, spec, config, workers="1")
     wanted = f"Invariant {invariant} is violated"
     if result.returncode != TLC_INVARIANT_VIOLATED or wanted not in result.stdout:
         raise CheckError(
@@ -232,13 +238,32 @@ def check_must_fail(tmp: Path, config: str, spec: str, invariant: str) -> None:
 
 
 def check_unreached(tmp: Path, config: str, spec: str, hook: str, rule: str) -> None:
-    # A passing configuration with one substitution, so it checks every invariant.
+    # The file gives a passing configuration of its time and one substitution.
+    # Its configuration lines may predate an invariant added since, and it is
+    # append-only, so only its substitution is taken: it is checked against
+    # today's passing configuration, every invariant included.
     lines = [line for line in (HERE / config).read_text().splitlines() if not line.startswith("\\*")]
     substitutions = [line for line in lines if "<-" in line]
     one = re.fullmatch(r"CONSTANT (\w+) <- (\w+)", substitutions[0]) if len(substitutions) == 1 else None
-    if [line for line in lines if "<-" not in line] != expected_lines(hook) or one is None or one[1] == one[2]:
+    rest = [line for line in lines if "<-" not in line]
+    today = expected_lines(hook)
+    fixed = [line for line in today if not line.startswith("INVARIANT ")]
+    invariants = [line for line in rest if line.startswith("INVARIANT ")]
+    if (
+        not set(rest) <= set(today)
+        or not set(fixed) <= set(rest)
+        or not invariants
+        or len(rest) != len(set(rest))
+        or one is None
+        or one[1] == one[2]
+        or one[1] in INVARIANTS
+    ):
         raise CheckError(f"{config} is not a passing configuration with one substitution")
-    result = tlc(tmp, spec, config)
+    checked = tmp / ("unreached-" + config.replace("/", "-"))
+    checked.write_text("\n".join([*today, substitutions[0]]) + "\n")
+    result = java(
+        tmp, "tlc2.TLC", "-workers", "auto", "-metadir", str(tmp / checked.stem), "-config", str(checked), spec
+    )
     if result.returncode != TLC_OK:
         raise CheckError(
             f"{config}: dropping '{rule}' now breaks an invariant; make it a regression\n{result.stdout[-3000:]}"

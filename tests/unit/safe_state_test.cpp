@@ -973,7 +973,7 @@ protected:
 
     void RunHook(const control::SafeStateController& controller, automation::RuntimeMode prev,
                  automation::RuntimeMode next) {
-        if (controller.ran_fault_hooks_on_this_thread()) {
+        if (controller.entering_fault_on_this_thread()) {
             return;
         }
         const runtime::ModeTransitionHookConfig hook{hook_from, hook_to, true, {}};
@@ -986,9 +986,8 @@ protected:
         return runtime::mode_hook_request(make_call("sim0/heater", "set_output"), next);
     }
 
-    // Engage the e-stop and expect the ladder's own single call to heater:
-    // a second call would be the FAULT hook getting through the latch.
-    void TriggerUnderRungAndExpectHookRefused(control::SafeStateKind expected_kind) {
+    // The hook makes the call the rung makes, so the provider gets it once.
+    void TriggerUnderRungAndExpectOneCall(control::SafeStateKind expected_kind) {
         auto controller = make_controller();
         Wire(*controller);
         EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
@@ -997,9 +996,7 @@ protected:
         EXPECT_EQ(result.kind, expected_kind);
         EXPECT_TRUE(result.safe_state_achieved);
         EXPECT_TRUE(result.fault_ok);
-        ASSERT_EQ(hook_results.size(), 1u);
-        EXPECT_FALSE(hook_results[0].success);
-        EXPECT_THAT(hook_results[0].error_message, HasSubstr("Actuation latched by e-stop"));
+        EXPECT_TRUE(hook_results.empty()) << "the FAULT entry ran the hook as well";
     }
 
     automation::ModeManager mode{automation::RuntimeMode::MANUAL};
@@ -1024,7 +1021,7 @@ TEST_F(EstopFaultHookTest, RungNoneRunsTheFaultEntryHooks) {
     EXPECT_TRUE(controller->is_engaged());
     EXPECT_TRUE(result.failed_hook_calls.empty());
     EXPECT_TRUE(hook_results.empty()) << "the FAULT entry made the call a second time";
-    EXPECT_FALSE(controller->ran_fault_hooks_on_this_thread()) << "the mark must not outlive the FAULT entry";
+    EXPECT_FALSE(controller->entering_fault_on_this_thread()) << "the mark must not outlive the FAULT entry";
 }
 
 // #1195: in FAULT already, the entry fires no hooks, so the stop's own calls are
@@ -1379,16 +1376,16 @@ TEST_F(SafeStateTest, AStopIsCountedOnlyOnceTheLatchHolds) {
     EXPECT_EQ(too_early, 0U);
 }
 
-TEST_F(EstopFaultHookTest, RungHooksStillRefusesTheFaultEntryHooks) {
+TEST_F(EstopFaultHookTest, RungHooksMakesACallTheHookMakesTooOnce) {
     RegisterActuator();
     safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
-    TriggerUnderRungAndExpectHookRefused(control::SafeStateKind::Hooks);
+    TriggerUnderRungAndExpectOneCall(control::SafeStateKind::Hooks);
 }
 
-TEST_F(EstopFaultHookTest, RungSetpointsStillRefusesTheFaultEntryHooks) {
+TEST_F(EstopFaultHookTest, RungSetpointsMakesACallTheHookMakesTooOnce) {
     RegisterActuator();
     safety.safe_state.setpoints.push_back(make_call("sim0/heater", "set_output"));
-    TriggerUnderRungAndExpectHookRefused(control::SafeStateKind::Setpoints);
+    TriggerUnderRungAndExpectOneCall(control::SafeStateKind::Setpoints);
 }
 
 // A declared plan that drives no actuating output leaves those actuators as
@@ -1409,10 +1406,10 @@ TEST_F(EstopFaultHookTest, APlanThatDrivesNoOutputRunsTheFaultEntryHooks) {
     EXPECT_TRUE(result.failed_hook_calls.empty());
 }
 
-TEST_F(EstopFaultHookTest, RungZeroStillRefusesTheFaultEntryHooks) {
+TEST_F(EstopFaultHookTest, RungZeroMakesACallTheHookMakesTooOnce) {
     RegisterActuator();
     safety.safe_state.zero_is_safe = true;
-    TriggerUnderRungAndExpectHookRefused(control::SafeStateKind::Zero);
+    TriggerUnderRungAndExpectOneCall(control::SafeStateKind::Zero);
 }
 
 // Only the stop's own calls pass. A later entry into FAULT while the latch is
@@ -1483,7 +1480,7 @@ TEST_F(EstopFaultHookTest, HookThrowingNonStdExceptionStillWithdrawsTheMark) {
 
     EXPECT_ANY_THROW(controller->trigger("test"));
     EXPECT_TRUE(controller->is_engaged());
-    EXPECT_FALSE(controller->ran_fault_hooks_on_this_thread());
+    EXPECT_FALSE(controller->entering_fault_on_this_thread());
     const auto later = call_router->execute_call(HookRequest(automation::RuntimeMode::FAULT), *provider_registry);
     EXPECT_FALSE(later.success);
     EXPECT_THAT(later.error_message, HasSubstr("Actuation latched by e-stop"));
@@ -1803,35 +1800,134 @@ TEST_F(SafeStateInventoryTest, ASetpointForANonActuatingFunctionDoesNotMakeThePl
                              "sim0/relay0/set_relay_ch2 FAIL", "sim0/motor0/set_motor_duty FAIL"));
 }
 
-// The cost of a per-output plan on an automation machine: once the plan
-// drives any output, the latch refuses the e-stop's -> FAULT hooks, so an
-// output only such a hook would drive is left as it was. Here setpoints cover
-// the relays and nothing else; a FAULT hook would zero the motor and is
-// refused. The motor is reported not driven.
-TEST_F(SafeStateInventoryTest, APartialPlanRefusesTheFaultHookForAnOutputItLeavesUndriven) {
-    safety.safe_state.setpoints = {relay("set_relay_ch1"), relay("set_relay_ch2")};
-    auto controller = make_controller();
-    automation::ModeManager mode{automation::RuntimeMode::MANUAL};
-    call_router->set_mode_manager(&mode, "BLOCK");
-    call_router->set_actuation_latch(controller.get());
-    controller->set_mode_manager(&mode);
-    std::vector<control::CallResult> hook_results;
-    mode.on_before_mode_change([&](automation::RuntimeMode, automation::RuntimeMode next, std::string&) {
-        hook_results.push_back(
-            call_router->execute_call(runtime::mode_hook_request(motor(0.0), next), *provider_registry));
-        return true;
-    });
+// #1198: calls to several devices, in the order the provider gets them.
+class EstopHookOrderTest : public SafeStateInventoryTest {
+protected:
+    std::vector<std::string> Press(std::vector<runtime::ModeTransitionCallConfig> hook_calls) {
+        hooks.before_transition.push_back({"", "FAULT", true, std::move(hook_calls)});
+        controller = make_controller();
+        controller->set_mode_manager(&mode);
+        controller->set_transition_hooks(&hooks);
+        controller->set_unreachable_probe(
+            [this](const std::string& handle) { return probe ? probe(handle) : handle == lost; });
+        EXPECT_CALL(*mock_provider, last_status_code())
+            .WillRepeatedly(Return(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL));
+        EXPECT_CALL(*mock_provider, last_error()).WillRepeatedly(Return("no"));
+        EXPECT_CALL(*mock_provider, call(_, _, _, _, _))
+            .WillRepeatedly(
+                [this](const std::string& device, uint32_t, const std::string& function, const auto&, auto&) {
+                    got.push_back(device + "/" + function);
+                    return !fails || !fails(got);
+                });
+        result = controller->trigger("test");
+        return got;
+    }
 
-    EXPECT_CALL(*mock_provider, call("relay0", _, "set_relay_ch1", _, _)).WillOnce(Return(true));
-    EXPECT_CALL(*mock_provider, call("relay0", _, "set_relay_ch2", _, _)).WillOnce(Return(true));
-    // StrictMock: no call to motor0.
-    const auto result = controller->trigger("test");
-    EXPECT_EQ(result.kind, control::SafeStateKind::Setpoints);
-    EXPECT_FALSE(result.drives_no_output);
-    ASSERT_EQ(hook_results.size(), 1u);
-    EXPECT_FALSE(hook_results[0].success);
-    EXPECT_THAT(hook_results[0].error_message, HasSubstr("Actuation latched by e-stop"));
+    automation::ModeManager mode{automation::RuntimeMode::MANUAL};
+    runtime::ModeTransitionHooksConfig hooks;
+    std::unique_ptr<control::SafeStateController> controller;
+    std::string lost;
+    std::function<bool(const std::string&)> probe;
+    std::function<bool(const std::vector<std::string>&)> fails;
+    std::vector<std::string> got;
+    control::EstopResult result;
+};
+
+TEST_F(EstopHookOrderTest, AnOutputThePlanLeavesUndrivenGetsTheFaultHook) {
+    safety.safe_state.setpoints = {relay("set_relay_ch1"), relay("set_relay_ch2")};
+    EXPECT_EQ(Press({motor(0.0), relay("set_relay_ch1")}),
+              (std::vector<std::string>{"relay0/set_relay_ch1", "relay0/set_relay_ch2", "motor0/set_motor_duty"}));
+    EXPECT_FALSE(result.safe_state_achieved) << "the plan does not drive the motor";
     EXPECT_THAT(outcomes(result), Contains("sim0/motor0/set_motor_duty FAIL"));
+    EXPECT_THAT(controller->capability().uncovered_functions,
+                UnorderedElementsAre("sim0/motor0/set_motor_duty", "sim0/temp0/set_setpoint"));
+}
+
+// The safe state, then a device both drive, then one only the hooks name.
+TEST_F(EstopHookOrderTest, DevicesOnlyTheHooksNameComeAfterThoseBothDrive) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), temp(20.0)};
+    EXPECT_EQ(Press({motor(0.0), relay("set_relay_ch2")}),
+              (std::vector<std::string>{"relay0/set_relay_ch1", "temp0/set_setpoint", "relay0/set_relay_ch2",
+                                        "relay0/set_relay_ch1", "motor0/set_motor_duty"}));
+}
+
+// A lost device is called, as a change to FAULT does, but holds up nothing else.
+// The hook's call may have worked, and the device may never count as returned, so
+// the safe state's follows it all the same.
+TEST_F(EstopHookOrderTest, ALostDeviceComesLast) {
+    lost = "sim0/relay0";
+    safety.safe_state.hooks = {relay("set_relay_ch1"), temp(20.0)};
+    EXPECT_EQ(Press({relay("set_relay_ch2"), motor(0.0)}),
+              (std::vector<std::string>{"temp0/set_setpoint", "motor0/set_motor_duty", "relay0/set_relay_ch2",
+                                        "relay0/set_relay_ch1"}));
+    EXPECT_THAT(outcomes(result), Contains("sim0/relay0/set_relay_ch1 ok"));
+}
+
+TEST_F(EstopHookOrderTest, ALostDeviceThatTheHookDidNotReachIsLeftToItsReturn) {
+    lost = "sim0/relay0";
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    EXPECT_THAT(Press({relay("no_such_function")}), IsEmpty());
+    EXPECT_EQ(result.actions.at(0).error,
+              "not called: sim0/relay0 is unreachable; its return re-asserts the safe state");
+}
+
+// The entry of a repeated call tells how the output was left.
+TEST_F(EstopHookOrderTest, ARepeatThatSucceedsMakesUpForAFirstCallThatFailed) {
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    fails = [](const auto& calls) { return calls.size() == 1; };
+    EXPECT_EQ(Press({relay("set_relay_ch2")}).size(), 3u);
+    EXPECT_THAT(outcomes(result), ElementsAre("sim0/relay0/set_relay_ch1 ok"));
+    EXPECT_TRUE(result.safe_state_achieved);
+}
+
+TEST_F(EstopHookOrderTest, ARepeatThatFailsMeansTheSafeStateIsNotAchieved) {
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    fails = [](const auto& calls) { return calls.size() == 3; };
+    EXPECT_EQ(Press({relay("set_relay_ch2")}).size(), 3u);
+    EXPECT_THAT(outcomes(result), ElementsAre("sim0/relay0/set_relay_ch1 FAIL"));
+    EXPECT_THAT(result.actions.at(0).error, StartsWith("sent again after the calls of a FAULT hook: "));
+    EXPECT_FALSE(result.safe_state_achieved);
+}
+
+TEST_F(EstopHookOrderTest, ALostDeviceWhoseSafeStateFailsSaysThatTheHookCameFirst) {
+    lost = "sim0/relay0";
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    fails = [](const auto& calls) { return calls.size() == 2; };
+    EXPECT_EQ(Press({relay("set_relay_ch2")}).size(), 2u);
+    EXPECT_THAT(result.actions.at(0).error, StartsWith("sent after the calls of a FAULT hook: "));
+    EXPECT_FALSE(result.safe_state_achieved);
+}
+
+// What goes wrong while the calls are compared and ordered costs none of them.
+TEST_F(EstopHookOrderTest, AHookCallThatCannotBeComparedIsMade) {
+    probe = [](const std::string&) -> bool { throw 7; };
+    EXPECT_EQ(Press({relay("set_relay_ch1"), motor(0.0)}),
+              (std::vector<std::string>{"relay0/set_relay_ch1", "motor0/set_motor_duty"}));
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+// A stop never makes the calls of the first two, so nothing contradicts.
+TEST_F(EstopHookOrderTest, TheStartupWarningLeavesOutHooksAStopNeverMakes) {
+    safety.safe_state.hooks = {motor(0.0)};
+    controller = make_controller();
+    runtime::ModeTransitionHooksConfig declared;
+    declared.before_transition = {{"IDLE", "", true, {motor(1.0)}}, {"FAULT", "", true, {motor(1.0)}}};
+    EXPECT_THAT(controller->hooks_unlike_safe_state(declared), IsEmpty());
+    declared.after_transition = {{"IDLE", "", true, {motor(1.0)}}};
+    EXPECT_THAT(controller->hooks_unlike_safe_state(declared),
+                ElementsAre("sim0/motor0/set_motor_duty with different arguments"));
+}
+
+// An argument that only one side gives: what the provider takes for it is not known.
+TEST_F(EstopHookOrderTest, AnArgumentOnlyOneSideGivesMakesTheCallsDiffer) {
+    auto without = relay("set_relay_ch1");
+    without.args.clear();
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    Press({without});
+    EXPECT_THAT(controller->hooks_unlike_safe_state(hooks),
+                ElementsAre("sim0/relay0/set_relay_ch1 with different arguments"));
+    ASSERT_EQ(result.failed_hook_calls.size(), 1u) << "not taken for the safe state's call";
+    EXPECT_EQ(got.size(), 1u) << "nothing of the hook was sent, so nothing is repeated";
 }
 
 // Setpoints that all dispatch win over zero_is_safe for every output: a

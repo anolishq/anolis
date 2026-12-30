@@ -233,7 +233,9 @@ function:
 - **The software stop's coverage** also goes by device and function. A setpoint or
   hook for relay 1 counts for the whole function: relay 2 is not listed as
   uncovered, and the stop can report `safe_state_achieved: true` while relay 2 is
-  still on. Declare a call for each output.
+  still on. Declare a call for each output. On an automation machine a `FAULT` hook that
+  turns relay 2 off is still made
+  ([safety](safety.md#a-safe-state-and-fault-hooks)).
 
 The simulator's `set_relay` on `tempctl` and `set_motor_duty` on `motorctl` do not
 follow this rule. Do not copy them.
