@@ -65,8 +65,11 @@ looser, and the program also explored those, reaching TLC's counts of the time
 (1,113,765 and 1,187,868). Equal counts are strong evidence that the two agree, not
 a proof.
 
-The program then drops ten rules one at a time: eight break an invariant, and two
-do not. Dropping the stop mark's rule breaks `NothingFromBeforeAStopActs`.
+The program then drops twelve rules one at a time: nine break an invariant, and
+three do not. Dropping the stop mark's rule breaks `NothingFromBeforeAStopActs`;
+a ladder that turns the output off only from AUTO (#1195) breaks
+`SafeWhileStopHolds`; letting the IDLE gate refuse a FAULT hook's call (#1207)
+breaks nothing.
 
 The calls explored are the tree's, and the hook's on leaving AUTO, with one
 provider, the modes, the stop and its mark. `authority.hpp` also judges an operator's call
