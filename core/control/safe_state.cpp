@@ -391,8 +391,6 @@ const char *failure_cause_to_string(FailureCause cause) {
     return "run";
 }
 
-namespace {
-
 // Refused before it reached the provider, for a reason the config fixes: the
 // device or function does not exist, or an argument does not validate. Gating
 // (FAILED_PRECONDITION) and an unavailable provider are the runtime's state,
@@ -404,8 +402,6 @@ FailureCause cause_of(const CallResult &res) {
     }
     return FailureCause::Run;
 }
-
-}  // namespace
 
 CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfig &call, bool stop) {
     // Once more if its provider was published again while it waited and

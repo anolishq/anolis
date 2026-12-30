@@ -15,6 +15,13 @@ commit messages only.
 
 ### Added
 
+- `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
+  runtime writes in a day, and what InfluxDB keeps of it for a retention period,
+  from a runtime config, the machine's signals and how often devices are called
+  (#442). It prints what it assumed, and takes a measured rate in place of its
+  assumption. It is in the repository only. [Telemetry
+  storage](docs/telemetry-storage.md) has the formula, what a real InfluxDB kept
+  on disk, and how to plan for it.
 - `examples/automation/`: a provider config, a runtime config and a behavior tree
   that run on the simulator (#820). The tree brings the temperature to a parameter
   you can change. Each release carries them as
@@ -45,6 +52,13 @@ commit messages only.
   calling again. It speaks for that request only, not for an earlier try. A
   client that validates responses against an older copy of the OpenAPI file
   refuses the new key.
+- The `200` response of `POST /v0/mode` has `failed_actions`, the mode-transition
+  hook calls of that change that did not succeed, each with `device_handle`,
+  `function`, `error`, `cause` and `may_have_run` (#1184). A change to `FAULT`
+  answered `200` with nothing else when the calls that turn the outputs off had
+  failed, so only the log said that an output may still be on. A call the e-stop
+  latch holds is listed too, with `may_have_run: false`. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
 
 - At startup, and after it restarts a provider, the runtime checks the devices,
   functions and signals the behavior tree names, and the literal `args` of its

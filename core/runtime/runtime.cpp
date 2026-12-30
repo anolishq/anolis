@@ -50,6 +50,32 @@ std::string join_refusals(const std::vector<std::string> &refusals) {
     }
     return joined;
 }
+
+// Gives a hook call that did not succeed to the client that asked for this mode
+// change, if one did (#1184). Never throws: that would end the hook callback, and
+// FAULT's remaining calls with it. The caller logs the failure in any case.
+void note_failed_hook(const ModeTransitionCallConfig &call, const control::CallResult &result) noexcept {
+    try {
+        if (auto *failed = automation::ModeManager::failed_hook_calls(); failed != nullptr) {
+            failed->push_back({call.device_handle,
+                               call.function_name.empty() ? std::to_string(call.function_id) : call.function_name,
+                               result.error_message, control::cause_of(result), result.may_have_been_written});
+        }
+    } catch (...) {
+        return;  // out of memory: the list is one short
+    }
+}
+
+// The same for a FAULT-entry call the e-stop latch holds, which is not made.
+void note_held_hook(const ModeTransitionCallConfig &call) noexcept {
+    try {
+        control::CallResult not_made{};
+        not_made.error_message = "Not made: the e-stop latch holds actuation (POST /v0/estop/clear releases it)";
+        note_failed_hook(call, not_made);
+    } catch (...) {
+        return;  // as above
+    }
+}
 #endif
 
 // One line for the FAULT-entry hook calls the e-stop latch held, in place of a
@@ -896,6 +922,7 @@ bool Runtime::init_automation(std::string &error) {
                         // (#251). Not made, so not reported as failures (#648).
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
+                            note_held_hook(call);
                             continue;
                         }
                         // A hook on an entry to FAULT makes outputs safe, so it
@@ -903,6 +930,7 @@ bool Runtime::init_automation(std::string &error) {
                         // while it waited and nothing of it was written (#1131).
                         const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
+                            note_failed_hook(call, result);
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
                             hook_msg << "Before-transition hook failed (" << automation::mode_to_string(prev) << " -> "
@@ -957,6 +985,7 @@ bool Runtime::init_automation(std::string &error) {
                         request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
+                            note_held_hook(call);
                             continue;
                         }
                         // A hook on an entry to FAULT makes outputs safe, so it
@@ -964,6 +993,7 @@ bool Runtime::init_automation(std::string &error) {
                         // while it waited and nothing of it was written (#1131).
                         const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
+                            note_failed_hook(call, result);
                             warn_estop_hook_not_driven(request, call, result);
                             std::stringstream hook_msg;
                             hook_msg << "After-transition hook failed (" << automation::mode_to_string(prev) << " -> "

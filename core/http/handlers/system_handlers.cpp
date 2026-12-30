@@ -241,7 +241,8 @@ void HttpServer::handle_post_mode(const httplib::Request &req, httplib::Response
 
     // Attempt mode transition
     std::string error;
-    if (!mode_manager_->set_mode(*new_mode, error)) {
+    std::vector<automation::FailedHookCall> failed_hook_calls;
+    if (!mode_manager_->set_mode(*new_mode, error, &failed_hook_calls)) {
         nlohmann::json response = make_error_response(StatusCode::FAILED_PRECONDITION, error);
         send_json(res, StatusCode::FAILED_PRECONDITION, response);
         return;
@@ -251,7 +252,20 @@ void HttpServer::handle_post_mode(const httplib::Request &req, httplib::Response
     auto current = mode_manager_->current_mode();
     std::string current_str = automation::mode_to_string(current);
 
-    nlohmann::json response = {{"status", make_status(StatusCode::OK)}, {"mode", current_str}};
+    // The hook calls that did not succeed (#1184), as in the actions of
+    // POST /v0/estop, with may_have_run as in POST /v0/call.
+    nlohmann::json failed_actions = nlohmann::json::array();
+    for (const auto &call : failed_hook_calls) {
+        failed_actions.push_back({{"device_handle", call.device_handle},
+                                  {"function", call.function},
+                                  {"success", false},
+                                  {"error", call.error},
+                                  {"cause", control::failure_cause_to_string(call.cause)},
+                                  {"may_have_run", call.may_have_run}});
+    }
+
+    nlohmann::json response = {
+        {"status", make_status(StatusCode::OK)}, {"mode", current_str}, {"failed_actions", failed_actions}};
 
     send_json(res, StatusCode::OK, response);
 }

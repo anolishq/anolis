@@ -8,6 +8,11 @@
 #include <vector>
 
 namespace anolis {
+
+namespace control {
+enum class FailureCause;  // safe_state.hpp
+}
+
 namespace automation {
 
 /**
@@ -38,6 +43,18 @@ const char* mode_to_string(RuntimeMode mode);
  * Valid values: "MANUAL", "AUTO", "IDLE", "FAULT"
  */
 std::optional<RuntimeMode> string_to_mode(const std::string& str);
+
+/**
+ * A mode-transition hook call that did not succeed: it failed, was refused, or
+ * was not made because the e-stop latch holds actuation (#1184).
+ */
+struct FailedHookCall {
+    std::string device_handle;
+    std::string function;  // the name in the config, or the id when it gives none
+    std::string error;
+    control::FailureCause cause;
+    bool may_have_run;  // false only when it is known not to have reached the provider
+};
 
 /**
  * ModeManager - Thread-safe runtime mode state machine.
@@ -178,9 +195,19 @@ public:
      *
      * @param new_mode Requested mode
      * @param error Output error message if transition fails
+     * @param failed_hook_calls If given, gets each hook call of this request
+     *        that did not succeed. It changes nothing about the transition.
      * @return true if transition succeeded, false if blocked
      */
-    bool set_mode(RuntimeMode new_mode, std::string& error);
+    bool set_mode(RuntimeMode new_mode, std::string& error, std::vector<FailedHookCall>* failed_hook_calls = nullptr);
+
+    /**
+     * Where a hook callback adds a call that did not succeed: the list given to
+     * the set_mode running on this thread, or null when it was given none. A
+     * transition's callbacks run on its caller's thread, so two transitions at
+     * once have a list each (#1184).
+     */
+    static std::vector<FailedHookCall>* failed_hook_calls();
 
     /**
      * Register callback invoked before mode transition is committed.

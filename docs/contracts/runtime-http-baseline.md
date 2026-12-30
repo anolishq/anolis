@@ -70,6 +70,10 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    automation definition does not fit the machine. At most 64 findings are listed;
    `finding_count` counts all. It is worked out per request from the inventory
    in force, waits for no provider, and never refuses `AUTO`.
+8. The `200` of `POST /v0/mode` always carries `failed_actions`: this
+   request's own hook calls that did not succeed, those refused or held by the
+   e-stop latch included. It is `[]` when there are none, which does not show that
+   the outputs are off.
 
 ## Validation Gates
 
