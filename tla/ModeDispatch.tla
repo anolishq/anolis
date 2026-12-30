@@ -79,15 +79,30 @@ IdleIgnoresAfterHooks(t) == TRUE
 \* A fix that missed AUTO -> FAULT.
 IdleIgnoresFaultAfterHooks(t) == t = "IDLE" => ~LeaveAutoAfterRunningOrdinaryOnly
 
-\* #774: a recovery overtaken by a FAULT request made in FAULT does not commit.
-RecoveryMayCommit(c) == ~faultSeen[c]
+\* A transition toward actuation (mode_manager.cpp moves_toward_actuation).
+TowardActuation(f, t) == t = "AUTO" \/ (t = "MANUAL" /\ f \in {"FAULT", "IDLE"})
+
+\* A transition toward actuation overtaken by a FAULT request does not commit
+\* (#774, #775). The mark is set on every transition in progress (see
+\* MarkOnFaultRequest), and judged only for one toward actuation.
+RecoveryMayCommit(c) == ~(faultSeen[c] /\ TowardActuation(from[c], target[c]))
 \* #774 as found: the FAULT request was a no-op and the recovery committed.
 RecoveryIgnoresFault(c) == TRUE
+\* Refusing every overtaken transition, leaving AUTO included.
+OvertakenRefusesAll(c) == ~faultSeen[c]
+
+\* A hook's call meets the stop latch like any actuating call: it is refused
+\* while the latch holds (call_router.cpp latch_holds; makes_safe exempts a
+\* hook leaving AUTO from the stale check only).
+HookMayCall == ~latched
+\* Hooks exempt from the latch, as the model had them.
+HookIgnoresLatch == TRUE
 
 OrdinaryMayCommit(c) == mode = from[c] /\ ~FaultPending /\ AutoGate(c) /\ IdleMayCommit(target[c])
                         /\ RecoveryMayCommit(c)
-\* #763: an ordinary transition could commit during a pending FAULT. Only
-\* that guard is dropped, so the regression fails for #763 alone.
+\* #763: an ordinary transition could commit during a pending FAULT. With the
+\* code's rules a FAULT request also marks it, which stops it as well, so
+\* dropping this guard alone breaks nothing (see README.md).
 OrdinaryIgnoresFault(c) == mode = from[c] /\ AutoGate(c) /\ IdleMayCommit(target[c]) /\ RecoveryMayCommit(c)
 
 FaultMayCommit(c) == TRUE
@@ -128,11 +143,14 @@ RequestOrdinary(c) ==
     /\ faultSeen' = [faultSeen EXCEPT ![c] = FALSE]
     /\ faultSince' = [faultSince EXCEPT ![c] = FALSE]
 
-\* Every FAULT request is counted, in any mode, and a recovery from FAULT under
-\* way when it is made sees it (#774).
+\* Every FAULT request is counted, in any mode, and every transition in
+\* progress when it is made is marked by it: the code counts FAULT requests
+\* against each transition and judges the count at commit (#774, #775).
 RecoveryInFlight(x) == pc[x] \in {"before", "commit"} /\ from[x] = "FAULT"
 FaultRequestSince == [x \in Callers |-> faultSince[x] \/ RecoveryInFlight(x)]
-MarkOnFaultRequest == [x \in Callers |-> faultSeen[x] \/ RecoveryInFlight(x)]
+MarkOnFaultRequest == [x \in Callers |-> faultSeen[x] \/ pc[x] # "idle"]
+\* Only a recovery from FAULT is marked, as the model had it.
+MarkOnFaultRequestRecoveriesOnly == [x \in Callers |-> faultSeen[x] \/ RecoveryInFlight(x)]
 \* A fix that counts only a FAULT request made in FAULT.
 MarkOnFaultRequestNotCounted == faultSeen
 
@@ -146,7 +164,7 @@ RequestFault ==
 RequestFaultInFault ==
     /\ mode = "FAULT"
     /\ pc[Fault] = "idle"
-    /\ faultSeen' = [x \in Callers |-> faultSeen[x] \/ RecoveryInFlight(x)]
+    /\ faultSeen' = MarkOnFaultRequest
     /\ faultSince' = FaultRequestSince
     /\ UNCHANGED <<mode, output, latched, laddered, hookless, pc, from, target, prev, tree, faultLost, autoWhileLatched>>
 
@@ -157,6 +175,7 @@ RunBefore(c) ==
     /\ pc[c] = "before"
     /\ pc' = [pc EXCEPT ![c] = "commit"]
     /\ output' = IF HookAt = "before" /\ from[c] = "AUTO" /\ target[c] # "AUTO" /\ mode # "IDLE"
+                    /\ HookMayCall
                  THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, laddered, hookless, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
@@ -190,6 +209,7 @@ RunAfter(c) ==
     /\ pc[c] = "after"
     /\ pc' = [pc EXCEPT ![c] = "idle"]
     /\ output' = IF HookAt = "after" /\ prev[c] = "AUTO" /\ target[c] # "AUTO" /\ mode # "IDLE"
+                    /\ HookMayCall
                  THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, laddered, hookless, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
 
@@ -256,10 +276,15 @@ TypeOK ==
     /\ output \in {"safe", "driven"}
     /\ tree \in {"idle", "node", "wait"}
 
-Settled == tree = "idle" /\ \A c \in Callers : pc[c] = "idle"
+\* Nothing is in flight: no tick, no transition, and no stop whose ladder has
+\* yet to run. A hook the latch refuses leaves the output to the ladder, so the
+\* stop has to finish as well (kernel RFC D5).
+Settled == tree = "idle" /\ (\A c \in Callers : pc[c] = "idle") /\ (latched => laddered)
+\* Settled without waiting for the stop, as the model had it.
+SettledIgnoringStop == tree = "idle" /\ \A c \in Callers : pc[c] = "idle"
 
-\* Once everything has settled outside AUTO, the leave-AUTO hook has the last
-\* word: no tree command landed after it (#762, #763).
+\* Once everything has settled outside AUTO, the leave-AUTO hook or the stop's
+\* ladder has the last word: no tree command landed after it (#762, #763).
 SafeWhenSettledOutsideAuto == (Settled /\ mode # "AUTO") => output = "safe"
 
 \* A FAULT request is never lost: one that reaches its commit is not refused

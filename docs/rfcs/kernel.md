@@ -182,12 +182,13 @@ not counted as a failure, which is what #762 intended. This is a named change
 The bounded TLA+ model in `tla/` says nothing about the C++. A small C++
 prototype of D4, explored over the model's actions, showed two things:
 
-- Under the model's rules it reaches 1,113,765 and 1,187,868 states, the counts
-  TLC reaches for the model's two configurations, and every invariant holds.
+- Under the model's rules it reached 1,113,765 and 1,187,868 states, the counts
+  TLC reached for the model's two configurations, and every invariant held.
 - The shipped code follows stricter rules than the model (#775). Under those it
   reaches 2,246,082 and 2,299,170 states. The invariants hold if the one about a
   settled machine (no transition or tree call in progress) also waits for the
-  stop to finish, which the model does not ask.
+  stop to finish, which the model did not ask until step 9 gave it the code's
+  rules (#1208).
 
 Of nine rules I removed one at a time, seven break an invariant and two do not.
 The prototype covers calls of the tree and of the hook on leaving AUTO, one
