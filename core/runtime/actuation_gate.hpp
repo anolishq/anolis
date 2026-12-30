@@ -46,7 +46,8 @@ struct ModeTransitionCallConfig;
  *        into `next`.
  *
  * Marked automated, and tagged `fault_entry_hook` when `next` is FAULT, which
- * is what lets the e-stop's own FAULT entry run it under rung none (#251).
+ * is what has it sent once more if its provider was published again meanwhile
+ * (#1131). A software stop makes these calls itself, as its own (#1195).
  * Both the before- and after-transition hooks build their calls here.
  */
 control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, automation::RuntimeMode next);
@@ -56,9 +57,11 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
  *        requested during the transition, when the transition moves toward
  *        actuation: into AUTO, or FAULT -> MANUAL, or IDLE -> MANUAL (#775).
  *
- * A hook of a transition that leaves AUTO or enters IDLE is never stamped: it
- * is the kind that makes outputs safe, and refusing it could leave them as the
- * tree left them. Call it from the callback of the transition it belongs to.
+ * Such a hook also carries how the stop stood when its transition was asked for
+ * (#1196). A hook of a transition that leaves AUTO or enters IDLE carries
+ * neither and is marked `makes_safe`: it is the kind that makes outputs safe,
+ * and refusing it could leave them as the tree left them. Call it from the
+ * callback of the transition it belongs to.
  */
 control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, automation::RuntimeMode prev,
                                        automation::RuntimeMode next, const automation::ModeManager &mode_manager);
@@ -94,6 +97,16 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::DeviceRe
 std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventory &inventory,
                                                         const control::CallRouter &call_router,
                                                         const AutomationConfig &automation);
+
+/**
+ * @brief The functions two FAULT hooks with different `from` call with
+ *        different arguments, one line each (#1195).
+ *
+ * A change to FAULT makes the calls of one of them; a software stop without a
+ * declared safe state can make both, and the last one decides. Report-only.
+ */
+std::vector<std::string> contradicting_fault_hooks(const registry::Inventory &inventory,
+                                                   const AutomationConfig &automation);
 
 /** @brief Outcome of the refuse-hookless evaluation. */
 struct HooklessAutoGate {
@@ -180,6 +193,18 @@ void install_hookless_auto_gate(automation::ModeManager &mode_manager, const reg
  * `latch` must outlive `mode_manager`.
  */
 void install_estop_auto_gate(automation::ModeManager &mode_manager, const control::IActuationLatch &latch);
+
+/**
+ * @brief Refuse a client's change toward actuation that is from before a stop
+ *        was cleared (#1196); see control::StopMark.
+ *
+ * Its request can wait for an HTTP thread through the stop and the clear, and
+ * its hooks would then drive outputs. Registered as the gate above is. A change
+ * with no mark, which no client asked for, passes.
+ *
+ * `latch` must outlive `mode_manager`.
+ */
+void install_stale_request_gate(automation::ModeManager &mode_manager, const control::IActuationLatch &latch);
 
 /**
  * @brief Re-enforce the refuse-hookless gate while already in AUTO (#233).

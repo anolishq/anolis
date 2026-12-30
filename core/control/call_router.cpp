@@ -95,6 +95,12 @@ void CallRouter::set_mode_manager(automation::ModeManager* mode_manager, const s
 
 void CallRouter::set_actuation_latch(const IActuationLatch* latch) { actuation_latch_ = latch; }
 
+StopMark CallRouter::stop_mark() const { return actuation_latch_ == nullptr ? StopMark{} : actuation_latch_->mark(); }
+
+bool CallRouter::is_stale(const StopMark& mark) const {
+    return actuation_latch_ != nullptr && actuation_latch_->is_stale(mark);
+}
+
 void CallRouter::set_device_loss_latch(const state::IDeviceLossLatch* latch) { device_loss_latch_ = latch; }
 
 bool CallRouter::automation_stopped_refuses(const CallRequest& request, CallResult& result) const {
@@ -173,14 +179,28 @@ bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry
 }
 
 bool CallRouter::refused_since_admitted(const CallRequest& request, const registry::FunctionSpec& spec,
-                                        const std::string& resolved_function_name, CallResult& result) const {
+                                        const std::string& resolved_function_name, const StopMark& asked,
+                                        CallResult& result) const {
     // An e-stop could have engaged (and its ladder run to completion for this
     // provider) while this call waited; without this check an actuating call
     // would land after the safe state was applied. Safe-state calls are exempt.
+    // The tree is not charged a failed call here or for a stale one below, as
+    // neither says anything about the device, and the stop ends AUTO (#1195).
     if (latch_holds(request, spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
         result.status_code = values::Status::FailedPrecondition;
+        result.automation_stopped = request.is_behavior_tree;
         LOG_WARN("[CallRouter] " << result.error_message);
+        return true;
+    }
+
+    // Or it has been cleared again (#1196), see StopMark. Asked after the latch:
+    // a stop that comes and is cleared between the two shows here.
+    if (!request.safe_state && !request.makes_safe && registry::is_actuating(spec) && is_stale(asked)) {
+        result.error_message = "Refused: this call is from before a stop, or from while it held; it was not sent";
+        result.status_code = values::Status::FailedPrecondition;
+        result.automation_stopped = request.is_behavior_tree;
+        LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
         return true;
     }
 
@@ -210,6 +230,9 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
 CallResult CallRouter::execute_call(const CallRequest& request, registry::ProviderRegistry& provider_registry) {
     CallResult result;
     result.success = false;
+
+    // Before the first look at the latch: see StopMark.
+    const StopMark mark = request.asked ? *request.asked : stop_mark();
 
     // Dynamic gating lives here, not in validate_call(). That keeps the
     // validation-only path useful for static checks while reserving runtime
@@ -291,11 +314,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Refuse actuating calls while the e-stop latch is engaged. Fail closed:
     // only a function declared READ passes (registry::is_actuating), so CONFIG
     // and unclassified functions are refused too. Safe-state actions are
-    // unaffected, and so is a FAULT-entry hook while the latch admits one (the
-    // e-stop's own FAULT entry under rung none, #251).
+    // unaffected.
     if (latch_holds(request, *func_spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
         result.status_code = values::Status::FailedPrecondition;
+        result.automation_stopped = request.is_behavior_tree;
         LOG_WARN("[CallRouter] " << result.error_message);
         return result;
     }
@@ -340,7 +363,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // The gates once before the wait for the provider's turn, so a call that
     // can no longer run does not queue behind the exchanges ahead of it. They
     // are asked again once it has the turn, which is what decides (#1004).
-    if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
+    if (refused_since_admitted(request, *func_spec, resolved_function_name, mark, result)) {
         return result;
     }
 
@@ -368,7 +391,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
             LOG_WARN("[CallRouter] " << request.device_handle << ": " << result.error_message);
             return false;
         }
-        if (refused_since_admitted(request, *func_spec, resolved_function_name, result)) {
+        if (refused_since_admitted(request, *func_spec, resolved_function_name, mark, result)) {
             return false;
         }
         if (func_spec->min_interval_ms > 0) {
@@ -451,7 +474,7 @@ CallResult CallRouter::execute_making_safe(const CallRequest& request, registry:
 
 bool CallRouter::latch_holds(const CallRequest& request, const registry::FunctionSpec& spec) const {
     return !request.safe_state && actuation_latch_ != nullptr && actuation_latch_->is_engaged() &&
-           registry::is_actuating(spec) && !(request.fault_entry_hook && actuation_latch_->admits_fault_entry_hooks());
+           registry::is_actuating(spec);
 }
 
 bool CallRouter::latch_refuses(const CallRequest& request) const {

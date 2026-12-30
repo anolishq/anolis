@@ -50,6 +50,32 @@ std::string join_refusals(const std::vector<std::string> &refusals) {
     }
     return joined;
 }
+
+// Gives a hook call that did not succeed to the client that asked for this mode
+// change, if one did (#1184). Never throws: that would end the hook callback, and
+// FAULT's remaining calls with it. The caller logs the failure in any case.
+void note_failed_hook(const ModeTransitionCallConfig &call, const control::CallResult &result) noexcept {
+    try {
+        if (auto *failed = automation::ModeManager::failed_hook_calls(); failed != nullptr) {
+            failed->push_back({call.device_handle,
+                               call.function_name.empty() ? std::to_string(call.function_id) : call.function_name,
+                               result.error_message, control::cause_of(result), result.may_have_been_written});
+        }
+    } catch (...) {
+        return;  // out of memory: the list is one short
+    }
+}
+
+// The same for a FAULT-entry call the e-stop latch holds, which is not made.
+void note_held_hook(const ModeTransitionCallConfig &call) noexcept {
+    try {
+        control::CallResult not_made{};
+        not_made.error_message = "Not made: the e-stop latch holds actuation (POST /v0/estop/clear releases it)";
+        note_failed_hook(call, not_made);
+    } catch (...) {
+        return;  // as above
+    }
+}
 #endif
 
 // One line for the FAULT-entry hook calls the e-stop latch held, in place of a
@@ -703,6 +729,16 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
         }
     }
 
+    if (automation_on && plan.drives_no_output()) {
+        // The hooks are the stop's plan then, whatever their `from` (#1195).
+        for (const auto &function : contradicting_fault_hooks(*inventory, config_.automation)) {
+            LOG_WARN("[Runtime] preflight: two -> FAULT hooks with a different 'from' call "
+                     << function
+                     << " with different arguments; POST /v0/estop can make the calls of both. If they are for the "
+                        "same output, the last one decides");
+        }
+    }
+
     // Stated unconditionally: "no software safe state" and "preflight did not run"
     // are otherwise indistinguishable, and the first is the one worth knowing.
     // Zero calls are derived from the live registry rather than declared; the
@@ -731,9 +767,8 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
             LOG_WARN(
                 "[Runtime] preflight: this machine declares '-> FAULT' mode-transition hooks but no "
                 "safety.safe_state. POST /v0/estop reads only safety.safe_state, so its ladder will drive NOTHING; "
-                "it runs only the '-> FAULT' hooks that match the mode it is pressed in (in IDLE, only "
-                "after_transition hooks: the IDLE gate refuses before_transition calls), and reports "
-                "safe_state_achieved=false. Declare safety.safe_state to give the e-stop a safe state of its own.");
+                "it makes only the calls of the '-> FAULT' hooks, and reports safe_state_achieved=false. Declare "
+                "safety.safe_state to give the e-stop a safe state of its own.");
         } else {
             LOG_WARN(
                 "[Runtime] preflight: no software safe-state is declared; POST /v0/estop will latch without driving "
@@ -764,13 +799,6 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
 
 bool Runtime::init_automation(std::string &error) {
 #if ANOLIS_ENABLE_AUTOMATION
-    auto hook_mode_matches = [](const std::string &filter, automation::RuntimeMode actual) {
-        if (filter.empty() || filter == "*") {
-            return true;
-        }
-        return filter == automation::mode_to_string(actual);
-    };
-
     // Create ModeManager and wire to CallRouter if automation enabled
     if (config_.automation.enabled) {
         mode_manager_ = std::make_unique<automation::ModeManager>(automation::RuntimeMode::IDLE);
@@ -801,6 +829,7 @@ bool Runtime::init_automation(std::string &error) {
         // A software stop's latch holds until a deliberate clear, so AUTO waits
         // for it too (#481).
         install_estop_auto_gate(*mode_manager_, *safe_state_controller_);
+        install_stale_request_gate(*mode_manager_, *safe_state_controller_);
     }
 
     // Create and initialize ParameterManager BEFORE HTTP server
@@ -855,45 +884,36 @@ bool Runtime::init_automation(std::string &error) {
         });
     }
 
-    // A FAULT-entry hook the e-stop let through under rung none (#251) is the
-    // only thing driving its actuator, so a failure is reported in the same
-    // shape as a ladder action the e-stop did not drive.
-    auto warn_estop_hook_not_driven = [this](const control::CallRequest &request, const ModeTransitionCallConfig &call,
-                                             const control::CallResult &result) {
-        if (request.fault_entry_hook && safe_state_controller_ != nullptr &&
-            safe_state_controller_->admits_fault_entry_hooks()) {
-            LOG_WARN("[SafeState] E-stop did not drive "
-                     << call.device_handle << "/"
-                     << (call.function_name.empty() ? std::to_string(call.function_id) : call.function_name) << ": "
-                     << result.error_message);
-        }
-    };
-
     // Register transition hooks when configured.
     if (mode_manager_ != nullptr) {
         const auto before_hooks = config_.automation.mode_transition_hooks.before_transition;
         const auto after_hooks = config_.automation.mode_transition_hooks.after_transition;
 
         if (!before_hooks.empty()) {
-            mode_manager_->on_before_mode_change([this, before_hooks, hook_mode_matches, warn_estop_hook_not_driven](
-                                                     automation::RuntimeMode prev, automation::RuntimeMode next,
-                                                     std::string &hook_error) {
+            mode_manager_->on_before_mode_change([this, before_hooks](automation::RuntimeMode prev,
+                                                                      automation::RuntimeMode next,
+                                                                      std::string &hook_error) {
+                if (safe_state_controller_->ran_fault_hooks_on_this_thread()) {
+                    return true;  // the stop made these calls itself (#1195)
+                }
                 // The others' hooks wait for a provider that does not answer once (#986).
                 const auto making_safe = provider_turns_.make_safe();
                 std::size_t held = 0;
                 for (const auto &hook : before_hooks) {
-                    if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
+                    if (!automation::mode_filter_matches(hook.from, prev) ||
+                        !automation::mode_filter_matches(hook.to, next)) {
                         continue;
                     }
 
                     for (const auto &call : hook.calls) {
-                        auto request = mode_hook_request(call, prev, next, *mode_manager_);
-                        request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
-                        // Under a rung the latch holds a FAULT entry's actuating
-                        // hooks on purpose: the ladder is the safe-state authority
-                        // (#251). Not made, so not reported as failures (#648).
+                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        // The latch holds a FAULT entry's actuating hooks on
+                        // purpose: the stop drives the outputs, with its ladder
+                        // or with these calls (#251, #1195). Not made, so not
+                        // reported as failures (#648).
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
+                            note_held_hook(call);
                             continue;
                         }
                         // A hook on an entry to FAULT makes outputs safe, so it
@@ -901,7 +921,7 @@ bool Runtime::init_automation(std::string &error) {
                         // while it waited and nothing of it was written (#1131).
                         const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
-                            warn_estop_hook_not_driven(request, call, result);
+                            note_failed_hook(call, result);
                             std::stringstream hook_msg;
                             hook_msg << "Before-transition hook failed (" << automation::mode_to_string(prev) << " -> "
                                      << automation::mode_to_string(next) << "): " << call.device_handle << " "
@@ -938,21 +958,25 @@ bool Runtime::init_automation(std::string &error) {
         }
 
         if (!after_hooks.empty()) {
-            mode_manager_->on_mode_change([this, after_hooks, hook_mode_matches, warn_estop_hook_not_driven](
-                                              automation::RuntimeMode prev, automation::RuntimeMode next) {
+            mode_manager_->on_mode_change([this, after_hooks](automation::RuntimeMode prev,
+                                                              automation::RuntimeMode next) {
+                if (safe_state_controller_->ran_fault_hooks_on_this_thread()) {
+                    return;  // as above
+                }
                 // The others' hooks wait for a provider that does not answer once (#986).
                 const auto making_safe = provider_turns_.make_safe();
                 std::size_t held = 0;
                 for (const auto &hook : after_hooks) {
-                    if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
+                    if (!automation::mode_filter_matches(hook.from, prev) ||
+                        !automation::mode_filter_matches(hook.to, next)) {
                         continue;
                     }
 
                     for (const auto &call : hook.calls) {
-                        auto request = mode_hook_request(call, prev, next, *mode_manager_);
-                        request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
+                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
+                            note_held_hook(call);
                             continue;
                         }
                         // A hook on an entry to FAULT makes outputs safe, so it
@@ -960,7 +984,7 @@ bool Runtime::init_automation(std::string &error) {
                         // while it waited and nothing of it was written (#1131).
                         const auto result = call_router_->execute_making_safe(request, provider_registry_);
                         if (!result.success) {
-                            warn_estop_hook_not_driven(request, call, result);
+                            note_failed_hook(call, result);
                             std::stringstream hook_msg;
                             hook_msg << "After-transition hook failed (" << automation::mode_to_string(prev) << " -> "
                                      << automation::mode_to_string(next) << "): " << call.device_handle << " "
@@ -1095,6 +1119,7 @@ bool Runtime::init_automation(std::string &error) {
     // the HTTP server. Without automation there is no mode manager, so it stays
     // latch + ladder only.
     safe_state_controller_->set_mode_manager(mode_manager_.get());
+    safe_state_controller_->set_transition_hooks(&config_.automation.mode_transition_hooks);
     // A stop status that held at startup was read before the ModeManager
     // existed, so that hold latched without FAULT. Enter it now (#547).
     if (mode_manager_ && stop_chain_ && stop_chain_->configured() && stop_chain_->holds()) {

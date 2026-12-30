@@ -214,8 +214,18 @@ Notes:
    their zero), or `none` when nothing is declared
    ([configuration-schema.md](configuration-schema.md#safety) has the exact
    rule). An entry in `actions` with `cause: "config"` may be an output for
-   which no call was sent. On an automation machine
-   it also drives `FAULT`. The response
+   which no call was sent. An entry that did not succeed has `may_have_run`, as
+   an [error reply of `POST /v0/call`](#control) does: `false` when the call did
+   not reach the provider or none was made (#1179). On an automation machine
+   it also drives `FAULT`. When its own plan drives no output, it makes the calls of
+   the `FAULT` hooks, on every press and in `FAULT` too (#1195), and
+   `failed_actions` lists those that did not succeed, as in the reply of
+   `POST /v0/mode` (#1193). It is empty when the stop's own plan drives any output
+   or uses `safe_state.hooks` at all: the latch then holds the `FAULT` hooks, also
+   those for outputs the plan leaves alone, which `uncovered_functions` in
+   `GET /v0/runtime/status` names. It is empty too when no hook matched. So an
+   empty list does not show that the outputs are off
+   ([safety.md](safety.md#a-stop-without-a-declared-safe-state)). The response
    carries `safe_state_achieved`: `true` only when there is at least one
    action and every action succeeded, `false` when any call failed, when an
    output is reported not driven, when nothing was issued, or under `none`.
@@ -228,7 +238,29 @@ Notes:
    device's safe state is re-asserted.
 2. While latched, actuating `POST /v0/call` requests are refused with `409`
    (fail-closed: a function without an explicit read-only category counts as
-   actuating). Read-only calls are unaffected.
+   actuating). Read-only calls are unaffected. A request that arrived before the
+   stop, or while its latch held, and is still waiting when the stop is cleared,
+   does not act after the clear (#1196). These are refused with `409`; send one
+   again if it is still wanted:
+   - an actuating `POST /v0/call` that waits for its provider, with
+     `may_have_run: false`;
+   - a `POST /v0/mode` to `AUTO`, or from `FAULT` or `IDLE` to `MANUAL`;
+   - a `POST /v0/parameters`.
+
+   A `POST /v0/estop/clear` that was sent before another stop is refused with
+   `409` too. Do not just send it again: check why that stop came and make the
+   machine safe first.
+
+   A request can wait for a free HTTP thread too (`http.thread_pool_size`). It
+   then counts from when its connection was opened. So a connection that was
+   opened before the stop and gets its thread after the clear can have its first
+   request refused, although the request was sent after the clear. The next one
+   passes.
+
+   Wait for each reply before sending the next request on the same connection. A
+   request sent behind one that is still unanswered (HTTP pipelining) is read only
+   once that one is answered, and counts from then. If a stop and a clear came in
+   between, it acts.
 3. Latch and planned safe-state are surfaced under `estop` in
    `GET /v0/runtime/status`. With automation enabled, the status also carries
    `fault_uncovered_functions`: the actuating functions no `AUTO -> FAULT`
@@ -270,7 +302,7 @@ Notes:
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
    `failed_actions` (same shape as the `/v0/estop` actions; a failed one
-   carries `cause`, `config` or `run`, see
+   carries `may_have_run` and `cause`, `config` or `run`, see
    [safety.md](safety.md#outputs-at-startup)), and
    `skipped_actions`: calls not issued, each with `device_handle`,
    `function` and `reason`. A call is skipped when its provider reported the
@@ -342,7 +374,9 @@ Notes:
 ### Automation and parameters
 
 1. `GET /v0/mode`
-2. `POST /v0/mode`
+2. `POST /v0/mode` - the reply lists the hook calls that did not succeed in
+   `failed_actions` (see [automation.md](automation.md)). `200` does not say
+   that a hook's calls worked.
 3. `GET /v0/parameters`
 4. `POST /v0/parameters`
 5. `GET /v0/automation/tree` - the definition the runtime loaded, not a

@@ -486,7 +486,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ModeResponse'
+                $ref: '#/components/schemas/SetModeResponse'
         "400":
           $ref: '#/components/responses/BadRequest'
         "409":
@@ -612,6 +612,14 @@ paths:
           $ref: '#/components/responses/BadRequest'
         "404":
           $ref: '#/components/responses/NotFound'
+        "409":
+          description: >-
+            The request is from before a stop, or from while it held, so the
+            value was not changed. Send it again if it is still wanted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         "503":
           $ref: '#/components/responses/Unavailable'
   /v0/automation/tree:
@@ -1142,6 +1150,15 @@ components:
             reported not driven, with nothing sent; error says why). Fix
             safety.safe_state. run: anything else, such as a provider that
             failed the call.
+        may_have_run:
+          type: boolean
+          description: >-
+            Present on a call that did not succeed. False only when the runtime
+            knows that the call did not reach the provider, or made none. True
+            does not say that it ran: read the device's state. Take a failed
+            entry without this field as true. The runtime sends it with every
+            failed entry; it is not in `required` so that replies recorded
+            before it existed still validate.
     EstopResponse:
       type: object
       additionalProperties: false
@@ -1174,10 +1191,32 @@ components:
             call succeeds when its provider reports it OK, which confirms the
             command was accepted, not that the device was seen in the
             commanded state. The per-call outcomes, and the outputs not
-            driven, are in actions.
+            driven, are in actions. The calls in failed_actions are no part of
+            it.
+        failed_actions:
+          type: array
+          description: >-
+            The FAULT mode-transition hook calls that this stop made and that
+            did not succeed, in the order they came up. A stop makes them
+            only on an automation machine and when its own plan drives no
+            actuating output, as with software_safe_state "none" and never with
+            safe_state.hooks. It then does so on every press, in FAULT too, and
+            in any mode; otherwise the
+            latch holds the actuating ones on purpose, also those for outputs
+            the plan leaves alone (uncovered_functions in
+            GET /v0/runtime/status), and none is listed. They are calls
+            of their own, beside those in actions. Empty when every call
+            succeeded and when no hook matched. So an empty list does not show
+            that the outputs are off. The runtime always sends it; it is not in
+            `required` so that replies recorded before it existed still validate.
+          items:
+            $ref: '#/components/schemas/FailedHookCall'
         warning:
           type: string
-          description: Present when software_safe_state is "none".
+          description: >-
+            Present when software_safe_state is "none", and when an internal
+            error kept the stop from working out the declared one, so that none
+            of its calls was made.
         fault_engaged:
           type: boolean
           description: Present on automation machines; whether the FAULT transition succeeded.
@@ -1586,6 +1625,65 @@ components:
           $ref: '#/components/schemas/Status'
         mode:
           $ref: '#/components/schemas/RuntimeMode'
+    SetModeResponse:
+      type: object
+      additionalProperties: false
+      required: [status, mode]
+      properties:
+        status:
+          $ref: '#/components/schemas/Status'
+        mode:
+          $ref: '#/components/schemas/RuntimeMode'
+        failed_actions:
+          type: array
+          description: >-
+            The mode-transition hook calls of this request that did not succeed,
+            in the order they came up, before_transition and after_transition
+            alike. The mode changed all the same. Empty when every call
+            succeeded, when no hook matched, and when the runtime was in this
+            mode already, since then no hook runs. If another change to FAULT
+            came first, also while this one was under way, the hook calls that
+            failed there are in the reply of that POST /v0/mode or
+            POST /v0/estop, or only in the log if the runtime itself made the
+            change. So an empty list does not show that the outputs are off. The runtime always
+            sends it;
+            it is not in `required` so that responses recorded before it existed
+            still validate.
+          items:
+            $ref: '#/components/schemas/FailedHookCall'
+    FailedHookCall:
+      type: object
+      description: >-
+        A mode-transition hook call that did not succeed, in the shape of a
+        failed EstopAction.
+      additionalProperties: false
+      required: [device_handle, function, success, error, cause, may_have_run]
+      properties:
+        device_handle:
+          type: string
+        function:
+          type: string
+          description: The function's name, or its id when the config gives no name.
+        success:
+          type: boolean
+          description: Always false.
+        error:
+          type: string
+        cause:
+          type: string
+          enum: [config, run]
+          description: >-
+            config: the call was refused before reaching its provider because
+            the device or function does not exist or an argument is invalid, and
+            fails the same way every time. Fix automation.mode_transition_hooks.
+            run: anything else, such as a provider that failed the call, the
+            e-stop latch, which holds an actuating call, or a function whose
+            allowed_modes leave out the mode, which the provider declares.
+        may_have_run:
+          type: boolean
+          description: >-
+            False only when the runtime knows that the call did not reach the
+            provider. True does not say that it ran: read the device's state.
     SetModeRequest:
       type: object
       additionalProperties: false
@@ -1912,9 +2010,9 @@ components:
             ticked again and reports "running" or "blocked". A tick exception
             reports "failed" (execution_reason "engine_fault"), moves the
             runtime to FAULT and emits an automation_fault event, and so does
-            the same device call failing
-            automation.max_consecutive_call_failures times in a row (see
-            call_failures). A definition
+            automation.max_consecutive_call_failures failed calls in a row, of
+            one device and function (see call_failures) or of one call node
+            of the definition. A definition
             that fails to load is not a status either: the runtime does not
             start.
         execution_reason:
@@ -2136,9 +2234,13 @@ components:
           type: integer
           minimum: 0
           description: >-
-            Failures in a row so far. A success resets it to 0 and keeps
-            last_error. At automation.max_consecutive_call_failures (default
-            3) the runtime enters FAULT.
+            Failures in a row so far of this device and function, whichever
+            node made the calls. A success resets it to 0 and keeps last_error.
+            At automation.max_consecutive_call_failures (default 3) the runtime
+            enters FAULT. It also does when one call node of the definition
+            reaches that limit while other nodes' calls of the same function
+            work: this
+            count can then be 1, and the status's last_error names the node.
         last_error:
           type: string
           description: The router's refusal or the provider's error for the last failure.

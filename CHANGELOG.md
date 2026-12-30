@@ -15,6 +15,13 @@ commit messages only.
 
 ### Added
 
+- `tools/telemetry-storage/telemetry_storage.py` estimates how much telemetry a
+  runtime writes in a day, and what InfluxDB keeps of it for a retention period,
+  from a runtime config, the machine's signals and how often devices are called
+  (#442). It prints what it assumed, and takes a measured rate in place of its
+  assumption. It is in the repository only. [Telemetry
+  storage](docs/telemetry-storage.md) has the formula, what a real InfluxDB kept
+  on disk, and how to plan for it.
 - `examples/automation/`: a provider config, a runtime config and a behavior tree
   that run on the simulator (#820). The tree brings the temperature to a parameter
   you can change. Each release carries them as
@@ -43,6 +50,24 @@ commit messages only.
   code does not tell: a `503` can mean either, and a client that called again
   could dose or move twice. When it is `true`, read the device's state before
   calling again. It speaks for that request only, not for an earlier try. A
+  client that validates responses against an older copy of the OpenAPI file
+  refuses the new key.
+- The `200` response of `POST /v0/mode` has `failed_actions`, the mode-transition
+  hook calls of that change that did not succeed, each with `device_handle`,
+  `function`, `error`, `cause` and `may_have_run` (#1184). A change to `FAULT`
+  answered `200` with nothing else when the calls that turn the outputs off had
+  failed, so only the log said that an output may still be on. A call the e-stop
+  latch holds is listed too, with `may_have_run: false`. A client that validates
+  responses against an older copy of the OpenAPI file refuses the new key.
+- The reply of `POST /v0/estop` has `failed_actions`, the calls of the `FAULT`
+  hooks that the stop made and that did not succeed (#1193). On a machine
+  whose safe state drives no output, those hooks are all that turns the outputs
+  off, and the reply was the same whether they worked or not. It is `[]` when the
+  stop's own plan drives any output, since the latch then holds the hooks. A client that validates responses against an
+  older copy of the OpenAPI file refuses the new key.
+- A failed action of `POST /v0/estop`, and of `startup_safe_state` in
+  `GET /v0/runtime/status`, has `may_have_run`, with the meaning it has in an
+  error reply of `POST /v0/call` (#1179). It is `false` when no call was made. A
   client that validates responses against an older copy of the OpenAPI file
   refuses the new key.
 
@@ -110,9 +135,25 @@ commit messages only.
 - A software stop's calls go ahead of every other request that waits for the
   same provider (#986). They waited behind the polls, the tree's calls and other
   clients' calls that had come before them. A request in progress is still
-  finished first. The same goes for the `FAULT` hooks that a stop lets through
+  finished first. The same goes for the calls of the `FAULT` hooks that a stop makes
   when no safe state is declared. The startup safe state, and the one sent again
   when a device returns, wait their turn as before.
+- What was asked for before a stop, or while its latch held, and still waits
+  when the stop is cleared no longer acts after the clear (#1196). An actuating
+  call that waited for its provider through both could be sent, and turn on what
+  the stop had turned off. It is refused with `409`, "this call is from before a
+  stop, or from while it held; it was not sent", and so are the calls of a
+  tree's tick that began before. A request can also wait for a free HTTP thread:
+  a change to `AUTO`, or from `FAULT` or `IDLE` to `MANUAL`, and a parameter are
+  then refused with `409`. Send each again if it is still wanted. A clear does
+  not release a stop that came after it was sent: check why that stop came, make
+  the machine safe, then clear again. It is the same for a stop observed through
+  `safety.stop_chain`. Safe-state calls, and the hooks of a change to `FAULT`,
+  out of `AUTO` or into `IDLE`, are sent as before.
+- A call of the behavior tree that the latch of a stop refuses, pressed or observed, is
+  not counted as a failed call (#1195). When a provider did not answer the stop in
+  `AUTO`, the tree could reach the limit while the stop was still making its calls, and
+  `GET /v0/automation/status` then gave `engine_fault` as if the tree had failed.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading
@@ -212,9 +253,40 @@ commit messages only.
   release stored deeper than 64 levels is now skipped. A run with no record left
   to read is not listed, and an event is left out of its run's events. The log
   names the run, and the record stays in its file.
+- **Breaking:** a `CallDevice` node whose calls are refused or fail
+  `automation.max_consecutive_call_failures` times in a row, 3 by default, puts
+  the runtime in `FAULT`, whatever other nodes do (#1177). Failures were counted
+  only by device and function. When one function drives several outputs, such as
+  the simulator's `set_relay`, a call that worked for one relay set the count back
+  for another that never answered, and the machine stayed in `AUTO` and said
+  `running`. That count stays, and either one is enough. A tree that lives with a
+  node that always fails now goes to `FAULT`: correct or remove the call, or raise
+  the limit. The log line and the `FAULT` reason name the node and the arguments.
+  `docs/providers.md` now asks for one function per output.
 
 ### Fixed
 
+- A software stop on an automation machine without a declared safe state makes the calls
+  that it cuts short (#1195). When it came while another change to `FAULT` was still
+  sending its hooks, its latch refused the rest of those calls and the stop made none
+  itself, so an output could stay on. The stop now makes the calls of the
+  `-> FAULT` hooks on every press, in `FAULT` and `IDLE` too, and enters `FAULT` after
+  them. It makes those of a hook with `to: FAULT` whatever its `from`. For a hook without
+  a `to` and with `from: IDLE` or `from: MANUAL`, see `docs/safety.md`.
+  They pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do.
+  These hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
+  calls. An observed emergency stop still cuts such hooks short (#1197). Nothing changes
+  here for a machine whose `safety.safe_state` drives an output.
+- An internal error during one call of a software stop no longer keeps the calls after it
+  from being made (#1195). With a declared safe state the press also got a `500`, and the
+  stop did not enter `FAULT`. The call is now listed as failed with
+  `may_have_run: true`, and the stop goes on. It is the same when a device returns
+  and its safe state is sent again, and for the safe state at startup
+  (`safety.on_startup`). There such an error ended the runtime. Now it starts, logs an
+  `ERROR` and reports the call as failed in `startup_safe_state`. As with any call that
+  fails there, `AUTO` is not held back.
+- The `warning` in the reply of `POST /v0/estop` no longer calls the hardware e-stop the
+  only path to a safe state when the stop has made the calls of the `FAULT` hooks (#1195).
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert
@@ -300,6 +372,12 @@ commit messages only.
   than what was sent, which is unsafe. That file now gives the ranges too. A `function_id` of 0 was refused before, as
   a missing one. `7.0` is still a whole number, and an `int64` parameter now takes
   it as a call does; it was refused there.
+- `CallDevice` no longer sends a whole number from 2^63 to 2^64 - 1 in its `args`
+  as a negative one (#1183). For an `int64` or `double` argument 2^64 - 1 went out
+  as -1, inside limits of -10 to 10 too. Such a call is now refused and counts as
+  a failed one, and the message has the number from the tree. A `uint64` argument
+  takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
+  check at start that compares a tree with the machine reports the same literals.
 
 ## [0.20.0] - 2026-12-28
 

@@ -39,6 +39,10 @@ std::optional<RuntimeMode> string_to_mode(const std::string &str) {
     return std::nullopt;  // Strict validation - no silent defaults
 }
 
+bool mode_filter_matches(const std::string &filter, RuntimeMode mode) {
+    return filter.empty() || filter == "*" || filter == mode_to_string(mode);
+}
+
 ModeManager::ModeManager(RuntimeMode initial_mode)
     : current_mode_(initial_mode), auto_entries_(initial_mode == RuntimeMode::AUTO ? 1 : 0) {
     LOG_INFO("[ModeManager] Initialized in " << mode_to_string(initial_mode) << " mode");
@@ -47,6 +51,11 @@ ModeManager::ModeManager(RuntimeMode initial_mode)
 RuntimeMode ModeManager::current_mode() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return current_mode_;
+}
+
+ModeManager::FaultReading ModeManager::fault_reading() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return {current_mode_, fault_entries_};
 }
 
 std::uint64_t ModeManager::auto_entries() const {
@@ -72,10 +81,18 @@ bool ModeManager::automation_may_dispatch() const {
 namespace {
 // The ordinary transition whose callbacks run on this thread, if any (#775).
 thread_local std::optional<std::uint64_t> current_transition_fault_requests;
+// Where the hook calls that fail in the transition on this thread go (#1184).
+thread_local std::vector<FailedHookCall> *current_failed_hook_calls = nullptr;
+// How the stop stood when the transition on this thread was asked for (#1196).
+thread_local std::optional<control::StopMark> current_transition_stop_mark;
 }  // namespace
 
 std::optional<std::uint64_t> ModeManager::fault_requests_at_current_transition() const {
     return current_transition_fault_requests;
+}
+
+std::optional<control::StopMark> ModeManager::stop_mark_at_current_transition() const {
+    return current_transition_stop_mark;
 }
 
 bool ModeManager::moves_toward_actuation(RuntimeMode from, RuntimeMode to) {
@@ -88,7 +105,10 @@ bool ModeManager::fault_requested_since(std::uint64_t fault_requests) const {
     return fault_requests_ != fault_requests;
 }
 
-bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error) {
+std::vector<FailedHookCall> *ModeManager::failed_hook_calls() { return current_failed_hook_calls; }
+
+bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector<FailedHookCall> *failed_hook_calls,
+                           std::optional<control::StopMark> asked) {
     RuntimeMode previous_mode;
     std::vector<BeforeModeChangeCallback> before_callbacks_copy;
     std::vector<ModeChangeCallback> callbacks_copy;
@@ -117,19 +137,28 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error) {
         }
     } pending{*this};
 
-    // Marks a committed transition out of AUTO as still in progress until its
-    // after-callbacks have returned (#776).
+    // Marks a committed transition out of AUTO (#776), or into FAULT (#1195), as
+    // still in progress until its after-callbacks have returned.
     struct AfterCallbacks {
         ModeManager &manager;
-        bool counted = false;
-        void begin_locked(bool leaving_auto) {
-            counted = leaving_auto;
-            manager.leave_auto_after_callbacks_running_ += counted ? 1 : 0;
+        bool leaving_auto = false;
+        int *entering_fault = nullptr;
+        void begin_locked(RuntimeMode from, RuntimeMode to) {
+            leaving_auto = from == RuntimeMode::AUTO;
+            manager.leave_auto_after_callbacks_running_ += leaving_auto ? 1 : 0;
+            if (to == RuntimeMode::FAULT) {
+                ++manager.fault_entries_.committed.at(FaultEntries::index(from));
+                entering_fault = &manager.fault_entries_.in_after_callbacks.at(FaultEntries::index(from));
+                ++*entering_fault;
+            }
         }
         ~AfterCallbacks() {
-            if (counted) {
+            if (leaving_auto || entering_fault != nullptr) {
                 std::lock_guard<std::mutex> lock(manager.mutex_);
-                --manager.leave_auto_after_callbacks_running_;
+                manager.leave_auto_after_callbacks_running_ -= leaving_auto ? 1 : 0;
+                if (entering_fault != nullptr) {
+                    --*entering_fault;
+                }
             }
         }
     } after_callbacks{*this};
@@ -190,16 +219,30 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error) {
     }  // Lock released here
 
     // Lets a hook of this transition be refused once a FAULT is requested
-    // (#775). Restored on return, so a transition nested on this thread does
-    // not leave its value behind.
+    // (#775) or once a stop has come and gone (#1196), and gives its failed
+    // calls to whoever asked for them (#1184).
+    // Restored on return, so a transition nested on this thread does not leave
+    // its values behind.
     struct CurrentTransition {
         std::optional<std::uint64_t> saved = current_transition_fault_requests;
-        explicit CurrentTransition(std::optional<std::uint64_t> value) { current_transition_fault_requests = value; }
+        std::vector<FailedHookCall> *saved_failed = current_failed_hook_calls;
+        std::optional<control::StopMark> saved_mark = current_transition_stop_mark;
+        CurrentTransition(std::optional<std::uint64_t> value, std::vector<FailedHookCall> *failed,
+                          const std::optional<control::StopMark> &asked) {
+            current_transition_fault_requests = value;
+            current_failed_hook_calls = failed;
+            current_transition_stop_mark = asked;
+        }
         CurrentTransition(const CurrentTransition &) = delete;
         CurrentTransition &operator=(const CurrentTransition &) = delete;
-        ~CurrentTransition() { current_transition_fault_requests = saved; }
-    } current_transition{new_mode == RuntimeMode::FAULT ? std::nullopt
-                                                        : std::optional<std::uint64_t>(fault_requests_at_request)};
+        ~CurrentTransition() {
+            current_transition_fault_requests = saved;
+            current_failed_hook_calls = saved_failed;
+            current_transition_stop_mark = saved_mark;
+        }
+    } current_transition{
+        new_mode == RuntimeMode::FAULT ? std::nullopt : std::optional<std::uint64_t>(fault_requests_at_request),
+        failed_hook_calls, asked};
 
     // Execute before-transition callbacks (may veto transition)
     // NOTE: FAULT transitions are fail-safe and cannot be vetoed by callbacks.
@@ -312,7 +355,7 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error) {
         current_mode_ = new_mode;
         auto_entries_ += new_mode == RuntimeMode::AUTO ? 1 : 0;
         pending.end_locked();
-        after_callbacks.begin_locked(previous_mode == RuntimeMode::AUTO);
+        after_callbacks.begin_locked(previous_mode, new_mode);
         for (const auto &listener : commit_listeners_) {
             try {
                 listener(previous_mode, new_mode);

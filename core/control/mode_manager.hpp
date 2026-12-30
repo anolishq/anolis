@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -7,7 +9,14 @@
 #include <string>
 #include <vector>
 
+#include "control/i_actuation_latch.hpp"
+
 namespace anolis {
+
+namespace control {
+enum class FailureCause;  // safe_state.hpp
+}
+
 namespace automation {
 
 /**
@@ -38,6 +47,21 @@ const char* mode_to_string(RuntimeMode mode);
  * Valid values: "MANUAL", "AUTO", "IDLE", "FAULT"
  */
 std::optional<RuntimeMode> string_to_mode(const std::string& str);
+
+/** Whether a hook's `from` or `to` matches `mode`: it names it, or is empty or "*". */
+bool mode_filter_matches(const std::string& filter, RuntimeMode mode);
+
+/**
+ * A mode-transition hook call that did not succeed: it failed, was refused, or
+ * was not made because the e-stop latch holds actuation (#1184).
+ */
+struct FailedHookCall {
+    std::string device_handle;
+    std::string function;  // the name in the config, or the id when it gives none
+    std::string error;
+    control::FailureCause cause;
+    bool may_have_run;  // false only when it is known not to have reached the provider
+};
 
 /**
  * ModeManager - Thread-safe runtime mode state machine.
@@ -99,6 +123,21 @@ public:
      */
     RuntimeMode current_mode() const;
 
+    /** Changes to FAULT, each by the mode it came from (#1195). */
+    struct FaultEntries {
+        std::array<std::uint64_t, 4> committed{};  // so far
+        std::array<int, 4> in_after_callbacks{};   // committed, and still running their after-callbacks
+
+        static std::size_t index(RuntimeMode from) { return static_cast<std::size_t>(from); }
+    };
+
+    /** The mode and the changes to FAULT, in one reading. */
+    struct FaultReading {
+        RuntimeMode mode;
+        FaultEntries entries;
+    };
+    FaultReading fault_reading() const;
+
     /**
      * Check if currently in IDLE mode (thread-safe).
      *
@@ -143,6 +182,13 @@ public:
     std::optional<std::uint64_t> fault_requests_at_current_transition() const;
 
     /**
+     * How the stop stood when the transition running on this thread was asked
+     * for, as given to set_mode; empty outside one, or when none was given
+     * (#1196). Held per thread, not per ModeManager.
+     */
+    std::optional<control::StopMark> stop_mark_at_current_transition() const;
+
+    /**
      * Whether a FAULT has been requested since `fault_requests` was noted, in
      * any mode, the no-op one in FAULT included (#775).
      */
@@ -178,9 +224,22 @@ public:
      *
      * @param new_mode Requested mode
      * @param error Output error message if transition fails
+     * @param failed_hook_calls If given, gets each hook call of this request
+     *        that did not succeed. It changes nothing about the transition.
+     * @param asked How the stop stood when a client asked for this, for its
+     *        callbacks (stop_mark_at_current_transition).
      * @return true if transition succeeded, false if blocked
      */
-    bool set_mode(RuntimeMode new_mode, std::string& error);
+    bool set_mode(RuntimeMode new_mode, std::string& error, std::vector<FailedHookCall>* failed_hook_calls = nullptr,
+                  std::optional<control::StopMark> asked = std::nullopt);
+
+    /**
+     * Where a hook callback adds a call that did not succeed: the list given to
+     * the set_mode running on this thread, or null when it was given none. A
+     * transition's callbacks run on its caller's thread, so two transitions at
+     * once have a list each (#1184).
+     */
+    static std::vector<FailedHookCall>* failed_hook_calls();
 
     /**
      * Register callback invoked before mode transition is committed.
@@ -227,6 +286,7 @@ private:
 
     mutable std::mutex mutex_;
     RuntimeMode current_mode_;
+    FaultEntries fault_entries_;
     std::uint64_t auto_entries_;  // commits into AUTO, and starting in it
     // FAULT requests between validation and their commit (or return).
     int fault_requests_pending_ = 0;

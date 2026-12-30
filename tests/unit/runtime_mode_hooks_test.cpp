@@ -111,6 +111,51 @@ TEST(RuntimeModeHooksTest, FaultHookFailureWithFailOnErrorTrueStillIssuesTheRema
     expect_fault_hooks_all_run("anolis-542-explicit", "        fail_on_error: true\n");
 }
 
+// #1193, #1195: a stop whose plan drives nothing makes the FAULT hook calls and
+// lists those that failed. A change to FAULT at the same time has a list of its
+// own, and neither gets the other's calls.
+TEST(RuntimeModeHooksTest, AStopAndAModeChangeAtOnceEachListTheirOwnFailedHooks) {
+    const auto rig = fresh_rig("anolis-1193-at-once");
+    anolis::runtime::Runtime runtime(
+        config_for(rig, std::string("      - to: FAULT\n        calls:\n") + kFailingCall + kMotorCall + kFailingCall));
+    ASSERT_FALSE(::testing::Test::HasFailure()) << "the config did not load";
+    std::string error;
+    ASSERT_TRUE(runtime.initialize(error)) << error;
+    auto *mode = runtime.get_mode_manager();
+    ASSERT_NE(mode, nullptr);
+    auto &safe_state = runtime.get_safe_state();
+
+    ASSERT_TRUE(mode->set_mode(RuntimeMode::MANUAL, error)) << error;
+    const auto alone = safe_state.trigger("test");
+    ASSERT_EQ(alone.failed_hook_calls.size(), 2U);
+    EXPECT_EQ(alone.failed_hook_calls[0].device_handle, "bread0/gpio0");
+    EXPECT_FALSE(alone.failed_hook_calls[0].may_have_run);
+    EXPECT_FALSE(alone.safe_state_achieved);
+    EXPECT_TRUE(alone.actions.empty());
+
+    for (int round = 0; round < 20; ++round) {
+        ASSERT_FALSE(safe_state.clear().has_value());
+        ASSERT_TRUE(mode->set_mode(RuntimeMode::MANUAL, error)) << error;
+        std::vector<anolis::automation::FailedHookCall> of_change;
+        std::thread change([&] {
+            std::string refusal;
+            EXPECT_TRUE(mode->set_mode(RuntimeMode::FAULT, refusal, &of_change)) << refusal;
+        });
+        const auto stop = safe_state.trigger("test");
+        change.join();
+        const auto failed = [](const auto &calls) {
+            return std::count_if(calls.begin(), calls.end(),
+                                 [](const auto &call) { return call.device_handle == "bread0/gpio0"; });
+        };
+        const auto by_stop = failed(stop.failed_hook_calls);
+        const auto by_change = failed(of_change);
+        EXPECT_EQ(by_stop, 2) << "the stop did not make every call";
+        EXPECT_TRUE(by_change == 0 || by_change == 2) << by_change;
+        EXPECT_EQ(stop.failed_hook_calls.size(), static_cast<size_t>(by_stop)) << "a stop's own calls are not held";
+    }
+    runtime.shutdown();
+}
+
 #ifndef _WIN32
 // #986: bread0, stopped with SIGSTOP so that it answers nothing, and other0,
 // which is healthy. bread0's calls are declared first.
@@ -278,7 +323,7 @@ TEST_F(SilentProviderTest, WithThreeAllowedTheFirstMissedReadDoesNot) {
 
 // #986: requests that wait for bread0 when the stop comes are served after its
 // first call. That is a declared safe_state call, or a FAULT hook, before or after
-// the change, which the stop lets through when nothing is declared (#251).
+// the change, whose call the stop makes itself when nothing is declared (#1195).
 enum class StopCalls { Declared, HookBefore, HookAfter };
 
 void expect_the_stop_goes_first(const std::string &name, StopCalls calls) {

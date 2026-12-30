@@ -1,9 +1,13 @@
 #include "runtime/actuation_gate.hpp"
 
 #include <algorithm>
+#include <format>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "control/mode_manager.hpp"
 #include "control/safe_state.hpp"
@@ -39,6 +43,7 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
     request.function_name = call.function_name;
     request.is_automated = true;
     request.fault_entry_hook = next == automation::RuntimeMode::FAULT;
+    request.makes_safe = request.fault_entry_hook;
     for (const auto &[arg_name, arg_value] : call.args) {
         request.args[arg_name] = automation::parameter_to_value(arg_value);
     }
@@ -50,6 +55,9 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
     auto request = mode_hook_request(call, next);
     if (automation::ModeManager::moves_toward_actuation(prev, next)) {
         request.fault_requests_at_transition = mode_manager.fault_requests_at_current_transition();
+        request.asked = mode_manager.stop_mark_at_current_transition();
+    } else {
+        request.makes_safe = true;
     }
     return request;
 }
@@ -84,6 +92,39 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventor
         }
     }
     return control::uncovered_actuating_functions(inventory, call_router, calls);
+}
+
+std::vector<std::string> contradicting_fault_hooks(const registry::Inventory &inventory,
+                                                   const AutomationConfig &automation) {
+    // What each hook sends each function, in the order a stop makes the calls.
+    using Sent = std::map<std::string, std::vector<std::map<std::string, automation::ParameterValue>>>;
+    std::vector<std::pair<std::string, Sent>> sent;
+    for (const auto *group :
+         {&automation.mode_transition_hooks.before_transition, &automation.mode_transition_hooks.after_transition}) {
+        for (const auto &hook : *group) {
+            if (hook.from == "FAULT" || !automation::mode_filter_matches(hook.to, automation::RuntimeMode::FAULT)) {
+                continue;
+            }
+            auto &[from, calls] = sent.emplace_back(hook.from.empty() ? "*" : hook.from, Sent{});
+            for (const auto &call : hook.calls) {
+                if (const auto *spec = control::declared_function(inventory, call)) {
+                    calls[call.device_handle + "/" + spec->function_name].push_back(call.args);
+                }
+            }
+        }
+    }
+    std::vector<std::string> out;
+    for (auto later = sent.begin(); later != sent.end(); ++later) {
+        for (auto earlier = sent.begin(); earlier != later; ++earlier) {
+            for (const auto &[function, args] : later->second) {
+                const auto other = earlier->second.find(function);
+                if (earlier->first != later->first && other != earlier->second.end() && other->second != args) {
+                    out.push_back(function + " (from: " + earlier->first + ", then from: " + later->first + ")");
+                }
+            }
+        }
+    }
+    return out;
 }
 
 HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &registry,
@@ -155,8 +196,7 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::Inventory &inventor
     if (control::plan_safe_state(inventory, call_router, safety).drives_no_output()) {
         msg << ". Note: that hook satisfies this gate but is NOT the e-stop's safe state — POST /v0/estop runs "
                "safety.safe_state, and on this inventory it would drive no actuating output, so the e-stop would "
-               "run only the -> FAULT hooks that match the mode it is pressed in (in IDLE, only after_transition "
-               "hooks: the IDLE gate refuses before_transition calls) and report safe_state_achieved=false. "
+               "run only the -> FAULT hooks, and report safe_state_achieved=false. "
                "Declare safety.safe_state that drives these outputs (a setpoint, or zero_is_safe, counts for an "
                "output only if its call passes validation)";
     }
@@ -201,6 +241,23 @@ void install_estop_auto_gate(automation::ModeManager &mode_manager, const contro
         veto_reason =
             "refusing AUTO: the software stop's latch is engaged. Clear it (POST /v0/estop/clear) once the machine "
             "is safe, then enter AUTO.";
+        return false;
+    };
+    mode_manager.on_before_mode_change(check);
+    mode_manager.add_commit_guard(check);
+}
+
+void install_stale_request_gate(automation::ModeManager &mode_manager, const control::IActuationLatch &latch) {
+    const auto check = [&mode_manager, &latch](automation::RuntimeMode prev, automation::RuntimeMode next,
+                                               std::string &veto_reason) {
+        const auto asked = mode_manager.stop_mark_at_current_transition();
+        if (!asked || !automation::ModeManager::moves_toward_actuation(prev, next) || !latch.is_stale(*asked)) {
+            return true;
+        }
+        veto_reason = std::format(
+            "refusing {}: this request is from before a stop, or from while it held. Send it again if it is still "
+            "wanted.",
+            automation::mode_to_string(next));
         return false;
     };
     mode_manager.on_before_mode_change(check);

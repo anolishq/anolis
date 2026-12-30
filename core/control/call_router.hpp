@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "control/i_actuation_latch.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/inventory.hpp"
@@ -34,8 +35,6 @@ class IDeviceLossLatch;
 
 namespace control {
 
-class IActuationLatch;
-
 /**
  * @brief High-level request for executing a device function.
  *
@@ -52,18 +51,18 @@ struct CallRequest {
     // than `is_automated`, which mode-transition hooks also set: the device-loss
     // latch must block the tree without blocking the hooks that re-arm it (#285).
     bool is_behavior_tree = false;
-    // true only for e-stop safe-state actions. Bypasses IDLE/AUTO gating and the
+    // true only for e-stop safe-state actions, the FAULT hooks a software stop
+    // makes itself included (#1195). Bypasses IDLE/AUTO gating and the
     // actuation latch so the safe-state ladder can still drive actuators while
-    // the latch blocks every other actuating call. Never set from an HTTP call.
+    // the latch blocks every other actuating call. Never stale (see StopMark).
+    // Never set from an HTTP call.
     bool safe_state = false;
-    // True for a mode-transition hook call on an entry into FAULT. Passes the
-    // e-stop latch only when the latch admits it (see
-    // IActuationLatch::admits_fault_entry_hooks); every other gate still
-    // applies. Never set from an HTTP call.
+    // True for a mode-transition hook call on an entry into FAULT. The e-stop
+    // latch refuses it like any other call; the runtime then notes it as not
+    // made (#648). Never set from an HTTP call.
     bool fault_entry_hook = false;
-    // True only for a software stop's own calls, and the FAULT-entry hooks it
-    // admits: they go ahead of every other request that waits for the provider
-    // (#986). Narrower than `safe_state`, which the startup safe state and
+    // True only for a software stop's own calls: they go ahead of every other
+    // request that waits for the provider (#986). Narrower than `safe_state`, which the startup safe state and
     // re-asserts also set. Never set from an HTTP call.
     bool stop = false;
     // Set on a hook call of an ordinary transition that moves toward
@@ -71,6 +70,14 @@ struct CallRequest {
     // requested. The call is refused once a FAULT has been requested since, so
     // it cannot act after FAULT's hooks (#775). Never set from an HTTP call.
     std::optional<std::uint64_t> fault_requests_at_transition;
+    // How the stop stood when this call was asked for or decided, for a caller
+    // that knows it from before the call: HTTP, the behaviour tree, a mode hook.
+    // Unset, execute_call takes it on entry. See StopMark for the rule.
+    std::optional<StopMark> asked;
+    // True for a hook of a transition that does not move toward actuation: into
+    // FAULT, out of AUTO or into IDLE. By convention it makes outputs safe, so
+    // it is still sent after a stop and its clear. Never set from an HTTP call.
+    bool makes_safe = false;
 };
 
 /**
@@ -87,8 +94,9 @@ struct CallResult {
     // before that, by resolution, argument validation or gating (#616).
     bool dispatched = false;
     // True for a behaviour-tree call refused because AUTO has ended or is
-    // ending (#762). It says nothing about the device, so automation does not
-    // count it as a failed call.
+    // ending (#762), or because of a stop: its latch holds, or the call is from
+    // before it. It says nothing about the device, so automation does not count
+    // it as a failed call.
     bool automation_stopped = false;
     // The provider's generation the call was checked against (#1131).
     std::uint64_t checked_generation = 0;
@@ -134,10 +142,15 @@ public:
      * @brief Attach the e-stop actuation latch consulted before actuating calls.
      *
      * While the latch is engaged, actuating calls (fail-closed on unclassified
-     * functions) are refused unless the request carries `safe_state`, or
-     * carries `fault_entry_hook` while the latch admits FAULT-entry hooks.
+     * functions) are refused unless the request carries `safe_state`.
      */
     void set_actuation_latch(const IActuationLatch *latch);
+
+    /** @brief IActuationLatch::mark(); a mark of nothing without a latch. */
+    StopMark stop_mark() const;
+
+    /** @brief IActuationLatch::is_stale(); false without a latch. */
+    bool is_stale(const StopMark &mark) const;
 
     /**
      * @brief Supply the per-device loss latch (#285).
@@ -264,11 +277,12 @@ private:
     bool latch_holds(const CallRequest &request, const registry::FunctionSpec &spec) const;
 
     // Every check whose answer can change while a call waits: the e-stop latch,
-    // the mode and the device-loss latch. execute_call asks before the call
-    // waits for the provider's turn and again once it has it (#1004, #1117).
-    // Fills `result` and returns true to refuse the call.
+    // whether `asked` is stale, the mode and the device-loss latch. execute_call
+    // asks before the call waits for the provider's turn and again once it has
+    // it (#1004, #1117). Fills `result` and returns true to refuse the call.
     bool refused_since_admitted(const CallRequest &request, const registry::FunctionSpec &spec,
-                                const std::string &resolved_function_name, CallResult &result) const;
+                                const std::string &resolved_function_name, const StopMark &asked,
+                                CallResult &result) const;
 
     // The mode checks, which execute_call also makes before the call waits
     // (#762). Each fills `result` and returns true to refuse the call.

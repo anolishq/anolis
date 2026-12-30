@@ -341,7 +341,7 @@ def check_estop_runs_fault_hooks_without_a_rung(tester: FaultHookEstopTester) ->
         assert time.time() < deadline, "the -> FAULT hook did not run on the e-stop (relay 1 still open)"
         time.sleep(0.1)
     assert requests.get(f"{tester.base_url}/v0/runtime/status", timeout=5).json()["estop"]["latched"] is True
-    tester.assert_logged("Before-transition hook (MANUAL -> FAULT): sim0/relayio0 set_relay_ch1 OK")
+    tester.assert_logged("[SafeState] E-stop drove sim0/relayio0/set_relay_ch1 (-> FAULT hook)")
 
 
 def check_estop_runs_after_transition_fault_hooks_without_a_rung(tester: FaultHookEstopTester) -> None:
@@ -358,7 +358,7 @@ def check_estop_runs_after_transition_fault_hooks_without_a_rung(tester: FaultHo
     while not tester.relay_ch1_closed():
         assert time.time() < deadline, "the after_transition -> FAULT hook did not run on the e-stop"
         time.sleep(0.1)
-    tester.assert_logged("After-transition hook (MANUAL -> FAULT): sim0/relayio0 set_relay_ch1 OK")
+    tester.assert_logged("[SafeState] E-stop drove sim0/relayio0/set_relay_ch1 (-> FAULT hook)")
 
 
 def _check_fault_hooks_held_under_a_rung(tester: FaultHookEstopTester, site: str) -> None:

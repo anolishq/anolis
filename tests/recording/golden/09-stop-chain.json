@@ -249,6 +249,7 @@
        "device_handle": "rig/heater0",
        "error": "cannot zero: no numeric required argument to drive to zero",
        "function": "service",
+       "may_have_run": false,
        "success": false
       }
      ],
@@ -285,6 +286,7 @@
     "mode": "MANUAL"
    },
    "reply": {
+    "failed_actions": [],
     "mode": "MANUAL",
     "status": {
      "code": "OK",
@@ -329,6 +331,7 @@
        "device_handle": "rig/heater0",
        "error": "cannot zero: no numeric required argument to drive to zero",
        "function": "service",
+       "may_have_run": false,
        "success": false
       }
      ],
@@ -406,6 +409,7 @@
        "device_handle": "rig/heater0",
        "error": "cannot zero: no numeric required argument to drive to zero",
        "function": "service",
+       "may_have_run": false,
        "success": false
       }
      ],
@@ -486,6 +490,7 @@
        "device_handle": "rig/heater0",
        "error": "cannot zero: no numeric required argument to drive to zero",
        "function": "service",
+       "may_have_run": false,
        "success": false
       }
      ],
@@ -534,6 +539,7 @@
     "mode": "MANUAL"
    },
    "reply": {
+    "failed_actions": [],
     "mode": "MANUAL",
     "status": {
      "code": "OK",
