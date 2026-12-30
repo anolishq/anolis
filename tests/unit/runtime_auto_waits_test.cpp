@@ -18,6 +18,7 @@
 #include <future>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <thread>
 
 #include "control/mode_manager.hpp"
@@ -50,6 +51,25 @@ Rig fresh_rig(const std::string &name) {
 }
 
 void set_file(const std::filesystem::path &path, const std::string &value) { std::ofstream(path) << value; }
+
+// Removes the file, or finds it gone. Windows refuses to delete a file the
+// helper has open for a read, so this tries again for a few seconds where a
+// plain remove() would throw and leave the other files set (#1141).
+bool remove_file(const std::filesystem::path &path) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+        if (!ec) {
+            return true;
+        }
+        if (std::chrono::steady_clock::now() >= deadline) {
+            ADD_FAILURE() << "could not remove " << path << ": " << ec.message();
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
 
 // `auto_hook` adds a hook on MANUAL -> AUTO that calls p2/gpio0.
 anolis::runtime::RuntimeConfig config_for(const Rig &rig, bool auto_hook) {
@@ -132,7 +152,7 @@ void lose_motor0(anolis::runtime::Runtime &runtime, const Rig &rig) {
 
 // motor0 comes back; its re-assert starts and waits on bread0's held call.
 void return_motor0(anolis::runtime::Runtime &runtime, const Rig &rig) {
-    std::filesystem::remove(rig.bread0() / "motor0_off");
+    ASSERT_TRUE(remove_file(rig.bread0() / "motor0_off"));
     ASSERT_TRUE(eventually([&] { return std::filesystem::exists(rig.bread0() / "calling"); }))
         << "motor0's return did not start its re-assert";
     ASSERT_TRUE(runtime.get_device_loss_book().is_running(kMotor));
@@ -165,21 +185,21 @@ TEST(RuntimeAutoWaitsTest, AutoAskedForDuringAReassertIsRefused) {
     EXPECT_EQ(read_file(rig.p2() / "calls").find("gpio0/"), std::string::npos)
         << "the MANUAL -> AUTO hook ran for a refused request";
 
-    std::filesystem::remove(rig.bread0() / "hold_call");
+    ASSERT_TRUE(remove_file(rig.bread0() / "hold_call"));
     ASSERT_TRUE(eventually([&] { return !runtime.get_device_loss_book().is_running(kMotor); }));
     EXPECT_TRUE(mode->set_mode(RuntimeMode::AUTO, error)) << error;
     EXPECT_FALSE(runtime.get_device_loss_book().is_latched(kMotor)) << "the re-arm did not release motor0";
 
     // In AUTO, a device that comes back does not end AUTO, and the operator
     // may leave AUTO while its re-assert runs: only entering AUTO waits.
-    std::filesystem::remove(rig.bread0() / "calling");
+    ASSERT_TRUE(remove_file(rig.bread0() / "calling"));
     set_file(rig.bread0() / "hold_call", "1");
     set_file(rig.bread0() / "motor0_off", "1");
     ASSERT_TRUE(eventually([&] { return runtime.get_device_loss_book().is_transport_lost(kMotor); }));
     return_motor0(runtime, rig);
     EXPECT_EQ(mode->current_mode(), RuntimeMode::AUTO) << "a device that came back ended AUTO";
     EXPECT_TRUE(mode->set_mode(RuntimeMode::MANUAL, error)) << error;
-    std::filesystem::remove(rig.bread0() / "hold_call");
+    ASSERT_TRUE(remove_file(rig.bread0() / "hold_call"));
 }
 
 // AUTO asked for before the device came back, and committed while its
@@ -201,13 +221,13 @@ TEST(RuntimeAutoWaitsTest, AutoCommittedDuringAReassertIsRefused) {
     ASSERT_TRUE(eventually([&] { return std::filesystem::exists(rig.p2() / "calling"); }))
         << "the MANUAL -> AUTO hook did not start";
     return_motor0(runtime, rig);
-    std::filesystem::remove(rig.p2() / "hold_call");
+    ASSERT_TRUE(remove_file(rig.p2() / "hold_call"));
 
     EXPECT_FALSE(entered.get()) << "AUTO was committed while motor0's re-assert ran";
     EXPECT_NE(auto_error.find(kMotor), std::string::npos) << auto_error;
     EXPECT_EQ(mode->current_mode(), RuntimeMode::MANUAL);
 
-    std::filesystem::remove(rig.bread0() / "hold_call");
+    ASSERT_TRUE(remove_file(rig.bread0() / "hold_call"));
     ASSERT_TRUE(eventually([&] { return !runtime.get_device_loss_book().is_running(kMotor); }));
     error.clear();
     EXPECT_TRUE(mode->set_mode(RuntimeMode::AUTO, error)) << error;
