@@ -953,6 +953,22 @@ TEST_F(ProviderHeartbeatTest, ALossInALateReplyComesWithTheNext) {
     }
 }
 
+// Or it would be asked for ever: whoever sends them stops at an error.
+TEST_F(ProviderHeartbeatTest, ALateRefusalIsTheErrorOfTheNext) {
+    auto will = handle({"--will", "--slow-first-heartbeat", "--refuse-heartbeats"});
+    ASSERT_TRUE(started(*will));
+    EXPECT_TRUE(unanswered(*will));
+    std::this_thread::sleep_for(1000ms);
+    const auto next = will->heartbeat(yes);
+    ASSERT_FALSE(next.ok());
+    EXPECT_TRUE(next.error().may_have_been_written);
+    EXPECT_FALSE(next.error().no_reply);
+    EXPECT_NE(next.error().message.find("no beats"), std::string::npos) << next.error().message;
+    EXPECT_TRUE(will->is_available());
+    EXPECT_TRUE(will->read("dev0", {"answer"}).ok());
+    will->stop();
+}
+
 // Controller-loss RFC, position 13: a reader that answers heartbeats while a
 // handler is stuck on its bus is still given up.
 TEST_F(ProviderHeartbeatTest, AnsweredHeartbeatsDoNotHideReadsThatAreStuck) {

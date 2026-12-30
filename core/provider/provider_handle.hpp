@@ -170,6 +170,7 @@ private:
     // them reported (#987). Only under the turn.
     std::set<uint64_t> heartbeats_overdue_;
     std::vector<ControllerLoss> late_losses_;
+    std::optional<std::string> late_refusal_;  // and an error that one of them was
     std::chrono::milliseconds heartbeat_reply_wait_{100};
     const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.

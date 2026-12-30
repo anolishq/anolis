@@ -425,7 +425,7 @@ bool ProviderHandle::is_late_reply(const anolis::deviceprovider::v1::Response &r
             late_losses_.push_back(*loss);
         }
         if (response.status().code() != anolis::deviceprovider::v1::Status_Code_CODE_OK) {
-            LOG_WARN("[" << process_.provider_id() << "] Refused a heartbeat: " << response.status().message());
+            late_refusal_ = "Provider returned error: " + response.status().message();
         }
     } else {
         LOG_INFO("[" << process_.provider_id() << "] Discarded the late reply to request " << response.request_id());
@@ -445,6 +445,11 @@ bool ProviderHandle::may_send_heartbeat(anolis::deviceprovider::v1::Status_Code 
             LOG_ERROR("[" << process_.provider_id() << "] " << message);
             return false;
         }
+    }
+    if (late_refusal_) {
+        status = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
+        message = *late_refusal_;
+        return false;
     }
     if (heartbeats_overdue_.size() >= kMostHeartbeatsOverdue) {
         status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
@@ -562,6 +567,10 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     }
 
     if (is_heartbeat(request) && !may_send_heartbeat(status, message)) {
+        // A late refusal is the answer to one that was written.
+        if (trace != nullptr) {
+            trace->written = late_refusal_.has_value();
+        }
         return false;
     }
 
