@@ -30,10 +30,16 @@ ladder, since a hook the latch refuses leaves the output to it.
 It also has the stop mark (#1196, #1200): the tree takes one as its tick starts, an
 ordinary caller as its request begins, and a tree call or a move toward actuation
 whose mark is stale (a stop has engaged, or been cleared, since) is refused.
-`NothingFromBeforeAStopActs` is K3's last sentence: nothing asked for before a stop
-acts after its clear. A stop does not engage while the latch holds here, so one bit
+`NothingFromBeforeAStopActs` is K3's last sentence for the tree's calls and the
+ordinary moves toward actuation: nothing asked for before a stop acts after its
+clear. Like D9's properties in `DeviceLoss.tla`, it holds by how the rule is
+written; `regressions/issue-1196-stale-mark-ignored.cfg` shows what dropping the
+rule lets through. A stop does not engage while the latch holds here, so one bit
 per asker, set by a stop and by a clear while it holds a mark, is `is_stale`'s
-answer; a mark is dropped once its asker has committed, been refused or ended.
+answer; a mark is dropped once its asker has committed, been refused or ended. Not
+modelled: a second stop while the latch holds, which the code counts too, so it
+makes a mark taken while latched stale; a clear's own mark; and an operator's call
+and its mark.
 
 With these rules it reaches 6,341,806 and 6,444,606 states, the counts
 `tools/kernel/explore` reaches for its prototype of the kernel's authority under the

@@ -180,10 +180,11 @@ def java(tmp: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=HERE, capture_output=True, text=True, check=False)
 
 
-def tlc(tmp: Path, spec: str, config: str, *flags: str) -> subprocess.CompletedProcess[str]:
+def tlc(tmp: Path, spec: str, config: str, *flags: str, workers: str = "auto") -> subprocess.CompletedProcess[str]:
     meta = tmp / config.replace("/", "-")
-    # Distinct-state counts do not depend on the number of workers.
-    return java(tmp, "tlc2.TLC", "-workers", "auto", "-metadir", str(meta), *flags, "-config", config, spec)
+    # Distinct-state counts, and whether every state passes, do not depend on
+    # the number of workers; which violated invariant is found first does.
+    return java(tmp, "tlc2.TLC", "-workers", workers, "-metadir", str(meta), *flags, "-config", config, spec)
 
 
 def check_no_weakening() -> None:
@@ -225,7 +226,9 @@ def check_passing(tmp: Path, config: str, spec: str, expected: list[str], states
 
 
 def check_must_fail(tmp: Path, config: str, spec: str, invariant: str) -> None:
-    result = tlc(tmp, spec, config)
+    # One worker, so the invariant reported is the same every run: a regression
+    # can break two at the same depth (issue-239 does), and several workers race.
+    result = tlc(tmp, spec, config, workers="1")
     wanted = f"Invariant {invariant} is violated"
     if result.returncode != TLC_INVARIANT_VIOLATED or wanted not in result.stdout:
         raise CheckError(
@@ -245,7 +248,16 @@ def check_unreached(tmp: Path, config: str, spec: str, hook: str, rule: str) -> 
     rest = [line for line in lines if "<-" not in line]
     today = expected_lines(hook)
     fixed = [line for line in today if not line.startswith("INVARIANT ")]
-    if not set(rest) <= set(today) or not set(fixed) <= set(rest) or one is None or one[1] == one[2]:
+    invariants = [line for line in rest if line.startswith("INVARIANT ")]
+    if (
+        not set(rest) <= set(today)
+        or not set(fixed) <= set(rest)
+        or not invariants
+        or len(rest) != len(set(rest))
+        or one is None
+        or one[1] == one[2]
+        or one[1] in INVARIANTS
+    ):
         raise CheckError(f"{config} is not a passing configuration with one substitution")
     checked = tmp / ("unreached-" + config.replace("/", "-"))
     checked.write_text("\n".join([*today, substitutions[0]]) + "\n")
