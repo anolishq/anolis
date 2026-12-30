@@ -422,7 +422,7 @@ commit messages only.
   turn. They are now asked together, and the reply waits a second for them, or twice as
   long as the slowest of a provider's last five answers took when that is longer. For one
   that has not answered by then `reported` is `null`. A provider that needs longer than a
-  second can so have none on the first request, on the first after one it did not answer,
+  second can therefore have none on the first request, on the first after one it did not answer,
   and when it answers much slower than before. When a provider is given up does not
   change.
 

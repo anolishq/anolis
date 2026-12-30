@@ -41,8 +41,11 @@ std::map<std::string, provider::ProviderReport> HealthReports::ask(const Session
     std::map<std::string, provider::ProviderReport> reports;
     for (const auto &one : awaited) {
         // All waits run from `asked_at`, so together they last as long as the longest.
-        if (answered_.wait_until(lock, one.until, [&] { return one.question->ended; }) && one.question->report) {
-            reports[*one.provider_id] = *one.question->report;
+        if (!answered_.wait_until(lock, one.until, [&] { return one.question->ended; })) {
+            continue;
+        }
+        if (const auto &report = one.question->report; report.has_value()) {
+            reports.emplace(*one.provider_id, *report);
         }
     }
     return reports;

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -226,10 +227,10 @@ TEST(HealthReportsTest, AnotherRequestsQuestionDoesNotTakeThisOnesAnswer) {
     });
     const auto answers = reports.ask({{"a", hung}, {"b", well}});
     other.join();
+    hung->hang(false);  // or a failure below would wait for it for ever
     EXPECT_EQ(well->asked, 2);
     ASSERT_EQ(answers.count("b"), 1u);
     EXPECT_EQ(answers.at("b").message, "1");
-    hung->hang(false);
 }
 
 TEST(HealthReportsTest, AProviderThatThrowsHasNoReportAndIsAskedAgain) {
@@ -247,14 +248,31 @@ TEST(HealthReportsTest, AReplacementDoesNotGetTheOldProvidersReport) {
     HealthReports reports(200ms);
     old_one->hang(true);
     EXPECT_TRUE(reports.ask({{"a", old_one}}).empty());
-    std::thread later([&] {
-        std::this_thread::sleep_for(50ms);
-        old_one->hang(false);
-    });
-    // Asked while the old one's question is still open, which ends meanwhile.
+    // While the old one's question is still open, and once it has ended.
     EXPECT_TRUE(reports.ask({{"a", new_one}}).empty());
-    later.join();
-    EXPECT_EQ(reports.ask({{"a", new_one}}).size(), 1u);
+    EXPECT_EQ(new_one->asked, 0);
+    old_one->hang(false);
+    std::map<std::string, ProviderReport> answers;
+    EXPECT_TRUE(eventually([&] {
+        answers = reports.ask({{"a", new_one}});
+        return !answers.empty();
+    }));
+    EXPECT_EQ(old_one->asked, 1);
+    EXPECT_GE(new_one->asked, 1);
+}
+
+// Nor is it waited for as the old one was.
+TEST(HealthReportsTest, AReplacementIsNotKnownToBeSlow) {
+    const auto slow = std::make_shared<Provider>();
+    const auto replacement = std::make_shared<Provider>();
+    slow->takes = 1000ms;
+    replacement->takes = 1000ms;
+    HealthReports reports(200ms);
+    EXPECT_TRUE(reports.ask({{"a", slow}}).empty());
+    ASSERT_TRUE(eventually([&] { return slow->answered == 1; }));
+    EXPECT_TRUE(eventually([&] { return reports.ask({{"a", slow}}).size() == 1; })) << "control: it is known";
+    EXPECT_TRUE(reports.ask({{"a", replacement}}).empty());
+    EXPECT_EQ(replacement->asked, 1);
 }
 
 // The runtime stops a provider by dropping its session.
