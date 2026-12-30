@@ -593,6 +593,8 @@ argument that only one of the two gives makes them differ.
 
 - **An output that the safe state leaves running on purpose goes off if a `FAULT` hook
   turns it off.** Take it out of the hook if it has to go on.
+- **What a `FAULT` hook switches on, a stop switches on too**, such as a vent, unless the
+  safe state sets that output.
 - **Where the two disagree on an output, it changes more than once**: the safe state's
   value, the hook's, and the safe state's again. The startup log names a function that
   both call with different arguments. Where an argument picks the output, as

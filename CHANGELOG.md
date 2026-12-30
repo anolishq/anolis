@@ -282,8 +282,9 @@ commit messages only.
   safe state's calls, the stop now makes the hooks' calls for each device where they do
   something else, and the safe state's calls for that device again, so that the safe
   state has the last word. **An output that your safe state leaves running on purpose
-  now goes off if a `FAULT` hook turns it off.** The calls of such a safe state have to
-  be safe to repeat, and hook calls that failed are in `failed_actions`. A safe state
+  now goes off if a `FAULT` hook turns it off**, and what such a hook switches on, a
+  stop switches on too. The calls of such a safe state have to be safe to repeat, and
+  hook calls that failed are in `failed_actions`. A safe state
   that makes every call of the hooks sends what it sent before. The startup log names a
   function that a hook and the safe state call with different arguments.
 - An internal error during one call of a software stop no longer keeps the calls after it
