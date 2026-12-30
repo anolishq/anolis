@@ -292,6 +292,43 @@ SentCall sent_by(const registry::Inventory &inventory, const CallRouter &call_ro
     return sent;
 }
 
+// A FAULT hook's call, to judge whether the safe state covers it.
+struct HookSends {
+    std::string from;  // the hook's filter
+    std::string device;
+    std::optional<SentCall> sent;  // none if it could not be compared
+};
+
+// Whether the safe state covers the hooks for `device`: what a change to FAULT
+// from any one mode sends it stands in the safe state's calls, in that order. A
+// board can ignore an output in the wrong mode, so the order counts. Calls in
+// between are allowed, and a call made twice in a row counts once.
+bool covers(const std::vector<SentCall> &own, const std::vector<HookSends> &hooks, const std::string &device) {
+    using automation::RuntimeMode;
+    for (const auto mode : {RuntimeMode::MANUAL, RuntimeMode::AUTO, RuntimeMode::IDLE}) {
+        auto next = own.begin();
+        const SentCall *last = nullptr;
+        for (const auto &hook : hooks) {
+            if (hook.device != device || !automation::mode_filter_matches(hook.from, mode)) {
+                continue;
+            }
+            if (!hook.sent) {
+                return false;
+            }
+            if (!hook.sent->actuates || (last != nullptr && *last == *hook.sent)) {
+                continue;
+            }
+            next = std::find(next, own.end(), *hook.sent);
+            if (next == own.end()) {
+                return false;
+            }
+            last = &*next;
+            ++next;
+        }
+    }
+    return true;
+}
+
 std::vector<SentCall> sent_by(const registry::Inventory &inventory, const CallRouter &call_router,
                               const WorkedPlan &plan) {
     std::vector<SentCall> sent;
@@ -708,7 +745,7 @@ std::vector<SafeStateController::HookCall> SafeStateController::fault_hook_calls
             }
             for (const auto &call : hook.calls) {
                 // `limited`: judged in the mode a change to FAULT makes this call in.
-                calls.push_back({&call, !limited ? "" : after ? "FAULT" : hook.from});
+                calls.push_back({&call, hook.from, !limited ? "" : after ? "FAULT" : hook.from});
             }
         }
     }
@@ -784,6 +821,7 @@ void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in, co
         bool actuates = true;
         bool own = false;  // the safe state makes the same call
     };
+    std::vector<HookSends> sends;
     std::vector<Hook> live;
     std::vector<Hook> lost;       // last of all: a call to them can wait out a timeout each (#679)
     std::set<std::string> adds;   // devices where a hook does something that the safe state does not
@@ -799,18 +837,22 @@ void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in, co
     for (const auto &call : hooks) {
         Hook hook{&call, call.call->device_handle};
         bool is_held = false;
+        sends.push_back({call.from, hook.device, std::nullopt});
         stop_step("comparing a FAULT hook's call", [&] {
             is_held = is_lost(hook.device);
             if (compare) {
-                const auto sent = sent_by(*inventory, call_router_, *call.call);
+                auto sent = sent_by(*inventory, call_router_, *call.call);
                 hook.own = std::find(own.begin(), own.end(), sent) != own.end();
                 hook.actuates = sent.actuates;
+                sends.back().sent = std::move(sent);
             }
         });
-        if (hook.actuates && !hook.own) {
+        (is_held ? lost : live).push_back(std::move(hook));
+    }
+    for (const auto &hook : sends) {
+        if (!adds.contains(hook.device) && !covers(own, sends, hook.device)) {
             adds.insert(hook.device);
         }
-        (is_held ? lost : live).push_back(std::move(hook));
     }
     if (plan != nullptr) {
         for (const auto &step : plan->steps) {
@@ -867,6 +909,8 @@ std::vector<std::string> SafeStateController::hooks_unlike_safe_state(
     const auto inventory = registry_.inventory();
     const auto own = sent_by(*inventory, call_router_, *plan_keeper_->kept.get(inventory));
     std::set<std::string> out;
+    std::vector<HookSends> sends;
+    std::set<std::string> others;  // devices a hook sends something else
     for (const auto *group : {&hooks.before_transition, &hooks.after_transition}) {
         for (const auto &hook : *group) {
             if (hook.from == "FAULT" || !automation::mode_filter_matches(hook.to, automation::RuntimeMode::FAULT)) {
@@ -884,12 +928,21 @@ std::vector<std::string> SafeStateController::hooks_unlike_safe_state(
                     continue;
                 }
                 const auto sent = sent_by(*inventory, call_router_, call);
+                sends.push_back({hook.from, call.device_handle, sent});
+                if (!sent.actuates || std::find(own.begin(), own.end(), sent) != own.end()) {
+                    continue;
+                }
+                others.insert(call.device_handle);
                 const auto same_function = [&sent](const SentCall &mine) { return mine.target == sent.target; };
-                if (std::any_of(own.begin(), own.end(), same_function) &&
-                    std::find(own.begin(), own.end(), sent) == own.end()) {
-                    out.insert(sent.target);
+                if (std::any_of(own.begin(), own.end(), same_function)) {
+                    out.insert(sent.target + " with different arguments");
                 }
             }
+        }
+    }
+    for (const auto &hook : sends) {
+        if (!others.contains(hook.device) && !covers(own, sends, hook.device)) {
+            out.insert(hook.device + " in a different order");
         }
     }
     return {out.begin(), out.end()};

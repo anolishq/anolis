@@ -290,16 +290,17 @@ commit messages only.
   `safety.safe_state` leaves that output out (#1198). A change to `FAULT` turned it off,
   and the stop left it on and could still report `safe_state_achieved: true`. After the
   safe state's calls, the stop now makes the hooks' calls for each device where they do
-  something else, and the safe state's calls for that device again, so that the safe
-  state has the last word. **An output that your safe state leaves running on purpose
-  now goes off if a `FAULT` hook turns it off**, and what such a hook switches on, a
-  stop switches on too. A hook must not set a worse value than the safe state: if its
-  next call is not answered, that value stays, and the reply says
+  something else, or the same in another order, and the safe state's calls for that
+  device again, so that the safe state has the last word. **An output that your safe
+  state leaves running on purpose now goes off if a `FAULT` hook turns it off**, and
+  what such a hook switches on, a stop switches on too. A hook must not leave a device
+  worse off than the safe state at any point of its sequence, by a value or by a mode:
+  if its next call is not answered, the device stays so, and the reply says
   `safe_state_achieved: false`. The calls of such a safe state have to be safe to
-  repeat, and hook calls that failed are in `failed_actions`. A safe state that makes every call of
-  the hooks sends what it sent before, without the hook calls that only read. The
-  startup log names a function that a hook and the safe state call with different
-  arguments.
+  repeat, and hook calls that failed are in `failed_actions`. A press takes longer if
+  such a device is really gone. A safe state that makes every call of the hooks, in
+  their order for each device, sends what it sent before, without the hook calls that
+  only read. The startup log names where a hook and the safe state differ.
 - An internal error during one call of a software stop no longer keeps the calls after it
   from being made (#1195). With a declared safe state the press also got a `500`, and the
   stop did not enter `FAULT`. The call is now listed as failed with

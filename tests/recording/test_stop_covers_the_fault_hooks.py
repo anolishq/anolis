@@ -101,7 +101,6 @@ def test_the_safe_state_has_the_last_word(start: Start) -> None:
     assert reply["safe_state_achieved"] is True
 
 
-SAME = [call("rig2/heater0", "set_duty", {"duty": 0}), call("rig2/pump0", "set_speed", {"rpm": 0})]
 SAME_PULSE = call("rig2/heater0", "pulse", {"level": 0})
 COVERS: dict[str, dict[str, Any]] = {
     "hooks": {"hooks": [PUMP, HEATER, SAME_PULSE]},
@@ -112,12 +111,14 @@ COVERS: dict[str, dict[str, Any]] = {
 
 @pytest.mark.parametrize("kind", COVERS)
 def test_a_safe_state_that_covers_the_hooks_sends_what_it_sends_without_them(start: Start, kind: str) -> None:
-    """The hooks give the same calls in another order, by id, and with 0 for 0.0."""
+    """The hooks give the same calls with the devices in another order, by id, twice, and
+    with 0 for 0.0. A zero has no order of its own among a device's functions."""
     by_id = {"device_handle": "rig2/pump0", "function_id": 1, "args": {"rpm": 0}}
+    heater = [HEATER] if kind == "zero" else [HEATER, SAME_PULSE]
     logs, replies = [], []
-    for hooks in ({}, {"before_transition": hook(SAME_PULSE, *SAME), "after_transition": hook(by_id)}):
+    for hooks in ({}, {"before_transition": hook(*heater, PUMP), "after_transition": hook(by_id)}):
         machine = start(hooks, safe_state=COVERS[kind])
-        assert "with different arguments" not in machine.log()
+        assert "safety.safe_state call" not in machine.log()
         before = {provider: len(sent(machine, provider)) for provider in ("rig", "rig2")}
         replies.append(machine.press().done())
         logs.append({provider: sent(machine, provider)[number:] for provider, number in before.items()})
@@ -126,6 +127,27 @@ def test_a_safe_state_that_covers_the_hooks_sends_what_it_sends_without_them(sta
     assert logs[0]["rig2"] != [], "control"
     assert logs[0] == logs[1]
     assert replies[0] == replies[1]
+
+
+def test_the_same_calls_of_a_device_in_another_order_are_not_covered(start: Start) -> None:
+    """A board that ignores the output in the wrong mode needs the hook's order."""
+    machine = start({"before_transition": hook(MODE, HEATER, PUMP)}, safe_state={"hooks": [PUMP, HEATER, MODE]})
+    assert machine.log().count("a -> FAULT hook and safety.safe_state call rig2/heater0 in a different order") == 1
+    reply = machine.press().done()
+    assert machine.received() == [
+        *("pump0/set_speed", "heater0/set_duty", "heater0/configure"),
+        *("heater0/configure", "heater0/set_duty"),
+        *("heater0/set_duty", "heater0/configure"),
+    ]
+    assert (reply["safe_state_achieved"], len(reply["actions"]), reply["failed_actions"]) == (True, 3, [])
+
+
+def test_hooks_for_different_modes_are_compared_one_change_at_a_time(start: Start) -> None:
+    """A change to FAULT makes the calls of only one of the two, and each stands in the safe state."""
+    hooks = [*hook(MODE, HEATER, from_mode="AUTO"), *hook(MODE, HEATER, from_mode="MANUAL")]
+    machine = start({"before_transition": hooks}, safe_state={"hooks": [MODE, PUMP, HEATER]})
+    machine.press().done()
+    assert machine.received() == ["heater0/configure", "pump0/set_speed", "heater0/set_duty"]
 
 
 def test_a_hook_call_that_hangs_does_not_cost_the_safe_state_its_own(start: Start) -> None:

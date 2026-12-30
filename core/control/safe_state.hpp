@@ -415,8 +415,9 @@ public:
     EstopResult drive_safe_state(const AbsentDevices &absent = {});
 
     /**
-     * @brief The functions, as "provider/device/function", that a `-> FAULT` hook
-     *        calls with arguments the safe state does not call them with (#1198).
+     * @brief Where a `-> FAULT` hook and the safe state make other calls (#1198):
+     *        "provider/device/function with different arguments", or
+     *        "provider/device in a different order" for the same calls.
      *
      * The safe state has the last word where both are for the same output.
      */
@@ -444,10 +445,11 @@ private:
     // Gives the mode, and keeps the changes to FAULT unless the latch is set
     // already. Called with mutex_ held, just before the latch is set.
     automation::RuntimeMode read_mode_before_latch();
-    // One call of a -> FAULT hook. `judged_in`: the mode its allowed_modes are
+    // One call of a -> FAULT hook, with the hook's `from`. `judged_in`: the mode its allowed_modes are
     // judged in, or empty when they are not.
     struct HookCall {
         const runtime::ModeTransitionCallConfig *call;
+        std::string from;
         std::string judged_in;
     };
     // The hook calls that count for a stop pressed in `pressed_in`, in the order

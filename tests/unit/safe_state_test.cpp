@@ -1873,7 +1873,8 @@ TEST_F(EstopHookOrderTest, TheStartupWarningLeavesOutHooksAStopNeverMakes) {
     declared.before_transition = {{"IDLE", "", true, {motor(1.0)}}, {"FAULT", "", true, {motor(1.0)}}};
     EXPECT_THAT(controller->hooks_unlike_safe_state(declared), IsEmpty());
     declared.after_transition = {{"IDLE", "", true, {motor(1.0)}}};
-    EXPECT_THAT(controller->hooks_unlike_safe_state(declared), ElementsAre("sim0/motor0/set_motor_duty"));
+    EXPECT_THAT(controller->hooks_unlike_safe_state(declared),
+                ElementsAre("sim0/motor0/set_motor_duty with different arguments"));
 }
 
 // An argument that only one side gives: what the provider takes for it is not known.
@@ -1882,7 +1883,8 @@ TEST_F(EstopHookOrderTest, AnArgumentOnlyOneSideGivesMakesTheCallsDiffer) {
     without.args.clear();
     safety.safe_state.hooks = {relay("set_relay_ch1")};
     Press({without});
-    EXPECT_THAT(controller->hooks_unlike_safe_state(hooks), ElementsAre("sim0/relay0/set_relay_ch1"));
+    EXPECT_THAT(controller->hooks_unlike_safe_state(hooks),
+                ElementsAre("sim0/relay0/set_relay_ch1 with different arguments"));
     ASSERT_EQ(result.failed_hook_calls.size(), 1u) << "not taken for the safe state's call";
     EXPECT_EQ(got.size(), 1u) << "nothing of the hook was sent, so nothing is repeated";
 }

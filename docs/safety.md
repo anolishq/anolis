@@ -592,10 +592,19 @@ whose `safety.safe_state` drives outputs, it makes its calls in this order:
    carry out a call, and never return.
 
 Which hooks count is the same as [above](#a-stop-without-a-declared-safe-state), and so
-is all that is said there about a press. A safe state that makes every call of the hooks
-gets no extra call: the same function with the same arguments, where `0` is `0.0`. An
-argument that only one of the two gives makes them differ. A hook call that only reads is
-left out, unless it stands among others that are made.
+is all that is said there about a press. **The stop keeps the hooks' order within a
+device, not between devices.**
+
+A device gets no extra call when the safe state covers its hooks: every call that a
+change to `FAULT` sends it stands in the safe state's calls for it, in the same order.
+Others may stand between them. Two calls are the same when they go to the same function
+with the same arguments, where `0` is `0.0`. An argument that only one of the two gives
+makes them differ. The order counts because a board can ignore an output in the wrong
+mode.
+
+A hook call that only reads is left out, unless it stands among others that are made for
+that device. So one that wakes device A for a call to device B is left out if A has
+nothing else to do.
 
 - **An output that the safe state leaves running on purpose goes off if a `FAULT` hook
   turns it off.** Take it out of the hook if it has to go on.
@@ -603,11 +612,22 @@ left out, unless it stands among others that are made.
   safe state sets that output.
 - **Where the two disagree on an output, it changes more than once**: the safe state's
   value, the hook's, and the safe state's again. The startup log names a function that
-  both call with different arguments. Where an argument picks the output, as
-  `relay_index` does, they may be for two outputs.
-- **Do not let a `FAULT` hook set a worse value than the safe state.** If a later call
-  to that provider is not answered before the safe state is sent again, the provider is
-  given up and the hook's value stays. `safe_state_achieved` is `false` then.
+  both call with different arguments, and a device whose same calls stand in a different
+  order. Where an argument picks the output, as `relay_index` does, they may be for two
+  outputs.
+- **Do not let a `FAULT` hook leave a device worse off than the safe state at any point
+  of its sequence.** That is a worse value, but also a mode: a hook that sets the mode
+  first can bring an output back that the safe state had turned off, until its next call
+  turns it off again. If a call to that provider is not answered before the safe state
+  is sent again, the provider is given up and the device stays as the hook left it.
+  `safe_state_achieved` is `false` then.
+- **A device that is really gone makes a press longer**, if a hook does something else
+  on it than the safe state. A safe state alone does not call a lost device (#679), but
+  the hooks' calls and the safe state's after them are tried. With boards that answered
+  "no ack" after 1 s, two hook calls and one safe-state call each, a press took 3 s for
+  one board and 9 s for three, and so did the next press. `FAULT` is entered after that.
+  The latch holds from the start, and all reachable devices get their calls first. A
+  change to `FAULT` makes the hooks' calls too, which took 2 s and 6 s.
 - **The safe state's calls have to be safe to repeat** here, within one press.
 - **`safe_state_achieved` speaks for the safe state only.** It is `false` when its call
   could not be repeated after a hook's, since the hook's value may be on the output. The

@@ -740,12 +740,12 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
     }
 
     if (automation_on && !plan.drives_no_output()) {
-        for (const auto &function :
+        for (const auto &difference :
              safe_state_controller_->hooks_unlike_safe_state(config_.automation.mode_transition_hooks)) {
             LOG_WARN("[Runtime] preflight: a -> FAULT hook and safety.safe_state call "
-                     << function
-                     << " with different arguments; POST /v0/estop makes the calls of both. If they are for the "
-                        "same output, safety.safe_state decides");
+                     << difference
+                     << "; POST /v0/estop makes the calls of both. If they are for the same output, "
+                        "safety.safe_state decides");
         }
     }
 
