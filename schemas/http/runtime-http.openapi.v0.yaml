@@ -1829,7 +1829,6 @@ components:
         - params
         - tag_scope
         - label
-        - experiment_label  # DEPRECATED(remove-in: 0.21.0)
       properties:
         schema_version: { type: integer }
         run_id:
@@ -1868,14 +1867,6 @@ components:
             - { type: string }
             - { type: "null" }
           description: What the operator called the run, or null.
-        experiment_label:
-          oneOf:
-            - { type: string }
-            - { type: "null" }
-          deprecated: true
-          description: >-
-            Deprecated alias of label, always equal to it; read label.
-            DEPRECATED(remove-in: 0.21.0).
     RunResponse:
       type: object
       additionalProperties: false
