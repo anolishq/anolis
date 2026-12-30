@@ -929,23 +929,22 @@ TEST(RunJournalTest, AModeChangeThatFindsTheQueueFullIsCountedAndLogged) {
     std::filesystem::remove_all(dir);
 }
 
-// #696: `label` names the run. `experiment_label` is still written beside it
-// until 0.21.0, and read from a stored record that has no `label`.
-TEST(RunLabelTest, ARecordCarriesTheLabelUnderBothNames) {
+// #696: `label` names the run. The old `experiment_label` is no longer written
+// (anolishq/.github#205), but read from a stored record that has no `label`.
+TEST(RunLabelTest, ARecordCarriesTheLabelUnderItsOwnNameOnly) {
     anolis::runs::Run run;
     run.run_id = "rt1-1";
     run.label = "Batch 7";
     const auto j = to_json(run);
     ASSERT_TRUE(j.contains("label"));
-    ASSERT_TRUE(j.contains("experiment_label"));
     EXPECT_EQ(j.at("label"), "Batch 7");
-    EXPECT_EQ(j.at("experiment_label"), "Batch 7");
+    EXPECT_FALSE(j.contains("experiment_label"));
 
     run.label.reset();
     const auto unlabelled = to_json(run);
-    ASSERT_TRUE(unlabelled.contains("experiment_label"));
+    ASSERT_TRUE(unlabelled.contains("label"));
     EXPECT_TRUE(unlabelled.at("label").is_null());
-    EXPECT_TRUE(unlabelled.at("experiment_label").is_null());
+    EXPECT_FALSE(unlabelled.contains("experiment_label"));
 }
 
 TEST(RunLabelTest, AnOlderRecordWithOnlyExperimentLabelReadsAsTheLabel) {

@@ -250,7 +250,7 @@ class HttpGatewayTester:
         run_id = run["run_id"]
         assert run["state"] == "open", run
         assert run["label"] == "it-cycle", run
-        assert run["experiment_label"] == "it-cycle", run  # deprecated, until 0.21.0
+        assert "experiment_label" not in run, run  # its old name
         assert run["tag_scope"]["provider_ids"] == ["sim0"], run
 
         # The open run id is reflected on /v0/automation/status (when automation is enabled).

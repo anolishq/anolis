@@ -120,6 +120,22 @@ HookMayCall == ~latched
 \* Hooks exempt from the latch, as the model had them.
 HookIgnoresLatch == TRUE
 
+\* The IDLE gate refuses a call in IDLE, but not a hook's call on a change to
+\* FAULT (CallRequest::sent_in_any_mode, #1207). The hook here leaves AUTO, so
+\* it is not one of the leaving hooks that the gate still holds.
+IdleGate(c) == c = Fault \/ mode # "IDLE"
+\* Before #1207: the gate refuses every hook's call in IDLE.
+IdleGateAll(c) == mode # "IDLE"
+
+\* The ladder turns the output off in any mode: with the declared safe state's
+\* calls and the calls of every hook that matches `to: FAULT`, which the stop
+\* makes itself whatever their `from` (#251, #1195, #1205, #1211).
+LadderDrives == TRUE
+\* Before #1205, with a safe state that drives no output: the hooks were those of
+\* the stop's own change to FAULT, chosen for the mode, and none in FAULT, where
+\* that change is a no-op.
+LadderDrivesOnEntry == mode = "AUTO"
+
 \* A move toward actuation whose request is stale does not commit (the stale
 \* request gate, actuation_gate.cpp).
 FreshMayCommit(c) == ~(TowardActuation(from[c], target[c]) /\ StaleRefused(c))
@@ -207,7 +223,7 @@ RequestFaultInFault ==
 RunBefore(c) ==
     /\ pc[c] = "before"
     /\ pc' = [pc EXCEPT ![c] = "commit"]
-    /\ output' = IF HookAt = "before" /\ from[c] = "AUTO" /\ target[c] # "AUTO" /\ mode # "IDLE"
+    /\ output' = IF HookAt = "before" /\ from[c] = "AUTO" /\ target[c] # "AUTO" /\ IdleGate(c)
                     /\ HookMayCall
                  THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, laddered, hookless, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
@@ -249,7 +265,7 @@ CommitFault ==
 RunAfter(c) ==
     /\ pc[c] = "after"
     /\ pc' = [pc EXCEPT ![c] = "idle"]
-    /\ output' = IF HookAt = "after" /\ prev[c] = "AUTO" /\ target[c] # "AUTO" /\ mode # "IDLE"
+    /\ output' = IF HookAt = "after" /\ prev[c] = "AUTO" /\ target[c] # "AUTO" /\ IdleGate(c)
                     /\ HookMayCall
                  THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, laddered, hookless, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
@@ -304,7 +320,7 @@ EngageStop ==
 RunLadder ==
     /\ latched /\ ~laddered
     /\ laddered' = TRUE
-    /\ output' = "safe"
+    /\ output' = IF LadderDrives THEN "safe" ELSE output
     /\ UNCHANGED <<mode, latched, hookless, pc, from, target, prev, tree, faultLost, autoWhileLatched, faultSeen, faultSince>>
     /\ UNCHANGED markVars
 

@@ -41,6 +41,19 @@ modelled: a second stop while the latch holds, which the code counts too, so it
 makes a mark taken while latched stale; a clear's own mark; and an operator's call
 and its mark.
 
+The stop's ladder turns the output off in any mode: a declared safe state's calls
+do, and the stop makes the calls of every hook that matches `to: FAULT` itself,
+whatever their `from` (#1195, #1205, #1211).
+`regressions/issue-1195-ladder-hooks-on-entry.cfg` has the ladder of before, which
+with a safe state that drives nothing turned it off only from AUTO: a stop that
+refuses the hook of a change out of AUTO, the tree's FAULT or an ordinary one,
+leaves the output on once that change has committed. A
+hook's call on a change to FAULT passes the IDLE gate (#1207). The model's hook
+leaves AUTO, and IDLE waits for a FAULT's after-hooks from AUTO, so the gate never
+meets one: `unreached/fault-hooks-meet-idle-gate.cfg` drops the rule and passes,
+and so does `regressions/issue-776-fault-after-hook.cfg`, a fix for #776 that held
+IDLE back only for MANUAL's after-hooks, which now has FAULT's pass the gate.
+
 With these rules it reaches 6,341,806 and 6,444,606 states, the counts
 `tools/kernel/explore` reaches for its prototype of the kernel's authority under the
 same rules (kernel RFC D5): equal counts are strong evidence that the two agree, not
@@ -58,7 +71,8 @@ provider supervision, ADPP, timing, argument validation, and failure counting. A
 one output on one provider stands for the machine.
 
 Hooks are abstracted hard. A leave-AUTO hook makes the output safe unless the
-`IDLE` gate refuses its call (#776). An after-hook meets that gate if `IDLE`
+`IDLE` gate refuses its call (#776), which since #1207 it does only for an ordinary
+transition's hook. An after-hook meets that gate if `IDLE`
 commits before it runs; a before-hook only after another exit from AUTO has run
 its own hooks. A leave-AUTO hook is assumed to cover every exit from AUTO. A
 hook on entering AUTO does not actuate, and no refusal of a hook's call other than
@@ -67,9 +81,9 @@ is requested (#775) is covered by unit tests, not here: letting entry hooks
 actuate `output`, which stands for the tree's command, makes a transition
 refused after its entry hook ran break `SafeWhenSettledOutsideAuto` for reasons
 that have nothing to do with FAULT. Modelling it needs a separate output for
-hook-driven state and an invariant about FAULT. The stop's ladder always makes
-the output safe: a stop chain hold that sends nothing, a plan that drives
-nothing, and a latch restored at startup are not modelled.
+hook-driven state and an invariant about FAULT. A stop chain hold that sends
+nothing, a plan that drives no output and no hook that covers it, and a latch
+restored at startup are not modelled.
 
 A FAULT request made while already in FAULT returns at once, as `set_mode` does.
 Every FAULT request, in any mode, still marks the transitions it overlaps, and
@@ -95,7 +109,7 @@ pending, the tree drives, and FAULT commits after the leave-AUTO hook was chosen
 for MANUAL. Refusing only a move toward actuation as overtaken, and the latch
 refusing a hook's call, refuse more and change no output. There is one
 FAULT caller, so a FAULT requested while another FAULT runs its after-hooks is
-not modelled. A restart that faults a machine in AUTO and a transition vetoed by
+not modelled, the stop's own request for FAULT after its ladder included (#1222). A restart that faults a machine in AUTO and a transition vetoed by
 a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
 only says a FAULT request is not refused at its commit and not overtaken by a
 recovery.

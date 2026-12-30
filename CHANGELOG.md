@@ -400,6 +400,14 @@ allows for all of them. Stopping the runtime no longer waits out `polling.interv
   `core/CMakeLists.txt`. It was v1.10.0. The new version adds controller-loss
   messages, which the runtime does not send yet. Providers built with an older
   version need no change.
+- **Breaking:** a run's record no longer has `experiment_label`, the deprecated second
+  name of `label` (anolishq/.github#205). It is gone from every reply that carries a run,
+  the OpenAPI file and the run log: read `label`. A stored record that has only the old
+  name is still read. anolis-telemetry-export 0.2.0 and its
+  `scripts/fetch-run-manifest.py` read only the old name. With either of them an export
+  has no label, and its Grafana annotation shows the run id. Nothing fails, and the run
+  keeps its label. Use 0.3.0 of both. `install.sh` keeps an exporter that is installed
+  already, also when the profile pins a newer one.
 - **Breaking:** a runtime config with a YAML merge key (`<<`) is refused, naming
   its place (#1096). It loaded with a warning, and every key the merge should
   have brought in was left at its default, in `safety` and `polling` too. Write
