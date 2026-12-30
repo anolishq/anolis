@@ -471,14 +471,15 @@ is the thing that has failed.
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
    What a client or the behaviour tree asked for before the stop, or while its
-   latch held, does not act after the clear: the clear says that the machine may
-   be operated again, not that an earlier command still counts (#1196). That goes
-   for an actuating call that waits for its provider, for the rest of a tree's
-   tick, for a change to `AUTO` or from `FAULT` or `IDLE` to `MANUAL` with its
-   hooks, and for a parameter. Each is refused, and has to be asked for again. A
-   clear that was sent before another stop does not release that one: check why it
-   came, make the machine safe, then clear again. It is the same for a stop
-   observed through `safety.stop_chain`.
+   latch held, and that still waits when the stop is cleared, does not act after
+   the clear: the clear says that the machine may be operated again, not that an
+   earlier command still counts (#1196). That goes for an actuating call that
+   waits for its provider, for the rest of a tree's tick, for a change to `AUTO`
+   or from `FAULT` or `IDLE` to `MANUAL` with its hooks, and for a parameter.
+   Each is refused, and has to be asked for again. A clear that was sent before
+   another stop does not release that one: check why it came, make the machine
+   safe, then clear again. It is the same for a stop observed through
+   `safety.stop_chain`.
    Only what makes outputs safe still acts: safe-state calls, and the hooks of a
    change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
    outputs off, so do not let one turn an output on.
