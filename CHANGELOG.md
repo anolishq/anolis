@@ -266,6 +266,14 @@ commit messages only.
 
 ### Fixed
 
+- The software stop's latch keeps a config directory whose path is not valid UTF-8 (#748).
+  Its file named the directory with the bad bytes replaced, so the runtime did not take it
+  for its own. The machine did start latched, but without the time of the stop. Another
+  project that shares the `data_dir` started latched too, although the stopped project was
+  still there. And clearing the stop of a project that is gone did not last: every start
+  latched again. The file now has the exact path as well, in `config_dir_bytes`. Files
+  written by an earlier version read as before. Any error while the latch is saved is now
+  logged with its reason, and no `.tmp` file stays behind.
 - A hook call on a change to `FAULT` is no longer refused by its function's
   `min_interval_ms` (#1201). When the output had been written shortly before, by the
   tree or by hand, the call that turns it off was refused and the output stayed on in

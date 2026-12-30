@@ -1,6 +1,8 @@
 #include "control/latch_store.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <exception>
 #include <format>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -68,7 +70,50 @@ std::optional<nlohmann::json> read_record(const std::filesystem::path &path, std
     return doc;
 }
 
+// JSON holds only UTF-8, and a path need not be that: the bytes that are not
+// are replaced here, where dump() would throw.
+std::string to_text(const nlohmann::json &doc) {
+    return doc.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+bool is_utf8(const std::string &bytes) { return nlohmann::json::parse(to_text(bytes)) == nlohmann::json(bytes); }
+
+std::string to_hex(const std::string &bytes) {
+    std::string hex;
+    for (const unsigned char byte : bytes) {
+        hex += std::format("{:02x}", byte);
+    }
+    return hex;
+}
+
+std::optional<std::string> from_hex(const std::string &hex) {
+    std::string bytes;
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        unsigned char byte = 0;
+        const char *const end = hex.data() + std::min(i + 2, hex.size());
+        const auto read = std::from_chars(hex.data() + i, end, byte, 16);
+        if (read.ec != std::errc() || read.ptr != hex.data() + i + 2) {
+            return std::nullopt;
+        }
+        bytes += static_cast<char>(byte);
+    }
+    return bytes;
+}
+
+// Names `dir` in the record. One that is not UTF-8 is there twice: to read, and
+// as its bytes in hex, which are what counts (#748).
+void record_dir(nlohmann::json &doc, const std::string &dir) {
+    doc["config_dir"] = dir;
+    if (!is_utf8(dir)) {
+        doc["config_dir_bytes"] = to_hex(dir);
+    }
+}
+
 std::optional<std::string> recorded_dir(const nlohmann::json &doc) {
+    if (doc.contains("config_dir_bytes")) {
+        const auto &hex = doc["config_dir_bytes"];
+        return hex.is_string() ? from_hex(hex.get<std::string>()) : std::nullopt;
+    }
     if (!doc.contains("config_dir") || !doc["config_dir"].is_string()) {
         return std::nullopt;
     }
@@ -107,27 +152,36 @@ bool write_durably(const std::filesystem::path &path, const std::string &text, c
     }
     auto tmp = path;
     tmp += ".tmp";
+    // Removed however this ends, unless it has become the file.
+    struct Leftover {
+        const std::filesystem::path &path;
+        bool renamed = false;
+        ~Leftover() {
+            std::error_code ignored;
+            if (!renamed) {
+                std::filesystem::remove(path, ignored);
+            }
+        }
+    } leftover{tmp};
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out << text << '\n';
         out.flush();
         if (!out) {
             error = std::format("cannot write {}", tmp.string());
-            std::filesystem::remove(tmp, ec);
             return false;
         }
     }
     if (!sync(tmp, false)) {
         error = std::format("cannot sync {}", tmp.string());
-        std::filesystem::remove(tmp, ec);
         return false;
     }
     std::filesystem::rename(tmp, path, ec);
     if (ec) {
         error = std::format("cannot rename {} to {}: {}", tmp.string(), path.string(), ec.message());
-        std::filesystem::remove(tmp, ec);
         return false;
     }
+    leftover.renamed = true;
     if (!sync(dir, true)) {
         error = std::format("wrote {} but cannot sync {}", path.string(), dir.string());
         return false;
@@ -145,10 +199,21 @@ std::optional<int64_t> write_time(const std::filesystem::path &path) {
     return static_cast<int64_t>(written.time_since_epoch().count());
 }
 
-// A path that is not UTF-8 would make dump() throw. Replaced, it no longer
-// matches the directory, which fails toward held.
-std::string to_text(const nlohmann::json &doc) {
-    return doc.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+// The file's name in a mark. One that is not UTF-8 would read back as another,
+// and the clear it stands for would be lost.
+std::string mark_name(const std::filesystem::path &path) {
+    auto name = path.filename().string();
+    return is_utf8(name) ? name : "bytes " + to_hex(name);
+}
+
+// Always false; `error` stays empty if there is no memory for the reason.
+bool save_threw(std::string &error, const char *what) noexcept {
+    try {
+        error = std::format("internal error: {}", what);
+    } catch (...) {
+        error.clear();
+    }
+    return false;
 }
 
 }  // namespace
@@ -271,8 +336,8 @@ void LatchStore::load_others(PersistedLatch &result) {
         if (written) {
             // The latch time says which stop this is, where there is one.
             const auto latched_at = doc ? recorded_time(*doc) : std::nullopt;
-            mark = latched_at ? std::format("{}@latched {}", path.filename().string(), *latched_at)
-                              : std::format("{}@written {}", path.filename().string(), *written);
+            mark = latched_at ? std::format("{}@latched {}", mark_name(path), *latched_at)
+                              : std::format("{}@written {}", mark_name(path), *written);
         }
         if (mark && std::ranges::find(cleared, *mark) != cleared.end()) {
             result.not_applied.push_back(std::format(
@@ -355,19 +420,25 @@ std::vector<std::string> LatchStore::cleared_marks() const {
 }
 
 bool LatchStore::save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error, bool found) const {
-    if (unavailable_) {
-        error = std::format("the data store is not there: {}", *unavailable_);
-        return false;
+    try {
+        if (unavailable_) {
+            error = std::format("the data store is not there: {}", *unavailable_);
+            return false;
+        }
+        nlohmann::json doc = {{"schema_version", kSchemaVersion},
+                              {"latched", true},
+                              {"latched_at_epoch_ms", latched_at_epoch_ms},
+                              {"reason", reason}};
+        record_dir(doc, config_dir_);
+        if (found) {
+            doc["found"] = true;
+        }
+        return write_durably(file_, to_text(doc), sync_, error);
+    } catch (const std::exception &e) {
+        return save_threw(error, e.what());
+    } catch (...) {
+        return save_threw(error, "not a std::exception");
     }
-    nlohmann::json doc = {{"schema_version", kSchemaVersion},
-                          {"latched", true},
-                          {"latched_at_epoch_ms", latched_at_epoch_ms},
-                          {"config_dir", config_dir_},
-                          {"reason", reason}};
-    if (found) {
-        doc["found"] = true;
-    }
-    return write_durably(file_, to_text(doc), sync_, error);
 }
 
 bool LatchStore::note_others_cleared(std::string &error) {
@@ -387,7 +458,8 @@ bool LatchStore::note_others_cleared(std::string &error) {
             unmarked = std::format("cannot read the write time of {}", other.file.string());
         }
     }
-    const nlohmann::json doc = {{"schema_version", kSchemaVersion}, {"config_dir", config_dir_}, {"cleared", marks}};
+    nlohmann::json doc = {{"schema_version", kSchemaVersion}, {"cleared", marks}};
+    record_dir(doc, config_dir_);
     if (!write_durably(cleared_file(), to_text(doc), sync_, error)) {
         return false;
     }

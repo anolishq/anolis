@@ -9,7 +9,9 @@
  * separate ones, and an install has one. The workbench starts every project it
  * launches with the same working directory, and its template gives every
  * project the same runtime.name, so neither could key it. The directory is
- * stored in the file; a file that names another directory counts as corrupt.
+ * stored in the file; a file that names another directory counts as corrupt. One
+ * that is not UTF-8 is stored as its bytes in hex too, in `config_dir_bytes`
+ * (#748).
  *
  * Moving a project changes its directory, so its file is no longer found by
  * name (#1013). load() therefore reads the other files beside it too, and
@@ -90,6 +92,7 @@ public:
 
     /**
      * @brief Write the latch durably. On failure `error` says why and no file is left half-written.
+     * It does not throw: a stop saves its latch before it makes its calls (#748).
      * `found` marks a latch taken over from another file, with no stop on this project itself.
      */
     bool save(int64_t latched_at_epoch_ms, const std::string &reason, std::string &error, bool found = false) const;

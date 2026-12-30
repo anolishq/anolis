@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,140 @@ TEST(LatchStoreTest, ASavedLatchReadsBackWithItsTime) {
     EXPECT_EQ(loaded.state, PersistedLatch::State::Latched);
     EXPECT_EQ(loaded.latched_at_epoch_ms, 1700000000123);
     EXPECT_FALSE(std::filesystem::exists(store.path().string() + ".tmp"));
+}
+
+// #748: such a directory was stored with its bad bytes replaced, and so never
+// matched itself: its own latch read back as another directory's.
+TEST(LatchStoreTest, AConfigDirectoryThatIsNotUtf8ReadsBackAsItself) {
+    LatchStore store(fresh_dir("latch-not-utf8"), "/srv/caf\xE9/config");
+    std::string error;
+    ASSERT_TRUE(store.save(1700000000123, "operator", error)) << error;
+
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched) << loaded.detail;
+    EXPECT_EQ(loaded.latched_at_epoch_ms, 1700000000123);
+    EXPECT_NE(loaded.detail.find("records a software stop (operator)"), std::string::npos) << loaded.detail;
+}
+
+// \xE8 and \xE9 are replaced by the same character, \xEF\xBF\xBD.
+TEST(LatchStoreTest, ConfigDirectoriesThatLookTheSameOnceReplacedAreNotEqual) {
+    const auto dir = fresh_dir("latch-look-alike");
+    const std::vector<std::string> alike{"/srv/caf\xE9", "/srv/caf\xE8", "/srv/caf\xEF\xBF\xBD"};
+    for (const auto &saved : alike) {
+        LatchStore from(dir, saved);
+        std::string error;
+        ASSERT_TRUE(from.save(1, "operator", error)) << error;
+        for (const auto &read : alike) {
+            LatchStore as(fresh_dir("latch-look-alike-read"), read);
+            std::filesystem::create_directories(as.path().parent_path());
+            std::filesystem::copy_file(from.path(), as.path());
+            EXPECT_EQ(as.load().state,
+                      saved == read ? PersistedLatch::State::Latched : PersistedLatch::State::Unreadable);
+        }
+    }
+}
+
+// What 0.20.0 wrote. For a directory that is not UTF-8 it reads as it did there.
+TEST(LatchStoreTest, FilesOfReleasedVersionsLoadAsBefore) {
+    LatchStore utf8(fresh_dir("latch-released"), "/srv/caf\xC3\xA9/config");
+    write_raw(utf8,
+              "{\"config_dir\":\"/srv/caf\xC3\xA9/config\",\"latched\":true,\"latched_at_epoch_ms\":5,"
+              "\"reason\":\"operator\",\"schema_version\":1}\n");
+    const auto loaded = utf8.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Latched) << loaded.detail;
+    EXPECT_EQ(loaded.latched_at_epoch_ms, 5);
+
+    LatchStore other(fresh_dir("latch-released-not-utf8"), "/srv/caf\xE9/config");
+    write_raw(other,
+              "{\"config_dir\":\"/srv/caf\xEF\xBF\xBD/config\",\"latched\":true,\"latched_at_epoch_ms\":5,"
+              "\"reason\":\"operator\",\"schema_version\":1}\n");
+    EXPECT_EQ(other.load().state, PersistedLatch::State::Unreadable);
+}
+
+// A directory that is UTF-8 is written as 0.20.0 did, byte for byte.
+TEST(LatchStoreTest, AUtf8ConfigDirectoryIsWrittenAsBefore) {
+    LatchStore store(fresh_dir("latch-same-bytes"), "/srv/caf\xC3\xA9/config");
+    std::string error;
+    ASSERT_TRUE(store.save(5, "operator", error)) << error;
+    std::stringstream written;
+    written << std::ifstream(store.path(), std::ios::binary).rdbuf();
+    EXPECT_EQ(written.str(),
+              "{\"config_dir\":\"/srv/caf\xC3\xA9/config\",\"latched\":true,\"latched_at_epoch_ms\":5,"
+              "\"reason\":\"operator\",\"schema_version\":1}\n");
+}
+
+TEST(LatchStoreTest, ConfigDirBytesThatAreNotHexFailTowardHeld) {
+    for (const std::string bytes : {"\"2f7\"", "\"zz\"", "\"2f+1\"", "\"\"", "7", "null"}) {
+        SCOPED_TRACE(bytes);
+        LatchStore store(fresh_dir("latch-bad-hex"), "/srv/rig/config");
+        write_raw(store, R"({"latched": true, "config_dir": "/srv/rig/config", "config_dir_bytes": )" + bytes + "}");
+        EXPECT_EQ(store.load().state, PersistedLatch::State::Unreadable);
+    }
+}
+
+TEST(LatchStoreTest, AStoppedProjectThatIsNotUtf8AndStillThereLatchesNoOther) {
+    const auto dir = fresh_dir("latch-not-utf8-neighbour");
+    std::error_code ec;
+    const auto stopped = dir / "projects" / "caf\xE9";
+    if (!std::filesystem::create_directories(stopped, ec)) {
+        GTEST_SKIP() << "this file system takes no such name: " << ec.message();
+    }
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, stopped.string()).save(1, "operator", error)) << error;
+
+    const auto loaded = LatchStore(dir, project(dir, "b")).load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Absent) << loaded.detail;
+    ASSERT_EQ(loaded.not_applied.size(), 1u);
+    EXPECT_NE(loaded.not_applied[0].find("another project that is still there"), std::string::npos);
+}
+
+TEST(LatchStoreTest, AClearFromAConfigDirectoryThatIsNotUtf8Lasts) {
+    const auto dir = fresh_dir("latch-not-utf8-clear");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, gone(dir, "before")).save(1, "operator", error)) << error;
+
+    LatchStore store(dir, "/srv/caf\xE9/config");
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Latched);
+    ASSERT_TRUE(store.remove(error)) << error;
+    EXPECT_EQ(LatchStore(dir, "/srv/caf\xE9/config").load().state, PersistedLatch::State::Absent);
+    EXPECT_EQ(LatchStore(dir, "/srv/caf\xE8/config").load().state, PersistedLatch::State::Latched)
+        << "another directory's clear counted";
+}
+
+// Not a name the runtime gives, but any .json beside its own is read.
+TEST(LatchStoreTest, AClearOfAFileWhoseNameIsNotUtf8Lasts) {
+    const auto dir = fresh_dir("latch-not-utf8-name");
+    LatchStore store(dir, "/srv/rig/config");
+    write_raw(store, "");
+    std::filesystem::remove(store.path());
+    const auto stray = dir / "estop" / "caf\xE9.json";
+    std::ofstream(stray) << "not a record";
+    if (!std::filesystem::exists(stray)) {
+        GTEST_SKIP() << "this file system takes no such name";
+    }
+    ASSERT_EQ(store.load().state, PersistedLatch::State::Unreadable);
+    std::string error;
+    ASSERT_TRUE(store.remove(error)) << error;
+    const auto loaded = store.load();
+    EXPECT_EQ(loaded.state, PersistedLatch::State::Absent) << loaded.detail;
+}
+
+// #748: a stop saves its latch before it makes its calls.
+TEST(LatchStoreTest, ASaveThatThrowsInsideFailsWithTheReasonAndLeavesTheOldFile) {
+    const auto dir = fresh_dir("latch-throws");
+    std::string error;
+    ASSERT_TRUE(LatchStore(dir, "/srv/rig/config").save(1, "first", error)) << error;
+
+    LatchStore throwing(dir, "/srv/rig/config",
+                        [](const std::filesystem::path &, bool) -> bool { throw std::runtime_error("no disk"); });
+    EXPECT_FALSE(throwing.save(2, "second", error));
+    EXPECT_EQ(error, "internal error: no disk");
+    LatchStore odd(dir, "/srv/rig/config", [](const std::filesystem::path &, bool) -> bool { throw 7; });
+    EXPECT_FALSE(odd.save(3, "third", error));
+    EXPECT_EQ(error, "internal error: not a std::exception");
+
+    EXPECT_FALSE(std::filesystem::exists(throwing.path().string() + ".tmp"));
+    EXPECT_EQ(LatchStore(dir, "/srv/rig/config").load().latched_at_epoch_ms, 1);
 }
 
 TEST(LatchStoreTest, RemoveLeavesNothingAndIsIdempotent) {
