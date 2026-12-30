@@ -113,9 +113,9 @@ def test_device_loss_suite(
 @pytest.mark.integration
 @pytest.mark.timeout(120)
 @pytest.mark.parametrize(
-    ("_check_name", "check_fn"),
+    ("_check_name", "check_fn", "timeouts"),
     CONTROLLER_LOSS_CHECKS,
-    ids=[name for name, _ in CONTROLLER_LOSS_CHECKS],
+    ids=[name for name, _, _ in CONTROLLER_LOSS_CHECKS],
 )
 def test_controller_loss_suite(
     runtime_exe: Path,
@@ -124,8 +124,9 @@ def test_controller_loss_suite(
     tmp_path: Path,
     _check_name: str,
     check_fn,
+    timeouts: dict[str, int],
 ) -> None:
-    tester = ControllerLossTester(runtime_exe, provider_exe, port=unique_port, directory=tmp_path)
+    tester = ControllerLossTester(runtime_exe, provider_exe, port=unique_port, directory=tmp_path, **timeouts)
     try:
         tester.start_runtime()
         check_fn(tester)

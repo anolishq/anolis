@@ -118,9 +118,13 @@ TEST(LoopProgressTest, AnExchangeCountsAsProgressForTheTimeItHas) {
     LoopProgress progress;
     const auto t = Clock::now();
     progress.turned(t);
-    progress.waits_for_turn(t + 500ms);
+    progress.waits_for_turn(100ms, t + 500ms);
     EXPECT_FALSE(progress.stalled_for(t + 5500ms, kProgress, kTurnWait));
     EXPECT_TRUE(progress.stalled_for(t + 5501ms, kProgress, kTurnWait));
+    // Behind a provider whose exchanges may take longer, one of those.
+    progress.waits_for_turn(8000ms, t + 500ms);
+    EXPECT_FALSE(progress.stalled_for(t + 8500ms, kProgress, kTurnWait));
+    EXPECT_TRUE(progress.stalled_for(t + 8501ms, kProgress, kTurnWait));
     // Its time counts from when it begins, not from the wait before it.
     progress.exchange_begins(10000ms, t + 5400ms);
     EXPECT_FALSE(progress.stalled_for(t + 15400ms, kProgress, kTurnWait));
@@ -189,7 +193,7 @@ TEST(HeartbeatTurnTest, OnlyTheTickLoopsOwnExchangesCountAsItsProgress) {
     std::thread judge([&] {
         const bool waiting = eventually([&] { return turn->waiting() == 1; });
         waited = waiting && !stalled(60s);
-        too_long = stalled(1s);
+        too_long = progress->stalled_for(Clock::now() + 90s, kProgress, 1s).has_value();
         release = true;
     });
     { const auto held = turn->take(); }

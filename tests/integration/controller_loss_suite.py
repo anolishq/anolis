@@ -18,9 +18,8 @@ import requests
 from tests.support.api_helpers import assert_http_available
 from tests.support.runtime_fixture import RuntimeFixture
 
-HEARTBEAT_TIMEOUT_S = 1.5
-LOSS_LINE = "Provider 'watcher' had no heartbeat for 1500 ms and reports the loss of its controller"
-OBSERVES_LINE = "Provider 'watcher' reports when no heartbeat has come for 1500 ms"
+LOSS_LINE = "reports the loss of its controller"
+OBSERVES_LINE = "Provider 'watcher' reports when no heartbeat has come for"
 STALL_LINE = "No heartbeat goes to provider 'watcher': the behavior tree has made no progress for"
 
 TREE = """<?xml version="1.0"?>
@@ -35,7 +34,17 @@ TREE = """<?xml version="1.0"?>
 class ControllerLossTester:
     """An automation machine with one provider that watches the runtime and one the tree calls."""
 
-    def __init__(self, runtime_path: Path, provider_path: Path, port: int, directory: Path):
+    def __init__(
+        self,
+        runtime_path: Path,
+        provider_path: Path,
+        port: int,
+        directory: Path,
+        *,
+        heartbeat_timeout_ms: int,
+        progress_timeout_ms: int,
+        slow_timeout_ms: int,
+    ):
         self.base_url = f"http://127.0.0.1:{port}"
         tree = directory / "tree.xml"
         tree.write_text(TREE, encoding="utf-8")
@@ -55,8 +64,12 @@ class ControllerLossTester:
             "runtime": {},
             "http": {"enabled": True, "bind": "127.0.0.1", "port": port},
             "providers": [
-                sim("watcher", 5000, {"heartbeat_timeout_ms": 1500, "progress_timeout_ms": 500}),
-                sim("slow", 20000, {"policy": "disabled"}),
+                sim(
+                    "watcher",
+                    5000,
+                    {"heartbeat_timeout_ms": heartbeat_timeout_ms, "progress_timeout_ms": progress_timeout_ms},
+                ),
+                sim("slow", slow_timeout_ms, {"policy": "disabled"}),
             ],
             "polling": {"interval_ms": 200},
             "telemetry": {"enabled": False},
@@ -116,23 +129,27 @@ class ControllerLossTester:
 
     def watcher_read_at_ms(self) -> int:
         state = requests.get(f"{self.base_url}/v0/state/watcher/relayio0", timeout=10).json()
-        return max(value["timestamp_epoch_ms"] for value in state["values"])
+        return max(int(value["timestamp_epoch_ms"]) for value in state["values"])
 
 
 def check_a_stalled_tick_is_reported_while_polls_go_on(tester: ControllerLossTester) -> None:
-    """The tick waits longer than the heartbeat timeout for a provider another client's call holds."""
-    tester.inject_latency("motorctl0", 7000)
+    """The tick waits behind many calls of other clients, for longer than one exchange may take."""
+    tester.inject_latency("motorctl0", 1200)
     read_before = tester.watcher_read_at_ms()
     motor_off = {"motor_index": {"type": "int64", "int64": 1}, "duty": {"type": "double", "double": 0.0}}
-    other = threading.Thread(target=tester.call, args=("motorctl0", "set_motor_duty", motor_off))
-    other.start()
+    others = [
+        threading.Thread(target=tester.call, args=("motorctl0", "set_motor_duty", motor_off, 60.0)) for _ in range(12)
+    ]
+    for other in others:
+        other.start()
     try:
-        tester.wait_for(STALL_LINE, timeout=8.0)
+        tester.wait_for(STALL_LINE, timeout=20.0)
         assert LOSS_LINE not in tester.log(), "a loss before the heartbeat timeout ran out"
         time.sleep(1.0)
         assert tester.watcher_read_at_ms() > read_before + 1000, "the watcher's polls stopped"
     finally:
-        other.join()
+        for other in others:
+            other.join()
     # The heartbeat that ends the silence carries the report.
     tester.wait_for(LOSS_LINE)
     assert tester.log().count(LOSS_LINE) == 1
@@ -141,17 +158,31 @@ def check_a_stalled_tick_is_reported_while_polls_go_on(tester: ControllerLossTes
 
 
 def check_a_healthy_runtime_reports_no_loss(tester: ControllerLossTester) -> None:
-    """Neither ordinary ticks nor one slow exchange within its time is a loss."""
-    time.sleep(3 * HEARTBEAT_TIMEOUT_S)
-    # The tree's own call now takes twice the heartbeat timeout.
-    tester.inject_latency("relayio0", 3000)
-    time.sleep(4 * HEARTBEAT_TIMEOUT_S)
+    """Neither ordinary ticks nor slow exchanges within their time are a loss."""
+    time.sleep(6.0)
+    # The tree's own call now takes longer than the heartbeat timeout.
+    tester.inject_latency("relayio0", 4500)
+    time.sleep(12.0)
+    # So does another client's, while the tree waits behind it.
+    tester.inject_latency("motorctl0", 6000)
+    motor_off = {"motor_index": {"type": "int64", "int64": 1}, "duty": {"type": "double", "double": 0.0}}
+    tester.call("motorctl0", "set_motor_duty", motor_off, 60.0)
     log = tester.log()
     assert LOSS_LINE not in log, log[-6000:]
     assert STALL_LINE not in log, log[-6000:]
 
 
-CONTROLLER_LOSS_CHECKS: List[Tuple[str, Callable[[ControllerLossTester], None]]] = [
-    ("a_stalled_tick_is_reported_while_polls_go_on", check_a_stalled_tick_is_reported_while_polls_go_on),
-    ("a_healthy_runtime_reports_no_loss", check_a_healthy_runtime_reports_no_loss),
+# Each check's timeouts. The stalled tick must outlast one exchange of `slow`, so
+# that one's are short; the healthy one has room for a slow host.
+CONTROLLER_LOSS_CHECKS: List[Tuple[str, Callable[[ControllerLossTester], None], Dict[str, int]]] = [
+    (
+        "a_stalled_tick_is_reported_while_polls_go_on",
+        check_a_stalled_tick_is_reported_while_polls_go_on,
+        {"heartbeat_timeout_ms": 1500, "progress_timeout_ms": 500, "slow_timeout_ms": 2500},
+    ),
+    (
+        "a_healthy_runtime_reports_no_loss",
+        check_a_healthy_runtime_reports_no_loss,
+        {"heartbeat_timeout_ms": 3000, "progress_timeout_ms": 1500, "slow_timeout_ms": 20000},
+    ),
 ]

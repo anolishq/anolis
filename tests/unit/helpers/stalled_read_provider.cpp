@@ -6,8 +6,9 @@
 // after that long, "wrong-id" with a request id it was never sent, "half" with
 // the first half of a frame, and "garbage" with a frame that is no reply.
 // With `--will` it says it supports controller loss (#987), accepts SetWill and
-// answers heartbeats, each with a loss report; `--refuse-will` refuses SetWill,
-// and `--stuck-heartbeats` never answers a heartbeat. With `--no-will` it says
+// answers heartbeats, the first with a loss report; `--refuse-will` refuses
+// SetWill, `--stuck-heartbeats` never answers a heartbeat, `--slow-heartbeats`
+// answers each after 600 ms, and `--slow-first-heartbeat` only the first. With `--no-will` it says
 // that it does not support it.
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -79,6 +81,7 @@ int main(int argc, char **argv) {
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
 
+    bool first_heartbeat = true;
     anolis::deviceprovider::v1::Request request;
     while (read_request(request)) {
         const std::string how = request.has_read_signals() && request.read_signals().signal_ids_size() > 0
@@ -139,11 +142,17 @@ int main(int argc, char **argv) {
             if (given("--stuck-heartbeats")) {
                 continue;
             }
+            const bool first = std::exchange(first_heartbeat, false);
+            if (given("--slow-heartbeats") || (first && given("--slow-first-heartbeat"))) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(600));
+            }
             auto *beat = response.mutable_heartbeat();
             beat->set_regime(anolis::deviceprovider::v1::REGIME_OBSERVE);
-            beat->mutable_report()->set_episode(4);
-            beat->mutable_report()->mutable_started_at()->set_seconds(1000);
-            beat->mutable_report()->mutable_started_at()->set_nanos(500000000);
+            if (first) {
+                beat->mutable_report()->set_episode(4);
+                beat->mutable_report()->mutable_started_at()->set_seconds(1000);
+                beat->mutable_report()->mutable_started_at()->set_nanos(500000000);
+            }
         } else if (request.has_read_signals()) {
             response.mutable_read_signals()->set_device_id(request.read_signals().device_id());
             if (how == "wrong-id") {

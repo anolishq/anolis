@@ -122,10 +122,11 @@ public:
     /**
      * @brief Issue `Heartbeat` (#987).
      *
-     * One without a reply in time counts towards the requests in a row that end
-     * the session, so heartbeats among them do not make a hung provider take
-     * longer to notice. Heartbeats alone never end it, and a reply resets no
-     * count: a provider can answer heartbeats while its devices are stuck.
+     * It holds the session for a moment only: a reply that does not come within
+     * 100 ms is left for the next exchange to take in, and a loss it reports is
+     * handed back by a later heartbeat. So one the provider does not answer
+     * neither ends the session nor counts towards the requests that do, and a
+     * stop does not wait for it. While three are unanswered no more is sent.
      */
     Result<HeartbeatReply> heartbeat(const DispatchCheck &may_dispatch) override;
 
@@ -164,6 +165,10 @@ private:
     int device_timeouts_ = 0;
     bool device_request_missed_ = false;              // one of those was a read or a call, not a heartbeat (#987)
     std::map<std::string, int> timeouts_by_request_;  // "read <device>", "call <device>" or "health"
+    // Those of overdue_ that are heartbeats, and a loss that a late reply to one
+    // reported (#987). Only under the turn.
+    std::set<uint64_t> heartbeats_overdue_;
+    std::optional<ControllerLoss> late_loss_;
     const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.
     mutable std::mutex error_mutex_;
@@ -197,7 +202,19 @@ private:
         std::chrono::microseconds queue_wait{0};
         std::chrono::microseconds write{0};
         std::chrono::steady_clock::time_point written_at;
+        std::optional<ControllerLoss> loss;  // one this heartbeat's reply reports, or an earlier late one
     };
+
+    /**
+     * @brief Take in the replies that are already there, and see whether another heartbeat may be sent (#987).
+     *
+     * A write to a provider that reads nothing blocks once its pipe is full, so
+     * no heartbeat is sent while three have no answer.
+     */
+    bool may_send_heartbeat(anolis::deviceprovider::v1::Status_Code &status, std::string &message);
+
+    /** @brief Whether `response` answers a request that timed out; such a reply is dropped (#986). */
+    bool is_late_reply(const anolis::deviceprovider::v1::Response &response);
 
     /** @brief SetWill's and Heartbeat's exchange, with what it took. */
     Result<HeartbeatReply> controller_exchange(const anolis::deviceprovider::v1::Request &request,
@@ -278,7 +295,7 @@ private:
      * With `starting`, also gives up once `stopping_` is true.
      */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           bool starting, const std::string &counted_as,
+                           bool heartbeat, bool starting, const std::string &counted_as,
                            anolis::deviceprovider::v1::Status_Code &status, std::string &message, Trace *trace);
 
     /** @brief One exchange had no reply in time: counts it, and ends the session if it was one too many. */

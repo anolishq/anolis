@@ -68,6 +68,7 @@ public:
 
 private:
     void loop();
+    bool stopping();
     // One look: arm a new session, or send the heartbeat that is due.
     void step();
     void observe(const std::shared_ptr<ProviderSession> &session);
@@ -88,6 +89,7 @@ private:
     std::thread thread_;
 
     // The sender's thread only, until it has been joined.
+    std::weak_ptr<ProviderSession> asked_;     // the session `due_` is for
     std::weak_ptr<ProviderSession> observed_;  // the session that observes this runtime
     std::weak_ptr<ProviderSession> refused_;   // one that refused to, not asked again
     std::chrono::steady_clock::time_point due_;

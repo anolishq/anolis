@@ -152,8 +152,12 @@ can watch for it (#987). The runtime then sends it a heartbeat every third of
 - its main loop has turned within `progress_timeout_ms`;
 - in `AUTO`, its tick loop has too. A tick that waits for a provider's reply makes
   progress for as long as that exchange may take, twice that provider's
-  `timeout_ms`. One that waits for another request to the same provider makes
-  progress for at most the heartbeat timeout.
+  `timeout_ms`. One that waits behind other requests to a provider makes progress
+  for the heartbeat timeout, or for the time of one exchange there if that is
+  longer.
+
+A tree that goes on calling devices without ever finishing its tick is not seen as
+stalled, since each call is progress.
 
 When no heartbeat has come for the heartbeat timeout, the provider reports the
 loss of its controller in its answer to the next one, and the runtime logs a
@@ -168,9 +172,11 @@ each provider answered, the time between two, and how long each part of the
 exchange took, and the longest time between two turns of each loop.
 
 A heartbeat goes ahead of the polls and calls that wait for the provider, and
-behind a software stop's. One without an answer in time counts towards
-`executor_failures` beside the reads and calls that had none, but heartbeats alone
-never end a session. `controller_loss.policy: disabled` sends the provider none.
+behind a software stop's. It waits at most 100 ms for its answer; one that comes
+later is taken in with the next exchange. So a provider that does not answer its
+heartbeats keeps its session, they do not count towards `executor_failures`, and a
+software stop does not wait for them. While three have no answer no more are sent.
+`controller_loss.policy: disabled` sends the provider none.
 
 ## Building a Provider
 

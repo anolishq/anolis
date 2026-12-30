@@ -862,28 +862,78 @@ TEST_F(ProviderHeartbeatTest, IsNotSentWhenItsCheckRefusesOnceItHasTheTurn) {
     will->stop();
 }
 
-// A provider that answers everything but heartbeats is as useful as before.
-TEST_F(ProviderHeartbeatTest, MissedHeartbeatsAloneNeverEndTheSession) {
+// A provider that answers everything but heartbeats is as useful as before, and
+// its other misses count as they did.
+TEST_F(ProviderHeartbeatTest, MissedHeartbeatsDoNotCountTowardsTheEndOfTheSession) {
     auto will = handle({"--will", "--stuck-heartbeats"});
     ASSERT_TRUE(started(*will));
-    for (int i = 0; i < 4; ++i) {
-        EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
-        EXPECT_TRUE(will->is_available()) << "heartbeat " << i;
-    }
-    EXPECT_TRUE(will->read("dev0", {"answer"}).ok());
-    will->stop();
-}
-
-// Or a provider that hangs would take twice as long to notice.
-TEST_F(ProviderHeartbeatTest, AMissedHeartbeatCountsBesideMissedReads) {
-    auto will = handle({"--will", "--stuck-heartbeats"});
-    ASSERT_TRUE(started(*will));
+    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
     EXPECT_TRUE(failed_read(*will, {}).no_reply);
     EXPECT_TRUE(failed_read(*will, {}).no_reply);
     EXPECT_TRUE(will->is_available());
     EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(will->is_available());
+    EXPECT_TRUE(failed_read(*will, {}).no_reply);
     EXPECT_FALSE(will->is_available());
     will->stop();
+}
+
+// A stop waits for the exchange in progress, and one without an answer in time
+// while it runs ends the session: not for a heartbeat.
+TEST_F(ProviderHeartbeatTest, AMissedHeartbeatNeitherHoldsUpAStopNorEndsTheSession) {
+    anolis::provider::ProviderTurns turns;
+    anolis::provider::ProviderHandle will("stalled", kStalledReadProviderPath, {"--will", "--stuck-heartbeats"}, 10000,
+                                          1000, 1000, 1000, turns.for_id("p"), 3);
+    ASSERT_TRUE(started(will));
+    const auto making_safe = turns.make_safe();
+    const auto began = std::chrono::steady_clock::now();
+    EXPECT_TRUE(will.heartbeat(yes).error().no_reply);
+    EXPECT_LT(std::chrono::steady_clock::now() - began, 5s) << "it waited out the provider's timeout";
+    EXPECT_TRUE(will.is_available());
+    const auto called =
+        will.call("dev0", function(1, "off"), {}, [] { return true; }, anolis::provider::Priority::Stop);
+    EXPECT_TRUE(called.ok()) << "the stop's call";
+    will.stop();
+}
+
+// A write to a provider that reads nothing blocks once its pipe is full.
+TEST_F(ProviderHeartbeatTest, NoMoreAreSentWhileThreeHaveNoAnswer) {
+    auto will = handle({"--will", "--slow-heartbeats"});
+    ASSERT_TRUE(started(*will));
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(will->heartbeat(yes).error().no_reply) << "heartbeat " << i;
+    }
+    const auto fourth = will->heartbeat(yes);
+    ASSERT_FALSE(fourth.ok());
+    EXPECT_FALSE(fourth.error().may_have_been_written);
+    EXPECT_TRUE(will->is_available());
+    // The answers have come: the next one takes them in and goes out.
+    std::this_thread::sleep_for(2500ms);
+    EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+    EXPECT_TRUE(will->is_available());
+    will->stop();
+}
+
+// A provider reports a loss once, so the report must not go with a late reply.
+TEST_F(ProviderHeartbeatTest, ALossInALateReplyComesWithTheNext) {
+    for (const bool read_between : {false, true}) {
+        auto will = handle({"--will", "--slow-first-heartbeat"});
+        ASSERT_TRUE(started(*will));
+        EXPECT_TRUE(will->heartbeat(yes).error().no_reply);
+        std::this_thread::sleep_for(1000ms);
+        if (read_between) {
+            EXPECT_TRUE(will->read("dev0", {"answer"}).ok());
+        }
+        const auto next = will->heartbeat(yes);
+        ASSERT_TRUE(next.ok()) << next.error().message;
+        ASSERT_TRUE(next.value().loss.has_value()) << "read between: " << read_between;
+        EXPECT_EQ(next.value().loss->episode, 4u);
+        const auto after = will->heartbeat(yes);
+        ASSERT_TRUE(after.ok());
+        EXPECT_FALSE(after.value().loss.has_value()) << "reported twice";
+        will->stop();
+    }
 }
 
 // Controller-loss RFC, position 13: a reader that answers heartbeats while a

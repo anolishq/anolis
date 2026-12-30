@@ -75,7 +75,7 @@ void ProviderTurn::hold(const Ticket &ticket) {
 ProviderTurn::Held ProviderTurn::take(Priority priority) {
     LoopProgress *progress = progress_here();
     if (progress != nullptr) {
-        progress->waits_for_turn();
+        progress->waits_for_turn(std::chrono::milliseconds(exchange_limit_ms_));
     }
     annotate_pre_lock(&tsan_tag_, 0);
     {
@@ -94,7 +94,7 @@ ProviderTurn::Held ProviderTurn::take(Priority priority) {
 ProviderTurn::Held ProviderTurn::take_within(std::chrono::milliseconds max_wait) {
     LoopProgress *progress = progress_here();
     if (progress != nullptr) {
-        progress->waits_for_turn();
+        progress->waits_for_turn(std::chrono::milliseconds(exchange_limit_ms_));
     }
     annotate_pre_lock(&tsan_tag_, kTryLock);
     bool served = false;

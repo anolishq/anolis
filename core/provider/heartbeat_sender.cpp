@@ -52,7 +52,7 @@ HeartbeatSender::HeartbeatSender(std::string provider_id, std::chrono::milliseco
       interval_(heartbeat_timeout / 3),
       session_(std::move(session)),
       stalled_(std::move(stalled)),
-      may_send_([this] { return !stalled_().has_value(); }) {}
+      may_send_([this] { return !stopping() && !stalled_().has_value(); }) {}
 
 HeartbeatSender::~HeartbeatSender() { stop(); }
 
@@ -78,6 +78,11 @@ void HeartbeatSender::stop() {
     }
 }
 
+bool HeartbeatSender::stopping() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return stopping_;
+}
+
 void HeartbeatSender::loop() {
     std::unique_lock<std::mutex> lock(mutex_);
     while (!stopping_) {
@@ -99,9 +104,16 @@ void HeartbeatSender::step() {
     if (why) {
         return;
     }
+    if (asked_.lock() != session) {
+        asked_ = session;
+        due_ = Clock::now();  // a new session is asked at once
+    }
+    if (Clock::now() < due_) {
+        return;
+    }
     if (observed_.lock() != session) {
         observe(session);
-    } else if (Clock::now() >= due_) {
+    } else {
         beat(*session);
     }
 }
@@ -117,8 +129,11 @@ void HeartbeatSender::observe(const std::shared_ptr<ProviderSession> &session) {
                                           << interval_.count() << " ms");
         return;
     }
-    // One that was not sent, or has no reply, is sent again. The provider's own
-    // refusal stands for the session.
+    // One without a reply is sent again, and one that was not sent as soon as it
+    // may be. The provider's own refusal stands for the session.
+    if (reply.error().no_reply || reply.error().code == values::Status::DeadlineExceeded) {
+        due_ = Clock::now() + interval_;
+    }
     if (reply.error().may_have_been_written && !reply.error().no_reply && session->is_available()) {
         refused_ = session;
         LOG_WARN("[Heartbeat] Provider '" << provider_id_ << "' says it supports controller loss but refused to "
@@ -129,9 +144,10 @@ void HeartbeatSender::observe(const std::shared_ptr<ProviderSession> &session) {
 void HeartbeatSender::beat(ProviderSession &session) {
     const auto reply = session.heartbeat(may_send_);
     if (!reply) {
-        if (reply.error().may_have_been_written) {
+        // Sent without an answer yet, or not sent since too many have none. One
+        // its check refused goes out as soon as the runtime makes progress.
+        if (reply.error().no_reply || reply.error().code == values::Status::DeadlineExceeded) {
             ++missed_;
-            // It may have reached the provider; the next is due as if it had.
             due_ = Clock::now() + interval_;
         }
         return;
@@ -183,7 +199,7 @@ void HeartbeatSender::log_measurements() const {
         return;
     }
     LOG_INFO("[Heartbeat] Provider '" << provider_id_ << "': " << answered_ << " heartbeats answered, " << missed_
-                                      << " not, " << losses_ << " losses reported. Between two: "
+                                      << " not in time, " << losses_ << " losses reported. Between two: "
                                       << intervals_.summary() << ". Wait for the turn: " << queue_waits_.summary()
                                       << ". Write: " << writes_.summary() << ". Reply: " << replies_.summary());
 }

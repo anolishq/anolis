@@ -28,10 +28,11 @@ void LoopProgress::turned(Clock::time_point now) {
     since_ = now;
 }
 
-void LoopProgress::waits_for_turn(Clock::time_point now) {
+void LoopProgress::waits_for_turn(std::chrono::milliseconds limit, Clock::time_point now) {
     std::lock_guard<std::mutex> lock(mutex_);
     doing_ = Doing::Waiting;
     since_ = now;
+    exchange_limit_ = limit;
 }
 
 void LoopProgress::exchange_begins(std::chrono::milliseconds limit, Clock::time_point now) {
@@ -53,7 +54,7 @@ std::optional<std::chrono::milliseconds> LoopProgress::stalled_for(Clock::time_p
     std::lock_guard<std::mutex> lock(mutex_);
     std::chrono::milliseconds allowed = progress_timeout;
     if (doing_ == Doing::Waiting) {
-        allowed = turn_wait;
+        allowed = std::max(turn_wait, exchange_limit_);
     } else if (doing_ == Doing::Exchanging) {
         allowed = exchange_limit_;
     }

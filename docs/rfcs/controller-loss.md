@@ -1,7 +1,7 @@
 # RFC: actuation authority when a provider loses its controller
 
 **Status:** accepted; stage 1 is implemented (the runtime, the C++ SDK and the
-sim provider), the rest is not. Tracked under anolishq/anolis#985,
+sim provider) and still to be measured on a rig, the rest is not. Tracked under anolishq/anolis#985,
 in the stages below. A wire message's field numbers are final once a protocol
 release carries it; its behaviour stays provisional until stage 2. In
 user-facing docs the mechanism is the *controller-loss
