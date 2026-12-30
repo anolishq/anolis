@@ -1767,7 +1767,8 @@ protected:
         controller = make_controller();
         controller->set_mode_manager(&mode);
         controller->set_transition_hooks(&hooks);
-        controller->set_unreachable_probe([this](const std::string& handle) { return handle == lost; });
+        controller->set_unreachable_probe(
+            [this](const std::string& handle) { return probe ? probe(handle) : handle == lost; });
         EXPECT_CALL(*mock_provider, last_status_code())
             .WillRepeatedly(Return(anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL));
         EXPECT_CALL(*mock_provider, last_error()).WillRepeatedly(Return("no"));
@@ -1785,6 +1786,7 @@ protected:
     runtime::ModeTransitionHooksConfig hooks;
     std::unique_ptr<control::SafeStateController> controller;
     std::string lost;
+    std::function<bool(const std::string&)> probe;
     std::function<bool(const std::vector<std::string>&)> fails;
     std::vector<std::string> got;
     control::EstopResult result;
@@ -1809,12 +1811,21 @@ TEST_F(EstopHookOrderTest, DevicesOnlyTheHooksNameComeAfterThoseBothDrive) {
 }
 
 // A lost device is called, as a change to FAULT does, but holds up nothing else.
-// Its return re-asserts the safe state, so that is not repeated.
+// The hook's call may have worked, and the device may never count as returned, so
+// the safe state's follows it all the same.
 TEST_F(EstopHookOrderTest, ALostDeviceComesLast) {
     lost = "sim0/relay0";
     safety.safe_state.hooks = {relay("set_relay_ch1"), temp(20.0)};
     EXPECT_EQ(Press({relay("set_relay_ch2"), motor(0.0)}),
-              (std::vector<std::string>{"temp0/set_setpoint", "motor0/set_motor_duty", "relay0/set_relay_ch2"}));
+              (std::vector<std::string>{"temp0/set_setpoint", "motor0/set_motor_duty", "relay0/set_relay_ch2",
+                                        "relay0/set_relay_ch1"}));
+    EXPECT_THAT(outcomes(result), Contains("sim0/relay0/set_relay_ch1 ok"));
+}
+
+TEST_F(EstopHookOrderTest, ALostDeviceThatTheHookDidNotReachIsLeftToItsReturn) {
+    lost = "sim0/relay0";
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    EXPECT_THAT(Press({relay("no_such_function")}), IsEmpty());
     EXPECT_EQ(result.actions.at(0).error,
               "not called: sim0/relay0 is unreachable; its return re-asserts the safe state");
 }
@@ -1835,6 +1846,34 @@ TEST_F(EstopHookOrderTest, ARepeatThatFailsMeansTheSafeStateIsNotAchieved) {
     EXPECT_THAT(outcomes(result), ElementsAre("sim0/relay0/set_relay_ch1 FAIL"));
     EXPECT_THAT(result.actions.at(0).error, StartsWith("sent again after the calls of a FAULT hook: "));
     EXPECT_FALSE(result.safe_state_achieved);
+}
+
+TEST_F(EstopHookOrderTest, ALostDeviceWhoseSafeStateFailsSaysThatTheHookCameFirst) {
+    lost = "sim0/relay0";
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    fails = [](const auto& calls) { return calls.size() == 2; };
+    EXPECT_EQ(Press({relay("set_relay_ch2")}).size(), 2u);
+    EXPECT_THAT(result.actions.at(0).error, StartsWith("sent after the calls of a FAULT hook: "));
+    EXPECT_FALSE(result.safe_state_achieved);
+}
+
+// What goes wrong while the calls are compared and ordered costs none of them.
+TEST_F(EstopHookOrderTest, AHookCallThatCannotBeComparedIsMade) {
+    probe = [](const std::string&) -> bool { throw 7; };
+    EXPECT_EQ(Press({relay("set_relay_ch1"), motor(0.0)}),
+              (std::vector<std::string>{"relay0/set_relay_ch1", "motor0/set_motor_duty"}));
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
+// A stop never makes the calls of the first two, so nothing contradicts.
+TEST_F(EstopHookOrderTest, TheStartupWarningLeavesOutHooksAStopNeverMakes) {
+    safety.safe_state.hooks = {motor(0.0)};
+    auto controller = make_controller();
+    runtime::ModeTransitionHooksConfig declared;
+    declared.before_transition = {{"IDLE", "", true, {motor(1.0)}}, {"FAULT", "", true, {motor(1.0)}}};
+    EXPECT_THAT(controller->hooks_unlike_safe_state(declared), IsEmpty());
+    declared.after_transition = {{"IDLE", "", true, {motor(1.0)}}};
+    EXPECT_THAT(controller->hooks_unlike_safe_state(declared), ElementsAre("sim0/motor0/set_motor_duty"));
 }
 
 // An argument that only one side gives: what the provider takes for it is not known.

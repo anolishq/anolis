@@ -223,8 +223,8 @@ Notes:
    `POST /v0/mode` (#1193). A call that the plan makes too is in `actions` only. For
    a device that both drive, the plan's calls are sent again after the hooks'. Each
    still has one entry in `actions`, which says how the output was left: it did not
-   succeed if the second call did not, with `sent again after the calls of a FAULT
-   hook` in `error`. `failed_actions` is empty too when no hook matched. So an
+   succeed if the second call did not, with `after the calls of a FAULT hook` in
+   `error`. `failed_actions` is empty too when no hook matched. So an
    empty list does not show that the outputs are off
    ([safety.md](safety.md#a-safe-state-and-fault-hooks)). The response
    carries `safe_state_achieved`: `true` only when there is at least one

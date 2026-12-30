@@ -748,16 +748,16 @@ void SafeStateController::repeat_plan(const WorkedPlan &plan, const std::string 
         if (handle_of(step) != device || step.kind == PlanStep::Kind::NotDriven) {
             continue;
         }
-        auto again = run_step(step, true, true);
+        // Lost or not: the hook's call may have worked, as with a device whose
+        // reads alone fail, and such a device may never count as returned.
+        auto again = run_step(step, false, true);
         auto &action = result.actions.at(i);
-        if (!again.sent && !action.sent) {
-            continue;  // still lost: its return re-asserts the safe state
-        }
         if (!again.success) {
             // The hook's value may be on the output now, whatever the first try did.
             LOG_WARN("[SafeState] E-stop did not drive " << again.device_handle << "/" << again.function
-                                                         << " again after a -> FAULT hook: " << again.error);
-            again.error = "sent again after the calls of a FAULT hook: " + again.error;
+                                                         << " after a -> FAULT hook: " << again.error);
+            again.error =
+                std::string(action.sent ? "sent again" : "sent") + " after the calls of a FAULT hook: " + again.error;
             again.may_have_run = again.may_have_run || action.success || action.may_have_run;
             again.sent = again.sent || action.sent;
         }
@@ -777,26 +777,39 @@ void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in, co
                  << automation::mode_to_string(pressed_in));
     }
 
-    const auto inventory = registry_.inventory();
-    const auto own = plan != nullptr ? sent_by(*inventory, call_router_, *plan) : std::vector<SentCall>{};
     struct Hook {
         const HookCall *call;
         std::string device;
-        bool actuates;
-        bool own;  // the safe state makes the same call
+        bool actuates = true;
+        bool own = false;  // the safe state makes the same call
     };
     std::vector<Hook> live;
     std::vector<Hook> lost;       // last of all: a call to them can wait out a timeout each (#679)
     std::set<std::string> adds;   // devices where a hook does something that the safe state does not
     std::set<std::string> named;  // devices the safe state calls
-    for (const auto &hook : hooks) {
-        const auto sent = sent_by(*inventory, call_router_, *hook.call);
-        const std::string &device = hook.call->device_handle;
-        const bool is_own = std::find(own.begin(), own.end(), sent) != own.end();
-        (is_lost(device) ? lost : live).push_back({&hook, device, sent.actuates, is_own});
-        if (sent.actuates && !is_own) {
-            adds.insert(device);
+    // Each hook's call is compared with the safe state's, where that drives
+    // anything. One that cannot be compared differs, so that it is still made.
+    const auto inventory = registry_.inventory();
+    const bool compare = plan != nullptr && !result.drives_no_output;
+    std::vector<SentCall> own;
+    if (compare) {
+        stop_step("reading the safe state's calls", [&] { own = sent_by(*inventory, call_router_, *plan); });
+    }
+    for (const auto &call : hooks) {
+        Hook hook{&call, call.call->device_handle};
+        bool is_held = false;
+        stop_step("comparing a FAULT hook's call", [&] {
+            is_held = is_lost(hook.device);
+            if (compare) {
+                const auto sent = sent_by(*inventory, call_router_, *call.call);
+                hook.own = std::find(own.begin(), own.end(), sent) != own.end();
+                hook.actuates = sent.actuates;
+            }
+        });
+        if (hook.actuates && !hook.own) {
+            adds.insert(hook.device);
         }
+        (is_held ? lost : live).push_back(std::move(hook));
     }
     if (plan != nullptr) {
         for (const auto &step : plan->steps) {
@@ -808,17 +821,16 @@ void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in, co
 
     // Whether the call may have changed the device.
     const auto make = [&](const Hook &hook) {
-        auto outcome = run_hook_call(*hook.call);
-        const bool changed = hook.actuates && (outcome.success || outcome.may_have_run);
-        // One the safe state makes too has its entry in `actions`.
-        if (!outcome.success && !hook.own) {
-            try {
+        bool changed = hook.actuates;
+        stop_step("a FAULT hook's call", [&] {
+            auto outcome = run_hook_call(*hook.call);
+            changed = hook.actuates && (outcome.success || outcome.may_have_run);
+            // One the safe state makes too has its entry in `actions`.
+            if (!outcome.success && !hook.own) {
                 result.failed_hook_calls.push_back({std::move(outcome.device_handle), std::move(outcome.function),
                                                     std::move(outcome.error), outcome.cause, outcome.may_have_run});
-            } catch (const std::exception &) {
-                return changed;  // out of memory: the list is one short, and the calls after it are still made
             }
-        }
+        });
         return changed;
     };
     for (const auto *part : {&live, &lost}) {
@@ -839,8 +851,9 @@ void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in, co
             }
         }
         for (const auto &hook : *part) {
-            const bool covered = !adds.contains(hook.device) && hook.actuates;
-            if (!done.contains(hook.device) && !covered) {
+            // Left out: what the safe state makes too, and calls that only read,
+            // as they turn nothing off and one that hangs would hold the stop up.
+            if (!done.contains(hook.device) && adds.contains(hook.device)) {
                 make(hook);
             }
         }
@@ -858,7 +871,17 @@ std::vector<std::string> SafeStateController::hooks_unlike_safe_state(
             if (hook.from == "FAULT" || !automation::mode_filter_matches(hook.to, automation::RuntimeMode::FAULT)) {
                 continue;
             }
+            // Those a stop never makes, as in fault_hook_calls and run_hook_call.
+            const bool after = group == &hooks.after_transition;
+            const bool limited = hook.to != "FAULT" && (hook.from == "IDLE" || hook.from == "MANUAL");
+            if (limited && !after && hook.from == "IDLE") {
+                continue;
+            }
             for (const auto &call : hook.calls) {
+                const auto *spec = declared_function(*inventory, call);
+                if (limited && spec != nullptr && CallRouter::modes_excluding(*spec, after ? "FAULT" : hook.from)) {
+                    continue;
+                }
                 const auto sent = sent_by(*inventory, call_router_, call);
                 const auto same_function = [&sent](const SentCall &mine) { return mine.target == sent.target; };
                 if (std::any_of(own.begin(), own.end(), same_function) &&

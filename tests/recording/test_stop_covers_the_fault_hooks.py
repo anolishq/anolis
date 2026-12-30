@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 import pytest
+import requests
 
 from tests.recording.test_stop_runs_the_fault_hooks import (
     BOTH,
@@ -42,6 +43,11 @@ def sent(machine: Machine, provider: str = "rig2") -> list[Any]:
     return [(entry["deviceId"], entry["functionName"], entry.get("args")) for entry in calls if entry]
 
 
+def status(machine: Machine) -> dict[str, Any]:
+    reply: dict[str, Any] = requests.get(f"{machine.url}/v0/runtime/status", timeout=30).json()
+    return reply
+
+
 def test_an_output_only_a_fault_hook_names_is_turned_off(start: Start) -> None:
     machine = start({"before_transition": hook(HEATER)}, safe_state={"hooks": [RIG_PUMP]})
     for presses in (1, 2):  # the second one in FAULT
@@ -67,6 +73,14 @@ def test_the_hooks_whole_sequence_and_then_the_safe_state_again(start: Start, si
         ("set_speed", True),
     ], "one entry for each output"
     assert (reply["safe_state_achieved"], reply["failed_actions"]) == (True, [])
+
+
+def test_the_startup_log_leaves_out_a_call_that_no_stop_makes(start: Start) -> None:
+    """`service` is allowed in MANUAL only. Leaving MANUAL, a hook after the change is in FAULT."""
+    ways = [call("rig2/heater0", "service", args) for args in ({}, {"level": 1})]
+    hooks = {"before_transition": hook(PUMP), "after_transition": hook(ways[1], from_mode="MANUAL", to="*")}
+    machine = start(hooks, safe_state={"hooks": [ways[0], PUMP]})
+    assert "safety.safe_state call rig2/heater0/service with different arguments" not in machine.log()
 
 
 def test_two_outputs_that_one_function_drives(start: Start) -> None:
@@ -148,14 +162,36 @@ def test_the_safe_state_is_not_repeated_when_no_hook_call_was_sent(start: Start)
     ]
 
 
-@pytest.mark.parametrize("function", ["read_id", "set_duty"])
-def test_a_hook_call_that_only_reads_repeats_nothing(start: Start, function: str) -> None:
-    """`read_id` changes no output, so the safe state still covers the device."""
+def test_a_hook_call_that_only_reads_is_left_out(start: Start) -> None:
+    """It changes no output, and one that hangs would hold the stop up. As part of a
+    sequence that does something else it is made."""
+    reads, elsewhere = call("rig2/heater0", "read_id", {}), call("rig/heater0", "read_id", {})
+    machine = start({"before_transition": hook(reads, HEATER, elsewhere)}, safe_state={"hooks": [HEATER]})
+    for presses in (1, 2):  # the second one in FAULT
+        machine.press().done()
+        assert machine.received() == ["heater0/set_duty"] * presses
+        assert machine.received("rig") == []
+
+
+def test_a_hook_call_that_only_reads_stays_in_a_sequence(start: Start) -> None:
     reads = call("rig2/heater0", "read_id", {})
-    calls = [reads, HEATER] if function == "set_duty" else [reads]
-    machine = start({"before_transition": hook(*calls)}, safe_state={"hooks": [HEATER]})
+    machine = start({"before_transition": hook(MODE, reads, HEATER)}, safe_state={"hooks": [HEATER]})
     machine.press().done()
-    assert machine.received() == ["heater0/set_duty", "heater0/read_id"]
+    assert machine.received() == [
+        f"heater0/{function}" for function in ("set_duty", "configure", "read_id", "set_duty", "set_duty")
+    ]
+
+
+def test_a_device_held_as_lost_gets_the_safe_state_after_the_hook(start: Start) -> None:
+    """Its reads fail and its calls work, as with a broken sensor, so it never returns."""
+    runs = call("rig2/pump0", "set_speed", {"rpm": 1})
+    machine = start({"before_transition": hook(runs)}, safe_state={"hooks": [PUMP]})
+    machine.scripts["rig2"].fail_reads("pump0", "UNAVAILABLE", "no answer")
+    machine.until("the loss", lambda: "rig2/pump0" in status(machine)["device_loss_latched"])
+    reply = machine.press().done()
+    assert machine.speeds() == [1.0, 0.0]
+    assert [(entry["function"], entry["success"]) for entry in reply["actions"]] == [("set_speed", True)]
+    assert reply["safe_state_achieved"] is True
 
 
 @pytest.mark.parametrize("site", SITES)

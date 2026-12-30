@@ -585,20 +585,25 @@ whose `safety.safe_state` drives outputs, it makes its calls in this order:
    word.
 3. **The hook calls for devices that only hooks name.**
 4. **The same for devices held as lost**, last, as each call to one can take a timeout.
+   The safe state's calls follow the hooks' here too: a device whose reads alone fail can
+   carry out a call, and never return.
 
 Which hooks count is the same as [above](#a-stop-without-a-declared-safe-state), and so
 is all that is said there about a press. A safe state that makes every call of the hooks
 gets no extra call: the same function with the same arguments, where `0` is `0.0`. An
-argument that only one of the two gives makes them differ.
+argument that only one of the two gives makes them differ. A hook call that only reads is
+left out, unless it stands among others that are made.
 
 - **An output that the safe state leaves running on purpose goes off if a `FAULT` hook
   turns it off.** Take it out of the hook if it has to go on.
 - **What a `FAULT` hook switches on, a stop switches on too**, such as a vent, unless the
   safe state sets that output.
 - **Where the two disagree on an output, it changes more than once**: the safe state's
-  value, the hook's, and the safe state's again. The startup log names a function that
-  both call with different arguments. Where an argument picks the output, as
-  `relay_index` does, they may be for two outputs.
+  value, the hook's, and the safe state's again. **If one of the hook's calls is not
+  answered, the provider is given up, and the safe state's value cannot be sent again.**
+  What the hook set before that stays, and `safe_state_achieved` is `false`. The startup
+  log names a function that both call with different arguments. Where an argument picks
+  the output, as `relay_index` does, they may be for two outputs.
 - **The safe state's calls have to be safe to repeat** here, within one press.
 - **`safe_state_achieved` speaks for the safe state only.** It is `false` when its call
   could not be repeated after a hook's, since the hook's value may be on the output. The
