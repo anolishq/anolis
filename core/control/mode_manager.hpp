@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -45,6 +47,9 @@ const char* mode_to_string(RuntimeMode mode);
  * Valid values: "MANUAL", "AUTO", "IDLE", "FAULT"
  */
 std::optional<RuntimeMode> string_to_mode(const std::string& str);
+
+/** Whether a hook's `from` or `to` matches `mode`: it names it, or is empty or "*". */
+bool mode_filter_matches(const std::string& filter, RuntimeMode mode);
 
 /**
  * A mode-transition hook call that did not succeed: it failed, was refused, or
@@ -117,6 +122,21 @@ public:
      * Get current runtime mode (thread-safe).
      */
     RuntimeMode current_mode() const;
+
+    /** Changes to FAULT, each by the mode it came from (#1195). */
+    struct FaultEntries {
+        std::array<std::uint64_t, 4> committed{};  // so far
+        std::array<int, 4> in_after_callbacks{};   // committed, and still running their after-callbacks
+
+        static std::size_t index(RuntimeMode from) { return static_cast<std::size_t>(from); }
+    };
+
+    /** The mode and the changes to FAULT, in one reading. */
+    struct FaultReading {
+        RuntimeMode mode;
+        FaultEntries entries;
+    };
+    FaultReading fault_reading() const;
 
     /**
      * Check if currently in IDLE mode (thread-safe).
@@ -266,6 +286,7 @@ private:
 
     mutable std::mutex mutex_;
     RuntimeMode current_mode_;
+    FaultEntries fault_entries_;
     std::uint64_t auto_entries_;  // commits into AUTO, and starting in it
     // FAULT requests between validation and their commit (or return).
     int fault_requests_pending_ = 0;

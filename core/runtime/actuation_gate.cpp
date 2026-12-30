@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <format>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "control/mode_manager.hpp"
 #include "control/safe_state.hpp"
@@ -91,6 +94,39 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventor
     return control::uncovered_actuating_functions(inventory, call_router, calls);
 }
 
+std::vector<std::string> contradicting_fault_hooks(const registry::Inventory &inventory,
+                                                   const AutomationConfig &automation) {
+    // What each hook sends each function, in the order a stop makes the calls.
+    using Sent = std::map<std::string, std::vector<std::map<std::string, automation::ParameterValue>>>;
+    std::vector<std::pair<std::string, Sent>> sent;
+    for (const auto *group :
+         {&automation.mode_transition_hooks.before_transition, &automation.mode_transition_hooks.after_transition}) {
+        for (const auto &hook : *group) {
+            if (hook.from == "FAULT" || !automation::mode_filter_matches(hook.to, automation::RuntimeMode::FAULT)) {
+                continue;
+            }
+            auto &[from, calls] = sent.emplace_back(hook.from.empty() ? "*" : hook.from, Sent{});
+            for (const auto &call : hook.calls) {
+                if (const auto *spec = control::declared_function(inventory, call)) {
+                    calls[call.device_handle + "/" + spec->function_name].push_back(call.args);
+                }
+            }
+        }
+    }
+    std::vector<std::string> out;
+    for (auto later = sent.begin(); later != sent.end(); ++later) {
+        for (auto earlier = sent.begin(); earlier != later; ++earlier) {
+            for (const auto &[function, args] : later->second) {
+                const auto other = earlier->second.find(function);
+                if (earlier->first != later->first && other != earlier->second.end() && other->second != args) {
+                    out.push_back(function + " (from: " + earlier->first + ", then from: " + later->first + ")");
+                }
+            }
+        }
+    }
+    return out;
+}
+
 HooklessAutoGate evaluate_hookless_auto_gate(const registry::DeviceRegistry &registry,
                                              const control::CallRouter &call_router, const AutomationConfig &automation,
                                              const SafetyConfig &safety) {
@@ -160,8 +196,7 @@ HooklessAutoGate evaluate_hookless_auto_gate(const registry::Inventory &inventor
     if (control::plan_safe_state(inventory, call_router, safety).drives_no_output()) {
         msg << ". Note: that hook satisfies this gate but is NOT the e-stop's safe state — POST /v0/estop runs "
                "safety.safe_state, and on this inventory it would drive no actuating output, so the e-stop would "
-               "run only the -> FAULT hooks that match the mode it is pressed in (in IDLE, only after_transition "
-               "hooks: the IDLE gate refuses before_transition calls) and report safe_state_achieved=false. "
+               "run only the -> FAULT hooks, and report safe_state_achieved=false. "
                "Declare safety.safe_state that drives these outputs (a setpoint, or zero_is_safe, counts for an "
                "output only if its call passes validation)";
     }

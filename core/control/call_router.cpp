@@ -184,16 +184,18 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
     // An e-stop could have engaged (and its ladder run to completion for this
     // provider) while this call waited; without this check an actuating call
     // would land after the safe state was applied. Safe-state calls are exempt.
+    // The tree is not charged a failed call here or for a stale one below, as
+    // neither says anything about the device, and the stop ends AUTO (#1195).
     if (latch_holds(request, spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
         result.status_code = values::Status::FailedPrecondition;
+        result.automation_stopped = request.is_behavior_tree;
         LOG_WARN("[CallRouter] " << result.error_message);
         return true;
     }
 
     // Or it has been cleared again (#1196), see StopMark. Asked after the latch:
-    // a stop that comes and is cleared between the two shows here. The tree is
-    // not charged a failed call, as this says nothing about the device.
+    // a stop that comes and is cleared between the two shows here.
     if (!request.safe_state && !request.makes_safe && registry::is_actuating(spec) && is_stale(asked)) {
         result.error_message = "Refused: this call is from before a stop, or from while it held; it was not sent";
         result.status_code = values::Status::FailedPrecondition;
@@ -312,11 +314,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Refuse actuating calls while the e-stop latch is engaged. Fail closed:
     // only a function declared READ passes (registry::is_actuating), so CONFIG
     // and unclassified functions are refused too. Safe-state actions are
-    // unaffected, and so is a FAULT-entry hook while the latch admits one (the
-    // e-stop's own FAULT entry under rung none, #251).
+    // unaffected.
     if (latch_holds(request, *func_spec)) {
         result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
         result.status_code = values::Status::FailedPrecondition;
+        result.automation_stopped = request.is_behavior_tree;
         LOG_WARN("[CallRouter] " << result.error_message);
         return result;
     }
@@ -472,7 +474,7 @@ CallResult CallRouter::execute_making_safe(const CallRequest& request, registry:
 
 bool CallRouter::latch_holds(const CallRequest& request, const registry::FunctionSpec& spec) const {
     return !request.safe_state && actuation_latch_ != nullptr && actuation_latch_->is_engaged() &&
-           registry::is_actuating(spec) && !(request.fault_entry_hook && actuation_latch_->admits_fault_entry_hooks());
+           registry::is_actuating(spec);
 }
 
 bool CallRouter::latch_refuses(const CallRequest& request) const {

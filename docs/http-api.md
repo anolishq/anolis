@@ -217,14 +217,15 @@ Notes:
    which no call was sent. An entry that did not succeed has `may_have_run`, as
    an [error reply of `POST /v0/call`](#control) does: `false` when the call did
    not reach the provider or none was made (#1179). On an automation machine
-   it also drives `FAULT`. When the stop drives no output itself, that runs the
-   `FAULT` hooks, and `failed_actions` lists their calls that did not succeed, as
-   in the reply of `POST /v0/mode` (#1193). It is empty when the stop's own plan
-   drives any output or uses `safe_state.hooks` at all: the latch then holds the `FAULT` hooks, also those for outputs
-   the plan leaves alone, which `uncovered_functions` in `GET /v0/runtime/status`
-   names. It is empty too when another change to `FAULT` came first. So an empty
-   list does not show that the outputs are off
-   ([safety.md](safety.md#emergency-response)). The response
+   it also drives `FAULT`. When its own plan drives no output, it makes the calls of
+   the `FAULT` hooks, on every press and in `FAULT` too (#1195), and
+   `failed_actions` lists those that did not succeed, as in the reply of
+   `POST /v0/mode` (#1193). It is empty when the stop's own plan drives any output
+   or uses `safe_state.hooks` at all: the latch then holds the `FAULT` hooks, also
+   those for outputs the plan leaves alone, which `uncovered_functions` in
+   `GET /v0/runtime/status` names. It is empty too when no hook matched. So an
+   empty list does not show that the outputs are off
+   ([safety.md](safety.md#a-stop-without-a-declared-safe-state)). The response
    carries `safe_state_achieved`: `true` only when there is at least one
    action and every action succeeded, `false` when any call failed, when an
    output is reported not driven, when nothing was issued, or under `none`.

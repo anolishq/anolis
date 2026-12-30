@@ -218,8 +218,12 @@ def test_a_stop_lists_the_fault_hooks_that_failed(start: Start) -> None:
     # The hooks are no declared safe state, so the rest is as without them.
     assert (reply["software_safe_state"], reply["actions"], reply["safe_state_achieved"]) == ("none", [], False)
 
-    # The runtime is in FAULT, so neither has hooks to run.
-    assert (machine.stop()[0]["failed_actions"], machine.enter("FAULT")) == ([], ([], []))
+    # The runtime is in FAULT. A second stop makes the calls again (#1195), a
+    # change to FAULT has no hooks to run.
+    again, received = machine.stop()
+    assert received == ["pump0/set_speed", "heater0/set_duty", "pump0/set_speed"]
+    assert again["failed_actions"] == failed
+    assert machine.enter("FAULT") == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -251,13 +255,13 @@ def test_a_stop_says_what_a_provider_that_hangs_may_have_run(start: Start) -> No
     assert TIMEOUT_MS / 1000 <= took < 2 * TIMEOUT_MS / 1000, f"the stop took {took:.1f} s"
 
 
-def test_a_stop_after_another_change_to_fault_lists_nothing(start: Start) -> None:
+def test_a_stop_after_another_change_to_fault_lists_its_own_calls(start: Start) -> None:
     machine = start({"before_transition": to_fault(PUMP_OFF)}, {})
     machine.break_call(PUMP_OFF)
     failed, _ = machine.enter("FAULT")
     assert [entry["function"] for entry in failed] == ["set_speed"]
     reply, received = machine.stop()
-    assert (reply["failed_actions"], received) == ([], [])
+    assert (reply["failed_actions"], received) == (failed, ["pump0/set_speed"])
 
 
 def test_a_stop_during_another_change_to_fault_lists_its_own_calls(start: Start) -> None:
@@ -273,14 +277,14 @@ def test_a_stop_during_another_change_to_fault_lists_its_own_calls(start: Start)
     reply, _ = machine.stop()
     other.join()
 
-    # The provider got one call, the other change's. The stop's own was not sent.
+    # The provider got one call, the other change's. It was given up after that,
+    # so neither of the stop's own calls was sent.
     assert machine.received() == ["pump0/set_speed"]
-    before = [entry for entry in replies[0]["failed_actions"] if entry["function"] == "set_speed"]
-    own = [entry for entry in reply["failed_actions"] if entry["function"] == "set_speed"]
-    assert ([entry["may_have_run"] for entry in before], [entry["may_have_run"] for entry in own]) == ([True], [False])
-    # Whichever changed the mode ran the after hook, and has it in its reply.
-    after = [entry for entry in (*replies[0]["failed_actions"], *reply["failed_actions"]) if entry not in before + own]
-    assert [(entry["function"], entry["may_have_run"]) for entry in after] == [("set_duty", False)]
+    assert replies[0]["failed_actions"][0]["may_have_run"] is True, replies
+    assert [(entry["function"], entry["may_have_run"]) for entry in reply["failed_actions"]] == [
+        ("set_speed", False),
+        ("set_duty", False),
+    ], reply
 
 
 def test_a_stop_with_a_declared_safe_state_says_which_calls_may_have_run(start: Start) -> None:

@@ -46,7 +46,8 @@ struct ModeTransitionCallConfig;
  *        into `next`.
  *
  * Marked automated, and tagged `fault_entry_hook` when `next` is FAULT, which
- * is what lets the e-stop's own FAULT entry run it under rung none (#251).
+ * is what has it sent once more if its provider was published again meanwhile
+ * (#1131). A software stop makes these calls itself, as its own (#1195).
  * Both the before- and after-transition hooks build their calls here.
  */
 control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, automation::RuntimeMode next);
@@ -96,6 +97,16 @@ std::vector<std::string> fault_hook_uncovered_functions(const registry::DeviceRe
 std::vector<std::string> fault_hook_uncovered_functions(const registry::Inventory &inventory,
                                                         const control::CallRouter &call_router,
                                                         const AutomationConfig &automation);
+
+/**
+ * @brief The functions two FAULT hooks with different `from` call with
+ *        different arguments, one line each (#1195).
+ *
+ * A change to FAULT makes the calls of one of them; a software stop without a
+ * declared safe state can make both, and the last one decides. Report-only.
+ */
+std::vector<std::string> contradicting_fault_hooks(const registry::Inventory &inventory,
+                                                   const AutomationConfig &automation);
 
 /** @brief Outcome of the refuse-hookless evaluation. */
 struct HooklessAutoGate {

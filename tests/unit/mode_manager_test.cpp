@@ -850,3 +850,25 @@ TEST_F(ModeManagerTest, RequestsAtOnceDoNotMixTheirFailedHookCalls) {
         ASSERT_EQ(noted, 2) << "the requests did not overlap";
     }
 }
+
+// #1195: what a stop matches a hook's `from` against.
+// A software stop asks which changes to FAULT its latch cut short (#1195).
+TEST_F(ModeManagerTest, AChangeToFaultIsCountedByTheModeItCameFrom) {
+    using Entries = ModeManager::FaultEntries;
+    std::string error;
+    std::vector<int> while_running;
+    mode_manager_->on_mode_change([&](RuntimeMode from, RuntimeMode) {
+        while_running.push_back(mode_manager_->fault_reading().entries.in_after_callbacks.at(Entries::index(from)));
+    });
+    for (const auto next : {RuntimeMode::AUTO, RuntimeMode::FAULT, RuntimeMode::FAULT, RuntimeMode::MANUAL,
+                            RuntimeMode::FAULT, RuntimeMode::MANUAL, RuntimeMode::IDLE}) {
+        ASSERT_TRUE(mode_manager_->set_mode(next, error)) << error;
+    }
+    const auto reading = mode_manager_->fault_reading();
+    EXPECT_EQ(reading.mode, RuntimeMode::IDLE);
+    EXPECT_EQ(reading.entries.committed.at(Entries::index(RuntimeMode::AUTO)), 1u) << "a request in FAULT counts";
+    EXPECT_EQ(reading.entries.committed.at(Entries::index(RuntimeMode::MANUAL)), 1u);
+    EXPECT_EQ(reading.entries.committed.at(Entries::index(RuntimeMode::IDLE)), 0u);
+    EXPECT_EQ(while_running, (std::vector<int>{0, 1, 0, 1, 0, 0}));
+    EXPECT_EQ(reading.entries.in_after_callbacks, (std::array<int, 4>{}));
+}

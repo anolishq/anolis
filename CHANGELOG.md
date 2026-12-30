@@ -60,7 +60,7 @@ commit messages only.
   latch holds is listed too, with `may_have_run: false`. A client that validates
   responses against an older copy of the OpenAPI file refuses the new key.
 - The reply of `POST /v0/estop` has `failed_actions`, the calls of the `FAULT`
-  hooks that the stop let run and that did not succeed (#1193). On a machine
+  hooks that the stop made and that did not succeed (#1193). On a machine
   whose safe state drives no output, those hooks are all that turns the outputs
   off, and the reply was the same whether they worked or not. It is `[]` when the
   stop's own plan drives any output, since the latch then holds the hooks. A client that validates responses against an
@@ -128,7 +128,7 @@ commit messages only.
 - A software stop's calls go ahead of every other request that waits for the
   same provider (#986). They waited behind the polls, the tree's calls and other
   clients' calls that had come before them. A request in progress is still
-  finished first. The same goes for the `FAULT` hooks that a stop lets through
+  finished first. The same goes for the calls of the `FAULT` hooks that a stop makes
   when no safe state is declared. The startup safe state, and the one sent again
   when a device returns, wait their turn as before.
 - What was asked for before a stop, or while its latch held, and still waits
@@ -143,6 +143,10 @@ commit messages only.
   the machine safe, then clear again. It is the same for a stop observed through
   `safety.stop_chain`. Safe-state calls, and the hooks of a change to `FAULT`,
   out of `AUTO` or into `IDLE`, are sent as before.
+- A call of the behavior tree that the latch of a stop refuses, pressed or observed, is
+  not counted as a failed call (#1195). When a provider did not answer the stop in
+  `AUTO`, the tree could reach the limit while the stop was still making its calls, and
+  `GET /v0/automation/status` then gave `engine_fault` as if the tree had failed.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading
@@ -255,6 +259,27 @@ commit messages only.
 
 ### Fixed
 
+- A software stop on an automation machine without a declared safe state makes the calls
+  that it cuts short (#1195). When it came while another change to `FAULT` was still
+  sending its hooks, its latch refused the rest of those calls and the stop made none
+  itself, so an output could stay on. The stop now makes the calls of the
+  `-> FAULT` hooks on every press, in `FAULT` and `IDLE` too, and enters `FAULT` after
+  them. It makes those of a hook with `to: FAULT` whatever its `from`. For a hook without
+  a `to` and with `from: IDLE` or `from: MANUAL`, see `docs/safety.md`.
+  They pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do.
+  These hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
+  calls. An observed emergency stop still cuts such hooks short (#1197). Nothing changes
+  here for a machine whose `safety.safe_state` drives an output.
+- An internal error during one call of a software stop no longer keeps the calls after it
+  from being made (#1195). With a declared safe state the press also got a `500`, and the
+  stop did not enter `FAULT`. The call is now listed as failed with
+  `may_have_run: true`, and the stop goes on. It is the same when a device returns
+  and its safe state is sent again, and for the safe state at startup
+  (`safety.on_startup`). There such an error ended the runtime. Now it starts, logs an
+  `ERROR` and reports the call as failed in `startup_safe_state`. As with any call that
+  fails there, `AUTO` is not held back.
+- The `warning` in the reply of `POST /v0/estop` no longer calls the hardware e-stop the
+  only path to a safe state when the stop has made the calls of the `FAULT` hooks (#1195).
 - A device that comes back from a transport loss has its safe state re-asserted
   (#1164). When a read the device answered with an error followed its return,
   and the poll thread and a call's own read handled the three, the re-assert

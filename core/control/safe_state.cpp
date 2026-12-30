@@ -64,6 +64,41 @@ std::string build_zero_args(const registry::FunctionSpec &spec, std::map<std::st
     return {};
 }
 
+// What a declared call is reported as: its function by name, else by id.
+std::string function_of(const runtime::ModeTransitionCallConfig &call) {
+    return call.function_name.empty() ? std::to_string(call.function_id) : call.function_name;
+}
+
+// The outcome of `make`. One that throws is a call that failed, so that the
+// calls after it are still made. Whether it was written is not known then.
+template <typename Make>
+CallOutcome made_or_failed(const std::string &device_handle, const std::string &function, const Make &make) {
+    CallOutcome failed{device_handle, function, false, "Internal error during the call", FailureCause::Run, true, true};
+    try {
+        return make();
+    } catch (const std::exception &e) {
+        failed.error += std::string(": ") + e.what();
+    } catch (...) {
+        failed.error += ": not a std::exception";
+    }
+    return failed;
+}
+
+// Runs one step of a stop. One that throws is logged, so that the steps after
+// it still run and FAULT is entered (#1195). Returns whether it did not throw.
+template <typename Step>
+bool stop_step(const char *what, const Step &step) {
+    try {
+        step();
+        return true;
+    } catch (const std::exception &e) {
+        LOG_ERROR("[SafeState] E-stop: " << what << " ended with an exception: " << e.what());
+    } catch (...) {
+        LOG_ERROR("[SafeState] E-stop: " << what << " ended with an exception");
+    }
+    return false;
+}
+
 CallRequest to_call_request(const runtime::ModeTransitionCallConfig &call) {
     CallRequest request;
     request.device_handle = call.device_handle;
@@ -119,6 +154,20 @@ std::vector<std::pair<std::string, registry::FunctionSpec>> actuating_functions_
 
 }  // namespace
 
+const registry::FunctionSpec *declared_function(const registry::Inventory &inventory,
+                                                const runtime::ModeTransitionCallConfig &call) {
+    const auto *device = inventory.find_device(call.device_handle);
+    if (device == nullptr) {
+        return nullptr;
+    }
+    const auto &functions = device->capabilities.functions_by_id;
+    const auto found = std::find_if(functions.begin(), functions.end(), [&call](const auto &entry) {
+        return call.function_name.empty() ? entry.second.function_id == call.function_id
+                                          : entry.first == call.function_name;
+    });
+    return found == functions.end() ? nullptr : &found->second;
+}
+
 std::vector<std::string> uncovered_actuating_functions(const registry::DeviceRegistry &registry,
                                                        const CallRouter &call_router,
                                                        const std::vector<runtime::ModeTransitionCallConfig> &calls) {
@@ -170,8 +219,8 @@ bool SafeStateController::entering_fault_on_this_thread() const {
 
 bool SafeStateController::is_engaged() const { return latched_.load(std::memory_order_acquire); }
 
-bool SafeStateController::admits_fault_entry_hooks() const {
-    return fault_entry_hook_thread_.load(std::memory_order_acquire) == std::this_thread::get_id();
+bool SafeStateController::ran_fault_hooks_on_this_thread() const {
+    return fault_hooks_run_thread_.load(std::memory_order_acquire) == std::this_thread::get_id();
 }
 
 namespace detail {
@@ -381,6 +430,20 @@ SafeStatePlan plan_safe_state(const registry::Inventory &inventory, const CallRo
     return work_out_plan(inventory, call_router, safety).summary;
 }
 
+std::optional<std::string> warning_for(const EstopResult &result) {
+    if (result.kind == SafeStateKind::None) {
+        return "No software safe state is declared. This stop made only the calls of the FAULT hooks, if there are "
+               "any, and does not know whether they make the machine safe. Check the outputs, or use the hardware "
+               "e-stop";
+    }
+    if (result.no_plan) {
+        return "The declared software safe state could not be worked out, and none of its calls was made. This stop "
+               "made only the calls of the FAULT hooks, if there are any. Check the outputs, or use the hardware "
+               "e-stop";
+    }
+    return std::nullopt;
+}
+
 const char *failure_cause_to_string(FailureCause cause) {
     switch (cause) {
         case FailureCause::Run:
@@ -412,7 +475,7 @@ CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfi
 
     CallOutcome outcome;
     outcome.device_handle = call.device_handle;
-    outcome.function = call.function_name.empty() ? std::to_string(call.function_id) : call.function_name;
+    outcome.function = function_of(call);
     outcome.success = res.success;
     if (!res.success) {
         outcome.error = res.error_message;
@@ -507,9 +570,7 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
             continue;
         }
         const std::string function =
-            step.kind == PlanStep::Kind::Call
-                ? (step.call->function_name.empty() ? std::to_string(step.call->function_id) : step.call->function_name)
-                : step.spec.function_name;
+            step.kind == PlanStep::Kind::Call ? function_of(*step.call) : step.spec.function_name;
         // An entry for a device in `absent` is recorded, not run: one its
         // provider reports missing (anolishq/anolis#461), or one behind a stop
         // chain in force at startup (#483). Zero and not-driven entries check
@@ -523,24 +584,32 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
         // A device held for a transport loss is not called: each call to it
         // would wait out its timeout, and a stop with seven of them took 33 s
         // to reach FAULT (#679). Its return re-asserts the safe state.
-        // Recorded as not driven, so not achieved.
-        if (skip_lost && step.kind != PlanStep::Kind::NotDriven && unreachable_ && unreachable_(handle)) {
-            result.actions.push_back({handle, function, false,
-                                      "not called: " + handle + " is unreachable; its return re-asserts the safe state",
-                                      FailureCause::Run, false});
-            continue;
-        }
-        switch (step.kind) {
-            case PlanStep::Kind::Call:
-                result.actions.push_back(run_call(*step.call, stop));
-                break;
-            case PlanStep::Kind::Zero:
-                result.actions.push_back(run_zero_call(handle, step.spec, stop));
-                break;
-            case PlanStep::Kind::NotDriven:
-                result.actions.push_back({handle, function, false, step.why, FailureCause::Config, false});
-                break;
-        }
+        // Recorded as not driven, so not achieved. If that cannot be told, the
+        // device is called: at worst that is a timeout, and not calling it
+        // could leave an output on.
+        const auto lost = [&] {
+            try {
+                return unreachable_ && unreachable_(handle);
+            } catch (const std::exception &e) {
+                LOG_WARN("[SafeState] Calling " << handle << ", not knowing whether it is unreachable: " << e.what());
+                return false;
+            }
+        };
+        result.actions.push_back(made_or_failed(handle, function, [&]() -> CallOutcome {
+            if (step.kind == PlanStep::Kind::NotDriven) {
+                return {handle, function, false, step.why, FailureCause::Config, false};
+            }
+            if (skip_lost && lost()) {
+                return {handle,
+                        function,
+                        false,
+                        "not called: " + handle + " is unreachable; its return re-asserts the safe state",
+                        FailureCause::Run,
+                        false};
+            }
+            return step.kind == PlanStep::Kind::Call ? run_call(*step.call, stop)
+                                                     : run_zero_call(handle, step.spec, stop);
+        }));
     }
     // No fall-through at run time: a call that failed then mostly failed on
     // transport, and another call would go to the same device. The verdict
@@ -549,6 +618,91 @@ EstopResult SafeStateController::run_ladder(const std::string *only_device, cons
         result.kind != SafeStateKind::None && !result.actions.empty() &&
         std::all_of(result.actions.begin(), result.actions.end(), [](const CallOutcome &a) { return a.success; });
     return result;
+}
+
+void SafeStateController::run_fault_hooks(automation::RuntimeMode pressed_in,
+                                          std::vector<automation::FailedHookCall> &failed) {
+    using automation::RuntimeMode;
+    std::optional<provider::MakingSafe::Scope> making_safe;
+    if (provider_turns_ != nullptr) {
+        making_safe.emplace(provider_turns_->make_safe());
+    }
+    // Whatever its `from`, a hook that matches `to: FAULT` is made. Not so one
+    // for leaving IDLE or MANUAL to any mode: it may switch an output on, so it
+    // is made only where a change to FAULT makes it, or would have but for the
+    // latch. That is one from the mode the stop was pressed in or the mode now,
+    // or one whose hooks the latch cut short.
+    const auto now = mode_manager_->fault_reading();
+    const auto leaves_for_any_mode = [](const runtime::ModeTransitionHookConfig &hook) {
+        return hook.to != "FAULT" && (hook.from == "IDLE" || hook.from == "MANUAL");
+    };
+    const auto left_for_fault = [&](RuntimeMode from, bool after) {
+        const auto mode = automation::ModeManager::FaultEntries::index(from);
+        return pressed_in == from || now.mode == from ||
+               now.entries.committed.at(mode) > entries_at_latch_.committed.at(mode) ||
+               (after && entries_at_latch_.in_after_callbacks.at(mode) > 0);
+    };
+    bool matched = false;
+    const auto not_driven = [&failed](CallOutcome outcome) {
+        LOG_WARN("[SafeState] E-stop did not drive " << outcome.device_handle << "/" << outcome.function << ": "
+                                                     << outcome.error);
+        try {
+            failed.push_back({std::move(outcome.device_handle), std::move(outcome.function), std::move(outcome.error),
+                              outcome.cause, outcome.may_have_run});
+        } catch (const std::exception &) {
+            return;  // out of memory: the list is one short, and the calls after it are still made
+        }
+    };
+    if (transition_hooks_ != nullptr) {
+        for (const auto *group : {&transition_hooks_->before_transition, &transition_hooks_->after_transition}) {
+            for (const auto &hook : *group) {
+                // FAULT is never entered from FAULT: such a hook is for leaving it.
+                if (hook.from == "FAULT" || !automation::mode_filter_matches(hook.to, RuntimeMode::FAULT)) {
+                    continue;
+                }
+                const bool after = group == &transition_hooks_->after_transition;
+                const bool limited = leaves_for_any_mode(hook);
+                const RuntimeMode from = hook.from == "IDLE" ? RuntimeMode::IDLE : RuntimeMode::MANUAL;
+                // The IDLE gate refuses the calls of a hook before a change out of IDLE.
+                if (limited && (!left_for_fault(from, after) || (!after && from == RuntimeMode::IDLE))) {
+                    continue;
+                }
+                for (const auto &call : hook.calls) {
+                    matched = true;
+                    auto outcome = made_or_failed(call.device_handle, function_of(call), [&] {
+                        if (limited) {
+                            // In the mode a change to FAULT makes this call in.
+                            const std::string mode = after ? "FAULT" : hook.from;
+                            const auto inventory = registry_.inventory();
+                            const auto *spec = declared_function(*inventory, call);
+                            if (const auto modes = spec != nullptr ? CallRouter::modes_excluding(*spec, mode)
+                                                                   : std::optional<std::string>{}) {
+                                return CallOutcome{
+                                    call.device_handle,
+                                    spec->function_name,
+                                    false,
+                                    std::format("not called: allowed only in {}, and this hook runs in {}", *modes,
+                                                mode),
+                                    FailureCause::Run,
+                                    false};
+                            }
+                        }
+                        return run_call(call, true);
+                    });
+                    if (outcome.success) {
+                        LOG_INFO("[SafeState] E-stop drove " << outcome.device_handle << "/" << outcome.function
+                                                             << " (-> FAULT hook)");
+                        continue;
+                    }
+                    not_driven(std::move(outcome));
+                }
+            }
+        }
+    }
+    if (!matched) {
+        LOG_WARN("[SafeState] E-stop drove nothing: its plan drives no actuating output, and no -> FAULT hook matches "
+                 << automation::mode_to_string(pressed_in));
+    }
 }
 
 EstopResult SafeStateController::reassert_for(const std::string &device_handle) { return run_ladder(&device_handle); }
@@ -578,6 +732,17 @@ StartupSafeStateReport SafeStateController::startup_report() const {
     return report;
 }
 
+automation::RuntimeMode SafeStateController::read_mode_before_latch() {
+    if (mode_manager_ == nullptr) {
+        return automation::RuntimeMode::MANUAL;  // no hooks to match
+    }
+    const auto reading = mode_manager_->fault_reading();
+    if (!latched_.load(std::memory_order_acquire)) {
+        entries_at_latch_ = reading.entries;
+    }
+    return reading.mode;
+}
+
 EstopResult SafeStateController::trigger(const std::string &reason) {
     // The mutex is held across the whole ladder so a trigger is atomic with
     // respect to clear() and concurrent triggers. Consequence: capability()
@@ -586,51 +751,70 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // safety stop; is_engaged() stays lock-free so the CallRouter latch check is
     // never blocked.
     std::lock_guard<std::mutex> lock(mutex_);
+    const auto pressed_in = read_mode_before_latch();
     latched_.store(true);
     ++stops_;
     latched_at_ms_ = now_epoch_ms();
     reset_restored_reason();
-    LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
-    // On disk before the ladder runs, so a crash or restart mid-ladder still
-    // comes back latched (#482).
-    if (latch_store_ != nullptr) {
-        std::string error;
-        bool saved = false;
-        latch_writer_.submit([&] { saved = latch_store_->save(*latched_at_ms_, reason, error); }).get();
-        if (!saved) {
-            LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
-        } else {
-            found_only_ = false;
+    // From here on, whatever throws, the steps after it run and FAULT is entered:
+    // the latch refuses the tree's calls, which would otherwise stay in AUTO.
+    stop_step("saving the latch, which a restart may then lose,", [&] {
+        LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
+        // On disk before the ladder runs, so a crash or restart mid-ladder still
+        // comes back latched (#482).
+        if (latch_store_ != nullptr) {
+            std::string error;
+            bool saved = false;
+            latch_writer_.submit([&] { saved = latch_store_->save(*latched_at_ms_, reason, error); }).get();
+            if (!saved) {
+                LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
+            } else {
+                found_only_ = false;
+            }
         }
-    }
+    });
 
-    EstopResult result = run_ladder(nullptr, nullptr, true, true);
+    EstopResult result;
+    if (!stop_step("the ladder", [&] { result = run_ladder(nullptr, nullptr, true, true); })) {
+        // No plan could be worked out, and nothing was sent: once there is one,
+        // each of its steps is guarded. The FAULT hooks are what is left.
+        const auto &declared = safety_.safe_state;
+        result.kind = !declared.hooks.empty()       ? SafeStateKind::Hooks
+                      : !declared.setpoints.empty() ? SafeStateKind::Setpoints
+                      : declared.zero_is_safe       ? SafeStateKind::Zero
+                                                    : SafeStateKind::None;
+        result.no_plan = true;
+        result.drives_no_output = true;
+    }
 
     // A skipped zero-rung call never reaches the CallRouter, so this is the
     // only place it is reported. Same shape as the re-assert path's warning.
-    for (const auto &action : result.actions) {
-        if (!action.success) {
-            LOG_WARN("[SafeState] E-stop did not drive " << action.device_handle << "/" << action.function << ": "
-                                                         << action.error);
+    stop_step("the ladder's log", [&] {
+        for (const auto &action : result.actions) {
+            if (!action.success) {
+                LOG_WARN("[SafeState] E-stop did not drive " << action.device_handle << "/" << action.function << ": "
+                                                             << action.error);
+            }
         }
-    }
+    });
 
     // On an automation machine, also drive FAULT: any->FAULT is always valid and
     // cannot be vetoed, so it stops the behavior tree and routes the operator to
     // the FAULT->MANUAL recovery path. While the plan drives an output, actuating
     // FAULT-entry hooks are refused by the latch: the plan above is the single
     // safe-state authority. When it drives none (nothing declared, or nothing
-    // declared dispatches), nothing else drives those actuators, so this FAULT
-    // entry's hooks are let through -- on this thread, for this set_mode only
-    // (#251). safe_state_achieved stays false: the plan drove nothing.
+    // declared dispatches), nothing else drives those actuators, so those hooks
+    // are the plan and their calls are made here (#251), whatever the mode: in
+    // FAULT the entry below runs no hooks, and the latch may have cut short those
+    // of the change that got there first (#1195). FAULT comes last, as after the
+    // ladder, so a change out of it meanwhile does not outlive the stop.
+    // safe_state_achieved stays false: the declared plan drove nothing.
     if (mode_manager_ != nullptr) {
         result.fault_requested = true;
         std::string err;
-        const bool admit_hooks = result.drives_no_output;
-        if (admit_hooks) {
-            LOG_WARN(
-                "[SafeState] E-stop plan drives no actuating output; running the -> FAULT mode-transition hooks "
-                "this FAULT entry fires");
+        const bool hooks_are_the_plan = result.drives_no_output;
+        if (hooks_are_the_plan) {
+            stop_step("the FAULT hooks", [&] { run_fault_hooks(pressed_in, result.failed_hook_calls); });
         }
         // Withdrawn however set_mode returns, so neither mark outlives it.
         struct ThreadMark {
@@ -644,11 +828,9 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
             ThreadMark &operator=(const ThreadMark &) = delete;
             ~ThreadMark() { thread.store(std::thread::id{}, std::memory_order_release); }
         };
-        const ThreadMark admission(fault_entry_hook_thread_, admit_hooks);
+        const ThreadMark ran(fault_hooks_run_thread_, hooks_are_the_plan);
         const ThreadMark entering(fault_entry_thread_, true);
-        // Hooks the latch holds here are left out: the plan drives the outputs.
-        result.fault_ok = mode_manager_->set_mode(automation::RuntimeMode::FAULT, err,
-                                                  admit_hooks ? &result.failed_hook_calls : nullptr);
+        result.fault_ok = mode_manager_->set_mode(automation::RuntimeMode::FAULT, err);
         if (!result.fault_ok) {
             LOG_WARN("[SafeState] Could not drive FAULT on e-stop: " << err);
         }
@@ -746,6 +928,7 @@ void SafeStateController::set_unreachable_probe(std::function<bool(const std::st
 void SafeStateController::hold(const std::string &reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        (void)read_mode_before_latch();
         const bool latched = latched_.load(std::memory_order_acquire);
         const bool found = latched && found_only_;
         // restored_reason_ goes with this project's first stop, while

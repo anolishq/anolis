@@ -74,7 +74,8 @@ automation:
   If one is still on, or the device shows no reading, cut its power. The software stop
   makes the same calls and says when they failed with `safe_state_achieved: false`.
 - **`from: MANUAL`** makes every run start from a known state: open mode, both relays
-  off. It also runs on the way from `MANUAL` to `IDLE` and `FAULT`.
+  off. It also runs on the way from `MANUAL` to `IDLE` and `FAULT`, so its calls must
+  only turn things off. A call that switches something on needs `to: AUTO`.
 - **The `safety` block** is what the software stop uses. The hooks do not replace it,
   and it [does not replace them](automation.md#runtime-parameters).
 

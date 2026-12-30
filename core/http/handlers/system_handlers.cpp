@@ -316,8 +316,8 @@ void HttpServer::handle_post_estop(const httplib::Request &req, httplib::Respons
                                {"actions", encode_actions(result.actions)},
                                {"safe_state_achieved", result.safe_state_achieved},
                                {"failed_actions", encode_failed_hook_calls(result.failed_hook_calls)}};
-    if (result.kind == control::SafeStateKind::None) {
-        response["warning"] = "No software safe-state declared; the hardware e-stop is the only safe-state path";
+    if (const auto warning = control::warning_for(result)) {
+        response["warning"] = *warning;
     }
     if (result.fault_requested) {
         response["fault_engaged"] = result.fault_ok;

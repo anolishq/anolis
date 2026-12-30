@@ -51,18 +51,18 @@ struct CallRequest {
     // than `is_automated`, which mode-transition hooks also set: the device-loss
     // latch must block the tree without blocking the hooks that re-arm it (#285).
     bool is_behavior_tree = false;
-    // true only for e-stop safe-state actions. Bypasses IDLE/AUTO gating and the
+    // true only for e-stop safe-state actions, the FAULT hooks a software stop
+    // makes itself included (#1195). Bypasses IDLE/AUTO gating and the
     // actuation latch so the safe-state ladder can still drive actuators while
-    // the latch blocks every other actuating call. Never set from an HTTP call.
+    // the latch blocks every other actuating call. Never stale (see StopMark).
+    // Never set from an HTTP call.
     bool safe_state = false;
-    // True for a mode-transition hook call on an entry into FAULT. Passes the
-    // e-stop latch only when the latch admits it (see
-    // IActuationLatch::admits_fault_entry_hooks); every other gate still
-    // applies. Never set from an HTTP call.
+    // True for a mode-transition hook call on an entry into FAULT. The e-stop
+    // latch refuses it like any other call; the runtime then notes it as not
+    // made (#648). Never set from an HTTP call.
     bool fault_entry_hook = false;
-    // True only for a software stop's own calls, and the FAULT-entry hooks it
-    // admits: they go ahead of every other request that waits for the provider
-    // (#986). Narrower than `safe_state`, which the startup safe state and
+    // True only for a software stop's own calls: they go ahead of every other
+    // request that waits for the provider (#986). Narrower than `safe_state`, which the startup safe state and
     // re-asserts also set. Never set from an HTTP call.
     bool stop = false;
     // Set on a hook call of an ordinary transition that moves toward
@@ -94,8 +94,9 @@ struct CallResult {
     // before that, by resolution, argument validation or gating (#616).
     bool dispatched = false;
     // True for a behaviour-tree call refused because AUTO has ended or is
-    // ending (#762). It says nothing about the device, so automation does not
-    // count it as a failed call.
+    // ending (#762), or because of a stop: its latch holds, or the call is from
+    // before it. It says nothing about the device, so automation does not count
+    // it as a failed call.
     bool automation_stopped = false;
     // The provider's generation the call was checked against (#1131).
     std::uint64_t checked_generation = 0;
@@ -141,8 +142,7 @@ public:
      * @brief Attach the e-stop actuation latch consulted before actuating calls.
      *
      * While the latch is engaged, actuating calls (fail-closed on unclassified
-     * functions) are refused unless the request carries `safe_state`, or
-     * carries `fault_entry_hook` while the latch admits FAULT-entry hooks.
+     * functions) are refused unless the request carries `safe_state`.
      */
     void set_actuation_latch(const IActuationLatch *latch);
 

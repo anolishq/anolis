@@ -677,6 +677,32 @@ TEST_F(FaultHookCoverageTest, HooksCoveringEveryOutputReportNothing) {
     EXPECT_TRUE(runtime::fault_hook_uncovered_functions(*registry, *call_router, automation).empty());
 }
 
+// A software stop can make both, and the last one decides (#1195).
+TEST_F(FaultHookCoverageTest, TwoFromFiltersThatContradictEachOtherAreNamed) {
+    RegisterTwoActuators();
+    const auto add = [this](const char* from, const char* to, int level, bool by_id = false) {
+        auto hook = make_hook(to, from);
+        hook.calls[0].args = {{"level", int64_t{level}}};
+        if (by_id) {
+            hook.calls[0].function_name.clear();
+            hook.calls[0].function_id = 1;
+        }
+        automation.mode_transition_hooks.after_transition.push_back(hook);
+    };
+    const auto named = [this] { return runtime::contradicting_fault_hooks(*registry->inventory(), automation); };
+    add("AUTO", "FAULT", 0);
+    add("MANUAL", "FAULT", 0);
+    add("MANUAL", "AUTO", 2);  // not to FAULT
+    add("FAULT", "", 3);       // for leaving FAULT
+    EXPECT_TRUE(named().empty());
+    add("IDLE", "", 1, true);
+    add("IDLE", "FAULT", 5);  // no line against the hook with the same `from`
+    EXPECT_EQ(named(), (std::vector<std::string>{"sim0/dev0/set_output (from: AUTO, then from: IDLE)",
+                                                 "sim0/dev0/set_output (from: MANUAL, then from: IDLE)",
+                                                 "sim0/dev0/set_output (from: AUTO, then from: IDLE)",
+                                                 "sim0/dev0/set_output (from: MANUAL, then from: IDLE)"}));
+}
+
 TEST_F(FaultHookCoverageTest, NothingReportedWhenAutomationDisabled) {
     RegisterTwoActuators();
     automation.mode_transition_hooks.before_transition.push_back(make_fault_hook());

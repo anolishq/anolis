@@ -376,8 +376,9 @@ BT::NodeStatus CallDeviceNode::tick() {
     setOutput("success", result.success);
     setOutput("error", result.error_message);
 
-    // A call refused because AUTO is ending says nothing about the device, and
-    // counting it could turn a routine AUTO -> MANUAL into a FAULT (#762).
+    // A call refused because AUTO is ending, or because of a stop (#1195), says
+    // nothing about the device, and counting it could turn a routine
+    // AUTO -> MANUAL into a FAULT (#762).
     if (result.automation_stopped) {
         if (services->on_automation_stopped) {
             services->on_automation_stopped();

@@ -39,6 +39,10 @@ std::optional<RuntimeMode> string_to_mode(const std::string &str) {
     return std::nullopt;  // Strict validation - no silent defaults
 }
 
+bool mode_filter_matches(const std::string &filter, RuntimeMode mode) {
+    return filter.empty() || filter == "*" || filter == mode_to_string(mode);
+}
+
 ModeManager::ModeManager(RuntimeMode initial_mode)
     : current_mode_(initial_mode), auto_entries_(initial_mode == RuntimeMode::AUTO ? 1 : 0) {
     LOG_INFO("[ModeManager] Initialized in " << mode_to_string(initial_mode) << " mode");
@@ -47,6 +51,11 @@ ModeManager::ModeManager(RuntimeMode initial_mode)
 RuntimeMode ModeManager::current_mode() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return current_mode_;
+}
+
+ModeManager::FaultReading ModeManager::fault_reading() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return {current_mode_, fault_entries_};
 }
 
 std::uint64_t ModeManager::auto_entries() const {
@@ -128,19 +137,28 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
         }
     } pending{*this};
 
-    // Marks a committed transition out of AUTO as still in progress until its
-    // after-callbacks have returned (#776).
+    // Marks a committed transition out of AUTO (#776), or into FAULT (#1195), as
+    // still in progress until its after-callbacks have returned.
     struct AfterCallbacks {
         ModeManager &manager;
-        bool counted = false;
-        void begin_locked(bool leaving_auto) {
-            counted = leaving_auto;
-            manager.leave_auto_after_callbacks_running_ += counted ? 1 : 0;
+        bool leaving_auto = false;
+        int *entering_fault = nullptr;
+        void begin_locked(RuntimeMode from, RuntimeMode to) {
+            leaving_auto = from == RuntimeMode::AUTO;
+            manager.leave_auto_after_callbacks_running_ += leaving_auto ? 1 : 0;
+            if (to == RuntimeMode::FAULT) {
+                ++manager.fault_entries_.committed.at(FaultEntries::index(from));
+                entering_fault = &manager.fault_entries_.in_after_callbacks.at(FaultEntries::index(from));
+                ++*entering_fault;
+            }
         }
         ~AfterCallbacks() {
-            if (counted) {
+            if (leaving_auto || entering_fault != nullptr) {
                 std::lock_guard<std::mutex> lock(manager.mutex_);
-                --manager.leave_auto_after_callbacks_running_;
+                manager.leave_auto_after_callbacks_running_ -= leaving_auto ? 1 : 0;
+                if (entering_fault != nullptr) {
+                    --*entering_fault;
+                }
             }
         }
     } after_callbacks{*this};
@@ -337,7 +355,7 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
         current_mode_ = new_mode;
         auto_entries_ += new_mode == RuntimeMode::AUTO ? 1 : 0;
         pending.end_locked();
-        after_callbacks.begin_locked(previous_mode == RuntimeMode::AUTO);
+        after_callbacks.begin_locked(previous_mode, new_mode);
         for (const auto &listener : commit_listeners_) {
             try {
                 listener(previous_mode, new_mode);

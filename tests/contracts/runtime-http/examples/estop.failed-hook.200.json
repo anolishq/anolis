@@ -17,6 +17,6 @@
       "may_have_run": true
     }
   ],
-  "warning": "No software safe-state declared; the hardware e-stop is the only safe-state path",
+  "warning": "No software safe state is declared. This stop made only the calls of the FAULT hooks, if there are any, and does not know whether they make the machine safe. Check the outputs, or use the hardware e-stop",
   "fault_engaged": true
 }

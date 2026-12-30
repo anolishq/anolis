@@ -54,7 +54,8 @@ struct BTServiceContext {
     /// have failed too often in a row, and the node throws it so the
     /// engine-fault path enters FAULT (#678).
     std::function<std::string(const DeviceCallOutcome&)> on_call_result;
-    /// Told that a call was refused because AUTO has ended or is ending (#762).
+    /// Told that a call was refused because AUTO has ended or is ending (#762),
+    /// or because of a stop, which ends it too (#1195).
     std::function<void()> on_automation_stopped;
     /// The time the scheduling nodes read, in milliseconds. A test sets its own.
     std::function<int64_t()> now_ms = steady_now_ms;
