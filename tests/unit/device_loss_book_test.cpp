@@ -95,10 +95,68 @@ TEST(DeviceLossBookTest, ARearmKeepsADeviceThatHasNotComeBack) {
     book.read_failed("p0/answered", Status::Unavailable, false);
     book.read_succeeded("p0/answered");
     book.read_failed("p0/answered", Status::Internal, false);
+    while (const auto handle = book.take_due()) {  // their re-asserts run (D9)
+        book.finished(*handle);
+    }
 
     EXPECT_EQ(book.rearm(), (std::vector<std::string>{"p0/answered", "p0/back"})) << "sorted";
     EXPECT_TRUE(book.is_latched(kDev));
     EXPECT_EQ(book.latched(), std::vector<std::string>{kDev});
+}
+
+// D9: a device whose re-assert is due or running holds AUTO back, and a
+// re-arm does not release it; one lost at the transport again does not hold
+// AUTO back, and stays latched.
+TEST(DeviceLossBookTest, AReassertDueOrRunningHoldsAutoBackAndIsNotReleased) {
+    DeviceLossBook book;
+    book.initialize({kDev, "p0/running", "p0/lost-again", "p0/done"});
+    for (const auto &handle : std::vector<std::string>{kDev, "p0/running", "p0/lost-again", "p0/done"}) {
+        book.read_failed(handle, Status::Unavailable, false);
+        book.read_succeeded(handle);
+    }
+    EXPECT_EQ(book.take_due(), kDev);
+    book.finished(kDev);
+    EXPECT_EQ(book.take_due(), "p0/running");
+    book.read_failed("p0/lost-again", Status::Unavailable, false);
+    // kDev has run and p0/running is running; p0/lost-again and p0/done are due.
+    EXPECT_EQ(book.holding_auto_back(), (std::vector<std::string>{"p0/done", "p0/running"}))
+        << "the device lost again does not hold AUTO back";
+
+    EXPECT_EQ(book.rearm(), std::vector<std::string>{kDev}) << "only the device whose re-assert finished";
+    EXPECT_TRUE(book.is_latched("p0/running"));
+    EXPECT_TRUE(book.is_latched("p0/done"));
+    EXPECT_TRUE(book.is_latched("p0/lost-again"));
+
+    book.finished("p0/running");
+    EXPECT_EQ(book.take_due(), "p0/lost-again");
+    book.finished("p0/lost-again");
+    EXPECT_EQ(book.take_due(), "p0/done");
+    book.finished("p0/done");
+    EXPECT_TRUE(book.holding_auto_back().empty());
+    EXPECT_EQ(book.rearm(), (std::vector<std::string>{"p0/done", "p0/running"}))
+        << "released once their re-asserts finished; the device lost again stays latched";
+    EXPECT_TRUE(book.is_latched("p0/lost-again"));
+}
+
+// D9: a loss the device answered, while its re-assert is due, does not latch
+// it again and does not end the re-assert: it still holds AUTO back, and the
+// re-arm keeps it until the re-assert has run.
+TEST(DeviceLossBookTest, ALossTheDeviceAnsweredStillHoldsAutoBack) {
+    DeviceLossBook book;
+    book.initialize({kDev});
+    book.read_failed(kDev, Status::Unavailable, false);
+    book.read_succeeded(kDev);
+    book.read_failed(kDev, Status::Internal, false);
+
+    EXPECT_FALSE(book.is_transport_lost(kDev));
+    EXPECT_EQ(book.holding_auto_back(), std::vector<std::string>{kDev});
+    EXPECT_TRUE(book.rearm().empty());
+    EXPECT_TRUE(book.is_latched(kDev));
+
+    EXPECT_EQ(book.take_due(), kDev);
+    book.finished(kDev);
+    EXPECT_TRUE(book.holding_auto_back().empty());
+    EXPECT_EQ(book.rearm(), std::vector<std::string>{kDev});
 }
 
 // Without automation a return releases the device (#565).

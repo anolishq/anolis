@@ -100,6 +100,13 @@ commit messages only.
 
 ### Changed
 
+- An operator's `MANUAL -> AUTO` is refused while a device that came back from a
+  transport loss is having its safe state re-asserted, until those calls have
+  finished, whether or not they succeeded (kernel RFC D9, #1165). The refusal
+  names the devices. It is judged when AUTO is asked for and again when it
+  commits, and the re-arm after the commit releases no device whose re-assert is
+  still due or running: that device stays latched until AUTO is entered again. A
+  device lost at the transport again does not hold AUTO back; it stays latched.
 - A provider that does not answer one request in time keeps its session (#986).
   That request fails as `DEADLINE_EXCEEDED`, and the next ones are sent. Only
   when 3 reads and calls in a row go without an answer, or 3 reads or 3 calls in

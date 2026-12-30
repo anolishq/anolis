@@ -4,7 +4,8 @@
 (* state re-asserted in the anolis runtime (#794): the state cache's reads *)
 (* deciding reachability edges, their delivery to the device-loss latch,   *)
 (* the re-assert worker, a provider restart that drops and re-adds the     *)
-(* device, and an operator's MANUAL -> AUTO re-arm.                        *)
+(* device, and an operator's MANUAL -> AUTO: its request, its commit and   *)
+(* the re-arm after it.                                                    *)
 (*                                                                         *)
 (* It is a model of a design, not of the code, and a passing check says    *)
 (* nothing about the C++. See README.md for what is and is not modelled.   *)
@@ -42,11 +43,20 @@ VARIABLES
     owed,          \* history: the device came back from a transport loss and no
                    \* re-assert has started since
     droppedDark,   \* history: a restart dropped the device while it was not answering
-    treeToLatched  \* history: the tree sent a call to the device while latched
+    treeToLatched, \* history: the tree sent a call to the device while latched
+    phase,         \* the operator's MANUAL -> AUTO: "manual", "requested",
+                   \* "committed" (AUTO written, the re-arm not yet run) or "auto"
+    autoWhileDue,  \* history: AUTO was committed while the device's re-assert was
+                   \* due or running, and it had not been lost at the transport again
+    releasedWhileDue  \* history: a re-arm released the device while its
+                      \* re-assert was due or running
 
 vars == <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
           pending, lastDecided, latched, applied, queued, running, darkT, owed,
-          droppedDark, treeToLatched>>
+          droppedDark, treeToLatched, phase, autoWhileDue, releasedWhileDue>>
+
+\* The variables an action outside MANUAL -> AUTO leaves alone.
+autoVars == <<phase, autoWhileDue, releasedWhileDue>>
 
 -----------------------------------------------------------------------------
 (* The guards under test. Each is replaced in a regression configuration   *)
@@ -104,6 +114,20 @@ ReturnReleases == Release = "return"
 \* A return that leaves the device latched.
 ReturnKeepsLatch == FALSE
 
+\* A device whose re-assert is due or running holds AUTO back (D9), unless it
+\* has been lost at the transport again: it stays latched then, so the tree
+\* cannot drive it.
+ReassertDue == queued \/ running
+TransportLostAgain == latched /\ ~applied.r /\ applied.t
+AutoMayEnter == ~(ReassertDue /\ ~TransportLostAgain)
+\* Before D9: AUTO is entered whatever is due.
+AutoEntersRegardless == TRUE
+
+\* The re-arm releases no device whose re-assert is due or running (D9).
+ReleaseWaitsForReassert == ~ReassertDue
+\* Before D9: the re-arm releases it anyway.
+ReleaseIgnoresReassert == TRUE
+
 \* The router refuses the tree's call to a latched device (#285).
 TreeMayDispatch == ~latched
 \* Without that refusal.
@@ -120,6 +144,8 @@ TypeOK ==
     /\ latched \in BOOLEAN /\ queued \in BOOLEAN /\ running \in BOOLEAN
     /\ darkT \in BOOLEAN /\ owed \in BOOLEAN /\ droppedDark \in BOOLEAN
     /\ treeToLatched \in BOOLEAN
+    /\ phase \in {"manual", "requested", "committed", "auto"}
+    /\ autoWhileDue \in BOOLEAN /\ releasedWhileDue \in BOOLEAN
 
 Init ==
     /\ reads = 0 /\ present = TRUE /\ dropsLeft = 1
@@ -128,6 +154,7 @@ Init ==
     /\ latched = FALSE /\ applied = Never
     /\ queued = FALSE /\ running = FALSE
     /\ darkT = FALSE /\ owed = FALSE /\ droppedDark = FALSE /\ treeToLatched = FALSE
+    /\ phase = "manual" /\ autoWhileDue = FALSE /\ releasedWhileDue = FALSE
 
 \* Decide an edge: numbered under the cache's lock, delivered later.
 Decide(r, t) ==
@@ -160,6 +187,7 @@ Read(o) ==
             /\ UNCHANGED <<owed, droppedDark>>
     /\ UNCHANGED <<present, dropsLeft, departed, latched, applied, queued,
                    running, treeToLatched>>
+    /\ UNCHANGED autoVars
 
 \* A restart that no longer lists the device (#801, #424).
 Drop ==
@@ -175,6 +203,7 @@ Drop ==
     /\ darkT' = (darkT \/ DropSendsLoss)
     /\ UNCHANGED <<reads, avail, lossRep, lossT, latched, applied, queued,
                    running, owed, treeToLatched>>
+    /\ UNCHANGED autoVars
 
 \* A later restart that lists it again.
 ReAdd ==
@@ -186,6 +215,7 @@ ReAdd ==
     /\ departed' = NoRecord
     /\ UNCHANGED <<reads, dropsLeft, seq, pending, lastDecided, latched, applied,
                    queued, running, darkT, owed, droppedDark, treeToLatched>>
+    /\ UNCHANGED autoVars
 
 \* The latch applies one edge (DeviceLossLatch::apply_reachability_edge until
 \* #1165, DeviceLossBook since).
@@ -216,6 +246,7 @@ Deliver ==
         /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed,
                        seq, lastDecided, running, darkT, owed, droppedDark,
                        treeToLatched>>
+        /\ UNCHANGED autoVars
 
 \* The re-asserts (ReissueWorker until #1165, state::run_reasserts since): one at a
 \* time, in order.
@@ -225,6 +256,7 @@ StartReassert ==
     /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
                    pending, lastDecided, latched, applied, darkT, droppedDark,
                    treeToLatched>>
+    /\ UNCHANGED autoVars
 
 FinishReassert ==
     /\ running
@@ -232,14 +264,51 @@ FinishReassert ==
     /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
                    pending, lastDecided, latched, applied, queued, darkT, owed,
                    droppedDark, treeToLatched>>
+    /\ UNCHANGED autoVars
 
-\* An operator's MANUAL -> AUTO, at any moment. Without automation there is
-\* no AUTO to enter, and it changes nothing.
-Rearm ==
-    /\ latched' = IF Release = "auto" /\ latched /\ RearmReleases THEN FALSE ELSE latched
-    /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
-                   pending, lastDecided, applied, queued, running, darkT, owed,
-                   droppedDark, treeToLatched>>
+\* An operator's MANUAL -> AUTO, in three steps with anything between them:
+\* the request, judged by the gate; the commit, judged again under the mode
+\* lock, where AUTO is written; and the re-arm, which runs after the commit
+\* outside that lock. Without automation there is no AUTO to enter, and none
+\* of these changes anything.
+NothingButAuto == UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT,
+                              departed, seq, pending, lastDecided, applied, queued,
+                              running, darkT, owed, droppedDark, treeToLatched>>
+
+RequestAuto ==
+    /\ IF Release = "auto" /\ phase = "manual" /\ AutoMayEnter
+       THEN phase' = "requested" ELSE UNCHANGED phase
+    /\ UNCHANGED <<latched, autoWhileDue, releasedWhileDue>>
+    /\ NothingButAuto
+
+CommitAuto ==
+    /\ Release = "auto" => phase = "requested"
+    /\ IF Release = "auto"
+       THEN IF AutoMayEnter
+            THEN /\ phase' = "committed"
+                 /\ autoWhileDue' = (autoWhileDue \/ (ReassertDue /\ ~TransportLostAgain))
+            ELSE phase' = "manual" /\ UNCHANGED autoWhileDue
+       ELSE UNCHANGED <<phase, autoWhileDue>>
+    /\ UNCHANGED <<latched, releasedWhileDue>>
+    /\ NothingButAuto
+
+ReleaseAuto ==
+    /\ Release = "auto" => phase = "committed"
+    /\ IF Release = "auto"
+       THEN LET release == latched /\ RearmReleases /\ ReleaseWaitsForReassert IN
+            /\ phase' = "auto"
+            /\ latched' = (latched /\ ~release)
+            /\ releasedWhileDue' = (releasedWhileDue \/ (release /\ ReassertDue))
+       ELSE UNCHANGED <<phase, latched, releasedWhileDue>>
+    /\ UNCHANGED autoWhileDue
+    /\ NothingButAuto
+
+\* The operator leaves AUTO, to enter it again later.
+LeaveAuto ==
+    /\ Release = "auto" => phase = "auto"
+    /\ IF Release = "auto" THEN phase' = "manual" ELSE UNCHANGED phase
+    /\ UNCHANGED <<latched, autoWhileDue, releasedWhileDue>>
+    /\ NothingButAuto
 
 \* The tree sends a call to the device, if the router lets it.
 TreeCall ==
@@ -248,12 +317,13 @@ TreeCall ==
     /\ UNCHANGED <<reads, present, dropsLeft, avail, lossRep, lossT, departed, seq,
                    pending, lastDecided, latched, applied, queued, running, darkT,
                    owed, droppedDark>>
+    /\ UNCHANGED autoVars
 
 Next ==
     \/ \E o \in Outcomes : Read(o)
     \/ Drop \/ ReAdd \/ Deliver
     \/ StartReassert \/ FinishReassert
-    \/ Rearm \/ TreeCall
+    \/ RequestAuto \/ CommitAuto \/ ReleaseAuto \/ LeaveAuto \/ TreeCall
 
 Spec == Init /\ [][Next]_vars
 
@@ -296,8 +366,21 @@ NoTreeCallToLatched == ~treeToLatched
 \* 5. A device a restart drops while it is not answering is latched (#801).
 DroppedDarkLatched == (AtRest /\ droppedDark) => latched
 
+\* D9. AUTO is not committed while a device that came back has its re-assert
+\*    due or running, unless it has been lost at the transport again...
+NoAutoWhileReassertDue == ~autoWhileDue
+\*    ...and the re-arm after the commit releases no device whose re-assert is
+\*    due or running: one that came back between the commit and the re-arm
+\*    stays latched until the operator enters AUTO again.
+NoReleaseWhileReassertDue == ~releasedWhileDue
+\*    Both hold by how the gate and the re-arm are written; stated over the
+\*    state instead: with automation, a device whose re-assert is due or
+\*    running is latched, so the tree cannot drive it before the re-assert.
+LatchedWhileReassertDue == (Release = "auto" /\ ReassertDue) => latched
+
 \* Reachability witnesses: each must fail, or the model is vacuous.
 NeverLatched == ~latched
 NeverReasserted == ~running
 NeverDropped == present
+NeverInAuto == phase # "auto"
 =============================================================================

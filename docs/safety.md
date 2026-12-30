@@ -117,7 +117,11 @@ can hurt someone or destroy a batch.
   removed from the inventory, stays latched until the runtime restarts. When it
   answers again, the software safe state's
   calls for it are re-run (under `none` that does nothing), and
-  `GET /v0/runtime/status` lists it under `device_loss_latched`. The latch does
+  `GET /v0/runtime/status` lists it under `device_loss_latched`. Until those calls
+  have finished, whether or not they succeeded, an operator's entry to AUTO is
+  refused, naming the device, and a re-arm does not release it (kernel RFC D9).
+  A device lost at the transport again does not hold AUTO back: it stays latched.
+  The latch does
   not hold manual calls or mode-transition hooks. Without automation there is
   no tree to hold, and a successful read releases the device (#565). The runtime tells a stop
   from a fault only for a stop it observes (see the stop chain below).

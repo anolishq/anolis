@@ -19,6 +19,7 @@
 #include "control/call_router.hpp"
 #include "control/i_actuation_latch.hpp"
 #include "control/mode_manager.hpp"
+#include "state/device_loss_book.hpp"
 
 namespace anolis {
 
@@ -205,6 +206,20 @@ void install_estop_auto_gate(automation::ModeManager &mode_manager, const contro
  * `latch` must outlive `mode_manager`.
  */
 void install_stale_request_gate(automation::ModeManager &mode_manager, const control::IActuationLatch &latch);
+
+/**
+ * @brief Refuse AUTO while a device that came back has its safe state
+ *        re-asserted (kernel RFC D9, #1165).
+ *
+ * The refusal names every device `book.holding_auto_back()` names: each whose
+ * re-assert is due or running, unless it was lost at the transport again.
+ * Registered as the gates above are, so a device that comes back while the
+ * transition's hooks run still keeps AUTO from committing. The book's lock is
+ * a leaf, so the guard adds nothing to the lock order.
+ *
+ * `book` must outlive `mode_manager`.
+ */
+void install_device_loss_auto_gate(automation::ModeManager &mode_manager, const state::DeviceLossBook &book);
 
 /**
  * @brief Re-enforce the refuse-hookless gate while already in AUTO (#233).

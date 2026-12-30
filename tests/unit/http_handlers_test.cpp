@@ -2119,6 +2119,9 @@ TEST_F(HttpRuntimeStatusLatchTest, ClearsAfterRelease) {
     ASSERT_EQ(1u, get_status()["device_loss_latched"].size());
 
     latch->read_succeeded("bread0/dcmt0");
+    while (const auto handle = latch->take_due()) {  // its re-assert runs (D9)
+        latch->finished(*handle);
+    }
     latch->rearm();
 
     EXPECT_TRUE(get_status()["device_loss_latched"].empty());

@@ -247,6 +247,30 @@ void install_estop_auto_gate(automation::ModeManager &mode_manager, const contro
     mode_manager.add_commit_guard(check);
 }
 
+void install_device_loss_auto_gate(automation::ModeManager &mode_manager, const state::DeviceLossBook &book) {
+    const auto check = [&book](automation::RuntimeMode /*prev*/, automation::RuntimeMode next,
+                               std::string &veto_reason) {
+        if (next != automation::RuntimeMode::AUTO) {
+            return true;
+        }
+        const auto holding = book.holding_auto_back();
+        if (holding.empty()) {
+            return true;
+        }
+        std::string devices;
+        for (const auto &handle : holding) {
+            devices += (devices.empty() ? "" : ", ") + handle;
+        }
+        veto_reason = std::format(
+            "refusing AUTO: the safe state of {} is being re-asserted after it came back from a loss. Enter AUTO "
+            "once those calls have finished.",
+            devices);
+        return false;
+    };
+    mode_manager.on_before_mode_change(check);
+    mode_manager.add_commit_guard(check);
+}
+
 void install_stale_request_gate(automation::ModeManager &mode_manager, const control::IActuationLatch &latch) {
     const auto check = [&mode_manager, &latch](automation::RuntimeMode prev, automation::RuntimeMode next,
                                                std::string &veto_reason) {

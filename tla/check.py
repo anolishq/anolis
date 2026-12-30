@@ -41,6 +41,9 @@ DEVICE_LOSS_INVARIANTS = (
     "ReturnedReleasedWithoutAutomation",
     "NoTreeCallToLatched",
     "DroppedDarkLatched",
+    "NoAutoWhileReassertDue",
+    "NoReleaseWhileReassertDue",
+    "LatchedWhileReassertDue",
 )
 # Out-of-order delivery breaks ReassertAfterReturn (#1164), and with automation
 # on ReassertAfterLastReturn too, through a re-arm; those passing configurations
@@ -70,13 +73,13 @@ def device_loss_lines(delivery: str, release: str, invariants: tuple[str, ...]) 
 PASSING = {
     "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 1113765),
     "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 1187868),
-    "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 1046),
+    "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 3384),
     "device-loss-inorder-return.cfg": (
         DEVICE_LOSS,
         device_loss_lines("inorder", "return", DEVICE_LOSS_INVARIANTS),
         749,
     ),
-    "device-loss-any-auto.cfg": (DEVICE_LOSS, device_loss_lines("any", "auto", DEVICE_LOSS_ANY_AUTO), 2487),
+    "device-loss-any-auto.cfg": (DEVICE_LOSS, device_loss_lines("any", "auto", DEVICE_LOSS_ANY_AUTO), 8212),
     "device-loss-any-return.cfg": (DEVICE_LOSS, device_loss_lines("any", "return", DEVICE_LOSS_ANY_RETURN), 1789),
 }
 
@@ -107,6 +110,8 @@ MUST_FAIL = {
     "regressions/device-loss-latch-never-engages.cfg": (DEVICE_LOSS, "LatchedAfterTransportLoss"),
     "regressions/device-loss-return-keeps-latch.cfg": (DEVICE_LOSS, "ReturnedReleasedWithoutAutomation"),
     "regressions/device-loss-stale-transport-loss-dropped.cfg": (DEVICE_LOSS, "ReassertAfterLastReturn"),
+    "regressions/device-loss-d9-auto-enters-regardless.cfg": (DEVICE_LOSS, "NoAutoWhileReassertDue"),
+    "regressions/device-loss-d9-release-ignores-reassert.cfg": (DEVICE_LOSS, "NoReleaseWhileReassertDue"),
     "witnesses/fault-from-auto.cfg": (MODE_DISPATCH, "NeverFaultFromAuto"),
     "witnesses/hookless.cfg": (MODE_DISPATCH, "NeverHookless"),
     "witnesses/output-driven.cfg": (MODE_DISPATCH, "NeverDriven"),
@@ -114,6 +119,7 @@ MUST_FAIL = {
     "witnesses/device-loss-dropped.cfg": (DEVICE_LOSS, "NeverDropped"),
     "witnesses/device-loss-latched.cfg": (DEVICE_LOSS, "NeverLatched"),
     "witnesses/device-loss-reasserted.cfg": (DEVICE_LOSS, "NeverReasserted"),
+    "witnesses/device-loss-in-auto.cfg": (DEVICE_LOSS, "NeverInAuto"),
 }
 
 WEAKENING = re.compile(r"\b(ACTION_CONSTRAINTS?|CONSTRAINTS?|CHECK_DEADLOCK)\b")

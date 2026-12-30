@@ -75,11 +75,16 @@ noticed, latched and its safe state re-asserted:
 - a restart that drops the device, sending a transport loss if it was not answering
   (#801), and lists it again with what the cache kept of it (#424)
 - the tree's call, which the router refuses for a latched device (#285)
+- an operator's MANUAL -> AUTO in three steps, with anything between them: the
+  request and the commit, each refused while the device's re-assert is due or
+  running unless it has been lost at the transport again, and the re-arm after
+  the commit, which releases no device whose re-assert is due or running (kernel
+  RFC, D9); then leaving AUTO, to enter it again
 
 The code paths it stands for are `core/state/state_cache.cpp` (`poll_device`,
 `update_device_state`, `rebuild_poll_configs`), `core/state/device_loss_book.cpp`,
 which keeps the latch and the due re-asserts, `state::run_reasserts`, which runs
-them, and the re-arm in `core/runtime/runtime.cpp`.
+them, and the AUTO gate and the re-arm in `core/runtime/runtime.cpp`.
 
 Delivery order is a constant. Since #1165 the cache tells the book each read under
 its own lock, so the code delivers in the order the edges were decided: the
@@ -97,15 +102,18 @@ what checks them.
 
 The tree's call is one step, so `NoTreeCallToLatched` pins only that the router's
 refusal is in place; the gap between its check and its send is covered by tests,
-as in `ModeDispatch.tla`. A re-arm changes nothing without automation, where there
-is no AUTO to enter.
+as in `ModeDispatch.tla`. In the same way `NoAutoWhileReassertDue` and
+`NoReleaseWhileReassertDue` hold by how the gate and the re-arm are written; their
+regressions find the interleavings, a device coming back between the commit and the
+re-arm among them. `LatchedWhileReassertDue` states the rule over the state: with
+automation, a device whose re-assert is due or running is latched.
+Without automation there is no AUTO to enter, and those steps change nothing.
+`regressions/device-loss-d9-*.cfg` are the rules before D9, and fail.
 
 It does not cover: more than one device; the re-assert's own calls, which are
 assumed to run; the runtime shutting down, which suppresses loss edges (#350); the
-expected-loss log (#483); the events the cache emits; and AUTO waiting for a
-returning device's re-assert (kernel RFC, D9), which comes with kernel step 8
-(#1165). Reads are bounded by `MaxReads`, and a restart drops the device at most
-once.
+expected-loss log (#483); and the events the cache emits. Reads are bounded by
+`MaxReads`, and a restart drops the device at most once.
 
 ## Run it
 
