@@ -50,7 +50,7 @@ constexpr const char *kIdle = "blocked in IDLE mode";
 constexpr const char *kManualInAuto = "blocked in AUTO mode";
 constexpr const char *kAllowedOnly = "is allowed only in";
 constexpr const char *kLatched = "latched by e-stop";
-constexpr const char *kStopSince = "from before the stop was cleared";
+constexpr const char *kStopSince = "from before a stop, or from while it held";
 constexpr const char *kLost = "has not been re-armed";
 constexpr const char *kTooSoon = "may be called once every";
 

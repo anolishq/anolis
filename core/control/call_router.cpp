@@ -195,7 +195,7 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
     // a stop that comes and is cleared between the two shows here. The tree is
     // not charged a failed call, as this says nothing about the device.
     if (!request.safe_state && !request.makes_safe && registry::is_actuating(spec) && is_stale(asked)) {
-        result.error_message = "Refused: this call is from before the stop was cleared; it was not sent";
+        result.error_message = "Refused: this call is from before a stop, or from while it held; it was not sent";
         result.status_code = values::Status::FailedPrecondition;
         result.automation_stopped = request.is_behavior_tree;
         LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
@@ -229,7 +229,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     CallResult result;
     result.success = false;
 
-    // Before the first look at the latch: see IActuationLatch::stops().
+    // Before the first look at the latch: see StopMark.
     const StopMark mark = request.asked ? *request.asked : stop_mark();
 
     // Dynamic gating lives here, not in validate_call(). That keeps the

@@ -122,6 +122,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         tree: str = "",
         off: dict[str, Any] = OFF,
         hook: dict[str, Any] | None = None,
+        before_hook: dict[str, Any] | None = None,
         threads: int = 40,
     ) -> Machine:
         rig, log = Script(tmp_path / "rig.json"), tmp_path / "rig2.jsonl"
@@ -135,6 +136,8 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         # A fault in AUTO turns the pump off by a hook, which is all a stop has
         # when no safe state is declared.
         settings["automation"]["mode_transition_hooks"] = {"before_transition": [{"to": "FAULT", "calls": [off]}]}
+        if before_hook:
+            settings["automation"]["mode_transition_hooks"]["before_transition"].append(before_hook)
         if hook:
             settings["automation"]["mode_transition_hooks"]["after_transition"] = [hook]
         settings["safety"] = {
@@ -164,7 +167,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         fixture.cleanup()
 
 
-STOP_SINCE = "Refused: this call is from before the stop was cleared; it was not sent"
+STOP_SINCE = "Refused: this call is from before a stop, or from while it held; it was not sent"
 
 
 def expect_refused(late: requests.Response, *messages: str) -> None:
@@ -259,9 +262,10 @@ WAITS = {"device_handle": "rig2/heater0", "function_name": "read_id", "args": {}
 DRIVES = {**OFF, "args": {"rpm": 33.0}}
 
 
-def test_hooks_that_make_safe_are_sent_after_a_stop(start: Start) -> None:
-    """Leaving AUTO, the first hook waits through the stop and the clear. The second turns the pump off (#775)."""
-    machine = start(off=OFF_AT_RIG, hook={"from": "AUTO", "to": "MANUAL", "calls": [WAITS, OFF]})
+@pytest.mark.parametrize("calls", [[OFF], [WAITS, OFF]], ids=["the-hook-that-waits", "the-hook-after-it"])
+def test_hooks_that_make_safe_are_sent_after_a_stop(start: Start, calls: list[Any]) -> None:
+    """Leaving AUTO, the first hook waits through the stop and the clear. The last turns the pump off (#775)."""
+    machine = start(off=OFF_AT_RIG, hook={"from": "AUTO", "to": "MANUAL", "calls": calls})
     assert machine.post("/v0/mode", {"mode": "AUTO"}).status_code == 200
     machine.hold_still()
     leaving = machine.send("/v0/mode", {"mode": "MANUAL"})
@@ -354,11 +358,30 @@ def test_a_change_toward_actuation_that_waited_for_an_http_thread_is_refused(sta
     crowded.over_the_open_connection("POST", "/v0/estop/clear")
     crowded.let_go()
     assert late.wait().status_code == 409, late.wait().text
-    assert "from before the stop was cleared" in late.wait().json()["status"]["message"]
+    assert "from before a stop, or from while it held" in late.wait().json()["status"]["message"]
     assert (machine.status()["mode"], machine.speeds()) == ("FAULT", [])
     # Asked for again, it runs.
     assert machine.post("/v0/mode", {"mode": "MANUAL"}).status_code == 200
     assert machine.speeds() == [33.0]
+
+
+def test_a_change_that_is_refused_sends_none_of_its_hooks(start: Start) -> None:
+    """Refused before its hooks, not after them: one that only reads would be sent, and wait for its provider."""
+    reads = {"device_handle": "rig/heater0", "function_name": "read_id", "args": {}}
+    machine = start(off=OFF_AT_RIG, threads=4, before_hook={"from": "FAULT", "to": "MANUAL", "calls": [reads]})
+    assert machine.post("/v0/mode", {"mode": "FAULT"}).status_code == 200
+    crowded = Crowded(machine)
+    late = crowded.send("/v0/mode", {"mode": "MANUAL"})
+    crowded.over_the_open_connection("POST", "/v0/estop")
+    crowded.over_the_open_connection("POST", "/v0/estop/clear")
+    crowded.let_go()
+    assert late.wait().status_code == 409, late.wait().text
+    assert machine.status()["mode"] == "FAULT"
+    rig = machine.log.with_name("rig.jsonl")
+    assert '"read_id"' not in rig.read_text(encoding="utf-8")
+    # Asked for again, the hook is sent.
+    assert machine.post("/v0/mode", {"mode": "MANUAL"}).status_code == 200
+    assert '"read_id"' in rig.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("mode", ["AUTO", "FAULT", "IDLE"])

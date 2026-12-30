@@ -1029,7 +1029,7 @@ TEST_F(EstopFaultHookTest, ACallFromBeforeTheStopIsRefusedAfterTheClearAndTheSto
     const auto result = call_router->execute_call(late, *provider_registry);
     EXPECT_FALSE(result.success);
     EXPECT_FALSE(result.may_have_been_written);
-    EXPECT_THAT(result.error_message, HasSubstr("from before the stop was cleared"));
+    EXPECT_THAT(result.error_message, HasSubstr("from before a stop, or from while it held"));
     ASSERT_EQ(hook_results.size(), 1u);
     EXPECT_TRUE(hook_results[0].success) << hook_results[0].error_message;
 

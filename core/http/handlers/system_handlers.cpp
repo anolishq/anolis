@@ -484,8 +484,8 @@ void HttpServer::handle_post_parameters(const httplib::Request &req, httplib::Re
     if (const auto arrived = arrival_of(res); arrived && safe_state_ != nullptr && safe_state_->is_stale(*arrived)) {
         send_json(res, StatusCode::FAILED_PRECONDITION,
                   make_error_response(StatusCode::FAILED_PRECONDITION,
-                                      "Refused: this request is from before the stop was cleared; the parameter was "
-                                      "not changed"));
+                                      "Refused: this request is from before a stop, or from while it held; the "
+                                      "parameter was not changed"));
         return;
     }
 

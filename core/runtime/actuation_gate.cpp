@@ -220,7 +220,8 @@ void install_stale_request_gate(automation::ModeManager &mode_manager, const con
             return true;
         }
         veto_reason = std::format(
-            "refusing {}: this request is from before the stop was cleared. Send it again if it is still wanted.",
+            "refusing {}: this request is from before a stop, or from while it held. Send it again if it is still "
+            "wanted.",
             automation::mode_to_string(next));
         return false;
     };

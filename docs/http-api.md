@@ -238,13 +238,17 @@ Notes:
 2. While latched, actuating `POST /v0/call` requests are refused with `409`
    (fail-closed: a function without an explicit read-only category counts as
    actuating). Read-only calls are unaffected. A request that arrived before
-   the stop, or while it held, does not act after the clear (#1196). Each of
-   these is then refused with `409`; send it again if it is still wanted:
+   the stop no longer acts, and one that arrived while it held does not act after
+   the clear (#1196). These are refused with `409`; send one again if it is still
+   wanted:
    - an actuating `POST /v0/call` that waits for its provider, with
      `may_have_run: false`;
    - a `POST /v0/mode` to `AUTO`, or from `FAULT` or `IDLE` to `MANUAL`;
-   - a `POST /v0/parameters`;
-   - a `POST /v0/estop/clear` sent before another stop.
+   - a `POST /v0/parameters`.
+
+   A `POST /v0/estop/clear` that was sent before another stop is refused with
+   `409` too. Do not just send it again: check why that stop came and make the
+   machine safe first.
 
    A request can wait for a free HTTP thread too (`http.thread_pool_size`). It
    then counts from when its connection was opened. So a connection that was

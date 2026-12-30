@@ -476,8 +476,9 @@ is the thing that has failed.
    for an actuating call that waits for its provider, for the rest of a tree's
    tick, for a change to `AUTO` or from `FAULT` or `IDLE` to `MANUAL` with its
    hooks, and for a parameter. Each is refused, and has to be asked for again. A
-   clear that was sent before another stop does not release that one. It is the
-   same for a stop observed through `safety.stop_chain`.
+   clear that was sent before another stop does not release that one: check why it
+   came, make the machine safe, then clear again. It is the same for a stop
+   observed through `safety.stop_chain`.
    Only what makes outputs safe still acts: safe-state calls, and the hooks of a
    change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
    outputs off, so do not let one turn an output on.

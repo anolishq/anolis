@@ -415,11 +415,17 @@ TEST_F(ActuationGateTest, StaleRequestGate_RefusesOnlyChangesTowardActuation) {
         SCOPED_TRACE(std::string(automation::mode_to_string(from)) + " -> " + automation::mode_to_string(to));
         automation::ModeManager mode(from);
         runtime::install_stale_request_gate(mode, latch);
+        int hooks_ran = 0;
+        mode.on_before_mode_change([&](automation::RuntimeMode, automation::RuntimeMode, std::string&) {
+            ++hooks_ran;
+            return true;
+        });
         std::string error;
         EXPECT_EQ(mode.set_mode(to, error, nullptr, held), allowed) << error;
+        EXPECT_EQ(hooks_ran, allowed ? 1 : 0) << "a change that is refused must not run its hooks first";
         EXPECT_EQ(mode.current_mode(), allowed ? to : from);
         if (!allowed) {
-            EXPECT_THAT(error, HasSubstr("from before the stop was cleared"));
+            EXPECT_THAT(error, HasSubstr("from before a stop, or from while it held"));
             // The same change asked for now, and one that no client asked for.
             EXPECT_TRUE(mode.set_mode(to, error, nullptr, latch.mark())) << error;
             automation::ModeManager unasked(from);

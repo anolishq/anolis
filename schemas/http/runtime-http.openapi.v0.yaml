@@ -614,8 +614,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         "409":
           description: >-
-            The request is from before a stop was cleared, so the value was not
-            changed. Send it again if it is still wanted.
+            The request is from before a stop, or from while it held, so the
+            value was not changed. Send it again if it is still wanted.
           content:
             application/json:
               schema:
