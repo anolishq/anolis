@@ -212,7 +212,7 @@ Software-stop and startup safe-state calls are exempt from `allowed_modes` and
 `min_interval_ms`, so the ladder can always drive outputs safe. The hook calls of a
 change to `FAULT` are exempt too (#1201), with one exception: a hook with `from: IDLE`
 or `from: MANUAL` and without `to: FAULT` still has to be allowed by `allowed_modes`.
-Without a declared safe state, a software stop makes the hook calls by the same rule.
+A software stop makes its hook calls by the same rule.
 
 The hook calls of `AUTO -> MANUAL` are exempt from `min_interval_ms` only (#1212), so an
 operator can take over right after the tree wrote an output. That holds for every hook
@@ -279,9 +279,9 @@ to a safe value:
 > with the hook and no `safety.safe_state` passes the gate while its software stop
 > has no safe state of its own: the stop then makes the calls of this hook itself, on
 > every press and in any mode, IDLE and FAULT included, and
-> reports `safe_state_achieved: false`. Once `safety.safe_state` declares a rung,
-> the stop's latch refuses this hook and the rung alone drives the outputs. See
-> [safety.md](safety.md#a-stop-without-a-declared-safe-state) for what such a hook
+> reports `safe_state_achieved: false`. With a `safety.safe_state`, the stop makes the
+> safe state's calls first and then those of this hook that the safe state leaves out.
+> See [safety.md](safety.md#a-stop-without-a-declared-safe-state) for what such a hook
 > has to allow for.
 
 A hook of a transition into `AUTO`, `FAULT -> MANUAL` or `IDLE -> MANUAL` is also

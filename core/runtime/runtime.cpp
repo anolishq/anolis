@@ -739,6 +739,16 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
         }
     }
 
+    if (automation_on && !plan.drives_no_output()) {
+        for (const auto &difference :
+             safe_state_controller_->hooks_unlike_safe_state(config_.automation.mode_transition_hooks)) {
+            LOG_WARN("[Runtime] preflight: a -> FAULT hook and safety.safe_state call "
+                     << difference
+                     << "; POST /v0/estop makes the calls of both. If they are for the same output, "
+                        "safety.safe_state decides");
+        }
+    }
+
     // Stated unconditionally: "no software safe state" and "preflight did not run"
     // are otherwise indistinguishable, and the first is the one worth knowing.
     // Zero calls are derived from the live registry rather than declared; the
@@ -903,8 +913,8 @@ bool Runtime::init_automation(std::string &error) {
             mode_manager_->on_before_mode_change([this, before_hooks](automation::RuntimeMode prev,
                                                                       automation::RuntimeMode next,
                                                                       std::string &hook_error) {
-                if (safe_state_controller_->ran_fault_hooks_on_this_thread()) {
-                    return true;  // the stop made these calls itself (#1195)
+                if (safe_state_controller_->entering_fault_on_this_thread()) {
+                    return true;  // the stop has seen to these calls itself (#1195, #1198)
                 }
                 // The others' hooks wait for a provider that does not answer once (#986).
                 const auto making_safe = provider_turns_.make_safe();
@@ -919,8 +929,8 @@ bool Runtime::init_automation(std::string &error) {
                         const auto request = mode_hook_request(hook, call, prev, next, *mode_manager_);
                         // The latch holds a FAULT entry's actuating hooks on
                         // purpose: the stop drives the outputs, with its ladder
-                        // or with these calls (#251, #1195). Not made, so not
-                        // reported as failures (#648).
+                        // and with these calls (#251, #1195, #1198). Not made, so
+                        // not reported as failures (#648).
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
                             note_held_hook(call);
@@ -970,7 +980,7 @@ bool Runtime::init_automation(std::string &error) {
         if (!after_hooks.empty()) {
             mode_manager_->on_mode_change([this, after_hooks](automation::RuntimeMode prev,
                                                               automation::RuntimeMode next) {
-                if (safe_state_controller_->ran_fault_hooks_on_this_thread()) {
+                if (safe_state_controller_->entering_fault_on_this_thread()) {
                     return;  // as above
                 }
                 // The others' hooks wait for a provider that does not answer once (#986).

@@ -295,8 +295,8 @@ independently of `automation`, so a pure-manual machine can declare one.
 
 `safety.safe_state` fields (all optional):
 
-1. `hooks` (array of call objects) - when present, the software stop runs
-   these and nothing else.
+1. `hooks` (array of call objects) - when present, these are the whole safe
+   state: `setpoints` and `zero_is_safe` are not used.
 2. `setpoints` (array of call objects) - per-actuator safe setpoints.
 3. `zero_is_safe` (boolean, default `false`) - permits driving an actuating
    output to zero. Only numeric required arguments are zeroed. A function
@@ -428,8 +428,9 @@ providers report their functions, naming the call, the argument and both
 types. So does a value the type cannot hold (`duty: -1` for a uint64, or an
 integer beyond 2^53 for a double). `--check-config` cannot catch it: it runs before any provider does. When none of the three apply,
 `POST /v0/estop` reports `software_safe_state: "none"` and latches without
-running a ladder. On an automation machine its `FAULT` entry still runs the
-`-> FAULT` mode-transition hooks, actuating calls included.
+running a ladder. On an automation machine the stop also makes the calls of the
+`-> FAULT` mode-transition hooks that the safe state does not make, whether one is
+declared or not ([safety.md](safety.md#a-safe-state-and-fault-hooks)).
 
 ## Validation Model
 

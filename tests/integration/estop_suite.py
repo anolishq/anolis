@@ -361,32 +361,39 @@ def check_estop_runs_after_transition_fault_hooks_without_a_rung(tester: FaultHo
     tester.assert_logged("[SafeState] E-stop drove sim0/relayio0/set_relay_ch1 (-> FAULT hook)")
 
 
-def _check_fault_hooks_held_under_a_rung(tester: FaultHookEstopTester, site: str) -> None:
-    """Any other rung: the ladder stays the only authority, so the e-stop's
-    FAULT entry does not make the hook's actuating call. One INFO line says so,
-    in place of an ERROR and a WARN per call (#648)."""
+def _check_fault_hooks_beside_a_rung(tester: FaultHookEstopTester, site: str) -> None:
+    """Any other rung: the stop makes the calls the rung leaves out (#1198). A later
+    change to FAULT under the latch does not. One INFO line says so, in place of an
+    ERROR and a WARN per call (#648)."""
     tester.set_mode("MANUAL")
     tester._wait_for_mode("MANUAL")
 
     body = tester.estop()
     assert body["software_safe_state"] == "hooks", body
     assert body["safe_state_achieved"] is True, body
+    assert body["failed_actions"] == [], body
     tester._wait_for_mode("FAULT")
+    deadline = time.time() + 3.0
+    while not tester.relay_ch1_closed():
+        assert time.time() < deadline, "the stop left out the -> FAULT hook that its rung does not cover"
+        time.sleep(0.1)
+    assert "hook call(s) (MANUAL -> FAULT) not made" not in tester.runtime_log()
 
-    time.sleep(1.5)  # three poll intervals
-    assert tester.relay_ch1_closed() is False, "the -> FAULT hook ran through the latch under rung hooks"
+    for mode in ("MANUAL", "FAULT"):
+        tester.set_mode(mode)
+        tester._wait_for_mode(mode)
     tester.assert_logged(f"[INFO]  [Runtime] 1 {site} hook call(s) (MANUAL -> FAULT) not made: the e-stop latch")
     log = tester.runtime_log()
     assert f"{site.capitalize()} hook failed" not in log, log[-2000:]
     assert "Actuation latched by e-stop" not in log, log[-2000:]
 
 
-def check_estop_refuses_fault_hooks_under_a_rung(tester: FaultHookEstopTester) -> None:
-    _check_fault_hooks_held_under_a_rung(tester, "before-transition")
+def check_estop_makes_fault_hooks_beside_a_rung(tester: FaultHookEstopTester) -> None:
+    _check_fault_hooks_beside_a_rung(tester, "before-transition")
 
 
-def check_estop_refuses_after_transition_fault_hooks_under_a_rung(tester: FaultHookEstopTester) -> None:
-    _check_fault_hooks_held_under_a_rung(tester, "after-transition")
+def check_estop_makes_after_transition_fault_hooks_beside_a_rung(tester: FaultHookEstopTester) -> None:
+    _check_fault_hooks_beside_a_rung(tester, "after-transition")
 
 
 def check_estop_reports_fault_hook_not_driven(tester: FaultHookEstopTester) -> None:
@@ -441,14 +448,14 @@ FAULT_HOOK_CHECKS: List[FaultHookCheck] = [
         check_estop_reports_fault_hook_not_driven,
     ),
     (
-        "estop_refuses_fault_hooks_under_a_rung",
+        "estop_makes_fault_hooks_beside_a_rung",
         {"safe_state": _MOTOR_SAFE_STATE},
-        check_estop_refuses_fault_hooks_under_a_rung,
+        check_estop_makes_fault_hooks_beside_a_rung,
     ),
     (
-        "estop_refuses_after_transition_fault_hooks_under_a_rung",
+        "estop_makes_after_transition_fault_hooks_beside_a_rung",
         {"safe_state": _MOTOR_SAFE_STATE, "hook_site": "after_transition"},
-        check_estop_refuses_after_transition_fault_hooks_under_a_rung,
+        check_estop_makes_after_transition_fault_hooks_beside_a_rung,
     ),
     ("ordinary_fault_entry_runs_fault_hooks", {}, check_ordinary_fault_entry_runs_fault_hooks),
 ]

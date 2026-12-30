@@ -554,17 +554,3 @@ def test_the_log_does_not_say_that_the_stops_own_calls_were_not_made(start: Star
     machine.until("the end", lambda: "E-stop ladder=none" in machine.log())
     assert "not made" not in machine.log()
     assert "E-stop drove rig2/heater0/set_duty (-> FAULT hook)" in machine.log()
-
-
-@pytest.mark.parametrize("site", SITES)
-def test_with_a_declared_safe_state_the_hooks_stay_held(start: Start, site: str) -> None:
-    machine = start({site: hook(RIG_PUMP, HEATER, PUMP)}, safe_state={"hooks": [PUMP]})
-    machine.hang()
-    change = machine.enter("FAULT")
-    machine.until("the call that hangs", lambda: machine.received("rig") != [])
-    reply = machine.press().done()
-    change.done()
-    assert machine.received() == ["pump0/set_speed"], "only the declared call"
-    machine.press().done()
-    assert machine.received() == ["pump0/set_speed"] * 2
-    assert (reply["software_safe_state"], reply["safe_state_achieved"], reply["failed_actions"]) == ("hooks", True, [])

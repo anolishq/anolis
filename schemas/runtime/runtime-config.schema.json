@@ -1208,7 +1208,7 @@
       "properties": {
         "hooks": {
           "title": "Hooks",
-          "description": "When present, the software stop runs these calls and nothing else.",
+          "description": "When present, these calls are the whole software safe state: setpoints and zero_is_safe are not used.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/mode_transition_call"
