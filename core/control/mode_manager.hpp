@@ -218,8 +218,8 @@ public:
      *
      * A transition out of AUTO, to MANUAL or FAULT, stays in progress until
      * its after-callbacks return. Until then a valid MANUAL -> IDLE is
-     * refused, so the IDLE gate cannot refuse an after-hook leaving AUTO
-     * (#776). Other requests are not refused for this, so a recovery from a
+     * refused, so the IDLE gate cannot refuse an AUTO -> MANUAL after-hook
+     * (#776, #1207). Other requests are not refused for this, so a recovery from a
      * FAULT after-callback still commits.
      *
      * @param new_mode Requested mode
