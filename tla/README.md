@@ -21,6 +21,15 @@ How these interleave, for two ordinary `set_mode` callers and one FAULT caller:
 Each guard under test is a named operator. A file in `regressions/` replaces one
 with the behaviour of a past or suspected bug.
 
+Since kernel step 9 (#1208) its rules are the code's, which are stricter than the
+ones it had: a FAULT request marks every transition in progress, and a transition
+toward actuation that it overtook does not commit; the stop latch refuses a hook's
+call as it refuses any actuating one; and "settled" also waits for the stop's
+ladder, since a hook the latch refuses leaves the output to it. With them it reaches
+2,246,082 and 2,299,170 states, the counts `tools/kernel/explore` reaches for its
+prototype of the kernel's authority under the code's rules (kernel RFC D5): equal
+counts are strong evidence that the two agree, not a proof.
+
 The code paths it stands for are `core/control/mode_manager.cpp`,
 `core/control/call_router.cpp` (from the wait for the provider's turn onwards),
 `core/automation/bt_runtime.cpp` (the tick loop) and
@@ -36,8 +45,8 @@ Hooks are abstracted hard. A leave-AUTO hook makes the output safe unless the
 `IDLE` gate refuses its call (#776). An after-hook meets that gate if `IDLE`
 commits before it runs; a before-hook only after another exit from AUTO has run
 its own hooks. A leave-AUTO hook is assumed to cover every exit from AUTO. A
-hook on entering AUTO does not actuate, and no other refusal of a hook's call is
-modelled, `allowed_modes` included. So the refusal of an entry hook once a FAULT
+hook on entering AUTO does not actuate, and no refusal of a hook's call other than
+the latch's is modelled, `allowed_modes` included. So the refusal of an entry hook once a FAULT
 is requested (#775) is covered by unit tests, not here: letting entry hooks
 actuate `output`, which stands for the tree's command, makes a transition
 refused after its entry hook ran break `SafeWhenSettledOutsideAuto` for reasons
@@ -47,11 +56,21 @@ the output safe: a stop chain hold that sends nothing, a plan that drives
 nothing, and a latch restored at startup are not modelled.
 
 A FAULT request made while already in FAULT returns at once, as `set_mode` does.
-Every FAULT request, in any mode, still stops a recovery from FAULT that it
-overlaps (#774). A lost FAULT is judged by a history of FAULT requests that the
+Every FAULT request, in any mode, still marks the transitions it overlaps, and
+stops one toward actuation, such as a recovery from FAULT (#774). A lost FAULT is judged by a history of FAULT requests that the
 recovery's guard does not read. In the passing configurations the guard's mark
 and that history always agree, so those runs only show the guard is in place;
-the two #774 regressions show what dropping or narrowing it loses. There is one
+the two #774 regressions show what dropping or narrowing it loses.
+
+Some rules of the code reach no invariant here: each file in `unreached/` drops
+one and must still pass, so a change that makes one matter is seen. A FAULT
+request marking every transition, not only recoveries, protects an entry hook that
+actuates, which the model does not have (#775). Refusing only a move toward
+actuation as overtaken, and the latch refusing a hook's call, refuse more and change
+no output. The pending-FAULT guard at the commit (#763) became one of these with
+the code's rules: the overtaken rule refuses what it did, so
+`regressions/issue-763-ordinary-during-fault.cfg` now passes, and `check.py` lists
+it with the others. `tools/kernel/explore` finds the same of `fault_blocks_commit`. There is one
 FAULT caller, so a FAULT requested while another FAULT runs its after-hooks is
 not modelled. A restart that faults a machine in AUTO and a transition vetoed by
 a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
@@ -128,8 +147,8 @@ mismatch.
 ## Rules
 
 - `CONSTRAINT`, `ACTION_CONSTRAINT` and `CHECK_DEADLOCK` are not allowed.
-- `regressions/` and `witnesses/` are append-only. CI fails if an existing file
-  changes. Add a new one instead, and say why in the PR.
+- `regressions/`, `witnesses/` and `unreached/` are append-only. CI fails if an
+  existing file changes. Add a new one instead, and say why in the PR.
 - A new invariant needs a regression that makes it fail. The invariant set is pinned
   in `check.py`.
 - `check.py` requires the exact content of every passing configuration. Invariant

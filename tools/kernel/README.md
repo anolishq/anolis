@@ -56,15 +56,17 @@ g++ -std=c++20 -O2 explore.cpp -o explore && ./explore
 
 | Rules | Hook before the commit | Hook after it | Invariants |
 | --- | --- | --- | --- |
-| The model's | 1,113,765 states | 1,187,868 states | hold |
-| The code's, which are stricter | 2,246,082 states | 2,299,170 states | hold |
+| The code's | 2,246,082 states | 2,299,170 states | hold |
 
-The first row is what TLC finds for the model, as pinned in `tla/check.py`. Equal
-counts are strong evidence that the two agree, not a proof.
+These are what TLC finds for the model, as pinned in `tla/check.py`: since kernel
+step 9 (#1208) the model has the code's rules, and the invariant about a settled
+machine waits for the stop to finish as well. Until then the model's rules were
+looser, and the program also explored those, reaching TLC's counts of the time
+(1,113,765 and 1,187,868). Equal counts are strong evidence that the two agree, not
+a proof.
 
-Under the code's rules, the invariant about a settled machine waits for the stop
-to finish as well, which the model does not ask. The program then drops nine rules
-one at a time: seven break an invariant, and two do not.
+The program then drops nine rules one at a time: seven break an invariant, and two
+do not.
 
 The calls explored are the tree's, and the hook's on leaving AUTO, with one
 provider, the modes and the stop. `authority.hpp` also judges an operator's call
