@@ -138,10 +138,10 @@ TEST(HealthReportsTest, ALateReportGoesToTheNextRequest) {
     leave_a_late_report(reports, slow);
     slow->hang(true);
     const auto answers = reports.ask({{"a", slow}});
+    slow->hang(false);  // or a failure below would wait for it for ever
     ASSERT_EQ(answers.count("a"), 1u);
     EXPECT_EQ(answers.at("a").message, "1");
     EXPECT_EQ(slow->asked, 2) << "a late report does not replace asking";
-    slow->hang(false);
 }
 
 // A provider that has begun to hang must not look well.
