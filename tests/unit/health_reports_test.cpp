@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -41,6 +42,9 @@ public:
         std::this_thread::sleep_for(takes.load());
         std::unique_lock<std::mutex> lock(mutex_);
         changed_.wait(lock, [&] { return !hung_; });
+        if (throws) {
+            throw std::runtime_error("no health");
+        }
         if (busy) {
             return anolis::provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "", false};
         }
@@ -64,6 +68,7 @@ public:
     std::atomic<int> answered{0};
     std::atomic<bool> fails{false};
     std::atomic<bool> busy{false};
+    std::atomic<bool> throws{false};
     std::atomic<std::chrono::milliseconds> takes{std::chrono::milliseconds(0)};
 
 private:
@@ -151,8 +156,7 @@ TEST(HealthReportsTest, AProviderKnownToBeSlowIsWaitedForLonger) {
     }
 }
 
-// A provider that has begun to hang must not look well, however slow it was, and
-// holds replies up for no longer than its last answer explains.
+// A provider that has begun to hang must not look well, however slow it was.
 TEST(HealthReportsTest, AProviderThatBeginsToHangHasNoReport) {
     const auto provider = std::make_shared<Provider>();
     provider->takes = 400ms;
@@ -189,6 +193,52 @@ TEST(HealthReportsTest, AfterAQuestionWithoutAnAnswerTheWaitIsShortAgain) {
     EXPECT_EQ(ask(), 0u) << "the wait is still the long one";
     let_it_end(5);
     EXPECT_EQ(ask(), 1u);
+}
+
+// One slow answer among fast ones is remembered.
+TEST(HealthReportsTest, AProviderWhoseAnswersVaryKeepsItsReport) {
+    const auto provider = std::make_shared<Provider>();
+    HealthReports reports(200ms);
+    const auto ask = [&](std::chrono::milliseconds takes) {
+        provider->takes = takes;
+        return reports.ask({{"a", provider}}).size();
+    };
+    EXPECT_EQ(ask(600ms), 0u);
+    ASSERT_TRUE(eventually([&] { return provider->answered == 1; }));
+    std::this_thread::sleep_for(100ms);
+    for (int round = 0; round < 3; ++round) {
+        EXPECT_EQ(ask(0ms), 1u) << round;
+        EXPECT_EQ(ask(600ms), 1u) << round;
+    }
+}
+
+// While a request waits for one provider, another may ask the next again.
+TEST(HealthReportsTest, AnotherRequestsQuestionDoesNotTakeThisOnesAnswer) {
+    const auto hung = std::make_shared<Provider>();
+    const auto well = std::make_shared<Provider>();
+    hung->hang(true);
+    HealthReports reports(1000ms);
+    std::thread other([&] {
+        ASSERT_TRUE(eventually([&] { return well->answered == 1; }));
+        std::this_thread::sleep_for(100ms);
+        well->fails = true;
+        EXPECT_TRUE(reports.ask({{"b", well}}).empty());
+    });
+    const auto answers = reports.ask({{"a", hung}, {"b", well}});
+    other.join();
+    EXPECT_EQ(well->asked, 2);
+    ASSERT_EQ(answers.count("b"), 1u);
+    EXPECT_EQ(answers.at("b").message, "1");
+    hung->hang(false);
+}
+
+TEST(HealthReportsTest, AProviderThatThrowsHasNoReportAndIsAskedAgain) {
+    const auto provider = std::make_shared<Provider>();
+    HealthReports reports(10s);
+    provider->throws = true;
+    EXPECT_TRUE(reports.ask({{"a", provider}}).empty());
+    provider->throws = false;
+    EXPECT_EQ(reports.ask({{"a", provider}}).size(), 1u);
 }
 
 TEST(HealthReportsTest, AReplacementDoesNotGetTheOldProvidersReport) {

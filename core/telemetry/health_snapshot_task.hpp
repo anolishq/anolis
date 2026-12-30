@@ -64,7 +64,7 @@ public:
      * @brief Request stop and join.
      *
      * Interrupts the interval sleep immediately, but an in-flight snapshot
-     * completes first; it does not wait for a provider that hangs (#454).
+     * completes first; it waits a second for a provider that hangs, or longer for one known to be slow (#454).
      */
     void stop();
 

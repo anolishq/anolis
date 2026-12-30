@@ -2418,8 +2418,8 @@ components:
           description: >-
             The provider's own report. Null when the provider is not available,
             is busy with another request, answers with an error, or does not
-            answer within a second, or within twice the time its last answer
-            took when that is longer.
+            answer within a second, or within twice the time that the slowest of
+            its last five answers took when that is longer.
           oneOf:
             - $ref: '#/components/schemas/ReportedProviderHealth'
             - type: "null"

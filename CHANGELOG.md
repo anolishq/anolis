@@ -420,10 +420,11 @@ commit messages only.
 - A provider that hangs no longer holds up `GET /v0/providers/health`, or the health
   written to InfluxDB, for its whole `timeout_ms` (#454). Every provider was asked in
   turn. They are now asked together, and the reply waits a second for them, or twice as
-  long as a provider's last answer took when that is longer. For one that has not answered
-  by then `reported` is `null`. A provider that needs longer than a second has none on the
-  first request, and again on the first after one it did not answer. When a provider is
-  given up does not change.
+  long as the slowest of a provider's last five answers took when that is longer. For one
+  that has not answered by then `reported` is `null`. A provider that needs longer than a
+  second can so have none on the first request, on the first after one it did not answer,
+  and when it answers much slower than before. When a provider is given up does not
+  change.
 
 ## [0.20.0] - 2026-12-28
 
