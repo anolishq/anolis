@@ -543,6 +543,26 @@ TEST(BTRuntimeTest, AutoLeftAndReenteredWithinOneTickStartsANewRun) {
     std::filesystem::remove(tree_path, ec);
 }
 
+// #987: the loop says that it turns whether or not it ticks, so a tree that
+// calls no device, or a mode without ticks, does not look stalled.
+TEST(BTRuntimeTest, TheTickLoopSaysThatItTurnsWithoutTicking) {
+    using namespace anolis::automation;
+    anolis::registry::DeviceRegistry registry;
+    anolis::state::StateCache state_cache(registry, 100);
+    anolis::control::CallRouter call_router(registry, state_cache);
+    anolis::registry::ProviderRegistry provider_registry{registry};
+    ModeManager mode_manager(RuntimeMode::MANUAL);
+    ParameterManager parameter_manager;
+    BTRuntime runtime(state_cache, call_router, provider_registry, mode_manager, &parameter_manager);
+    const auto progress = std::make_shared<anolis::provider::LoopProgress>();
+    runtime.set_progress(progress);
+
+    ASSERT_TRUE(runtime.start(50));
+    // Known once it has turned twice.
+    EXPECT_TRUE(wait_for([&] { return progress->longest_interval() > std::chrono::milliseconds(0); }));
+    runtime.stop();
+}
+
 // #270: the tick thread runs in every mode but only ticks in AUTO, so outside
 // AUTO the tree is loaded but not advancing -- Idle, not Running.
 TEST(BTRuntimeTest, ExecutionStatusIsIdleOutsideAuto) {

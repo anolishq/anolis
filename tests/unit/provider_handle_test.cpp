@@ -11,6 +11,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -826,6 +827,10 @@ TEST_F(ProviderHeartbeatTest, OnlyAProviderThatSaysSoSupportsIt) {
     ASSERT_TRUE(started(handle_));
     EXPECT_FALSE(handle_.supports_controller_loss());
     handle_.stop();
+    auto no = handle({"--no-will"});
+    ASSERT_TRUE(started(*no));
+    EXPECT_FALSE(no->supports_controller_loss());
+    no->stop();
     auto will = handle({"--will"});
     ASSERT_TRUE(started(*will));
     EXPECT_TRUE(will->supports_controller_loss());
@@ -888,13 +893,53 @@ TEST_F(ProviderHeartbeatTest, AnsweredHeartbeatsDoNotHideReadsThatAreStuck) {
     ASSERT_TRUE(started(*will));
     for (int i = 0; i < 3; ++i) {
         EXPECT_TRUE(will->is_available()) << "read " << i;
-        EXPECT_TRUE(failed_read(*will, {}).no_reply);
+        // A device each, so only the count over all of them ends the session.
+        const auto read = will->read("dev" + std::to_string(i), {});
+        ASSERT_FALSE(read.ok());
+        EXPECT_TRUE(read.error().no_reply);
         if (i < 2) {
             EXPECT_TRUE(will->heartbeat(yes).ok());
         }
     }
     EXPECT_FALSE(will->is_available());
     will->stop();
+}
+
+// Polling cannot starve it.
+TEST_F(ProviderHeartbeatTest, GoesAheadOfAReadThatWaitedFirst) {
+    auto turn = std::make_shared<anolis::provider::ProviderTurn>();
+    anolis::provider::ProviderHandle will("stalled", kStalledReadProviderPath, {"--will"}, 5000, 1000, 1000, 1000,
+                                          turn);
+    ASSERT_TRUE(started(will));
+    auto in_progress = turn->take();
+    std::mutex order_mutex;
+    std::vector<std::string> order;
+    const auto done = [&](const char *what) {
+        std::lock_guard<std::mutex> lock(order_mutex);
+        order.emplace_back(what);
+    };
+    const auto wait_for_waiters = [&](std::size_t count) {
+        for (int i = 0; i < 5000 && turn->waiting() < count; ++i) {
+            std::this_thread::sleep_for(1ms);
+        }
+        return turn->waiting() == count;
+    };
+    std::thread reader([&] {
+        // Slow, so that the order they finish in is the order they were served in.
+        EXPECT_TRUE(will.read("dev0", {"late:200"}).ok());
+        done("read");
+    });
+    EXPECT_TRUE(wait_for_waiters(1));
+    std::thread beater([&] {
+        EXPECT_TRUE(will.heartbeat(yes).ok());
+        done("heartbeat");
+    });
+    EXPECT_TRUE(wait_for_waiters(2));
+    in_progress = anolis::provider::ProviderTurn::Held();
+    reader.join();
+    beater.join();
+    EXPECT_EQ(order, (std::vector<std::string>{"heartbeat", "read"}));
+    will.stop();
 }
 
 class ProviderMakingSafeTest : public ProviderTimeoutTest {

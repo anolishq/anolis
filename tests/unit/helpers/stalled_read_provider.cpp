@@ -7,7 +7,8 @@
 // the first half of a frame, and "garbage" with a frame that is no reply.
 // With `--will` it says it supports controller loss (#987), accepts SetWill and
 // answers heartbeats, each with a loss report; `--refuse-will` refuses SetWill,
-// and `--stuck-heartbeats` never answers a heartbeat.
+// and `--stuck-heartbeats` never answers a heartbeat. With `--no-will` it says
+// that it does not support it.
 
 #include <algorithm>
 #include <array>
@@ -122,6 +123,8 @@ int main(int argc, char **argv) {
             hello->set_provider_version("0.0.1");
             if (given("--will")) {
                 (*hello->mutable_metadata())["supports_will"] = "true";
+            } else if (given("--no-will")) {
+                (*hello->mutable_metadata())["supports_will"] = "false";
             }
         } else if (request.has_set_will() && given("--will")) {
             if (given("--refuse-will") || request.set_will().generation() != 1 ||
