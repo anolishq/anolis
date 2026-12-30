@@ -62,8 +62,8 @@ commit messages only.
 - The reply of `POST /v0/estop` has `failed_actions`, the calls of the `FAULT`
   hooks that the stop made and that did not succeed (#1193). On a machine
   whose safe state drives no output, those hooks are all that turns the outputs
-  off, and the reply was the same whether they worked or not. It is `[]` when the
-  stop's own plan drives any output, since the latch then holds the hooks. A client that validates responses against an
+  off, and the reply was the same whether they worked or not. A call that the safe
+  state makes too is in `actions` only. A client that validates responses against an
   older copy of the OpenAPI file refuses the new key.
 - A failed action of `POST /v0/estop`, and of `startup_safe_state` in
   `GET /v0/runtime/status`, has `may_have_run`, with the meaning it has in an
@@ -275,8 +275,17 @@ commit messages only.
   a `to` and with `from: IDLE` or `from: MANUAL`, see `docs/safety.md`.
   They pass `allowed_modes` and `min_interval_ms`, as a declared safe state's calls do.
   These hooks have to be safe to repeat, and a press in `FAULT` now takes as long as its
-  calls. An observed emergency stop still cuts such hooks short (#1197). Nothing changes
-  here for a machine whose `safety.safe_state` drives an output.
+  calls. An observed emergency stop still cuts such hooks short (#1197).
+- A software stop turns off what a `FAULT` hook turns off, also on a machine whose
+  `safety.safe_state` leaves that output out (#1198). A change to `FAULT` turned it off,
+  and the stop left it on and could still report `safe_state_achieved: true`. After the
+  safe state's calls, the stop now makes the hooks' calls for each device where they do
+  something else, and the safe state's calls for that device again, so that the safe
+  state has the last word. **An output that your safe state leaves running on purpose
+  now goes off if a `FAULT` hook turns it off.** The calls of such a safe state have to
+  be safe to repeat, and hook calls that failed are in `failed_actions`. A safe state
+  that makes every call of the hooks sends what it sent before. The startup log names a
+  function that a hook and the safe state call with different arguments.
 - An internal error during one call of a software stop no longer keeps the calls after it
   from being made (#1195). With a declared safe state the press also got a `500`, and the
   stop did not enter `FAULT`. The call is now listed as failed with

@@ -97,7 +97,7 @@ only increments 1 and 2 change behaviour.
 
 The latch refuses every function not declared READ, CONFIG included, manual
 calls included. Safe-state calls are exempt, and so are the FAULT hook calls that a
-software stop with no declared safe state makes itself (#251, #1195).
+software stop makes itself (#251, #1195, #1198).
 
 The runtime never:
 

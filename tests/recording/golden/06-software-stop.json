@@ -81,6 +81,28 @@
     "deviceId": "pump0",
     "functionId": 1,
     "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 1,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
+   },
+   {
+    "args": {
+     "rpm": {
+      "doubleValue": 0,
+      "type": "VALUE_TYPE_DOUBLE"
+     }
+    },
+    "deviceId": "pump0",
+    "functionId": 1,
+    "functionName": "set_speed"
    }
   ]
  },

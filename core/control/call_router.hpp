@@ -231,6 +231,21 @@ public:
     static std::optional<std::string> modes_excluding(const registry::FunctionSpec &spec, const std::string &mode);
 
     /**
+     * @brief Reconcile integer signedness of `args` against the resolved spec.
+     *
+     * Config-authored call arguments (mode-transition hooks, `safety.safe_state`)
+     * carry no declared type: `parse_scalar_parameter_value` maps every YAML
+     * integer to int64, and `ParameterValue` has no unsigned alternative. Without
+     * this, a `uint64` parameter is uncallable from any hook — which left the
+     * heater on the reference machine with no expressible safe state (#252).
+     *
+     * Widening only, and never silent: a negative for a uint64 parameter, or a
+     * value above `INT64_MAX` for an int64 one, is refused rather than wrapped.
+     */
+    bool coerce_arguments(const registry::FunctionSpec &spec, std::map<std::string, values::Value> &args,
+                          std::string &error) const;
+
+    /**
      * @brief As validate_call, against the given inventory rather than the one
      *        published now, so a plan worked out for one inventory reads no
      *        other (#1131).
@@ -302,20 +317,6 @@ private:
                                std::string &error) const;
     bool validate_arguments(const registry::FunctionSpec &spec, const std::map<std::string, values::Value> &args,
                             std::string &error, ArgumentFault *argument_fault = nullptr) const;
-    /**
-     * @brief Reconcile integer signedness of `args` against the resolved spec.
-     *
-     * Config-authored call arguments (mode-transition hooks, `safety.safe_state`)
-     * carry no declared type: `parse_scalar_parameter_value` maps every YAML
-     * integer to int64, and `ParameterValue` has no unsigned alternative. Without
-     * this, a `uint64` parameter is uncallable from any hook — which left the
-     * heater on the reference machine with no expressible safe state (#252).
-     *
-     * Widening only, and never silent: a negative for a uint64 parameter, or a
-     * value above `INT64_MAX` for an int64 one, is refused rather than wrapped.
-     */
-    bool coerce_arguments(const registry::FunctionSpec &spec, std::map<std::string, values::Value> &args,
-                          std::string &error) const;
     bool validate_argument_type(const registry::ArgSpec &spec, const values::Value &value, std::string &error) const;
     bool validate_argument_range(const registry::ArgSpec &spec, const values::Value &value, std::string &error) const;
 

@@ -259,9 +259,9 @@ to a safe value:
 > with the hook and no `safety.safe_state` passes the gate while its software stop
 > has no safe state of its own: the stop then makes the calls of this hook itself, on
 > every press and in any mode, IDLE and FAULT included, and
-> reports `safe_state_achieved: false`. Once `safety.safe_state` declares a rung,
-> the stop's latch refuses this hook and the rung alone drives the outputs. See
-> [safety.md](safety.md#a-stop-without-a-declared-safe-state) for what such a hook
+> reports `safe_state_achieved: false`. With a `safety.safe_state`, the stop makes the
+> safe state's calls first and then those of this hook that the safe state leaves out.
+> See [safety.md](safety.md#a-stop-without-a-declared-safe-state) for what such a hook
 > has to allow for.
 
 A hook of a transition into `AUTO`, `FAULT -> MANUAL` or `IDLE -> MANUAL` is also

@@ -1,0 +1,173 @@
+"""A software stop does at least what a change to FAULT does, also on a machine
+with a safe state of its own (#1198).
+
+The safe state's calls come first, as they always did. A device where a FAULT hook
+does something else gets the hook's calls and then the safe state's again.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+
+from tests.recording.test_stop_runs_the_fault_hooks import (
+    BOTH,
+    HEATER,
+    PUMP,
+    RIG_PUMP,
+    SILENT,
+    SITES,
+    TIMEOUT_S,
+    Machine,
+    Start,
+    call,
+    hook,
+    start,
+)
+
+__all__ = ["start"]  # the fixture
+
+MODE = call("rig2/heater0", "configure", {"gain": 0.0, "mode": "slow"})
+RIG_HEATER = {**HEATER, "device_handle": "rig/heater0"}
+RIG_MODE = {**MODE, "device_handle": "rig/heater0"}
+
+
+def sent(machine: Machine, provider: str = "rig2") -> list[Any]:
+    """The calls the provider got, with their arguments."""
+    whole = (machine.directory / f"{provider}.jsonl").read_bytes().rpartition(b"\n")[0]
+    calls = [json.loads(line).get("call") for line in whole.splitlines()]
+    return [(entry["deviceId"], entry["functionName"], entry.get("args")) for entry in calls if entry]
+
+
+def test_an_output_only_a_fault_hook_names_is_turned_off(start: Start) -> None:
+    machine = start({"before_transition": hook(HEATER)}, safe_state={"hooks": [RIG_PUMP]})
+    for presses in (1, 2):  # the second one in FAULT
+        reply = machine.press().done()
+        assert machine.received() == ["heater0/set_duty"] * presses
+        assert machine.received("rig") == ["pump0/set_speed"] * presses, "nothing to repeat there"
+        assert (reply["software_safe_state"], reply["safe_state_achieved"], reply["failed_actions"]) == (
+            "hooks",
+            True,
+            [],
+        )
+        assert len(reply["actions"]) == 1
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_the_hooks_whole_sequence_and_then_the_safe_state_again(start: Start, site: str) -> None:
+    """The hook sets a mode before the output, and the safe state has only the output."""
+    machine = start({site: hook(MODE, HEATER)}, safe_state={"hooks": [HEATER, PUMP]})
+    reply = machine.press().done()
+    assert machine.received() == [*BOTH, "heater0/configure", "heater0/set_duty", "heater0/set_duty"]
+    assert [(entry["function"], entry["success"]) for entry in reply["actions"]] == [
+        ("set_duty", True),
+        ("set_speed", True),
+    ], "one entry for each output"
+    assert (reply["safe_state_achieved"], reply["failed_actions"]) == (True, [])
+
+
+def test_two_outputs_that_one_function_drives(start: Start) -> None:
+    """`level` stands for an argument that picks the output, and the safe state names only one."""
+    one, two = (call("rig2/heater0", "pulse", {"level": level}) for level in (1, 2))
+    machine = start({"before_transition": hook(one, two)}, safe_state={"hooks": [one]})
+    machine.press().done()
+    assert [entry[2]["level"]["int64Value"] for entry in sent(machine)] == ["1", "1", "2", "1"]
+
+
+def test_the_safe_state_has_the_last_word(start: Start) -> None:
+    keeps_turning = call("rig2/pump0", "set_speed", {"rpm": 20})
+    machine = start({"before_transition": hook(PUMP)}, safe_state={"hooks": [keeps_turning]})
+    line = "a -> FAULT hook and safety.safe_state call rig2/pump0/set_speed with different arguments"
+    assert machine.log().count(line) == 1
+    reply = machine.press().done()
+    assert machine.speeds() == [20.0, 0.0, 20.0]
+    assert reply["safe_state_achieved"] is True
+
+
+SAME = [call("rig2/heater0", "set_duty", {"duty": 0}), call("rig2/pump0", "set_speed", {"rpm": 0})]
+SAME_PULSE = call("rig2/heater0", "pulse", {"level": 0})
+COVERS: dict[str, dict[str, Any]] = {
+    "hooks": {"hooks": [PUMP, HEATER, SAME_PULSE]},
+    "setpoints": {"setpoints": [PUMP, HEATER, SAME_PULSE]},
+    "zero": {"zero_is_safe": True},
+}
+
+
+@pytest.mark.parametrize("kind", COVERS)
+def test_a_safe_state_that_covers_the_hooks_sends_what_it_sends_without_them(start: Start, kind: str) -> None:
+    """The hooks give the same calls in another order, by id, and with 0 for 0.0."""
+    by_id = {"device_handle": "rig2/pump0", "function_id": 1, "args": {"rpm": 0}}
+    logs, replies = [], []
+    for hooks in ({}, {"before_transition": hook(SAME_PULSE, *SAME), "after_transition": hook(by_id)}):
+        machine = start(hooks, safe_state=COVERS[kind])
+        assert "with different arguments" not in machine.log()
+        before = {provider: len(sent(machine, provider)) for provider in ("rig", "rig2")}
+        replies.append(machine.press().done())
+        logs.append({provider: sent(machine, provider)[number:] for provider, number in before.items()})
+        machine.clear()
+        machine.fixture.cleanup()
+    assert logs[0]["rig2"] != [], "control"
+    assert logs[0] == logs[1]
+    assert replies[0] == replies[1]
+
+
+def test_a_hook_call_that_hangs_does_not_cost_the_safe_state_its_own(start: Start) -> None:
+    """The provider is given up after it, so the safe state's calls cannot be repeated."""
+    machine = start({"before_transition": hook(RIG_MODE, RIG_HEATER)}, safe_state={"hooks": [RIG_HEATER, PUMP]})
+    machine.spoil("rig/heater0", "configure", SILENT)
+    stop = machine.press()
+    machine.until("the call that hangs", lambda: "heater0/configure" in machine.received("rig"))
+    assert machine.received() == ["pump0/set_speed"], "the safe state is not held up"
+    reply = stop.done()
+    assert machine.received("rig") == ["heater0/set_duty", "heater0/configure"]
+    assert stop.took < TIMEOUT_S + 1.0
+    heater, pump = reply["actions"]
+    assert (heater["success"], heater["may_have_run"], heater["error"]) == (
+        False,
+        True,
+        "sent again after the calls of a FAULT hook: Provider not available: rig",
+    )
+    assert pump["success"] is True
+    assert reply["safe_state_achieved"] is False
+    assert [(entry["function"], entry["may_have_run"]) for entry in reply["failed_actions"]] == [("configure", True)], (
+        "the heater's own call is in `actions`, and only there"
+    )
+
+
+def test_the_safe_state_is_not_repeated_when_no_hook_call_was_sent(start: Start) -> None:
+    nameless = call("rig2/pump0", "no_such_function", {})
+    machine = start({"before_transition": hook(nameless)}, safe_state={"hooks": [PUMP]})
+    reply = machine.press().done()
+    assert machine.received() == ["pump0/set_speed"]
+    assert reply["safe_state_achieved"] is True
+    assert [(entry["function"], entry["may_have_run"]) for entry in reply["failed_actions"]] == [
+        ("no_such_function", False)
+    ]
+
+
+@pytest.mark.parametrize("function", ["read_id", "set_duty"])
+def test_a_hook_call_that_only_reads_repeats_nothing(start: Start, function: str) -> None:
+    """`read_id` changes no output, so the safe state still covers the device."""
+    reads = call("rig2/heater0", "read_id", {})
+    calls = [reads, HEATER] if function == "set_duty" else [reads]
+    machine = start({"before_transition": hook(*calls)}, safe_state={"hooks": [HEATER]})
+    machine.press().done()
+    assert machine.received() == ["heater0/set_duty", "heater0/read_id"]
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_another_change_to_fault_is_still_held(start: Start, site: str) -> None:
+    """The latch refuses its hooks, and the stop makes those the safe state leaves out."""
+    machine = start({site: hook(RIG_PUMP, HEATER, PUMP)}, safe_state={"hooks": [PUMP]})
+    machine.hang()
+    change = machine.enter("FAULT")
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    time.sleep(0.1)
+    reply = machine.press().done()
+    held = [entry["device_handle"] for entry in change.done()["failed_actions"] if not entry["may_have_run"]]
+    assert held == ["rig2/heater0", "rig2/pump0"]
+    assert machine.received() == ["pump0/set_speed", "heater0/set_duty"]
+    assert reply["safe_state_achieved"] is True
