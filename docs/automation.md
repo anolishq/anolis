@@ -491,15 +491,15 @@ one is enough:
 
 A success sets back both counts it belongs to, and a new `AUTO` run starts from
 zero. An output that fails now and then but works in between stays in `AUTO`. How
-far apart the failures are does not matter: a node that runs once an hour is at the
-limit after three hours without a success.
+far apart the failures are does not matter: at the default limit, three failed runs
+hours apart are enough if none in between worked.
 
 **Catching a failure does not keep the machine in `AUTO`.** A `Fallback`, a
-`ForceSuccess` or a `Retry` keeps the tree going, and the call still counts. A
-`Fallback` whose first way never works ends in `FAULT`, even though the second one
-does.
+`ForceSuccess` or a `RetryUntilSuccessful` can keep the tree going, and the call still
+counts. A `Fallback` whose first way is a call that never works ends in `FAULT`, even
+though the second one does.
 
-**Give each output one `CallDevice`.** One node that writes several outputs in
+**Give each output its own `CallDevice`.** One node that writes several outputs in
 turn, with such a function, can miss both counts when one of them always fails. Two
 nodes that write the same output within the function's `min_interval_ms` end in
 `FAULT`, as the second is refused each time.
