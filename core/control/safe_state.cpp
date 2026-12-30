@@ -417,6 +417,7 @@ CallOutcome SafeStateController::run_call(const runtime::ModeTransitionCallConfi
     if (!res.success) {
         outcome.error = res.error_message;
         outcome.cause = cause_of(res);
+        outcome.may_have_run = res.may_have_been_written;
     }
     return outcome;
 }
@@ -479,6 +480,7 @@ CallOutcome SafeStateController::run_zero_call(const std::string &device_handle,
     if (!res.success) {
         outcome.error = res.error_message;
         outcome.cause = cause_of(res);
+        outcome.may_have_run = res.may_have_been_written;
     }
     return outcome;
 }
@@ -644,7 +646,9 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         };
         const ThreadMark admission(fault_entry_hook_thread_, admit_hooks);
         const ThreadMark entering(fault_entry_thread_, true);
-        result.fault_ok = mode_manager_->set_mode(automation::RuntimeMode::FAULT, err);
+        // Hooks the latch holds here are left out: the plan drives the outputs.
+        result.fault_ok = mode_manager_->set_mode(automation::RuntimeMode::FAULT, err,
+                                                  admit_hooks ? &result.failed_hook_calls : nullptr);
         if (!result.fault_ok) {
             LOG_WARN("[SafeState] Could not drive FAULT on e-stop: " << err);
         }
