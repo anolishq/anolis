@@ -50,11 +50,13 @@ constexpr const char *kIdle = "blocked in IDLE mode";
 constexpr const char *kManualInAuto = "blocked in AUTO mode";
 constexpr const char *kAllowedOnly = "is allowed only in";
 constexpr const char *kLatched = "latched by e-stop";
+constexpr const char *kStopSince = "from before a stop, or from while it held";
 constexpr const char *kLost = "has not been re-armed";
 constexpr const char *kTooSoon = "may be called once every";
 
 struct StopLatch : control::IActuationLatch {
     std::atomic<bool> engaged{false};
+    std::atomic<std::uint64_t> count{0};
     bool admits_hooks = false;
     // Run when the router asks for the second time: its question just before
     // the call waits for its provider's turn.
@@ -67,7 +69,13 @@ struct StopLatch : control::IActuationLatch {
         }
         return engaged.load();
     }
+    std::uint64_t stops() const override { return count.load(); }
     bool admits_fault_entry_hooks() const override { return admits_hooks; }
+    void come_and_be_cleared() {
+        engaged = true;
+        ++count;
+        engaged = false;
+    }
 };
 
 struct LossLatch : state::IDeviceLossLatch {
@@ -96,11 +104,13 @@ protected:
         ON_CALL(*mock, describe_device("dev1", _))
             .WillByDefault(Invoke([](const std::string &, DescribeDeviceResponse &response) {
                 response.mutable_device()->set_device_id("dev1");
-                const auto add = [&response](const char *name, uint32_t id, const char *mode, uint32_t interval_ms) {
+                const auto add = [&response](const char *name, uint32_t id, const char *mode, uint32_t interval_ms,
+                                             adpp::FunctionPolicy_Category category =
+                                                 adpp::FunctionPolicy_Category_CATEGORY_ACTUATE) {
                     auto *fn = response.mutable_capabilities()->add_functions();
                     fn->set_name(name);
                     fn->set_function_id(id);
-                    fn->mutable_policy()->set_category(adpp::FunctionPolicy_Category_CATEGORY_ACTUATE);
+                    fn->mutable_policy()->set_category(category);
                     fn->mutable_policy()->set_min_interval_ms(interval_ms);
                     if (mode != nullptr) {
                         fn->mutable_policy()->add_allowed_modes(mode);
@@ -114,6 +124,9 @@ protected:
                 add("manual_only", 2, "MANUAL", 0);
                 add("fault_only", 3, "FAULT", 0);
                 add("auto_only", 4, "AUTO", 0);
+                add("look", 5, nullptr, 0, adpp::FunctionPolicy_Category_CATEGORY_READ);
+                add("tune", 6, nullptr, 0, adpp::FunctionPolicy_Category_CATEGORY_CONFIG);
+                add("quick", 7, nullptr, 0);
                 return true;
             }));
         ON_CALL(*mock, call(_, _, _, _, _)).WillByDefault(Invoke([this](auto &&...) {
@@ -406,6 +419,84 @@ TEST_F(RefusalOrderTest, AHooksCallAfterAWait) {
     hook.fault_requests_at_transition.reset();
     mock->while_waiting_for_session = [this] { set_mode(RuntimeMode::IDLE); };
     expect_refused(hook, kPrecondition, kIdle);
+}
+
+// A stop that came and was cleared while a call waited: the latch no longer
+// holds, and the call is refused all the same (#1196). So is one that only
+// configures, as the latch would refuse it.
+TEST_F(RefusalOrderTest, ACallThatWaitedThroughAStopIsRefusedAfterTheClear) {
+    set_mode(RuntimeMode::MANUAL);
+    mock->while_waiting_for_session = [this] { stop.come_and_be_cleared(); };
+    const auto free = with_level(request("sim0/dev1", "free"));
+    EXPECT_FALSE(expect_refused(free, kPrecondition, kStopSince).may_have_been_written);
+    expect_refused(with_level(request("sim0/dev1", "tune")), kPrecondition, kStopSince);
+    expect_refused(from_hook(with_level(request("sim0/dev1", "quick"))), kPrecondition, kStopSince);
+
+    // It is told of the stop before the mode it ended in, and of the latch while that holds.
+    mock->while_waiting_for_session = [this] {
+        stop.come_and_be_cleared();
+        set_mode(RuntimeMode::IDLE);
+    };
+    expect_refused(free, kPrecondition, kStopSince);
+    set_mode(RuntimeMode::MANUAL);
+    mock->while_waiting_for_session = [this] {
+        ++stop.count;
+        stop.engaged = true;
+    };
+    expect_refused(free, kPrecondition, kLatched);
+    stop.engaged = false;
+
+    // One made after the clear is sent, and the refused ones did not start its interval.
+    mock->while_waiting_for_session = nullptr;
+    EXPECT_TRUE(router.execute_call(free, providers).success);
+}
+
+// What only reads, and what makes outputs safe, is sent.
+TEST_F(RefusalOrderTest, AReadAndACallThatMakesSafePassAStopThatCameWhileTheyWaited) {
+    set_mode(RuntimeMode::MANUAL);
+    mock->while_waiting_for_session = [this] { stop.come_and_be_cleared(); };
+    EXPECT_TRUE(router.execute_call(with_level(request("sim0/dev1", "look")), providers).success);
+    auto safe = with_level(request("sim0/dev1", "quick"));
+    safe.safe_state = true;
+    EXPECT_TRUE(router.execute_call(safe, providers).success);
+    auto hook = from_hook(with_level(request("sim0/dev1", "quick")));
+    hook.makes_safe = true;
+    EXPECT_TRUE(router.execute_call(hook, providers).success);
+    EXPECT_EQ(sent, 3);
+}
+
+// A tree's tick, or a transition's hooks, can go on after a stop and its clear
+// with what was decided before. The call is refused as it arrives, and the tree
+// is not charged a failed call, though the mode is AUTO again.
+TEST_F(RefusalOrderTest, ACallDecidedBeforeAStopIsRefusedThoughItIsMadeAfterTheClear) {
+    set_mode(RuntimeMode::MANUAL);
+    set_mode(RuntimeMode::AUTO);
+    auto tree = from_tree(with_level(request("sim0/dev1", "quick")));
+    tree.asked = router.stop_mark();
+    EXPECT_TRUE(router.execute_call(tree, providers).success);
+    stop.come_and_be_cleared();
+    bool waited = false;
+    mock->while_waiting_for_session = [&waited] { waited = true; };
+    EXPECT_TRUE(expect_refused(tree, kPrecondition, kStopSince).automation_stopped);
+    EXPECT_FALSE(waited);
+    tree.asked = router.stop_mark();
+    EXPECT_TRUE(router.execute_call(tree, providers).success);
+}
+
+// Asked for while the latch held, and made once it is cleared: no stop has come
+// in between, and it is refused all the same. While the latch holds it is the
+// latch that refuses it.
+TEST_F(RefusalOrderTest, ACallAskedForWhileTheLatchHeldIsRefusedAfterTheClear) {
+    set_mode(RuntimeMode::MANUAL);
+    stop.engaged = true;
+    ++stop.count;
+    auto call = with_level(request("sim0/dev1", "quick"));
+    call.asked = router.stop_mark();
+    expect_refused(call, kPrecondition, kLatched);
+    stop.engaged = false;
+    expect_refused(call, kPrecondition, kStopSince);
+    call.asked = router.stop_mark();
+    EXPECT_TRUE(router.execute_call(call, providers).success);
 }
 
 // A safe-state call is asked only whether what it names is there and whether its

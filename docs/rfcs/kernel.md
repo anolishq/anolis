@@ -49,7 +49,7 @@ It guarantees, on any host that drives it as D6 requires:
 | --- | --- |
 | K1 | The kernel starts an exchange with a provider only when it holds that provider's turn, and a provider has one turn, whichever session is serving it. |
 | K2 | A command is sent only if, after its last wait, its caller still has permission and the provider's inventory is the one it was checked against. |
-| K3 | Once permission is withdrawn, no command that needed it is admitted. One already admitted is not recalled; the stop's own commands to that provider follow it. Permission is not restored while the stop's commands are still going out. |
+| K3 | Once permission is withdrawn, no command that needed it is admitted. One already admitted is not recalled; the stop's own commands to that provider follow it. Permission is not restored while the stop's commands are still going out. Restoring it after a stop admits nothing that was asked for before and still waits: such a command, change toward actuation or clear does not act, and what makes outputs safe does (#1196). |
 | K4 | While the stop latch holds, only these are sent: the calls of a stop or of the startup safe state, re-asserts, reads, and hooks that stop admitted. Only a clear releases the latch. It survives a restart if it could be saved; if not, that is logged. |
 | K5 | A FAULT request ends in FAULT, and no transition toward actuation overtakes it. |
 | K6 | AUTO is entered only unlatched, and only when the inventory has a declared way out (AUTO is then *covered*). If an inventory without one is published during AUTO, the kernel requests FAULT. |

@@ -1008,6 +1008,110 @@ TEST_F(EstopFaultHookTest, RungNoneRunsTheFaultEntryHooks) {
     EXPECT_FALSE(controller->admits_fault_entry_hooks()) << "the admission must not outlive the FAULT entry";
 }
 
+// #1196, with nothing declared: a call waits, the stop comes and runs its hook,
+// and is cleared. The hook, made after the stop was counted, is sent. The call
+// from before it is not.
+TEST_F(EstopFaultHookTest, ACallFromBeforeTheStopIsRefusedAfterTheClearAndTheStopsHookIsSent) {
+    RegisterActuator();
+    auto controller = make_controller();
+    Wire(*controller);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    mock_provider->while_waiting_for_session = [&] {
+        mock_provider->while_waiting_for_session = nullptr;
+        EXPECT_TRUE(controller->trigger("test").fault_ok);
+        EXPECT_EQ(controller->clear(), std::nullopt);
+    };
+
+    control::CallRequest late;
+    late.device_handle = "sim0/heater";
+    late.function_name = "set_output";
+    late.args["pwm"] = 1.0;
+    const auto result = call_router->execute_call(late, *provider_registry);
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.may_have_been_written);
+    EXPECT_THAT(result.error_message, HasSubstr("from before a stop, or from while it held"));
+    ASSERT_EQ(hook_results.size(), 1u);
+    EXPECT_TRUE(hook_results[0].success) << hook_results[0].error_message;
+
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    EXPECT_TRUE(call_router->execute_call(late, *provider_registry).success) << "made after the clear";
+}
+
+// Each stop counts, observed or not, and also one that finds the latch held.
+TEST_F(SafeStateTest, EachStopIsCountedAndAClearIsNot) {
+    auto controller = make_controller();
+    EXPECT_EQ(controller->stops(), 0U);
+    controller->trigger("test");
+    EXPECT_EQ(controller->stops(), 1U);
+    controller->trigger("again");
+    controller->hold("observed while latched");
+    EXPECT_EQ(controller->stops(), 3U);
+    EXPECT_EQ(controller->clear(), std::nullopt);
+    EXPECT_EQ(controller->stops(), 3U);
+    controller->hold("observed");
+    EXPECT_EQ(controller->stops(), 4U);
+}
+
+// A clear that was sent before a stop does not release it, however long it
+// waited to be handled (#1196).
+TEST_F(SafeStateTest, AClearSentBeforeAStopIsRefusedWhenItIsHandledAfterIt) {
+    auto controller = make_controller();
+    controller->trigger("first");
+    const auto sent = controller->mark();
+    controller->trigger("second");
+    const auto refusal = controller->clear(sent);
+    ASSERT_TRUE(refusal.has_value());
+    EXPECT_THAT(*refusal, HasSubstr("a stop was engaged after this clear arrived"));
+    EXPECT_TRUE(controller->is_engaged());
+    EXPECT_EQ(controller->clear(controller->mark()), std::nullopt);
+}
+
+// A mark goes stale with the next stop, and with the clear of one that held.
+TEST_F(SafeStateTest, AMarkIsStaleAfterAStopAndAfterTheClearOfOneThatHeld) {
+    auto controller = make_controller();
+    const auto free = controller->mark();
+    EXPECT_FALSE(controller->is_stale(free));
+    controller->trigger("test");
+    EXPECT_TRUE(controller->is_stale(free));
+    const auto held = controller->mark();
+    EXPECT_FALSE(controller->is_stale(held)) << "that is for the latch to refuse";
+    EXPECT_EQ(controller->clear(), std::nullopt);
+    EXPECT_TRUE(controller->is_stale(free));
+    EXPECT_TRUE(controller->is_stale(held));
+    EXPECT_FALSE(controller->is_stale(controller->mark()));
+}
+
+// Whoever reads a stop's count and then finds the latch free knows that the stop
+// has been cleared. Counted before the latch is set, a call that arrives in
+// between would hold the new count, find no latch, and pass after the clear.
+TEST_F(SafeStateTest, AStopIsCountedOnlyOnceTheLatchHolds) {
+    auto controller = make_controller();
+    std::atomic<std::uint64_t> clearing{0};  // the last stop whose clear has begun
+    std::atomic<bool> done{false};
+    std::uint64_t too_early = 0;
+    std::thread reader([&] {
+        while (!done) {
+            const auto counted = controller->stops();
+            const bool engaged = controller->is_engaged();
+            if (!engaged && clearing < counted) {
+                ++too_early;
+            }
+        }
+    });
+    for (std::uint64_t stop = 1; stop <= 20000; ++stop) {
+        if (stop % 2 == 0) {
+            controller->trigger("test");
+        } else {
+            controller->hold("test");
+        }
+        clearing = stop;
+        controller->clear();
+    }
+    done = true;
+    reader.join();
+    EXPECT_EQ(too_early, 0U);
+}
+
 TEST_F(EstopFaultHookTest, RungHooksStillRefusesTheFaultEntryHooks) {
     RegisterActuator();
     safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));
@@ -1456,12 +1560,43 @@ TEST(ModeHookRequestTest, TagsOnlyTransitionsIntoFault) {
     call.device_handle = "sim0/heater";
     call.function_name = "set_output";
     EXPECT_TRUE(runtime::mode_hook_request(call, automation::RuntimeMode::FAULT).fault_entry_hook);
+    EXPECT_TRUE(runtime::mode_hook_request(call, automation::RuntimeMode::FAULT).makes_safe);
     for (auto next : {automation::RuntimeMode::MANUAL, automation::RuntimeMode::AUTO, automation::RuntimeMode::IDLE}) {
         const auto request = runtime::mode_hook_request(call, next);
         EXPECT_FALSE(request.fault_entry_hook);
         EXPECT_TRUE(request.is_automated);
         EXPECT_FALSE(request.safe_state);
     }
+}
+
+// #1196: a hook of a change toward actuation carries when the change was asked
+// for. The others, which make outputs safe by convention, pass a cleared stop.
+TEST(ModeHookRequestTest, OnlyAHookTowardActuationCarriesWhenItsChangeWasAskedFor) {
+    using automation::RuntimeMode;
+    runtime::ModeTransitionCallConfig call;
+    call.device_handle = "sim0/heater";
+    call.function_name = "set_output";
+    automation::ModeManager mode(RuntimeMode::MANUAL);
+    std::vector<control::CallRequest> made;
+    mode.on_before_mode_change([&](RuntimeMode prev, RuntimeMode next, std::string&) {
+        made.push_back(runtime::mode_hook_request(call, prev, next, mode));
+        return true;
+    });
+    std::string error;
+    for (const auto& [next, toward] : std::vector<std::pair<RuntimeMode, bool>>{{RuntimeMode::AUTO, true},
+                                                                                {RuntimeMode::MANUAL, false},
+                                                                                {RuntimeMode::IDLE, false},
+                                                                                {RuntimeMode::MANUAL, true},
+                                                                                {RuntimeMode::FAULT, false},
+                                                                                {RuntimeMode::MANUAL, true}}) {
+        ASSERT_TRUE(mode.set_mode(next, error, nullptr, control::StopMark{7, false})) << error;
+        EXPECT_EQ(made.back().makes_safe, !toward) << automation::mode_to_string(next);
+        ASSERT_EQ(made.back().asked.has_value(), toward) << automation::mode_to_string(next);
+        if (toward) {
+            EXPECT_EQ(made.back().asked->stops, 7U);
+        }
+    }
+    EXPECT_FALSE(mode.stop_mark_at_current_transition().has_value()) << "it must not outlive the change";
 }
 
 // anolishq/anolis#461: at startup, a call to a device its provider reports

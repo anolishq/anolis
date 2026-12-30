@@ -586,8 +586,8 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // safety stop; is_engaged() stays lock-free so the CallRouter latch check is
     // never blocked.
     std::lock_guard<std::mutex> lock(mutex_);
+    latched_.store(true);
     ++stops_;
-    latched_.store(true, std::memory_order_release);
     latched_at_ms_ = now_epoch_ms();
     reset_restored_reason();
     LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
@@ -664,7 +664,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     return result;
 }
 
-std::optional<std::string> SafeStateController::clear() {
+std::optional<std::string> SafeStateController::clear(const std::optional<StopMark> &asked) {
     const auto refuse = [](std::string why) {
         LOG_WARN("[SafeState] E-stop latch clear refused: " << why);
         return std::optional<std::string>(std::move(why));
@@ -672,7 +672,7 @@ std::optional<std::string> SafeStateController::clear() {
     // Judged as the clear arrives, before any wait: releasing the stop while
     // the clear waits must not perform it. The count comes first, so a stop
     // after it shows either there or in the guard.
-    const auto stops_at_arrival = stops_.load();
+    const auto stops_at_arrival = asked ? asked->stops : stops_.load();
     if (clear_guard_) {
         if (auto refusal = clear_guard_()) {
             return refuse(std::move(*refusal));
@@ -746,7 +746,6 @@ void SafeStateController::set_unreachable_probe(std::function<bool(const std::st
 void SafeStateController::hold(const std::string &reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ++stops_;
         const bool latched = latched_.load(std::memory_order_acquire);
         const bool found = latched && found_only_;
         // restored_reason_ goes with this project's first stop, while
@@ -756,11 +755,12 @@ void SafeStateController::hold(const std::string &reason) {
             // engaged, and the stop still enters FAULT below (#547).
             LOG_WARN("[SafeState] E-stop latch already held: " << reason << ". No safe-state calls are sent.");
         } else {
-            latched_.store(true, std::memory_order_release);
+            latched_.store(true);
             latched_at_ms_ = now_epoch_ms();
             reset_restored_reason();
             LOG_WARN("[SafeState] E-stop latch held: " << reason << ". No safe-state calls are sent.");
         }
+        ++stops_;
         if (latch_store_ != nullptr && (!latched || found)) {
             latch_writer_.submit(
                 [this, at = latched_at_ms_.value_or(now_epoch_ms()), reason, found] { save_hold(at, reason, found); });

@@ -323,6 +323,7 @@ BT::NodeStatus CallDeviceNode::tick() {
     request.function_name = function_name.value();
     request.is_automated = true;      // Mark as automated (BT) call to bypass manual gating
     request.is_behavior_tree = true;  // Subject to the device-loss latch (#285)
+    request.asked = services->tick_started;
 
     // Empty until it is read, or when the node has no `args`.
     std::string args_str;
