@@ -1,4 +1,6 @@
-"""A call that waited while a stop came is not sent after the clear (#1196).
+"""What was asked for before a stop, or while it held, does not act after the clear (#1196).
+
+Only what makes outputs safe still acts. See StopMark in core/control/i_actuation_latch.hpp.
 
 The provider `rig2` is held still, so calls to it wait. Then a stop comes and is
 cleared, and rig2 goes on. The provider logs each request before it answers, so
@@ -119,7 +121,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         safe_state: bool = True,
         tree: str = "",
         off: dict[str, Any] = OFF,
-        leaving_auto: list[Any] | None = None,
+        hook: dict[str, Any] | None = None,
         threads: int = 40,
     ) -> Machine:
         rig, log = Script(tmp_path / "rig.json"), tmp_path / "rig2.jsonl"
@@ -133,8 +135,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         # A fault in AUTO turns the pump off by a hook, which is all a stop has
         # when no safe state is declared.
         settings["automation"]["mode_transition_hooks"] = {"before_transition": [{"to": "FAULT", "calls": [off]}]}
-        if leaving_auto:
-            hook = {"from": "AUTO", "to": "MANUAL", "calls": leaving_auto}
+        if hook:
             settings["automation"]["mode_transition_hooks"]["after_transition"] = [hook]
         settings["safety"] = {
             "on_startup": "leave",
@@ -163,7 +164,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         fixture.cleanup()
 
 
-STOP_SINCE = "Refused: a stop came after this call was made; it was not sent"
+STOP_SINCE = "Refused: this call is from before the stop was cleared; it was not sent"
 
 
 def expect_refused(late: requests.Response, *messages: str) -> None:
@@ -188,7 +189,9 @@ def test_a_waiting_call_is_not_sent_after_a_stop_cleared_as_it_ends(start: Start
         machine.rig2.resume()
         assert stop.wait().status_code == 200 and clear.wait().status_code == 200, clear.wait().text
 
-        # On a slow host the call's turn can come before the clear.
+        # Which refusal it is depends on time: on a slow host the call's turn
+        # can come before the clear, while the latch holds. Both are right, and
+        # the test below, where the stop does not need rig2, has only one.
         expect_refused(late.wait(), "Actuation latched by e-stop (POST /v0/estop/clear to release)")
         assert [read.wait().status_code for read in reads] == [200] * 20, "a call that only reads is not affected"
         told = machine.speeds()[before:]
@@ -252,11 +255,13 @@ def test_a_tick_from_before_a_stop_sends_nothing_after_it(start: Start) -> None:
     assert 100.0 not in machine.speeds()[before:]
 
 
-def test_hooks_from_before_a_stop_send_nothing_after_it(start: Start) -> None:
-    """The first hook of AUTO to MANUAL waits through the stop and the clear. The second would drive the pump."""
-    waits = {"device_handle": "rig2/heater0", "function_name": "read_id", "args": {}}
-    drives = {**OFF, "args": {"rpm": 33.0}}
-    machine = start(off=OFF_AT_RIG, leaving_auto=[waits, drives])
+WAITS = {"device_handle": "rig2/heater0", "function_name": "read_id", "args": {}}
+DRIVES = {**OFF, "args": {"rpm": 33.0}}
+
+
+def test_hooks_that_make_safe_are_sent_after_a_stop(start: Start) -> None:
+    """Leaving AUTO, the first hook waits through the stop and the clear. The second turns the pump off (#775)."""
+    machine = start(off=OFF_AT_RIG, hook={"from": "AUTO", "to": "MANUAL", "calls": [WAITS, OFF]})
     assert machine.post("/v0/mode", {"mode": "AUTO"}).status_code == 200
     machine.hold_still()
     leaving = machine.send("/v0/mode", {"mode": "MANUAL"})
@@ -264,33 +269,133 @@ def test_hooks_from_before_a_stop_send_nothing_after_it(start: Start) -> None:
     assert machine.post("/v0/estop").status_code == 200
     assert machine.post("/v0/estop/clear").status_code == 200
     machine.rig2.resume()
-    assert leaving.wait().status_code == 200
-    assert machine.speeds() == []
-    assert machine.fixture.capture is not None
-    assert STOP_SINCE in machine.fixture.capture.get_all_output()
+    assert leaving.wait().json()["failed_actions"] == []
+    assert machine.speeds() == [0.0]
 
 
-def test_a_call_that_waited_for_an_http_thread_is_not_sent_after_a_stop(start: Start) -> None:
-    """The stop and the clear come over a connection that has a thread. The call has none until both are done."""
-    machine = start(off=OFF_AT_RIG, threads=4)
+def test_hooks_toward_actuation_asked_for_while_the_latch_held_send_nothing(start: Start) -> None:
+    """MANUAL is asked for while the latch holds. Its first hook waits through the clear, its second would drive."""
+    machine = start(off=OFF_AT_RIG, hook={"from": "FAULT", "to": "MANUAL", "calls": [WAITS, DRIVES]})
+    assert machine.post("/v0/estop").status_code == 200
     machine.hold_still()
-    base = machine.fixture.base_url
-    with requests.Session() as open_connection:
-        assert open_connection.get(f"{base}/v0/mode", timeout=30).status_code == 200
-        reads = [machine.send("/v0/call", READ) for _ in range(3)]
+    recovery = machine.send("/v0/mode", {"mode": "MANUAL"})
+    machine.until("MANUAL", lambda: machine.status()["mode"] == "MANUAL")
+    assert machine.post("/v0/estop/clear").status_code == 200
+    machine.rig2.resume()
+    (failed,) = recovery.wait().json()["failed_actions"]
+    assert failed["error"] == STOP_SINCE and failed["may_have_run"] is False
+    assert machine.speeds() == []
+
+
+class Crowded:
+    """Every HTTP thread is busy but the one of a connection that is open already. What is sent waits for one."""
+
+    def __init__(self, machine: Machine):
+        self.machine = machine
+        self.session = requests.Session()
+        self.over_the_open_connection("GET", "/v0/mode")
+        machine.hold_still()
+        self.reads = [machine.send("/v0/call", READ) for _ in range(3)]
         time.sleep(0.2)
-        late = machine.send("/v0/call", on())
+
+    def over_the_open_connection(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        reply = self.session.request(method, f"{self.machine.fixture.base_url}{path}", json=body or {}, timeout=30)
+        assert reply.status_code == 200, reply.text
+        answer: dict[str, Any] = reply.json()
+        return answer
+
+    def send(self, path: str, body: dict[str, Any] | None = None) -> Answer:
+        waiting = self.machine.send(path, body)
         time.sleep(0.2)
-        for path in ("/v0/estop", "/v0/estop/clear"):
-            assert open_connection.post(f"{base}{path}", json={}, timeout=30).status_code == 200
-        machine.rig2.resume()
-        expect_refused(late.wait())
-    assert [read.wait().status_code for read in reads] == [200] * 3
+        return waiting
+
+    def let_go(self) -> None:
+        self.session.close()
+        self.machine.rig2.resume()
+        for read in self.reads:  # answered 200, or refused if the mode is IDLE by then
+            assert read.wait().status_code in (200, 409)
+
+
+@pytest.mark.parametrize("asked", ["before-the-stop", "while-the-latch-held"])
+def test_a_call_that_waited_for_an_http_thread_is_not_sent_after_the_clear(start: Start, asked: str) -> None:
+    machine = start(off=OFF_AT_RIG, threads=4)
+    crowded = Crowded(machine)
+    if asked == "while-the-latch-held":
+        crowded.over_the_open_connection("POST", "/v0/estop")
+        late = crowded.send("/v0/call", on())
+    else:
+        late = crowded.send("/v0/call", on())
+        crowded.over_the_open_connection("POST", "/v0/estop")
+    crowded.over_the_open_connection("POST", "/v0/estop/clear")
+    crowded.let_go()
+    expect_refused(late.wait())
     assert machine.speeds() == []
     # A connection opened before a stop, and served since, sends a call after the clear.
-    with requests.Session() as open_connection:
-        assert open_connection.get(f"{base}/v0/mode", timeout=30).status_code == 200
+    with requests.Session() as opened:
+        url = machine.fixture.base_url
+        assert opened.get(f"{url}/v0/mode", timeout=30).status_code == 200
         assert machine.post("/v0/estop").status_code == 200
         assert machine.post("/v0/estop/clear").status_code == 200
-        assert open_connection.post(f"{base}/v0/call", json=on(50.0), timeout=30).status_code == 200
+        assert opened.post(f"{url}/v0/call", json=on(50.0), timeout=30).status_code == 200
     assert machine.speeds() == [50.0]
+
+
+@pytest.mark.parametrize("asked", ["before-the-stop", "while-the-latch-held"])
+def test_a_change_toward_actuation_that_waited_for_an_http_thread_is_refused(start: Start, asked: str) -> None:
+    machine = start(off=OFF_AT_RIG, threads=4, hook={"from": "FAULT", "to": "MANUAL", "calls": [DRIVES]})
+    assert machine.post("/v0/mode", {"mode": "FAULT"}).status_code == 200
+    crowded = Crowded(machine)
+    if asked == "while-the-latch-held":
+        crowded.over_the_open_connection("POST", "/v0/estop")
+        late = crowded.send("/v0/mode", {"mode": "MANUAL"})
+    else:
+        late = crowded.send("/v0/mode", {"mode": "MANUAL"})
+        crowded.over_the_open_connection("POST", "/v0/estop")
+    crowded.over_the_open_connection("POST", "/v0/estop/clear")
+    crowded.let_go()
+    assert late.wait().status_code == 409, late.wait().text
+    assert "from before the stop was cleared" in late.wait().json()["status"]["message"]
+    assert (machine.status()["mode"], machine.speeds()) == ("FAULT", [])
+    # Asked for again, it runs.
+    assert machine.post("/v0/mode", {"mode": "MANUAL"}).status_code == 200
+    assert machine.speeds() == [33.0]
+
+
+@pytest.mark.parametrize("mode", ["AUTO", "FAULT", "IDLE"])
+def test_only_a_change_that_makes_safe_is_made_late(start: Start, mode: str) -> None:
+    """The operator has gone to MANUAL after the clear, when a request from before the stop gets its thread."""
+    machine = start(off=OFF_AT_RIG, threads=4)
+    crowded = Crowded(machine)
+    late = crowded.send("/v0/mode", {"mode": mode})
+    for path, body in (("/v0/estop", {}), ("/v0/estop/clear", {}), ("/v0/mode", {"mode": "MANUAL"})):
+        crowded.over_the_open_connection("POST", path, body)
+    crowded.let_go()
+    ends = {"AUTO": (409, "MANUAL"), "FAULT": (200, "FAULT"), "IDLE": (200, "IDLE")}
+    assert (late.wait().status_code, machine.status()["mode"]) == ends[mode], late.wait().text
+
+
+def test_a_clear_does_not_release_a_stop_that_came_after_it_was_sent(start: Start) -> None:
+    machine = start(off=OFF_AT_RIG, threads=4)
+    assert machine.post("/v0/estop").status_code == 200
+    crowded = Crowded(machine)
+    clear = crowded.send("/v0/estop/clear")
+    crowded.over_the_open_connection("POST", "/v0/estop")
+    crowded.let_go()
+    assert clear.wait().status_code == 409, clear.wait().text
+    assert "a stop was engaged after this clear arrived" in clear.wait().json()["status"]["message"]
+    assert machine.status()["estop"]["latched"] is True
+    assert machine.post("/v0/estop/clear").status_code == 200
+
+
+def test_a_parameter_that_waited_for_an_http_thread_is_not_set_after_the_clear(start: Start) -> None:
+    """A tree in AUTO would act on it, and it would undo a value set since."""
+    machine = start(off=OFF_AT_RIG, threads=4)
+    crowded = Crowded(machine)
+    late = crowded.send("/v0/parameters", {"name": "speed", "value": 100.0})
+    crowded.over_the_open_connection("POST", "/v0/estop")
+    crowded.over_the_open_connection("POST", "/v0/estop/clear")
+    crowded.over_the_open_connection("POST", "/v0/parameters", {"name": "speed", "value": 7.0})
+    crowded.let_go()
+    assert late.wait().status_code == 409, late.wait().text
+    listed = requests.get(f"{machine.fixture.base_url}/v0/parameters", timeout=30).json()["parameters"]
+    assert next(held["value"] for held in listed if held["name"] == "speed") == 7.0

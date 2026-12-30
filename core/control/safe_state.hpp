@@ -296,12 +296,13 @@ public:
      * emergency stop is in force or its status unknown (#483): both when the
      * clear arrives and when it takes effect. Refused too if a trigger() or
      * hold() came after it arrived, so it never releases a stop its sender
-     * could not have known of (#910). Returns the reason it was refused, or
+     * could not have known of (#910). `asked` is when it arrived, for a clear
+     * that waited before this call; unset, it arrives now. Returns the reason it was refused, or
      * nullopt once the latch is released and its file's removal has succeeded
      * or failed. Saves pending when it arrives finish before the latch is
      * released.
      */
-    std::optional<std::string> clear();
+    std::optional<std::string> clear(const std::optional<StopMark> &asked = std::nullopt);
 
     /**
      * @brief Hold the latch for an observed emergency stop (#483).

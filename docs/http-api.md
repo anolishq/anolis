@@ -237,12 +237,20 @@ Notes:
    device's safe state is re-asserted.
 2. While latched, actuating `POST /v0/call` requests are refused with `409`
    (fail-closed: a function without an explicit read-only category counts as
-   actuating). Read-only calls are unaffected. An actuating call that arrived
-   before the stop and still waits for its provider is refused with `409` too,
-   with `may_have_run: false`, even if the latch is cleared before its turn
-   comes: send it again if it is still wanted (#1196). That
-   includes a call whose connection still waits for a free HTTP thread
-   (`http.thread_pool_size`).
+   actuating). Read-only calls are unaffected. A request that arrived before
+   the stop, or while it held, does not act after the clear (#1196). Each of
+   these is then refused with `409`; send it again if it is still wanted:
+   - an actuating `POST /v0/call` that waits for its provider, with
+     `may_have_run: false`;
+   - a `POST /v0/mode` to `AUTO`, or from `FAULT` or `IDLE` to `MANUAL`;
+   - a `POST /v0/parameters`;
+   - a `POST /v0/estop/clear` sent before another stop.
+
+   A request can wait for a free HTTP thread too (`http.thread_pool_size`). It
+   then counts from when its connection was opened. So a connection that was
+   opened before the stop and gets its thread after the clear can have its first
+   request refused, although the request was sent after the clear. The next one
+   passes.
 3. Latch and planned safe-state are surfaced under `estop` in
    `GET /v0/runtime/status`. With automation enabled, the status also carries
    `fault_uncovered_functions`: the actuating functions no `AUTO -> FAULT`

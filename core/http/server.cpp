@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "control/call_router.hpp"
+#include "control/safe_state.hpp"
 #include "errors.hpp"
 #include "events/event_emitter.hpp"
 #include "handlers/utils.hpp"
@@ -30,23 +30,28 @@ constexpr int kStatusInternal = 500;
 constexpr int kStatusForbidden = 403;
 constexpr int kStatusUnsupportedMediaType = 415;
 
-// On an HTTP thread, the count of stops when the connection it serves was
-// accepted, if another stop came while the connection waited for the thread.
+// On an HTTP thread, how the stop stood when the connection it serves was
+// accepted, if that went stale while the connection waited for the thread.
 // Taken by the first request on the connection.
-thread_local std::optional<std::uint64_t> stops_when_accepted;
+thread_local std::optional<control::StopMark> connection_accepted;
 
-// httplib's thread pool, which also notices a stop that came while a connection
-// waited for a thread (#1196). With every thread busy, a call can wait there
-// through a stop and its clear, which came over connections already served, and
-// would otherwise count as made after them.
+control::StopMark mark_now(const control::IActuationLatch *latch) {
+    return latch == nullptr ? control::StopMark{} : latch->mark();
+}
+
+// httplib's thread pool, which also notices a stop or a clear that came while a
+// connection waited for a thread (#1196). With every thread busy, a request can
+// wait there through both, which came over connections already served, and would
+// otherwise count as made after them. When the request itself was sent is not
+// known, so one sent after the clear on such a connection counts as older too.
 class ConnectionQueue : public httplib::TaskQueue {
 public:
-    ConnectionQueue(int threads, const control::CallRouter &router) : pool_(threads), router_(router) {}
+    ConnectionQueue(int threads, const control::IActuationLatch *latch) : pool_(threads), latch_(latch) {}
 
     bool enqueue(std::function<void()> serve) override {
-        return pool_.enqueue([this, accepted = router_.stops_so_far(), serve = std::move(serve)] {
-            stops_when_accepted =
-                router_.stops_so_far() == accepted ? std::nullopt : std::optional<std::uint64_t>(accepted);
+        return pool_.enqueue([this, accepted = mark_now(latch_), serve = std::move(serve)] {
+            const bool stale = latch_ != nullptr && latch_->is_stale(accepted);
+            connection_accepted = stale ? std::optional(accepted) : std::nullopt;
             serve();
         });
     }
@@ -54,7 +59,7 @@ public:
 
 private:
     httplib::ThreadPool pool_;
-    const control::CallRouter &router_;
+    const control::IActuationLatch *latch_;  // null without a software stop
 };
 
 // The first CORS allowlist entry that admits @p origin, or null. An entry is an
@@ -221,7 +226,7 @@ bool HttpServer::start(std::string &error) {
     // Rule: thread_pool_size >= max_sse_clients + headroom for REST
     // Default is 40 threads (32 SSE clients + 8 headroom)
     int pool_size = config_.thread_pool_size;
-    server_->new_task_queue = [this, pool_size] { return new ConnectionQueue(pool_size, call_router_); };
+    server_->new_task_queue = [this, pool_size] { return new ConnectionQueue(pool_size, safe_state_); };
 
     // CORS headers, for an allowed origin, on every response: routed, refused
     // before routing (403, 415, 401) or answered as a preflight. This is the
@@ -266,14 +271,14 @@ bool HttpServer::start(std::string &error) {
     // answered here, 204 with no body, before the token check and without
     // reaching a handler (#460). Any other OPTIONS needs the token.
     const bool check_host = !config_.auth_enabled && !config_.allow_insecure_bind;
-    server_->set_pre_routing_handler([&router = call_router_, check_host, bind = config_.bind,
-                                      origins = config_.cors_allowed_origins, allow_credentials,
+    server_->set_pre_routing_handler([latch = static_cast<const control::IActuationLatch *>(safe_state_), check_host,
+                                      bind = config_.bind, origins = config_.cors_allowed_origins, allow_credentials,
                                       auth_enabled = config_.auth_enabled,
                                       exempt_loopback = config_.auth_exempt_loopback,
                                       token = config_.auth_token](const httplib::Request &req, httplib::Response &res) {
         // Before the body is read, which can take a while (#1196).
-        res.user_data.set(kStopsAtArrival,
-                          std::exchange(stops_when_accepted, std::nullopt).value_or(router.stops_so_far()));
+        const auto accepted = std::exchange(connection_accepted, std::nullopt);
+        res.user_data.set(kArrived, accepted ? *accepted : mark_now(latch));
         auto refuse = [&res](int status, const char *message) {
             res.status = status;
             res.set_content(std::string(R"({"error":")") + message + R"("})", "application/json");

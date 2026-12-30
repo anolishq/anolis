@@ -3,16 +3,23 @@
 #include <httplib.h>
 
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 
+#include "../../control/i_actuation_latch.hpp"
 #include "../errors.hpp"
 
 namespace anolis {
 namespace http {
 
-// In a response's user_data: the count of stops when its request arrived
-// (std::uint64_t), for CallRequest::stops_at_decision (#1196).
-inline constexpr const char *kStopsAtArrival = "stops_at_arrival";
+// How the stop stood when the request arrived (#1196), which the server's
+// pre-routing handler leaves in the response's user_data. Every POST route that
+// can act on the machine checks it, see control::StopMark.
+inline constexpr const char *kArrived = "arrived";
+inline std::optional<control::StopMark> arrival_of(const httplib::Response &res) {
+    const auto *mark = res.user_data.get<control::StopMark>(kArrived);
+    return mark == nullptr ? std::nullopt : std::optional(*mark);
+}
 
 // Helper: Parse provider_id and device_id from regex matches
 inline bool parse_path_params(const httplib::Request &req, std::string &provider_id, std::string &device_id) {

@@ -50,7 +50,7 @@ constexpr const char *kIdle = "blocked in IDLE mode";
 constexpr const char *kManualInAuto = "blocked in AUTO mode";
 constexpr const char *kAllowedOnly = "is allowed only in";
 constexpr const char *kLatched = "latched by e-stop";
-constexpr const char *kStopSince = "a stop came after this call was made";
+constexpr const char *kStopSince = "from before the stop was cleared";
 constexpr const char *kLost = "has not been re-armed";
 constexpr const char *kTooSoon = "may be called once every";
 
@@ -460,7 +460,7 @@ TEST_F(RefusalOrderTest, AReadAndACallThatMakesSafePassAStopThatCameWhileTheyWai
     safe.safe_state = true;
     EXPECT_TRUE(router.execute_call(safe, providers).success);
     auto hook = from_hook(with_level(request("sim0/dev1", "quick")));
-    hook.fault_entry_hook = true;
+    hook.makes_safe = true;
     EXPECT_TRUE(router.execute_call(hook, providers).success);
     EXPECT_EQ(sent, 3);
 }
@@ -472,15 +472,31 @@ TEST_F(RefusalOrderTest, ACallDecidedBeforeAStopIsRefusedThoughItIsMadeAfterTheC
     set_mode(RuntimeMode::MANUAL);
     set_mode(RuntimeMode::AUTO);
     auto tree = from_tree(with_level(request("sim0/dev1", "quick")));
-    tree.stops_at_decision = router.stops_so_far();
+    tree.asked = router.stop_mark();
     EXPECT_TRUE(router.execute_call(tree, providers).success);
     stop.come_and_be_cleared();
     bool waited = false;
     mock->while_waiting_for_session = [&waited] { waited = true; };
     EXPECT_TRUE(expect_refused(tree, kPrecondition, kStopSince).automation_stopped);
     EXPECT_FALSE(waited);
-    tree.stops_at_decision = router.stops_so_far();
+    tree.asked = router.stop_mark();
     EXPECT_TRUE(router.execute_call(tree, providers).success);
+}
+
+// Asked for while the latch held, and made once it is cleared: no stop has come
+// in between, and it is refused all the same. While the latch holds it is the
+// latch that refuses it.
+TEST_F(RefusalOrderTest, ACallAskedForWhileTheLatchHeldIsRefusedAfterTheClear) {
+    set_mode(RuntimeMode::MANUAL);
+    stop.engaged = true;
+    ++stop.count;
+    auto call = with_level(request("sim0/dev1", "quick"));
+    call.asked = router.stop_mark();
+    expect_refused(call, kPrecondition, kLatched);
+    stop.engaged = false;
+    expect_refused(call, kPrecondition, kStopSince);
+    call.asked = router.stop_mark();
+    EXPECT_TRUE(router.execute_call(call, providers).success);
 }
 
 // A safe-state call is asked only whether what it names is there and whether its

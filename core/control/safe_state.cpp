@@ -664,7 +664,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     return result;
 }
 
-std::optional<std::string> SafeStateController::clear() {
+std::optional<std::string> SafeStateController::clear(const std::optional<StopMark> &asked) {
     const auto refuse = [](std::string why) {
         LOG_WARN("[SafeState] E-stop latch clear refused: " << why);
         return std::optional<std::string>(std::move(why));
@@ -672,7 +672,7 @@ std::optional<std::string> SafeStateController::clear() {
     // Judged as the clear arrives, before any wait: releasing the stop while
     // the clear waits must not perform it. The count comes first, so a stop
     // after it shows either there or in the guard.
-    const auto stops_at_arrival = stops_.load();
+    const auto stops_at_arrival = asked ? asked->stops : stops_.load();
     if (clear_guard_) {
         if (auto refusal = clear_guard_()) {
             return refuse(std::move(*refusal));

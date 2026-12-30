@@ -130,13 +130,18 @@ commit messages only.
   clients' calls that had come before them. A request in progress is still
   finished first. The same goes for the `FAULT` hooks that a stop lets through
   when no safe state is declared. The startup safe state, and the one sent again
-  when a device returns, wait their turn as before. An actuating call made before
-  a stop is never sent after it, also when the stop is cleared while the call
-  still waits (#1196). `POST /v0/call` answers `409`, "a stop came after this call
-  was made; it was not sent". That goes for a stop observed through
-  `safety.stop_chain` too, and for the calls of a tree's tick or an ordinary mode
-  hook that was under way when the stop came. Make the call again if it is still
-  wanted.
+  when a device returns, wait their turn as before.
+- What was asked for before a stop, or while its latch held, no longer acts after
+  the clear (#1196). An actuating call that waited for its provider through both
+  could be sent, and turn on what the stop had turned off. It is refused with
+  `409`, "this call is from before the stop was cleared; it was not sent", and so
+  are the calls of a tree's tick that began before. A request can also wait for a
+  free HTTP thread: a change to `AUTO`, or from `FAULT` or `IDLE` to `MANUAL`, and
+  a parameter are then refused with `409`, and a clear does not release a stop
+  that came after it was sent. It is the same for a stop observed through
+  `safety.stop_chain`. Send the request again if it is still wanted. Safe-state
+  calls, and the hooks of a change to `FAULT`, out of `AUTO` or into `IDLE`, are
+  sent as before.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading

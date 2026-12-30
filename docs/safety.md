@@ -470,10 +470,17 @@ is the thing that has failed.
    declared, go ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
-   An actuating call made before the stop is not sent after it. When its turn
-   comes it is refused, also if the stop has been cleared by then: the clear says
-   that the machine may be operated again, not that an earlier command still
-   counts (#1196). The same goes for a stop observed through `safety.stop_chain`.
+   What a client or the behaviour tree asked for before the stop, or while its
+   latch held, does not act after the clear: the clear says that the machine may
+   be operated again, not that an earlier command still counts (#1196). That goes
+   for an actuating call that waits for its provider, for the rest of a tree's
+   tick, for a change to `AUTO` or from `FAULT` or `IDLE` to `MANUAL` with its
+   hooks, and for a parameter. Each is refused, and has to be asked for again. A
+   clear that was sent before another stop does not release that one. It is the
+   same for a stop observed through `safety.stop_chain`.
+   Only what makes outputs safe still acts: safe-state calls, and the hooks of a
+   change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
+   outputs off, so do not let one turn an output on.
    A call that was sent before the stop is not recalled, and a provider that did
    not answer it in time may still carry it out.
    It requires the runtime, the providers, and the bus to be working. A device

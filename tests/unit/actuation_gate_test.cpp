@@ -394,6 +394,58 @@ TEST_F(ActuationGateTest, EstopGate_RefusesAutoWhenTheLatchEngagesMidTransition)
     EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::MANUAL);
 }
 
+// --- install_stale_request_gate (#1196: a request from before a cleared stop) --
+
+TEST_F(ActuationGateTest, StaleRequestGate_RefusesOnlyChangesTowardActuation) {
+    using automation::RuntimeMode;
+    FakeLatch latch;
+    const control::StopMark held{0, true};  // asked for while the latch held, which it no longer does
+    struct Change {
+        RuntimeMode from;
+        RuntimeMode to;
+        bool allowed;
+    };
+    for (const auto& [from, to, allowed] : std::vector<Change>{{RuntimeMode::FAULT, RuntimeMode::MANUAL, false},
+                                                               {RuntimeMode::IDLE, RuntimeMode::MANUAL, false},
+                                                               {RuntimeMode::MANUAL, RuntimeMode::AUTO, false},
+                                                               {RuntimeMode::AUTO, RuntimeMode::MANUAL, true},
+                                                               {RuntimeMode::MANUAL, RuntimeMode::IDLE, true},
+                                                               {RuntimeMode::IDLE, RuntimeMode::FAULT, true},
+                                                               {RuntimeMode::AUTO, RuntimeMode::FAULT, true}}) {
+        SCOPED_TRACE(std::string(automation::mode_to_string(from)) + " -> " + automation::mode_to_string(to));
+        automation::ModeManager mode(from);
+        runtime::install_stale_request_gate(mode, latch);
+        std::string error;
+        EXPECT_EQ(mode.set_mode(to, error, nullptr, held), allowed) << error;
+        EXPECT_EQ(mode.current_mode(), allowed ? to : from);
+        if (!allowed) {
+            EXPECT_THAT(error, HasSubstr("from before the stop was cleared"));
+            // The same change asked for now, and one that no client asked for.
+            EXPECT_TRUE(mode.set_mode(to, error, nullptr, latch.mark())) << error;
+            automation::ModeManager unasked(from);
+            runtime::install_stale_request_gate(unasked, latch);
+            EXPECT_TRUE(unasked.set_mode(to, error)) << error;
+        }
+    }
+}
+
+TEST_F(ActuationGateTest, StaleRequestGate_RefusesAChangeWhoseLatchIsClearedMidTransition) {
+    automation::ModeManager mode(automation::RuntimeMode::FAULT);
+    FakeLatch latch;
+    latch.engaged = true;
+    runtime::install_stale_request_gate(mode, latch);
+    bool hooks_ran = false;
+    mode.on_before_mode_change([&](automation::RuntimeMode, automation::RuntimeMode, std::string&) {
+        hooks_ran = true;
+        latch.engaged = false;
+        return true;
+    });
+    std::string error;
+    EXPECT_FALSE(mode.set_mode(automation::RuntimeMode::MANUAL, error, nullptr, latch.mark()));
+    EXPECT_TRUE(hooks_ran);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+}
+
 // --- #251: the predicate is now shared, so it must stay one predicate --------
 // The gate admits AUTO on the strength of a fault safe-state hook; the startup
 // preflight uses the SAME question to warn that such a machine's e-stop has
