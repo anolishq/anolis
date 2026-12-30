@@ -209,15 +209,15 @@ send is covered by tests, not by this.
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop | a whole stop; for a clear or a hold, only the latch and queueing its erase or save (#910) | first |
+| Stop, a turn too | the calls of one stop, from its save to its FAULT entry. The latch and the count come before it, and a hold never takes it (#1197) | first |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 
 No thread waits for a turn, or saves the latch, while it holds the state lock.
 No thread starts a stop, a mode transition or a re-assert while it holds a turn
 (#427). A clear asks the stop chain as it arrives, then waits for earlier saves
-without the stop lock, and asks again once it has it. It is refused if a stop
-came in between, and answers once its erase has finished (#910). The stop lock is
+and until no stop has calls left to make, and asks again. It is refused if a stop
+came in between, and answers once its erase has finished (#910). That wait is
 what keeps a clear from restoring permission halfway through a stop (K3). A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.

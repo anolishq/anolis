@@ -9,7 +9,7 @@
  * come, first served: waiters are served in the order they arrived, so polling
  * cannot starve a call.
  *
- * Order of locks (D6): the stop lock, then a turn, then state. The kernel's
+ * Order of locks (D6): a stop's turn, then a provider's turn, then state. The kernel's
  * state locks may be taken while a turn is held; no thread waits for a turn
  * while it holds one of them, and no stop, mode transition or re-assert starts
  * while a turn is held (#427). In a ThreadSanitizer build the turn is annotated

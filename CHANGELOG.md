@@ -13,6 +13,21 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /v0/runtime/status` answers while a software stop makes its calls, and says that
+  the latch holds (#1197). It waited until the last call was made, up to one
+  `timeout_ms` for each provider that did not answer. An emergency stop observed
+  meanwhile no longer waits for those calls to enter `FAULT`, and the runtime then goes
+  on watching its providers and the signal to shut down. It still ends only after the
+  presses. Both still wait for a `FAULT` hook that only reads, when its provider does
+  not answer. A clear still waits until every stop has made its calls. When several
+  presses are waiting, a clear sent after the last one now releases the latch once they
+  are done. It got a `409`, as if they had come after it. It is the same when the
+  emergency stop was pressed and released again while a press was making its calls: a
+  clear sent after that releases both stops, as it already did when no press was
+  running.
+
 ## [0.21.0] - 2026-12-30
 
 0.21.0 is a minor release because it has breaking changes (`docs/dependencies.md`:

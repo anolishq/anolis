@@ -1833,6 +1833,155 @@ protected:
     control::EstopResult result;
 };
 
+// A stop whose first call does not end until it is let go.
+class EstopThatWaitsTest : public SafeStateInventoryTest {
+protected:
+    void SetUp() override {
+        SafeStateInventoryTest::SetUp();
+        safety.safe_state.hooks = {relay("set_relay_ch1"), motor(0.0)};
+        controller = make_controller();
+        controller->set_mode_manager(&mode);
+        EXPECT_CALL(*mock_provider, call(_, _, _, _, _))
+            .WillRepeatedly([this](const std::string& device, uint32_t, const std::string&, const auto&, auto&) {
+                std::unique_lock<std::mutex> lock(mutex);
+                got.push_back(device);
+                changed.notify_all();
+                changed.wait(lock, [this] { return let_go; });
+                return true;
+            });
+    }
+
+    std::future<control::EstopResult> press() {
+        const auto before = controller->stops();
+        auto stop = std::async(std::launch::async, [this] { return controller->trigger("test"); });
+        EXPECT_TRUE(soon([&] { return controller->stops() > before; })) << "the stop was not counted at once";
+        return stop;
+    }
+
+    void wait_for_the_first_call() {
+        std::unique_lock<std::mutex> lock(mutex);
+        EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [this] { return !got.empty(); }));
+    }
+
+    void go_on() {
+        std::lock_guard<std::mutex> lock(mutex);
+        let_go = true;
+        changed.notify_all();
+    }
+
+    static bool soon(const std::function<bool()>& holds) {
+        for (int i = 0; i < 300 && !holds(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return holds();
+    }
+
+    // Whether `step` returns while the call waits. If not, the call is let go, so that the test ends.
+    bool returns_meanwhile(const std::function<void()>& step) {
+        auto done = std::async(std::launch::async, step);
+        const bool returned = done.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+        if (!returned) {
+            go_on();
+        }
+        done.get();
+        return returned;
+    }
+
+    static bool is_running(const std::future<control::EstopResult>& stop) {
+        return stop.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout;
+    }
+
+    automation::ModeManager mode{automation::RuntimeMode::MANUAL};
+    std::unique_ptr<control::SafeStateController> controller;
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool let_go = false;
+    std::vector<std::string> got;
+};
+
+TEST_F(EstopThatWaitsTest, TheStatusIsReadWhileAStopMakesItsCalls) {
+    auto stop = press();
+    wait_for_the_first_call();
+    control::EstopCapability status;
+    EXPECT_TRUE(returns_meanwhile([&] {
+        status = controller->capability();
+        (void)controller->startup_report();
+    }));
+    EXPECT_TRUE(is_running(stop)) << "control";
+    EXPECT_TRUE(status.latched);
+    EXPECT_TRUE(status.latched_at_epoch_ms.has_value());
+    go_on();
+    stop.get();
+}
+
+// It runs on the main loop, which also watches the providers.
+TEST_F(EstopThatWaitsTest, AHoldCountsAndEntersFaultWhileAStopMakesItsCalls) {
+    auto stop = press();
+    wait_for_the_first_call();
+    EXPECT_TRUE(returns_meanwhile([&] { controller->hold("observed"); }));
+    EXPECT_TRUE(is_running(stop)) << "control";
+    EXPECT_EQ(controller->stops(), 2u);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+    go_on();
+    EXPECT_TRUE(stop.get().safe_state_achieved);
+}
+
+TEST_F(EstopThatWaitsTest, TwoStopsDoNotMixTheirCalls) {
+    auto first = press();
+    wait_for_the_first_call();
+    auto second = press();
+    EXPECT_TRUE(is_running(first) && is_running(second)) << "control";
+    go_on();
+    first.get();
+    second.get();
+    EXPECT_EQ(got, (std::vector<std::string>{"relay0", "motor0", "relay0", "motor0"}));
+}
+
+// Not only for the one that makes its calls now. Many clears wait, as any of them
+// could be first when that one ends.
+TEST_F(EstopThatWaitsTest, AClearWaitsForEveryStopThatHasCome) {
+    for (int round = 0; round < 10; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            let_go = false;
+            got.clear();
+        }
+        auto first = press();
+        wait_for_the_first_call();
+        auto second = press();
+        std::vector<std::future<std::size_t>> clears;
+        for (int i = 0; i < 8; ++i) {
+            clears.push_back(std::async(std::launch::async, [this, asked = controller->mark()] {
+                EXPECT_EQ(controller->clear(asked), std::nullopt);
+                std::lock_guard<std::mutex> lock(mutex);
+                return got.size();
+            }));
+        }
+        EXPECT_EQ(clears.front().wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+        EXPECT_TRUE(controller->is_engaged());
+        go_on();
+        for (auto& clear : clears) {
+            EXPECT_EQ(clear.get(), 4u) << "a clear came between two stops";
+        }
+        first.get();
+        second.get();
+        EXPECT_FALSE(controller->is_engaged());
+    }
+}
+
+// A clear that waits is outdated by a stop that comes meanwhile.
+TEST_F(EstopThatWaitsTest, AClearThatWaitsDoesNotReleaseAStopThatComesMeanwhile) {
+    auto first = press();
+    wait_for_the_first_call();
+    auto clear =
+        std::async(std::launch::async, [this, asked = controller->mark()] { return controller->clear(asked); });
+    EXPECT_TRUE(returns_meanwhile([&] { controller->hold("observed"); }));
+    go_on();
+    first.get();
+    EXPECT_THAT(clear.get().value_or(""), HasSubstr("a stop was engaged after this clear arrived"));
+    EXPECT_TRUE(controller->is_engaged());
+}
+
 TEST_F(EstopHookOrderTest, AnOutputThePlanLeavesUndrivenGetsTheFaultHook) {
     safety.safe_state.setpoints = {relay("set_relay_ch1"), relay("set_relay_ch2")};
     EXPECT_EQ(Press({motor(0.0), relay("set_relay_ch1")}),
@@ -2408,19 +2557,12 @@ TEST_F(SlowDiskTest, AClearDoesNotReleaseASoftwareStopSentWhileItWaited) {
     auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
     EXPECT_TRUE(clears_have_arrived(1));
 
-    // The stop has the lock once a status read waits for it.
     auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
-    bool stop_is_running = false;
-    for (int i = 0; i < 50 && !stop_is_running; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        auto status = std::async(std::launch::async, [this] { (void)controller->capability(); });
-        stop_is_running = status.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout;
-        if (stop_is_running) {
-            stall(false);
-        }
+    for (int i = 0; i < 500 && controller->stops() < 2; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    EXPECT_EQ(controller->stops(), 2u);
     stall(false);
-    EXPECT_TRUE(stop_is_running);
     stopped.get();
     EXPECT_TRUE(cleared.get().has_value()) << "the clear released a stop that came after it";
     EXPECT_TRUE(controller->is_engaged());

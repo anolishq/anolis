@@ -1048,8 +1048,8 @@ bool Runtime::init_automation(std::string &error) {
             }
             // The change is queued for the open run's event stream already. Three
             // threads must not wait for the disk: the tick (#282), the main loop,
-            // and a software stop, which holds the lock a hold on the main loop
-            // takes (#910). Any other has it on disk before set_mode returns.
+            // and a software stop, whose end the next stop and a clear wait for
+            // (#910). Any other has it on disk before set_mode returns.
             const bool must_not_wait = std::this_thread::get_id() == main_loop_thread_.load() ||
                                        safe_state_controller_->entering_fault_on_this_thread() ||
                                        (bt_runtime_ != nullptr && bt_runtime_->on_tick_thread());

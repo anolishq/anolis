@@ -11,6 +11,7 @@
  */
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -252,10 +253,24 @@ struct StartupSafeStateReport {
 /**
  * @brief Owns the e-stop latch and the declared safe-state ladder.
  *
- * Threading: `is_engaged()` is lock-free (atomic). `trigger()` and `clear()`
- * are serialized by an internal mutex that also guards latch metadata. The
- * latch's saves and erases run in order on a LatchWriter, which never takes
- * that mutex, so `trigger()` can wait for its save while it holds it (#910).
+ * Threading: `is_engaged()` and `stops()` are lock-free. There is one lock,
+ * `mutex_`. It guards the latch's metadata and whose turn it is to make a stop's
+ * calls. It is held for moments only: never over a call, a wait for the disk or a
+ * change of mode. So whoever sets the latch, counts a stop, or reads the status
+ * waits for no provider.
+ *
+ * - trigger() latches and counts under the lock, then waits for its turn
+ *   (`calls_running_`). It has the turn, and no lock, from its save to its FAULT
+ *   entry, so two stops never mix their calls.
+ * - hold() latches and counts under the lock, and enters FAULT without it. It
+ *   makes no calls and takes no turn.
+ * - clear() waits until no stop has calls left to make (`stops_with_calls_`), then
+ *   decides and releases the latch under the same lock, so no stop comes between.
+ * - reassert_for() and drive_safe_state() take neither, but for the report.
+ *
+ * Lock order: `mutex_` before the LatchWriter's, the stop chain's (in the clear
+ * guard) and the ModeManager's (its mode, read before the latch), each a leaf. A
+ * latch write never takes `mutex_`.
  */
 class SafeStateController : public IActuationLatch {
 public:
@@ -295,9 +310,9 @@ public:
     void start_latch_writer();
 
     /**
-     * @brief True on a thread that is inside trigger()'s FAULT entry. It holds
-     *        the lock a hold() on the main loop takes, so it must not wait for
-     *        the disk there (#910). trigger() has seen to the -> FAULT hook
+     * @brief True on a thread that is inside trigger()'s FAULT entry. The next
+     *        stop's calls and a clear wait for it, so it must not wait for the
+     *        disk there (#910). trigger() has seen to the -> FAULT hook
      *        calls by then, so the hooks of that entry make none (#1195).
      */
     bool entering_fault_on_this_thread() const;
@@ -488,7 +503,10 @@ private:
     std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry; empty otherwise.
     std::atomic<std::thread::id> fault_entry_thread_{};
-    mutable std::mutex mutex_;                                 // serialize trigger()/clear(); guard metadata
+    mutable std::mutex mutex_;                                 // see the class comment
+    std::condition_variable calls_changed_;                    // with mutex_: the two below changed
+    int stops_with_calls_ = 0;                                 // trigger()s not yet done; guarded by mutex_
+    bool calls_running_ = false;                               // one of them has its turn; guarded by mutex_
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_
