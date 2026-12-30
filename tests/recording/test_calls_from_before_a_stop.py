@@ -1,4 +1,4 @@
-"""What was asked for before a stop, or while it held, does not act after the clear (#1196).
+"""What was asked for before a stop, or while it held, and still waits does not act after the clear (#1196).
 
 Only what makes outputs safe still acts. See StopMark in core/control/i_actuation_latch.hpp.
 

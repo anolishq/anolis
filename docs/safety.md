@@ -484,7 +484,9 @@ is the thing that has failed.
    change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
    outputs off, so do not let one turn an output on.
    A call that was sent before the stop is not recalled, and a provider that did
-   not answer it in time may still carry it out.
+   not answer it in time may still carry it out. A request that a client sent
+   behind an unanswered one on the same connection can also act after the clear;
+   see note 2 on `POST /v0/estop` in the [HTTP API](http-api.md).
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
    has not come back) is not called: its entry is reported not driven
