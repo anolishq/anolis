@@ -130,10 +130,12 @@ Notes:
    registry does not carry (`registered: false`, such as one that failed its
    startup probe) is never polled, so its `health` is always `UNKNOWN`. Its
    provider's view is in `reported.state`, for example `STATE_UNREACHABLE`.
-5. `GET /v0/providers/health` asks each available provider for its own report and waits
-   at most a second for all of them. A provider's `reported` is `null` when it has not
-   answered by then. An answer that comes later goes to the requests of the next
-   30 s, until there is a newer one.
+5. `GET /v0/providers/health` asks the available providers together for their own
+   reports. It waits a second for each, or twice as long as that provider's last answer
+   took when that is longer. A provider's `reported` is `null` when it has not answered
+   by then, is busy with another request, or answers with an error. One that needs longer
+   than a second therefore has none on the first request, and again on the first after
+   one it did not answer.
 
 ### Discovery and capabilities
 

@@ -225,12 +225,9 @@ inline constexpr std::chrono::milliseconds kGetHealthSessionWait{250};
  *
  * @param supervisor may be nullptr when supervision is disabled.
  * @param staleness_policy cadence-derived liveness bounds (#220).
- * With `reports`, the providers are asked together and the whole call waits at
- * most kHealthReportsWait for them (#454): one that has not answered by then has
- * its last late report, or no `reported` block. Without it each is asked in turn,
- * for up to its own timeout.
- *
  * @param fixed_now fixed time for deterministic tests; unset reads the clock.
+ * @param reports asks the providers together and bounds the wait for one that
+ *        hangs (#454). nullptr asks them in turn, each for up to its timeout.
  */
 std::vector<ProviderHealthSnapshot> collect_providers_health(
     registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,

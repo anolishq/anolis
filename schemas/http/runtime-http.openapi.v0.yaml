@@ -2416,9 +2416,10 @@ components:
           type: integer
         reported:
           description: >-
-            The provider's own report. Null when it is not available, answered
-            with an error, or has not answered within a second; a later answer
-            goes to the requests of the next 30 s, until there is a newer one.
+            The provider's own report. Null when the provider is not available,
+            is busy with another request, answers with an error, or does not
+            answer within a second, or within twice the time its last answer
+            took when that is longer.
           oneOf:
             - $ref: '#/components/schemas/ReportedProviderHealth'
             - type: "null"

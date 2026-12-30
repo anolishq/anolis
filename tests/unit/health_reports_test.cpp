@@ -38,8 +38,12 @@ public:
     }
     Result<ProviderReport> health(std::optional<std::chrono::milliseconds>) override {
         const int number = ++asked;
+        std::this_thread::sleep_for(takes.load());
         std::unique_lock<std::mutex> lock(mutex_);
         changed_.wait(lock, [&] { return !hung_; });
+        if (busy) {
+            return anolis::provider::ExchangeError{anolis::values::Status::DeadlineExceeded, "", false};
+        }
         if (fails) {
             return anolis::provider::ExchangeError{anolis::values::Status::Internal, "no"};
         }
@@ -59,6 +63,8 @@ public:
     std::atomic<int> asked{0};
     std::atomic<int> answered{0};
     std::atomic<bool> fails{false};
+    std::atomic<bool> busy{false};
+    std::atomic<std::chrono::milliseconds> takes{std::chrono::milliseconds(0)};
 
 private:
     std::mutex mutex_;
@@ -74,15 +80,6 @@ bool eventually(const std::function<bool()> &holds) {
         std::this_thread::sleep_for(1ms);
     }
     return false;
-}
-
-// Asks `provider`, which answers only once this request has given up.
-void leave_a_late_report(HealthReports &reports, const std::shared_ptr<Provider> &provider) {
-    provider->hang(true);
-    EXPECT_TRUE(reports.ask({{"a", provider}}).empty());
-    provider->hang(false);
-    ASSERT_TRUE(eventually([&] { return provider->answered == 1; }));
-    std::this_thread::sleep_for(100ms);  // its thread has yet to hand it in
 }
 
 }  // namespace
@@ -131,46 +128,94 @@ TEST(HealthReportsTest, AProviderIsAskedOnceAtATime) {
     hung->hang(false);
 }
 
-// A provider that always needs longer than the wait still has a report.
-TEST(HealthReportsTest, ALateReportGoesToTheNextRequest) {
+// One that is slow and well has a report from its second question on, for each
+// of several readers, and it is that question's own.
+TEST(HealthReportsTest, AProviderKnownToBeSlowIsWaitedForLonger) {
     const auto slow = std::make_shared<Provider>();
+    slow->takes = 600ms;
     HealthReports reports(200ms);
-    leave_a_late_report(reports, slow);
-    slow->hang(true);
-    const auto answers = reports.ask({{"a", slow}});
-    slow->hang(false);  // or a failure below would wait for it for ever
-    ASSERT_EQ(answers.count("a"), 1u);
-    EXPECT_EQ(answers.at("a").message, "1");
-    EXPECT_EQ(slow->asked, 2) << "a late report does not replace asking";
+    EXPECT_TRUE(reports.ask({{"a", slow}}).empty());
+    ASSERT_TRUE(eventually([&] { return slow->answered == 1; }));
+    std::this_thread::sleep_for(100ms);  // its thread has yet to hand it in
+    for (int round = 2; round <= 3; ++round) {
+        std::string first;
+        std::thread other([&] {
+            const auto answers = reports.ask({{"a", slow}});
+            first = answers.count("a") == 1 ? answers.at("a").message : "none";
+        });
+        const auto answers = reports.ask({{"a", slow}});
+        other.join();
+        ASSERT_EQ(answers.count("a"), 1u) << "round " << round;
+        EXPECT_GE(std::stoi(answers.at("a").message), round) << "an earlier question's report";
+        EXPECT_NE(first, "none");
+    }
 }
 
-// A provider that has begun to hang must not look well.
-TEST(HealthReportsTest, AReportThatCameInTimeIsNotUsedAgain) {
+// A provider that has begun to hang must not look well, however slow it was, and
+// holds replies up for no longer than its last answer explains.
+TEST(HealthReportsTest, AProviderThatBeginsToHangHasNoReport) {
     const auto provider = std::make_shared<Provider>();
-    HealthReports reports(200ms);
+    provider->takes = 400ms;
+    HealthReports reports(1000ms);
     EXPECT_EQ(reports.ask({{"a", provider}}).size(), 1u);
     provider->hang(true);
-    EXPECT_TRUE(reports.ask({{"a", provider}}).empty());
+    for (int i = 0; i < 2; ++i) {
+        const auto began = Clock::now();
+        EXPECT_TRUE(reports.ask({{"a", provider}}).empty()) << "request " << i;
+        EXPECT_LT(Clock::now() - began, 10s);
+    }
     provider->hang(false);
 }
 
-TEST(HealthReportsTest, ALateReportDoesNotStandInForAnError) {
-    const auto provider = std::make_shared<Provider>();
+TEST(HealthReportsTest, AfterAQuestionWithoutAnAnswerTheWaitIsShortAgain) {
+    const auto slow = std::make_shared<Provider>();
+    slow->takes = 600ms;
     HealthReports reports(200ms);
-    leave_a_late_report(reports, provider);
-    provider->fails = true;
-    EXPECT_TRUE(reports.ask({{"a", provider}}).empty());
-    EXPECT_EQ(provider->asked, 2);
+    const auto ask = [&] { return reports.ask({{"a", slow}}).size(); };
+    const auto let_it_end = [&](int question) {
+        ASSERT_TRUE(eventually([&] { return slow->asked == question; }));
+        std::this_thread::sleep_for(800ms);
+    };
+    EXPECT_EQ(ask(), 0u);
+    let_it_end(1);
+    // A session that stays busy says nothing about how long its answers take.
+    slow->busy = true;
+    EXPECT_EQ(ask(), 0u);
+    slow->busy = false;
+    EXPECT_EQ(ask(), 1u) << "it is still known to be slow";
+    slow->fails = true;
+    EXPECT_EQ(ask(), 0u);
+    slow->fails = false;
+    EXPECT_EQ(ask(), 0u) << "the wait is still the long one";
+    let_it_end(5);
+    EXPECT_EQ(ask(), 1u);
 }
 
 TEST(HealthReportsTest, AReplacementDoesNotGetTheOldProvidersReport) {
     const auto old_one = std::make_shared<Provider>();
     const auto new_one = std::make_shared<Provider>();
     HealthReports reports(200ms);
-    leave_a_late_report(reports, old_one);
-    new_one->hang(true);
+    old_one->hang(true);
+    EXPECT_TRUE(reports.ask({{"a", old_one}}).empty());
+    std::thread later([&] {
+        std::this_thread::sleep_for(50ms);
+        old_one->hang(false);
+    });
+    // Asked while the old one's question is still open, which ends meanwhile.
     EXPECT_TRUE(reports.ask({{"a", new_one}}).empty());
-    new_one->hang(false);
+    later.join();
+    EXPECT_EQ(reports.ask({{"a", new_one}}).size(), 1u);
+}
+
+// The runtime stops a provider by dropping its session.
+TEST(HealthReportsTest, KeepsNoSessionOnceItsQuestionHasEnded) {
+    auto provider = std::make_shared<Provider>();
+    const std::weak_ptr<Provider> watched = provider;
+    HealthReports reports(10s);
+    EXPECT_EQ(reports.ask({{"a", provider}}).size(), 1u);
+    provider.reset();
+    reports.stop();
+    EXPECT_TRUE(watched.expired());
 }
 
 TEST(HealthReportsTest, StopWaitsForAQuestionInProgressAndAsksNoMore) {

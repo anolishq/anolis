@@ -1256,8 +1256,8 @@ bool Runtime::init_telemetry(std::string & /*error*/) {
 #endif
                 health_snapshot_task_ = std::make_unique<telemetry::HealthSnapshotTask>(
                     config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *state_cache_,
-                    supervisor_.get(), *telemetry_sink_, std::move(health_policy), std::move(automation_health),
-                    health_reports_.get());
+                    supervisor_.get(), *telemetry_sink_, *health_reports_, std::move(health_policy),
+                    std::move(automation_health));
                 health_snapshot_task_->start();
             }
         }
