@@ -195,13 +195,13 @@ it in `CallRouter`, as the protocol requires (#566). `GET
 
 1. `allowed_modes`: a call in any other mode is refused with
    `FAILED_PRECONDITION`, naming the modes and the current one. This holds for
-   manual calls, the behavior tree and mode-transition hooks alike. Empty means
-   every mode. A runtime without automation has no mode and judges calls as
-   `MANUAL`.
+   manual calls, the behavior tree and mode-transition hooks, but not for most
+   hooks on a change to `FAULT` (see below). Empty means every mode. A runtime
+   without automation has no mode and judges calls as `MANUAL`.
 2. `min_interval_ms`: a call that arrives sooner than this after the last one
    dispatched to that function is refused with `FAILED_PRECONDITION` and the
-   time remaining. It is refused, not deferred: retrying is the caller's
-   decision.
+   time remaining, unless it is exempt (see below). It is refused, not deferred:
+   retrying is the caller's decision.
 3. `requires_lease`: protocol v1 leases are not implemented. Discovery logs a
    WARN naming each function that sets it, and the function is called without a
    lease.

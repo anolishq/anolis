@@ -171,7 +171,8 @@ def test_a_function_that_is_not_allowed_in_the_mode_that_is_left(start: Start, b
 @pytest.mark.parametrize("policy", [INTERVAL, IN_MANUAL], ids=["interval", "allowed-modes"])
 def test_a_hook_for_every_change(start: Start, site: str, policy: dict[str, Any]) -> None:
     """Without a `from` or a `to`. IDLE refuses it before IDLE -> MANUAL, which it
-    may not veto here."""
+    may not veto here. The before-hook with allowed-modes is a control: it is made
+    in MANUAL, where the function is allowed anyway."""
     machine = start({site: pump(OFF, to="*", fail_on_error=False)}, policy)
     machine.by_hand(ON)  # refused when the hook has just run
     before = machine.speeds()
@@ -196,5 +197,6 @@ def test_a_clients_and_a_trees_call_right_after_the_hook_are_refused(start: Star
     machine.enter("MANUAL")
     machine.enter("AUTO")
     machine.until_fault()
+    # The node's own line: the client's refusal is logged as well.
+    assert "[CallDeviceNode] Call failed: set_speed may be called once every 60000 ms" in machine.log()
     assert set(machine.speeds()) == {OFF}
-    assert "Call failed: set_speed may be called once every 60000 ms" in machine.log()
