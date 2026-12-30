@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -24,6 +25,29 @@ TEST(LatchWriterTest, BeforeStartAWriteRunsOnTheCallersThread) {
     auto done = writer.submit([&] { ran_on = std::this_thread::get_id(); });
     EXPECT_EQ(done.wait_for(std::chrono::seconds(0)), std::future_status::ready);
     EXPECT_EQ(ran_on, std::this_thread::get_id());
+}
+
+// Without a thread of its own a write runs on the caller's, and a stop and a hold
+// can write at once.
+TEST(LatchWriterTest, WritesOfTwoCallersDoNotOverlap) {
+    LatchWriter writer;
+    std::atomic<int> running{0};
+    std::atomic<bool> overlapped{false};
+    const auto write = [&] {
+        writer.submit([&] {
+            overlapped = ++running > 1 || overlapped;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            --running;
+        });
+    };
+    std::vector<std::thread> callers;
+    for (int i = 0; i < 8; ++i) {
+        callers.emplace_back(write);
+    }
+    for (auto &caller : callers) {
+        caller.join();
+    }
+    EXPECT_FALSE(overlapped);
 }
 
 TEST(LatchWriterTest, WritesRunInOrderAndDestructionFinishesThem) {

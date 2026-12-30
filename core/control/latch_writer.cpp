@@ -47,6 +47,7 @@ std::future<void> LatchWriter::submit(std::function<void()> write) {
             return done;
         }
     }
+    std::lock_guard<std::mutex> one_at_a_time(inline_mutex_);
     task();
     return done;
 }

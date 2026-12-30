@@ -1027,11 +1027,16 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         if (latch_store_ != nullptr) {
             std::string error;
             bool saved = false;
-            latch_writer_.submit([&] { saved = latch_store_->save(latched_at, reason, error); }).get();
+            latch_writer_
+                .submit([&] {
+                    saved = latch_store_->save(latched_at, reason, error);
+                    if (saved) {
+                        found_only_ = false;  // before a hold's save behind this one, which looks at it
+                    }
+                })
+                .get();
             if (!saved) {
                 LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
-            } else {
-                found_only_ = false;
             }
         }
     });

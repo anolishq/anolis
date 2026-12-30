@@ -2569,6 +2569,24 @@ TEST_F(SlowDiskTest, AClearDoesNotReleaseASoftwareStopSentWhileItWaited) {
     EXPECT_THAT(latch_file(), HasSubstr("operator"));
 }
 
+// The runtime started latched for another project's stop, so a hold saves too. One
+// that comes during a press must not replace the press's record.
+TEST_F(SlowDiskTest, AHoldDuringAPressLeavesThePressOnDisk) {
+    std::string error;
+    ASSERT_TRUE(control::LatchStore(data_dir, "/no/such/project").save(1, "before a move", error)) << error;
+    attach();
+    ASSERT_TRUE(controller->is_engaged());
+    const int before = writes_reaching_disk();
+    stall(true);
+    auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
+    ASSERT_TRUE(write_is_stalled(before));
+    EXPECT_TRUE(returns_while_stalled([this] { controller->hold("observed"); }));
+    stall(false);
+    stopped.get();
+    controller.reset();  // finishes what is queued
+    EXPECT_THAT(latch_file(), HasSubstr("operator"));
+}
+
 TEST_F(SlowDiskTest, AHoldDuringAClearLatchesAtOnceAndIsSavedAfterTheErase) {
     attach();
     controller->hold("before");
