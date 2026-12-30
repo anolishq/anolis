@@ -13,7 +13,8 @@ using namespace anolis::kernel;
 enum class Tree : uint8_t { Idle, Node, Wait };
 struct World {
     Authority a;
-    bool driven = false, laddered = false, fault_lost = false, auto_while_latched = false;
+    bool driven = false, laddered = false, fault_lost = false, auto_while_latched = false, stale_acted = false;
+    bool tree_stale = false;  // the tick's stop mark is stale
     bool since[3] = {};
     Tree tree = Tree::Idle;
     std::string key() const {
@@ -21,9 +22,10 @@ struct World {
         auto p = [&](int v) { k.push_back(char(v)); };
         p(int(a.mode) | driven << 2 | a.stop_latched << 3 | laddered << 4 | !a.auto_covered << 5 | fault_lost << 6);
         p(auto_while_latched | int(tree) << 1 | since[0] << 3 | since[1] << 4 | since[2] << 5);
+        p(stale_acted | tree_stale << 1);
         for (auto& t : a.transitions) {
             p(int(t.phase) | int(t.from) << 2 | int(t.to) << 4 | t.overtaken << 6);
-            p(int(t.committed_from));
+            p(int(t.committed_from) | t.asked_stale << 2);
         }
         return k;
     }
@@ -37,10 +39,19 @@ static const char* check(const World& w) {
     if (w.a.mode == Mode::Auto && !w.a.auto_covered) return "NoAutoWhenHookless";
     if (w.auto_while_latched) return "NoAutoEntryWhileLatched";
     if (w.a.stop_latched && w.laddered && w.driven) return "SafeWhileStopHolds";
+    if (w.stale_acted) return "NothingFromBeforeAStopActs";
     return nullptr;
 }
+constexpr int F = 2;
+// A stop engaging or being cleared makes every stop mark in use stale: one in use
+// at a clear was taken before the stop, or while it held, since a stop does not
+// engage while the latch holds here (IActuationLatch::is_stale).
+static void stale_marks_in_use(World& w) {
+    if (w.tree != Tree::Idle) w.tree_stale = true;
+    for (int x = 0; x < 3; ++x)
+        if (x != F && Authority::pending(w.a.transitions[x])) w.a.transitions[x].asked_stale = true;
+}
 static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
-    constexpr int F = 2;
     std::unordered_set<std::string> seen;
     std::deque<World> q;
     const char* bad = nullptr;
@@ -90,6 +101,7 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
                 if (!no && c != F) {
                     w.auto_while_latched |= t.to == Mode::Auto && s.a.stop_latched;
                     w.fault_lost |= s.since[c];
+                    w.stale_acted |= Authority::toward_actuation(t.from, t.to) && t.asked_stale;
                 }
                 if (no && c == F) w.fault_lost = true;
                 push(w);
@@ -98,17 +110,24 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
         World w = s;
         if (s.tree == Tree::Idle && s.a.mode == Mode::Auto) {
             w.tree = Tree::Node;
+            w.tree_stale = false;
             push(w);
+            w = s;
         }
         if (s.tree == Tree::Node) {
             w.tree = Tree::Wait;
             push(w);
         }
         if (s.tree == Tree::Wait) {
-            if (!s.a.admit(Origin::Tree, true, -1, r)) w.driven = true;
+            const bool stale = s.tree_stale;
+            if (!s.a.admit(Origin::Tree, true, -1, r, stale)) {
+                w.driven = true;
+                w.stale_acted = w.stale_acted || stale;
+            }
             w.tree = Tree::Node;
             push(w);
-            w.tree = Tree::Idle;
+            w.tree = Tree::Idle;  // the tick ends and drops its mark
+            w.tree_stale = false;
             push(w);
         }
         if (s.a.auto_covered && s.a.mode != Mode::Auto) {
@@ -119,6 +138,7 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
         if (!s.a.stop_latched) {
             w = s;
             w.a.stop_latched = true;
+            stale_marks_in_use(w);  // the stop is counted
             push(w);
         }
         if (s.a.stop_latched && !s.laddered) {
@@ -130,6 +150,7 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
         if (s.a.stop_latched && s.laddered) {
             w = s;
             w.a.stop_latched = w.laddered = false;
+            stale_marks_in_use(w);  // each was taken before the stop or while it held
             push(w);
         }
     }
@@ -145,7 +166,7 @@ int main() {
     for (bool before : {true, false}) {
         // What TLC finds for tla/ModeDispatch.tla, which has the code's rules
         // since kernel step 9 (#1208), pinned in tla/check.py.
-        const std::size_t tlc = before ? 2246082 : 2299170;
+        const std::size_t tlc = before ? 6341806 : 6444606;
         auto [m, bad] = run(before, Rules{});
         std::printf("code rules, hook %-6s: %zu states, %s (TLC pins %zu)\n", before ? "before" : "after", m,
                     bad ? bad : "ok", tlc);
@@ -166,7 +187,8 @@ int main() {
           {"commit_checks_latch", &Rules::commit_checks_latch, "NoAutoEntryWhileLatched", "NoAutoEntryWhileLatched"},
           {"idle_waits_at_commit", &Rules::idle_waits_at_commit, nullptr, settled},
           {"overtaken_refused", &Rules::overtaken_refused, "FaultAlwaysCommits", "FaultAlwaysCommits"},
-          {"fault_tolerates_move", &Rules::fault_tolerates_move, nullptr, nullptr}}) {
+          {"fault_tolerates_move", &Rules::fault_tolerates_move, nullptr, nullptr},
+          {"stale_refused", &Rules::stale_refused, "NothingFromBeforeAStopActs", "NothingFromBeforeAStopActs"}}) {
         Rules r;
         r.*(m.rule) = false;
         if (!std::strcmp(m.name, "idle_waits_at_commit")) r.idle_waits_at_request = true;

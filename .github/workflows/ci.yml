@@ -689,7 +689,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       MODEL: ${{ needs.changes.outputs.tla == 'true' || github.event_name != 'pull_request' }}
     steps:
