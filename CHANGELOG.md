@@ -266,6 +266,15 @@ commit messages only.
 
 ### Fixed
 
+- A hook call on a change to `FAULT` is no longer refused by its function's
+  `min_interval_ms` (#1201). When the output had been written shortly before, by the
+  tree or by hand, the call that turns it off was refused and the output stayed on in
+  `FAULT`. Such a call now passes `allowed_modes` too, unless its hook has `from: IDLE`
+  or `from: MANUAL` and does not name `to: FAULT`. A software stop already follows this
+  rule (#1195). A call of the tree or a client within the interval is refused as before,
+  also right after the hook. A hook that switches something on when leaving `MANUAL` and
+  has no `to` now does so on a change to `FAULT` within the interval as well: give it
+  `to: AUTO`.
 - A software stop on an automation machine without a declared safe state makes the calls
   that it cuts short (#1195). When it came while another change to `FAULT` was still
   sending its hooks, its latch refused the rest of those calls and the stop made none

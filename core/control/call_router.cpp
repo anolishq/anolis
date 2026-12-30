@@ -162,7 +162,7 @@ std::optional<std::string> CallRouter::modes_excluding(const registry::FunctionS
 
 bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry::FunctionSpec& spec,
                                       const std::string& resolved_function_name, CallResult& result) const {
-    if (request.safe_state) {
+    if (request.safe_state || request.passes_allowed_modes) {
         return false;
     }
     const std::string mode =
@@ -302,10 +302,11 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // Refuse a call outside the function's declared allowed_modes (#566), for
     // manual, behaviour-tree and mode-hook calls alike: the runtime is the
     // protocol's authoritative enforcer. Safe-state calls are exempt so the
-    // ladder can always drive outputs safe. Without automation there is no mode
-    // manager and the runtime is under manual control, so the call is judged as
-    // MANUAL. AUTO may have ended since the first gate; that is not a refusal of
-    // this function (#762).
+    // ladder can always drive outputs safe, and so are most hooks on an entry to
+    // FAULT (CallRequest::passes_allowed_modes). Without automation there is no
+    // mode manager and the runtime is under manual control, so the call is judged
+    // as MANUAL. AUTO may have ended since the first gate; that is not a refusal
+    // of this function (#762).
     if (automation_stopped_refuses(request, result) ||
         allowed_modes_refuse(request, *func_spec, resolved_function_name, result)) {
         return result;
@@ -374,9 +375,9 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // clock read and the record of the dispatch, together under
     // last_dispatch_mutex_, so two calls cannot both pass the interval. A call
     // is refused, not deferred, so the caller decides whether to retry.
-    // Safe-state calls are exempt, and are still recorded. A session that
-    // fails the call without asking (one no longer healthy) has not
-    // dispatched it, and the failure is its own.
+    // Safe-state calls and hooks on an entry to FAULT (#1201) are exempt, and
+    // are still recorded. A session that fails the call without asking (one no
+    // longer healthy) has not dispatched it, and the failure is its own.
     bool asked = false;
     const auto may_dispatch = [&] {
         asked = true;
@@ -398,7 +399,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
             const auto now = std::chrono::steady_clock::now();
             std::lock_guard<std::mutex> lock(last_dispatch_mutex_);
             const auto last = last_dispatch_.find(interval_key);
-            if (!request.safe_state && last != last_dispatch_.end()) {
+            if (!request.safe_state && !request.fault_entry_hook && last != last_dispatch_.end()) {
                 const auto interval = std::chrono::milliseconds(func_spec->min_interval_ms);
                 const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - last->second);
                 if (elapsed < interval) {

@@ -207,7 +207,12 @@ it in `CallRouter`, as the protocol requires (#566). `GET
    lease.
 
 Software-stop and startup safe-state calls are exempt from `allowed_modes` and
-`min_interval_ms`, so the ladder can always drive outputs safe.
+`min_interval_ms`, so the ladder can always drive outputs safe. The hook calls of a
+change to `FAULT` are exempt too (#1201), with one exception: a hook with `from: IDLE`
+or `from: MANUAL` and without `to: FAULT` still has to be allowed by `allowed_modes`.
+Without a declared safe state, a software stop makes the hook calls by the same rule.
+An exempt call still counts: a call of the tree or a client within the interval after
+it is refused.
 
 ## Runtime Parameters
 

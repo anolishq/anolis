@@ -1828,6 +1828,31 @@ TEST(ModeHookRequestTest, TagsOnlyTransitionsIntoFault) {
     }
 }
 
+// #1201: a call on a change to FAULT, unless its hook leaves IDLE or MANUAL for any mode.
+TEST(ModeHookRequestTest, WhichHookCallsPassAllowedModes) {
+    using automation::RuntimeMode;
+    const automation::ModeManager mode(RuntimeMode::MANUAL);
+    const auto passes = [&mode](const char* from, const char* to, RuntimeMode prev, RuntimeMode next) {
+        runtime::ModeTransitionHookConfig hook;
+        hook.from = from;
+        hook.to = to;
+        return runtime::mode_hook_request(hook, {}, prev, next, mode).passes_allowed_modes;
+    };
+    for (const auto prev : {RuntimeMode::IDLE, RuntimeMode::MANUAL, RuntimeMode::AUTO}) {
+        const char* leaving = automation::mode_to_string(prev);
+        for (const char* from : {"", "*", leaving}) {
+            EXPECT_TRUE(passes(from, "FAULT", prev, RuntimeMode::FAULT)) << leaving << " from: " << from;
+        }
+        for (const char* to : {"", "*"}) {
+            EXPECT_TRUE(passes("", to, prev, RuntimeMode::FAULT)) << leaving;
+            EXPECT_TRUE(passes("*", to, prev, RuntimeMode::FAULT)) << leaving;
+            EXPECT_EQ(passes(leaving, to, prev, RuntimeMode::FAULT), prev == RuntimeMode::AUTO) << leaving;
+        }
+    }
+    EXPECT_FALSE(passes("", "", RuntimeMode::MANUAL, RuntimeMode::AUTO));
+    EXPECT_FALSE(passes("", "", RuntimeMode::AUTO, RuntimeMode::MANUAL));
+}
+
 // #1196: a hook of a change toward actuation carries when the change was asked
 // for. The others, which make outputs safe by convention, pass a cleared stop.
 TEST(ModeHookRequestTest, OnlyAHookTowardActuationCarriesWhenItsChangeWasAskedFor) {
