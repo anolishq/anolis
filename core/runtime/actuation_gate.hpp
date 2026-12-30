@@ -41,6 +41,7 @@ namespace runtime {
 struct AutomationConfig;
 struct SafetyConfig;
 struct ModeTransitionCallConfig;
+struct ModeTransitionHookConfig;
 
 /**
  * @brief The request a mode-transition hook issues for `call` on a transition
@@ -66,6 +67,16 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
  */
 control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, automation::RuntimeMode prev,
                                        automation::RuntimeMode next, const automation::ModeManager &mode_manager);
+
+/**
+ * @brief The same request, for a `call` of `hook`: on an entry into FAULT it
+ *        passes the function's allowed_modes, unless the hook is for leaving
+ *        IDLE or MANUAL to any mode (#1201). A stop's own hook calls follow the
+ *        same rule (#1195).
+ */
+control::CallRequest mode_hook_request(const ModeTransitionHookConfig &hook, const ModeTransitionCallConfig &call,
+                                       automation::RuntimeMode prev, automation::RuntimeMode next,
+                                       const automation::ModeManager &mode_manager);
 
 /**
  * @brief True when the config declares a hook that fires on `AUTO -> FAULT`.

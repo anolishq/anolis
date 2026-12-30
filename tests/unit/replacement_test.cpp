@@ -35,12 +35,16 @@ using anolis::provider::Provider;
 using anolis::provider::ProviderHandle;
 
 // Delegates to the old handle, but holds a call before passing it on until
-// the test releases it.
+// the test releases it. With `ask_first`, the call has passed the dispatch check
+// by then.
 class HoldingSession : public Provider {
 public:
     explicit HoldingSession(std::shared_ptr<Provider> inner) : inner_(std::move(inner)) {}
 
-    void hold_next_call() { holding_ = true; }
+    void hold_next_call(bool ask_first = false) {
+        ask_first_ = ask_first;
+        holding_ = true;
+    }
     void wait_until_held() { entered_.get_future().wait(); }
     void release() { released_.set_value(); }
 
@@ -57,6 +61,9 @@ public:
                                                           anolis::provider::Priority /*priority*/) override {
         if (holding_) {
             holding_ = false;
+            if (ask_first_) {
+                EXPECT_TRUE(may_dispatch());
+            }
             entered_.set_value();
             released_future_.wait();
         }
@@ -79,6 +86,7 @@ public:
 private:
     std::shared_ptr<Provider> inner_;
     std::atomic<bool> holding_{false};
+    std::atomic<bool> ask_first_{false};
     std::promise<void> entered_;
     std::promise<void> released_;
     std::shared_future<void> released_future_{released_.get_future().share()};
@@ -118,6 +126,7 @@ protected:
                                       (dir_ / "no-set-pwm").string(),
                                       "--renumber-set-pwm-if",
                                       (dir_ / "renumber").string()};
+        args.insert(args.end(), every_launch_.begin(), every_launch_.end());
         args.insert(args.end(), extra.begin(), extra.end());
         auto handle = std::make_shared<ProviderHandle>("p0", PROVIDER_EMPTY_INVENTORY_HELPER_PATH, args, 5000, 1000,
                                                        1000, 1000, turns_.for_id("p0"));
@@ -159,6 +168,7 @@ protected:
         return request;
     }
 
+    std::vector<std::string> every_launch_;  // set before SetUp
     fs::path dir_;
     fs::path log_;
     anolis::provider::ProviderTurns turns_;
@@ -285,6 +295,28 @@ TEST_F(ReplacementTest, AFaultEntryHookThatWaitedDrivesTheNewProvider) {
     auto hook = set_pwm();
     hook.fault_entry_hook = true;
     holding_->hold_next_call();
+    auto call = std::async(std::launch::async, [&] { return router_.execute_making_safe(hook, providers_); });
+    holding_->wait_until_held();
+    withdraw();
+    replace();
+    holding_->release();
+    const auto result = call.get();
+
+    EXPECT_TRUE(result.success) << result.error_message;
+    EXPECT_EQ(calls_logged(), std::vector<std::string>{"new call motor0/1"});
+}
+
+class ReplacementWithIntervalTest : public ReplacementTest {
+protected:
+    ReplacementWithIntervalTest() { every_launch_ = {"--min-interval-ms", "600000"}; }
+};
+
+// #1201: the first try passed the dispatch check, which starts the function's
+// minimum interval, and then failed with nothing written. The second passes it.
+TEST_F(ReplacementWithIntervalTest, AFaultEntryHookIsSentAgainWithinTheMinimumInterval) {
+    auto hook = set_pwm();
+    hook.fault_entry_hook = true;
+    holding_->hold_next_call(true);
     auto call = std::async(std::launch::async, [&] { return router_.execute_making_safe(hook, providers_); });
     holding_->wait_until_held();
     withdraw();

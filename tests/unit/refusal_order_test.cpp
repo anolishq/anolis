@@ -279,6 +279,38 @@ TEST_F(RefusalOrderTest, TheLatchHoldsAFaultEntryHook) {
     EXPECT_TRUE(router.execute_call(hook, providers).success);
 }
 
+// #1201: a hook on an entry to FAULT passes the interval and is still recorded,
+// so that no other call passes right after it.
+TEST_F(RefusalOrderTest, AFaultEntryHookPassesTheMinimumIntervalAndNoOtherCallDoes) {
+    set_mode(RuntimeMode::MANUAL);
+    const auto call = with_level(request("sim0/dev1", "free"));
+    auto hook = from_hook(call);
+    hook.fault_entry_hook = true;
+    ASSERT_TRUE(router.execute_call(hook, providers).success);
+    expect_refused(call, kPrecondition, kTooSoon);
+    expect_refused(from_hook(call), kPrecondition, kTooSoon);
+    const auto again = router.execute_call(hook, providers);
+    EXPECT_TRUE(again.success) << again.error_message;
+    set_mode(RuntimeMode::AUTO);
+    expect_refused(from_tree(call), kPrecondition, kTooSoon);
+}
+
+// #1201: only a request that says so passes allowed_modes, and no other gate.
+TEST_F(RefusalOrderTest, AFaultEntryHookPassesAllowedModesOnlyWhenItSaysSo) {
+    auto hook = from_hook(with_level(request("sim0/dev1", "auto_only")));
+    hook.fault_entry_hook = true;
+    set_mode(RuntimeMode::MANUAL);
+    expect_refused(hook, kPrecondition, kAllowedOnly);
+    hook.passes_allowed_modes = true;
+    const auto passed = router.execute_call(hook, providers);
+    EXPECT_TRUE(passed.success) << passed.error_message;
+    stop.engaged = true;
+    expect_refused(hook, kPrecondition, kLatched);
+    stop.engaged = false;
+    set_mode(RuntimeMode::IDLE);
+    expect_refused(hook, kPrecondition, kIdle);
+}
+
 // After a wait the stop latch is asked first, ahead of the mode: the one way
 // this differs from a call that has just arrived. Step 10 of the kernel RFC
 // changes it on purpose, and changes this test with it.
