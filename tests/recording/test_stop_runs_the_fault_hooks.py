@@ -449,6 +449,50 @@ def test_two_presses_at_once_each_make_the_whole_sequence(start: Start) -> None:
     assert machine.received() == [*BOTH, "pump0/set_speed"] * 2
 
 
+@pytest.mark.parametrize("to", ["FAULT", "*"])
+def test_a_clear_and_another_press_while_a_stop_waits_for_its_provider(start: Start, to: str) -> None:
+    """What was asked for before a stop is not sent after the clear (#1196). A stop's
+    own calls all are, also one that switches something on."""
+    machine = start({"after_transition": hook(HEATER, PUMP_ON, from_mode="AUTO", to=to)})
+    rig2 = machine.process("rig2")
+    rig2.suspend()
+    first = machine.press()
+    machine.until("the latch", lambda: "E-stop engaged" in machine.log())
+    clear = Request(f"{machine.url}/v0/estop/clear", {})
+    time.sleep(0.1)
+    second = machine.press()
+    time.sleep(0.2)
+    assert first.is_alive() and clear.is_alive() and second.is_alive(), "control: all three wait"
+    rig2.resume()
+    assert [stop.done()["failed_actions"] for stop in (first, second)] == [[], []]
+    clear.join(30)
+    # It releases the first stop, or comes after the second and is refused.
+    assert clear.status in (200, 409), clear.reply
+    assert machine.received() == BOTH * 2
+    assert machine.speeds() == [100.0, 100.0]
+    status = requests.get(f"{machine.url}/v0/runtime/status", timeout=30).json()
+    assert (status["mode"], status["estop"]["latched"]) == ("FAULT", True)
+
+
+@pytest.mark.parametrize("safe_state", [None, {"hooks": [RIG_PUMP, PUMP]}], ids=["fault-hooks-only", "safe-state"])
+def test_the_tree_is_not_charged_for_calls_that_a_stop_refuses(start: Start, safe_state: dict[str, Any] | None) -> None:
+    """Its calls go to the healthy provider, and the stop waits for the other."""
+    tree = TREE.replace("rig/pump0", "rig2/pump0")
+    machine = start({"before_transition": hook(RIG_PUMP, PUMP)}, tree=tree, safe_state=safe_state)
+    machine.enter("AUTO").done()
+    machine.until("a call of the tree", lambda: machine.received() != [])
+    machine.hang()
+    stop = machine.press()
+    machine.until("refusals", lambda: machine.log().count("Call failed: Actuation latched") >= 5)
+    assert stop.is_alive() and machine.mode() == "AUTO"
+    stop.done()
+    assert machine.speeds()[-1] == 0.0
+    assert machine.mode() == "FAULT"
+    assert "times in a row" not in machine.log()
+    status = requests.get(f"{machine.url}/v0/automation/status", timeout=30).json()
+    assert "engine_fault" not in json.dumps(status), status
+
+
 def test_leaving_fault_while_the_stop_runs(start: Start) -> None:
     """MANUAL and IDLE do not keep a call from being made, and the stop ends in FAULT."""
     machine = start({"before_transition": hook(RIG_PUMP, HEATER, PUMP)})

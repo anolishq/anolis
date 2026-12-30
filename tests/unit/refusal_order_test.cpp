@@ -311,14 +311,19 @@ TEST_F(RefusalOrderTest, ATreesCallAfterAWait) {
     set_mode(RuntimeMode::AUTO);
     const auto req = from_tree(with_level(request("sim0/dev1", "free")));
 
-    // Told of the latch, so the tree is charged a failed call though AUTO has
-    // ended as well.
+    // Told of the latch though AUTO has ended as well, and not charged a failed
+    // call either way.
     mock->while_waiting_for_session = [this] {
         stop.engaged = true;
         loss.handles.insert("sim0/dev1");
         set_mode(RuntimeMode::MANUAL);
     };
-    EXPECT_FALSE(expect_refused(req, kPrecondition, kLatched).automation_stopped);
+    EXPECT_TRUE(expect_refused(req, kPrecondition, kLatched).automation_stopped);
+    // As it arrives, too. An operator's call is no business of the tree's.
+    set_mode(RuntimeMode::AUTO);
+    EXPECT_TRUE(expect_refused(req, kPrecondition, kLatched).automation_stopped);
+    set_mode(RuntimeMode::MANUAL);
+    EXPECT_FALSE(expect_refused(with_level(request("sim0/dev1", "free")), kPrecondition, kLatched).automation_stopped);
 
     stop.engaged = false;
     loss.handles.clear();

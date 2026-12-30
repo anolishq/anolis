@@ -128,7 +128,7 @@ commit messages only.
 - A software stop's calls go ahead of every other request that waits for the
   same provider (#986). They waited behind the polls, the tree's calls and other
   clients' calls that had come before them. A request in progress is still
-  finished first. The same goes for the `FAULT` hooks that a stop lets through
+  finished first. The same goes for the calls of the `FAULT` hooks that a stop makes
   when no safe state is declared. The startup safe state, and the one sent again
   when a device returns, wait their turn as before.
 - What was asked for before a stop, or while its latch held, no longer acts
@@ -143,6 +143,10 @@ commit messages only.
   clear again. It is the same for a stop observed through `safety.stop_chain`.
   Safe-state calls, and the hooks of a change to `FAULT`, out of `AUTO` or into
   `IDLE`, are sent as before.
+- A call of the behavior tree that a software stop's latch refuses is not counted as a
+  failed call (#1195). When a provider did not answer the stop in `AUTO`, the tree
+  could reach the limit while the stop was still making its calls, and
+  `GET /v0/automation/status` then gave `engine_fault` as if the tree had failed.
 - A device whose read got no answer from its provider is unavailable until the
   next good read, and is not taken for a lost device (#986). The device that
   carries `safety.stop_chain.status` is the exception it was: without a reading

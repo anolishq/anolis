@@ -257,7 +257,7 @@ The runtime does enter FAULT autonomously in three cases:
   `automation.max_consecutive_call_failures` times in a row in one run (default 3,
   #678, #1177), the node that makes the last of them raises, and that tick enters
   FAULT. A success resets the counts it belongs to; a call refused because AUTO is
-  ending does not count (#762).
+  ending (#762) or because of a software stop (#1195) does not count.
 - **A provider restart republishes an inventory that fails the refuse-hookless gate**
   while in AUTO (#233).
 - **An observed stop chain changes to `in_force` or `unknown`** after startup, on
@@ -478,7 +478,8 @@ is the thing that has failed.
    clear that was sent before another stop does not release that one: check why it
    came, make the machine safe, then clear again. It is the same for a stop
    observed through `safety.stop_chain`.
-   Only what makes outputs safe still acts: safe-state calls, and the hooks of a
+   Only what makes outputs safe still acts: a stop's own calls, the other
+   safe-state calls, and the hooks of a
    change to `FAULT`, out of `AUTO` or into `IDLE`. By convention those turn
    outputs off, so do not let one turn an output on.
    A call that was sent before the stop is not recalled, and a provider that did

@@ -94,8 +94,9 @@ struct CallResult {
     // before that, by resolution, argument validation or gating (#616).
     bool dispatched = false;
     // True for a behaviour-tree call refused because AUTO has ended or is
-    // ending (#762). It says nothing about the device, so automation does not
-    // count it as a failed call.
+    // ending (#762), or because of a stop: its latch holds, or the call is from
+    // before it. It says nothing about the device, so automation does not count
+    // it as a failed call.
     bool automation_stopped = false;
     // The provider's generation the call was checked against (#1131).
     std::uint64_t checked_generation = 0;
