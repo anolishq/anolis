@@ -210,7 +210,7 @@ Software-stop and startup safe-state calls are exempt from `allowed_modes` and
 `min_interval_ms`, so the ladder can always drive outputs safe. The hook calls of a
 change to `FAULT` are exempt too (#1201), with one exception: a hook with `from: IDLE`
 or `from: MANUAL` and without `to: FAULT` still has to be allowed by `allowed_modes`.
-Without a declared safe state, a software stop makes the hook calls by the same rule.
+A software stop makes its hook calls by the same rule.
 An exempt call still counts: a call of the tree or a client within the interval after
 it is refused, and so is one of a hook of another change. So a `before_transition` hook
 on `FAULT -> MANUAL` that calls the same function vetoes the recovery until the interval

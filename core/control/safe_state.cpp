@@ -874,7 +874,7 @@ std::vector<std::string> SafeStateController::hooks_unlike_safe_state(
             }
             // Those a stop never makes, as in fault_hook_calls and run_hook_call.
             const bool after = group == &hooks.after_transition;
-            const bool limited = hook.to != "FAULT" && (hook.from == "IDLE" || hook.from == "MANUAL");
+            const bool limited = leaves_for_any_mode(hook);
             if (limited && !after && hook.from == "IDLE") {
                 continue;
             }
