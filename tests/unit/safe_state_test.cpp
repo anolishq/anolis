@@ -1909,7 +1909,7 @@ TEST_F(EstopHookOrderTest, AHookCallThatCannotBeComparedIsMade) {
 // A stop never makes the calls of the first two, so nothing contradicts.
 TEST_F(EstopHookOrderTest, TheStartupWarningLeavesOutHooksAStopNeverMakes) {
     safety.safe_state.hooks = {motor(0.0)};
-    auto controller = make_controller();
+    controller = make_controller();
     runtime::ModeTransitionHooksConfig declared;
     declared.before_transition = {{"IDLE", "", true, {motor(1.0)}}, {"FAULT", "", true, {motor(1.0)}}};
     EXPECT_THAT(controller->hooks_unlike_safe_state(declared), IsEmpty());
