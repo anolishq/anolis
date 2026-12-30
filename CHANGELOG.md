@@ -272,7 +272,8 @@ commit messages only.
   `FAULT`. Such a call now passes `allowed_modes` too, unless its hook has `from: IDLE`
   or `from: MANUAL` and does not name `to: FAULT`. A software stop already follows this
   rule (#1195). A call of the tree or a client within the interval is refused as before,
-  also right after the hook. A hook that switches something on when leaving `MANUAL` and
+  also right after the hook. So is one of a hook on `FAULT -> MANUAL`, which can veto the
+  recovery until the interval is over. A hook that switches something on when leaving `MANUAL` and
   has no `to` now does so on a change to `FAULT` within the interval as well: give it
   `to: AUTO`.
 - A software stop on an automation machine without a declared safe state makes the calls
