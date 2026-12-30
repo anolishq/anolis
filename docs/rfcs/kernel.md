@@ -299,8 +299,10 @@ AUTO is refused, naming every such device, until their calls have finished. This
 is judged when AUTO is requested and again when it commits, and the commit
 releases only the devices that had come back and finished by then.
 
-- A device lost again stops holding AUTO back: it stays latched, so the tree
-  cannot drive it.
+- A device lost again at the transport stops holding AUTO back: it stays
+  latched, so the tree cannot drive it, and its re-assert still runs. A loss the
+  device answered does not latch it and does not end its re-assert; it holds
+  AUTO back until the re-assert finishes, and the re-arm then releases it.
 - If a call fails, AUTO is not held back for good. The failure is logged, as
   now, and the operator may re-enter.
 - A device that returns while AUTO is running does not end AUTO. The tree is
