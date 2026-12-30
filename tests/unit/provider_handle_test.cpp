@@ -955,7 +955,7 @@ TEST_F(ProviderHeartbeatTest, ALossInALateReplyComesWithTheNext) {
 
 // Or it would be asked for ever: whoever sends them stops at an error.
 TEST_F(ProviderHeartbeatTest, ALateRefusalIsTheErrorOfTheNext) {
-    auto will = handle({"--will", "--slow-first-heartbeat", "--refuse-heartbeats"});
+    auto will = handle({"--will", "--slow-first-heartbeat", "--refuse-first-heartbeat"});
     ASSERT_TRUE(started(*will));
     EXPECT_TRUE(unanswered(*will));
     std::this_thread::sleep_for(1000ms);

@@ -9,7 +9,7 @@
 // answers heartbeats, the first with a loss report; `--refuse-will` refuses
 // SetWill, `--stuck-heartbeats` never answers a heartbeat, `--slow-heartbeats`
 // answers each after 600 ms, `--slow-first-heartbeat` only the first, and
-// `--refuse-heartbeats` answers each with an error. With `--no-will` it says
+// `--refuse-first-heartbeat` answers only the first with an error. With `--no-will` it says
 // that it does not support it.
 
 #include <algorithm>
@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
             if (given("--slow-heartbeats") || (first && given("--slow-first-heartbeat"))) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(600));
             }
-            if (given("--refuse-heartbeats")) {
+            if (first && given("--refuse-first-heartbeat")) {
                 response.mutable_status()->set_code(anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT);
                 response.mutable_status()->set_message("no beats");
                 write_response(response);
