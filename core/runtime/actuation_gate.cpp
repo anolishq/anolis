@@ -66,7 +66,7 @@ control::CallRequest mode_hook_request(const ModeTransitionHookConfig &hook, con
                                        automation::RuntimeMode prev, automation::RuntimeMode next,
                                        const automation::ModeManager &mode_manager) {
     auto request = mode_hook_request(call, prev, next, mode_manager);
-    request.passes_allowed_modes = request.fault_entry_hook && !control::leaves_for_any_mode(hook);
+    request.sent_in_any_mode = request.fault_entry_hook && !control::leaves_for_any_mode(hook);
     return request;
 }
 

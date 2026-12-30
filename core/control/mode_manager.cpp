@@ -201,8 +201,8 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
 
         // A transition out of AUTO is not over until its after-callbacks, its
         // after-hooks among them, have returned. Entering IDLE first would put
-        // the hooks' calls under the IDLE gate, which refuses them (#776).
-        // Checked after the validity check, so only a valid MANUAL -> IDLE
+        // the hooks' calls under the IDLE gate, which refuses those of a change
+        // to MANUAL (#776, #1207). Checked after the validity check, so only a valid MANUAL -> IDLE
         // meets it.
         if (new_mode == RuntimeMode::IDLE && leave_auto_after_callbacks_running_ > 0) {
             error = "Refused: a transition out of AUTO is still running its after-hooks";
