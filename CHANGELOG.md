@@ -13,6 +13,17 @@ commit messages only.
 
 ## [Unreleased]
 
+### Fixed
+
+- A provider that hangs no longer holds up `GET /v0/providers/health`, or the health
+  written to InfluxDB, for its whole `timeout_ms` (#454). Every provider was asked in
+  turn. They are now asked together, and the reply waits a second for them, or twice as
+  long as the slowest of a provider's last five answers took when that is longer. For one
+  that has not answered by then `reported` is `null`. A provider that needs longer than a
+  second can therefore have none on the first request, on the first after one it did not answer,
+  and when it answers much slower than before. When a provider is given up does not
+  change.
+
 ## [0.21.0] - 2026-12-30
 
 0.21.0 is a minor release because it has breaking changes (`docs/dependencies.md`:
@@ -622,14 +633,6 @@ allows for all of them. Stopping the runtime no longer waits out `polling.interv
   were no longer taken; it now ends at once. With an interval longer than the service's
   stop timeout, the runtime could be killed before it had stopped its providers in
   order. A poll in progress is still finished first.
-- A provider that hangs no longer holds up `GET /v0/providers/health`, or the health
-  written to InfluxDB, for its whole `timeout_ms` (#454). Every provider was asked in
-  turn. They are now asked together, and the reply waits a second for them, or twice as
-  long as the slowest of a provider's last five answers took when that is longer. For one
-  that has not answered by then `reported` is `null`. A provider that needs longer than a
-  second can therefore have none on the first request, on the first after one it did not answer,
-  and when it answers much slower than before. When a provider is given up does not
-  change.
 
 ## [0.20.0] - 2026-12-28
 
