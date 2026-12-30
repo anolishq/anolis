@@ -25,10 +25,26 @@ Since kernel step 9 (#1208) its rules are the code's, which are stricter than th
 ones it had: a FAULT request marks every transition in progress, and a transition
 toward actuation that it overtook does not commit; the stop latch refuses a hook's
 call as it refuses any actuating one; and "settled" also waits for the stop's
-ladder, since a hook the latch refuses leaves the output to it. With them it reaches
-2,246,082 and 2,299,170 states, the counts `tools/kernel/explore` reaches for its
-prototype of the kernel's authority under the code's rules (kernel RFC D5): equal
-counts are strong evidence that the two agree, not a proof.
+ladder, since a hook the latch refuses leaves the output to it.
+
+It also has the stop mark (#1196, #1200): the tree takes one as its tick starts, an
+ordinary caller as its request begins, and a tree call or a move toward actuation
+whose mark is stale (a stop has engaged, or been cleared, since) is refused.
+`NothingFromBeforeAStopActs` is K3's last sentence for the tree's calls and the
+ordinary moves toward actuation: nothing asked for before a stop acts after its
+clear. Like D9's properties in `DeviceLoss.tla`, it holds by how the rule is
+written; `regressions/issue-1196-stale-mark-ignored.cfg` shows what dropping the
+rule lets through. A stop does not engage while the latch holds here, so one bit
+per asker, set by a stop and by a clear while it holds a mark, is `is_stale`'s
+answer; a mark is dropped once its asker has committed, been refused or ended. Not
+modelled: a second stop while the latch holds, which the code counts too, so it
+makes a mark taken while latched stale; a clear's own mark; and an operator's call
+and its mark.
+
+With these rules it reaches 6,341,806 and 6,444,606 states, the counts
+`tools/kernel/explore` reaches for its prototype of the kernel's authority under the
+same rules (kernel RFC D5): equal counts are strong evidence that the two agree, not
+a proof.
 
 The code paths it stands for are `core/control/mode_manager.cpp`,
 `core/control/call_router.cpp` (from the wait for the provider's turn onwards),
@@ -156,9 +172,11 @@ mismatch.
 - `CONSTRAINT`, `ACTION_CONSTRAINT` and `CHECK_DEADLOCK` are not allowed.
 - `regressions/`, `witnesses/` and `unreached/` are append-only. CI fails if an
   existing file changes. Add a new one instead, and say why in the PR.
-- A configuration listed under `UNREACHED` in `check.py` must be a passing
-  configuration with exactly one substitution. Moving an expectation from
-  `MUST_FAIL` to `UNREACHED` changes no file, so the PR must say so and why.
+- A configuration listed under `UNREACHED` in `check.py` is a passing configuration
+  of its time with exactly one substitution, `CONSTANT X <- Y`. `check.py` checks
+  that substitution against today's passing configuration, so an invariant added
+  since is checked too. Moving an expectation from `MUST_FAIL` to `UNREACHED`
+  changes no file, so the PR must say so and why.
 - A new invariant needs a regression that makes it fail. The invariant set is pinned
   in `check.py`.
 - `check.py` requires the exact content of every passing configuration. Invariant
