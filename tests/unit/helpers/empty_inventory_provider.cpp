@@ -21,7 +21,9 @@
 // motor0_off holds "stale", motor0 is reported instead, with stale quality, and
 // while it holds "internal" its read fails CODE_INTERNAL, as a reply that does
 // not decode. While <dir>/hold_read exists, a read creates <dir>/reading and
-// waits, up to 10 s, so a test can keep the session busy (#1004). While
+// waits, up to 10 s, so a test can keep the session busy (#1004); while
+// <dir>/hold_call exists, a call writes its device to <dir>/calling and waits
+// the same way, so a test can keep a call running (#1165). While
 // <dir>/silent exists, it answers no read, no call and no GetHealth (#986).
 // With `--slow-ready-when <path>`, while that file exists it waits 6 s before
 // answering WaitReady, so a test can hold a restart in flight (#557);
@@ -572,7 +574,14 @@ int main(int argc, char **argv) {
                 }
             }
         } else if (!stop_chain_dir.empty() && request.has_call()) {
-            std::ofstream(std::filesystem::path(stop_chain_dir) / "calls", std::ios::app)
+            const std::filesystem::path dir(stop_chain_dir);
+            if (marker_present(dir / "hold_call")) {
+                std::ofstream(dir / "calling") << request.call().device_id();
+                for (int i = 0; i < 1000 && marker_present(dir / "hold_call"); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
+            }
+            std::ofstream(dir / "calls", std::ios::app)
                 << request.call().device_id() << "/" << request.call().function_id() << "\n";
             response.mutable_call();
         } else if ((allowed_values || heater) && request.has_call()) {
