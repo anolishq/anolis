@@ -273,6 +273,16 @@ commit messages only.
 
 ### Fixed
 
+- A hook call on a change to `FAULT` is no longer refused by its function's
+  `min_interval_ms` (#1201). When the output had been written shortly before, by the
+  tree or by hand, the call that turns it off was refused and the output stayed on in
+  `FAULT`. Such a call now passes `allowed_modes` too, unless its hook has `from: IDLE`
+  or `from: MANUAL` and does not name `to: FAULT`. A software stop already follows this
+  rule (#1195). A call of the tree or a client within the interval is refused as before,
+  also right after the hook. So is one of a hook on `FAULT -> MANUAL`, which can veto the
+  recovery until the interval is over. A hook that switches something on when leaving `MANUAL` and
+  has no `to` now does so on a change to `FAULT` within the interval as well: give it
+  `to: AUTO`.
 - A software stop on an automation machine without a declared safe state makes the calls
   that it cuts short (#1195). When it came while another change to `FAULT` was still
   sending its hooks, its latch refused the rest of those calls and the stop made none
@@ -385,6 +395,11 @@ commit messages only.
   a failed one, and the message has the number from the tree. A `uint64` argument
   takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
   check at start that compares a tree with the machine reports the same literals.
+- Stopping the runtime no longer waits for the rest of `polling.interval_ms` (#1168).
+  In `AUTO` the behavior tree went on calling devices for that time, on readings that
+  were no longer taken; it now ends at once. With an interval longer than the service's
+  stop timeout, the runtime could be killed before it had stopped its providers in
+  order. A poll in progress is still finished first.
 
 ## [0.20.0] - 2026-12-28
 

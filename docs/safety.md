@@ -546,6 +546,9 @@ that is under way, so each output gets the stop's call last.
   are done, a press does not make these calls again. When an observed emergency stop
   cut the hooks short, a press makes them only until the clear. When no hook is left,
   the log says "E-stop drove nothing".
+- **A call that switches something on when leaving `MANUAL` needs `to: AUTO`.**
+  Without a `to` it is also made on a change to `FAULT`, by a stop or not, even within
+  the function's `min_interval_ms` (#1201).
 - **Of two hooks that contradict each other, the last one decides**, for example with
   `from: AUTO` and `from: MANUAL`: a stop can make the calls of both. The startup log
   names two such hooks that call one function with different arguments. Where an

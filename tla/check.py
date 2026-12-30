@@ -71,8 +71,8 @@ def device_loss_lines(delivery: str, release: str, invariants: tuple[str, ...]) 
 # Exact text and state counts. A narrowed guard or a shrunken model shows up as a
 # changed number in the diff, which a reviewer has to explain.
 PASSING = {
-    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 1113765),
-    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 1187868),
+    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 2246082),
+    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 2299170),
     "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 3384),
     "device-loss-inorder-return.cfg": (
         DEVICE_LOSS,
@@ -92,13 +92,14 @@ MUST_FAIL = {
     "regressions/issue-762-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-762-before-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-762-mode-recheck-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
-    "regressions/issue-763-ordinary-during-fault.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-774-fault-counted-only-in-fault.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
     "regressions/issue-774-fault-during-recovery.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
     "regressions/issue-776-fault-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-776-idle-before-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-776-idle-checked-at-request-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/stop-latch-not-rechecked.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
+    "regressions/settled-ignores-stop.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-763-without-the-mark.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/device-loss-issue-1164.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-issue-285.cfg": (DEVICE_LOSS, "NoTreeCallToLatched"),
     "regressions/device-loss-issue-403.cfg": (DEVICE_LOSS, "LatchAgreesAtRest"),
@@ -120,6 +121,25 @@ MUST_FAIL = {
     "witnesses/device-loss-latched.cfg": (DEVICE_LOSS, "NeverLatched"),
     "witnesses/device-loss-reasserted.cfg": (DEVICE_LOSS, "NeverReasserted"),
     "witnesses/device-loss-in-auto.cfg": (DEVICE_LOSS, "NeverInAuto"),
+}
+
+# Rules of the code that no invariant of the model reaches alone: each
+# configuration is a passing one with exactly one substitution, which drops one
+# rule, and must still pass, so a later change that makes it matter is seen (it
+# then fails here and becomes a regression). Since kernel step 9 (#1208) the
+# model has the code's rules. The pending-FAULT guard at the commit (#763) and a
+# FAULT request marking every transition each stop a move toward actuation from
+# committing while a FAULT is pending, so each passes alone;
+# regressions/issue-763-without-the-mark.cfg drops both and fails.
+UNREACHED = {
+    "regressions/issue-763-ordinary-during-fault.cfg": (MODE_DISPATCH, "before", "a FAULT pending at the commit"),
+    "unreached/fault-marks-recoveries-only.cfg": (MODE_DISPATCH, "before", "a FAULT request marks every transition"),
+    "unreached/overtaken-refuses-all.cfg": (
+        MODE_DISPATCH,
+        "before",
+        "only a move toward actuation is refused overtaken",
+    ),
+    "unreached/hook-ignores-latch.cfg": (MODE_DISPATCH, "before", "the latch refuses a hook's call"),
 }
 
 WEAKENING = re.compile(r"\b(ACTION_CONSTRAINTS?|CONSTRAINTS?|CHECK_DEADLOCK)\b")
@@ -168,7 +188,7 @@ def check_no_weakening() -> None:
         found = WEAKENING.search(config.read_text())
         if found:
             raise CheckError(f"{config.relative_to(ROOT)} uses {found.group(1)}, which is not allowed")
-    known = set(PASSING) | set(MUST_FAIL)
+    known = set(PASSING) | set(MUST_FAIL) | set(UNREACHED)
     actual = {str(path.relative_to(HERE)) for path in HERE.rglob("*.cfg")}
     if actual != known:
         raise CheckError(f"configurations not matching the manifest: {sorted(actual ^ known)}")
@@ -211,9 +231,24 @@ def check_must_fail(tmp: Path, config: str, spec: str, invariant: str) -> None:
     print(f"ok   {config}: fails on {invariant}")
 
 
+def check_unreached(tmp: Path, config: str, spec: str, hook: str, rule: str) -> None:
+    # A passing configuration with one substitution, so it checks every invariant.
+    lines = [line for line in (HERE / config).read_text().splitlines() if not line.startswith("\\*")]
+    substitutions = [line for line in lines if "<-" in line]
+    one = re.fullmatch(r"CONSTANT (\w+) <- (\w+)", substitutions[0]) if len(substitutions) == 1 else None
+    if [line for line in lines if "<-" not in line] != expected_lines(hook) or one is None or one[1] == one[2]:
+        raise CheckError(f"{config} is not a passing configuration with one substitution")
+    result = tlc(tmp, spec, config)
+    if result.returncode != TLC_OK:
+        raise CheckError(
+            f"{config}: dropping '{rule}' now breaks an invariant; make it a regression\n{result.stdout[-3000:]}"
+        )
+    print(f"ok   {config}: no invariant reaches '{rule}'")
+
+
 def check_frozen(base: str) -> None:
-    # Regressions and witnesses are append-only: weakening one must be visible.
-    args = ["git", "diff", "--name-status", base, "--", "tla/regressions", "tla/witnesses"]
+    # Regressions, witnesses and unreached rules are append-only: weakening one must be visible.
+    args = ["git", "diff", "--name-status", base, "--", "tla/regressions", "tla/witnesses", "tla/unreached"]
     output = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, check=True).stdout
     changed = [line for line in output.splitlines() if not line.startswith("A")]
     if changed:
@@ -257,6 +292,8 @@ def main() -> int:
                 check_passing(tmp, config, spec, expected, states)
             for config, (spec, invariant) in MUST_FAIL.items():
                 check_must_fail(tmp, config, spec, invariant)
+            for config, (spec, hook, rule) in UNREACHED.items():
+                check_unreached(tmp, config, spec, hook, rule)
     except CheckError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
