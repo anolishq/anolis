@@ -292,6 +292,14 @@ commit messages only.
   recovery until the interval is over. A hook that switches something on when leaving `MANUAL` and
   has no `to` now does so on a change to `FAULT` within the interval as well: give it
   `to: AUTO`.
+- The software stop's latch keeps a config directory whose path is not valid UTF-8 (#748).
+  Its file named the directory with the bad bytes replaced, so the runtime did not take it
+  for its own. The machine did start latched, but without the time of the stop. Another
+  project that shares the `data_dir` started latched too, although the stopped project was
+  still there. And a project with such a path could not lastingly clear the stop of one
+  that is gone: its every start latched again. The file now has the exact path as well, in
+  `config_dir_bytes`. Files written by an earlier version read as before. Any error while
+  the latch is saved is now logged with its reason, and no `.tmp` file stays behind.
 - A software stop on an automation machine without a declared safe state makes the calls
   that it cuts short (#1195). When it came while another change to `FAULT` was still
   sending its hooks, its latch refused the rest of those calls and the stop made none
