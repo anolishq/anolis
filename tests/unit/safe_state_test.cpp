@@ -1894,6 +1894,24 @@ TEST(ModeHookRequestTest, WhichHookCallsAreSentInAnyMode) {
     EXPECT_FALSE(passes("", "", RuntimeMode::AUTO, RuntimeMode::MANUAL));
 }
 
+// #1201, #1212: into FAULT or out of AUTO. MANUAL -> IDLE and the changes toward
+// actuation are neither.
+TEST(ModeHookRequestTest, WhichHookCallsPassTheMinimumInterval) {
+    using automation::RuntimeMode;
+    const automation::ModeManager mode(RuntimeMode::MANUAL);
+    const auto passes = [&mode](RuntimeMode prev, RuntimeMode next) {
+        return runtime::mode_hook_request({}, prev, next, mode).passes_min_interval;
+    };
+    EXPECT_TRUE(passes(RuntimeMode::AUTO, RuntimeMode::MANUAL));
+    EXPECT_TRUE(passes(RuntimeMode::AUTO, RuntimeMode::FAULT));
+    EXPECT_TRUE(passes(RuntimeMode::MANUAL, RuntimeMode::FAULT));
+    EXPECT_TRUE(passes(RuntimeMode::IDLE, RuntimeMode::FAULT));
+    EXPECT_FALSE(passes(RuntimeMode::MANUAL, RuntimeMode::IDLE));
+    EXPECT_FALSE(passes(RuntimeMode::MANUAL, RuntimeMode::AUTO));
+    EXPECT_FALSE(passes(RuntimeMode::IDLE, RuntimeMode::MANUAL));
+    EXPECT_FALSE(passes(RuntimeMode::FAULT, RuntimeMode::MANUAL));
+}
+
 // #1196: a hook of a change toward actuation carries when the change was asked
 // for. The others, which make outputs safe by convention, pass a cleared stop.
 TEST(ModeHookRequestTest, OnlyAHookTowardActuationCarriesWhenItsChangeWasAskedFor) {

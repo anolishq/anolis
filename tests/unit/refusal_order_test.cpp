@@ -279,13 +279,13 @@ TEST_F(RefusalOrderTest, TheLatchHoldsAFaultEntryHook) {
     EXPECT_TRUE(router.execute_call(hook, providers).success);
 }
 
-// #1201: a hook on an entry to FAULT passes the interval and is still recorded,
-// so that no other call passes right after it.
-TEST_F(RefusalOrderTest, AFaultEntryHookPassesTheMinimumIntervalAndNoOtherCallDoes) {
+// #1201, #1212: a hook into FAULT or out of AUTO passes the interval and is still
+// recorded, so that no other call passes right after it.
+TEST_F(RefusalOrderTest, AHookThatSaysSoPassesTheMinimumIntervalAndNoOtherCallDoes) {
     set_mode(RuntimeMode::MANUAL);
     const auto call = with_level(request("sim0/dev1", "free"));
     auto hook = from_hook(call);
-    hook.fault_entry_hook = true;
+    hook.passes_min_interval = true;
     ASSERT_TRUE(router.execute_call(hook, providers).success);
     expect_refused(call, kPrecondition, kTooSoon);
     expect_refused(from_hook(call), kPrecondition, kTooSoon);

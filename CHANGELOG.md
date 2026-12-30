@@ -266,6 +266,13 @@ commit messages only.
 
 ### Fixed
 
+- A hook call on `AUTO -> MANUAL` is no longer refused by its function's
+  `min_interval_ms` (#1212). When the tree had just written the output, the call that
+  turns it off was refused. A `before_transition` hook with the default `fail_on_error`
+  then refused the change to `MANUAL` too, and the tree kept running until the interval
+  was over. A hook that switches something on in that change now does so within the
+  interval as well. Hooks on `MANUAL -> IDLE` and those toward actuation, such as on
+  `FAULT -> MANUAL`, are refused as before.
 - A `before_transition` hook on a change from `IDLE` to `FAULT` makes its calls (#1207).
   The `IDLE` gate refused them, so an output that was on in `IDLE` stayed on, unless an
   `after_transition` hook turned it off. A hook with `from: IDLE` and without `to: FAULT`

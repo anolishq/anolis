@@ -213,10 +213,21 @@ Software-stop and startup safe-state calls are exempt from `allowed_modes` and
 change to `FAULT` are exempt too (#1201), with one exception: a hook with `from: IDLE`
 or `from: MANUAL` and without `to: FAULT` still has to be allowed by `allowed_modes`.
 Without a declared safe state, a software stop makes the hook calls by the same rule.
+
+The hook calls of `AUTO -> MANUAL` are exempt from `min_interval_ms` only (#1212), so an
+operator can take over right after the tree wrote an output. That holds for every hook
+that matches the change, also for one that switches something on. If such a call of a
+`before_transition` hook works and a later one of it fails, the change is refused and the
+tree goes on. Its calls to the first function are then refused for the rest of the
+interval, and enough of them in a row put the runtime in `FAULT`.
+
 An exempt call still counts: a call of the tree or a client within the interval after
-it is refused, and so is one of a hook of another change. So a `before_transition` hook
-on `FAULT -> MANUAL` that calls the same function vetoes the recovery until the interval
-is over, unless it has `fail_on_error: false`.
+it is refused, and so is one of a hook of a change that is not exempt. So a
+`before_transition` hook on `FAULT -> MANUAL` that calls the same function vetoes the
+recovery until the interval is over, unless it has `fail_on_error: false`. It is the same
+for one on `MANUAL -> IDLE`. With `fail_on_error: false` that change is made and the
+hook's call is not, so an output that was just switched on by hand stays on in `IDLE`. An
+`after_transition` hook on `MANUAL -> IDLE` never makes its calls: `IDLE` refuses them.
 
 ## Runtime Parameters
 

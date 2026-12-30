@@ -1,6 +1,7 @@
 """A hook call on an entry into FAULT passes its function's min_interval_ms, and
 its allowed_modes too unless the hook is for leaving IDLE or MANUAL (#1201). The
-same calls pass the IDLE gate (#1207).
+same calls pass the IDLE gate (#1207). A hook call on a change that leaves AUTO
+passes min_interval_ms, and nothing else (#1212).
 
 The provider logs each request before it answers, so its log is the record of
 the calls it received.
@@ -9,6 +10,7 @@ the calls it received.
 from __future__ import annotations
 
 import json
+import random
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -32,6 +34,10 @@ FAULTING_TREE = """<Fallback>
   <CallDevice device_handle="rig/pump0" function_name="set_speed" args='json:{"rpm":100.0}'/>
   <CallDevice device_handle="rig/heater0" function_name="broken" args='json:{}'/>
 </Fallback>"""
+HEATER_OFF = {"device_handle": f"{PROVIDER_ID}/heater0", "function_name": "set_duty", "args": {"duty": 0}}
+FAULT_HOOK = {"to": "FAULT", "calls": [HEATER_OFF]}  # AUTO needs one; it drives no pump
+# Turns the pump on at every tick.
+WRITING_TREE = """<CallDevice device_handle="rig/pump0" function_name="set_speed" args='json:{"rpm":100.0}'/>"""
 
 
 def pump(rpm: float, from_mode: str = "*", to: str = "FAULT", **more: Any) -> list[dict[str, Any]]:
@@ -94,13 +100,14 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
     assert provider.exists(), f"build the scripted_provider target first: {provider} is missing"
     fixtures: list[RuntimeFixture] = []
 
-    def _start(hooks: dict[str, Any], policy: dict[str, Any], *, tree: str = IDLE_TREE) -> Machine:
+    def _start(hooks: dict[str, Any], policy: dict[str, Any], *, tree: str = IDLE_TREE, failures: int = 3) -> Machine:
         script, log = Script(tmp_path / "script.json"), tmp_path / "requests.jsonl"
         (device,) = [entry for entry in script.content["devices"] if entry["device"]["deviceId"] == "pump0"]
         device["capabilities"]["functions"][0]["policy"].update(policy)
         script.write()
         settings = config(provider, script.path, log, unique_port, tmp_path / "data")
         settings["automation"]["mode_transition_hooks"] = hooks
+        settings["automation"]["max_consecutive_call_failures"] = failures
         settings["safety"] = {"on_startup": "leave"}
         # A provider that is lost stays away for the rest of the test.
         settings["providers"][0]["restart_policy"]["backoff_ms"] = [600_000] * 3
@@ -261,3 +268,78 @@ def test_a_change_from_idle_while_the_provider_is_gone(start: Start) -> None:
     (failed,) = machine.enter("FAULT")
     assert time.monotonic() - began < 1.0
     assert "not available" in failed["error"] and failed["may_have_run"] is False, failed
+
+
+def start_in_auto(start: Start, hooks: dict[str, Any], policy: dict[str, Any]) -> Machine:
+    """With a tree that writes the pump at every tick. What the interval refuses of
+    that does not end AUTO."""
+    group = {BEFORE: [FAULT_HOOK], AFTER: []}
+    machine = start(
+        {site: [*group[site], *hooks.get(site, [])] for site in group}, policy, tree=WRITING_TREE, failures=1_000_000
+    )
+    machine.enter("AUTO")
+    deadline = time.monotonic() + 15
+    while ON not in machine.speeds():
+        assert time.monotonic() < deadline, machine.log()[-3000:]
+        time.sleep(0.01)
+    return machine
+
+
+@pytest.mark.parametrize("site", [BEFORE, AFTER])
+@pytest.mark.parametrize("to", ["MANUAL", "*"])
+@pytest.mark.parametrize("rpm", [OFF, 50.0])
+def test_a_hook_that_leaves_auto_right_after_the_tree_wrote(start: Start, site: str, to: str, rpm: float) -> None:
+    """With the default fail_on_error, so a before-hook's refusal would keep AUTO."""
+    machine = start_in_auto(start, {site: pump(rpm, "AUTO", to)}, INTERVAL)
+    reply = machine.post("/v0/mode", {"mode": "MANUAL"})
+    assert (reply.status_code, reply.json().get("failed_actions")) == (200, []), reply.text
+    assert machine.speeds() == [ON, rpm]
+
+
+@pytest.mark.parametrize("site", [BEFORE, AFTER])
+def test_a_clients_call_right_after_a_hook_that_leaves_auto_is_refused(start: Start, site: str) -> None:
+    """The tree writes nothing, so only the hook's call can have started the interval."""
+    group = {BEFORE: [FAULT_HOOK], AFTER: []}
+    group[site] = [*group[site], *pump(OFF, "AUTO", "MANUAL")]
+    machine = start(group, INTERVAL)
+    machine.enter("AUTO")
+    assert machine.enter("MANUAL") == []
+    refused = machine.by_hand(ON)
+    assert (refused.status_code, "once every 60000 ms" in refused.text) == (409, True), refused.text
+    assert machine.speeds() == [OFF]
+
+
+@pytest.mark.parametrize("site", [BEFORE, AFTER])
+@pytest.mark.parametrize("interval_ms", [0, 45])
+def test_the_hook_that_leaves_auto_has_the_last_word(start: Start, site: str, interval_ms: int) -> None:
+    """The tree writes every 50 ms, so a hook often comes within 45 ms of it."""
+    machine = start_in_auto(start, {site: pump(OFF, "AUTO", "MANUAL")}, {"minIntervalMs": interval_ms})
+    when = random.Random(4)
+    for number in range(40):
+        time.sleep(0.05 + when.random() * 0.1)
+        assert machine.enter("MANUAL") == [], f"round {number}"
+        after = machine.speeds()
+        assert after[-1] == OFF, f"round {number}"
+        time.sleep(0.06)
+        assert machine.speeds() == after, f"round {number}"
+        machine.enter("AUTO")
+
+
+def test_allowed_modes_still_judges_a_hook_that_leaves_auto(start: Start) -> None:
+    machine = start_in_auto(start, {AFTER: pump(OFF, "AUTO", "MANUAL")}, IN_AUTO)
+    (failed,) = machine.enter("MANUAL")
+    assert "allowed only in AUTO" in failed["error"], failed
+    assert OFF not in machine.speeds()
+
+
+def test_a_hook_into_idle_and_one_on_the_recovery_are_still_refused(start: Start) -> None:
+    """Neither change leaves AUTO, and each can be asked for again."""
+    hooks = [*pump(OFF, "MANUAL", "IDLE"), *pump(OFF, "FAULT", "MANUAL")]
+    machine = start({BEFORE: hooks}, INTERVAL)
+    machine.by_hand(ON).raise_for_status()
+    into_idle = machine.post("/v0/mode", {"mode": "IDLE"})
+    machine.enter("FAULT")
+    recovery = machine.post("/v0/mode", {"mode": "MANUAL"})
+    for refused in (into_idle, recovery):
+        assert (refused.status_code, "once every 60000 ms" in refused.text) == (409, True), refused.text
+    assert machine.speeds() == [ON]

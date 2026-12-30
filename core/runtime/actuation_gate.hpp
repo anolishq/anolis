@@ -62,8 +62,9 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
  * Such a hook also carries how the stop stood when its transition was asked for
  * (#1196). A hook of a transition that leaves AUTO or enters IDLE carries
  * neither and is marked `makes_safe`: it is the kind that makes outputs safe,
- * and refusing it could leave them as the tree left them. Call it from the
- * callback of the transition it belongs to.
+ * and refusing it could leave them as the tree left them. One that leaves AUTO
+ * also passes the function's min_interval_ms (#1212). Call it from the callback
+ * of the transition it belongs to.
  */
 control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, automation::RuntimeMode prev,
                                        automation::RuntimeMode next, const automation::ModeManager &mode_manager);
