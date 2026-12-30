@@ -44,6 +44,7 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
     request.is_automated = true;
     request.fault_entry_hook = next == automation::RuntimeMode::FAULT;
     request.makes_safe = request.fault_entry_hook;
+    request.passes_min_interval = request.fault_entry_hook;
     for (const auto &[arg_name, arg_value] : call.args) {
         request.args[arg_name] = automation::parameter_to_value(arg_value);
     }
@@ -58,6 +59,7 @@ control::CallRequest mode_hook_request(const ModeTransitionCallConfig &call, aut
         request.asked = mode_manager.stop_mark_at_current_transition();
     } else {
         request.makes_safe = true;
+        request.passes_min_interval = request.fault_entry_hook || prev == automation::RuntimeMode::AUTO;
     }
     return request;
 }
@@ -66,7 +68,7 @@ control::CallRequest mode_hook_request(const ModeTransitionHookConfig &hook, con
                                        automation::RuntimeMode prev, automation::RuntimeMode next,
                                        const automation::ModeManager &mode_manager) {
     auto request = mode_hook_request(call, prev, next, mode_manager);
-    request.passes_allowed_modes = request.fault_entry_hook && !control::leaves_for_any_mode(hook);
+    request.sent_in_any_mode = request.fault_entry_hook && !control::leaves_for_any_mode(hook);
     return request;
 }
 

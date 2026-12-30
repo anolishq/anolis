@@ -316,6 +316,7 @@ protected:
 TEST_F(ReplacementWithIntervalTest, AFaultEntryHookIsSentAgainWithinTheMinimumInterval) {
     auto hook = set_pwm();
     hook.fault_entry_hook = true;
+    hook.passes_min_interval = true;
     holding_->hold_next_call(true);
     auto call = std::async(std::launch::async, [&] { return router_.execute_making_safe(hook, providers_); });
     holding_->wait_until_held();

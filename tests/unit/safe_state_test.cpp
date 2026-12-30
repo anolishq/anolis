@@ -960,22 +960,26 @@ protected:
         controller.set_transition_hooks(&hooks);
         if (site == Site::Before) {
             mode.on_before_mode_change(
-                [this, &controller](automation::RuntimeMode, automation::RuntimeMode next, std::string&) {
-                    RunHook(controller, next);
+                [this, &controller](automation::RuntimeMode prev, automation::RuntimeMode next, std::string&) {
+                    RunHook(controller, prev, next);
                     return true;
                 });
         } else {
-            mode.on_mode_change([this, &controller](automation::RuntimeMode, automation::RuntimeMode next) {
-                RunHook(controller, next);
+            mode.on_mode_change([this, &controller](automation::RuntimeMode prev, automation::RuntimeMode next) {
+                RunHook(controller, prev, next);
             });
         }
     }
 
-    void RunHook(const control::SafeStateController& controller, automation::RuntimeMode next) {
+    void RunHook(const control::SafeStateController& controller, automation::RuntimeMode prev,
+                 automation::RuntimeMode next) {
         if (controller.ran_fault_hooks_on_this_thread()) {
             return;
         }
-        hook_results.push_back(call_router->execute_call(HookRequest(next), *provider_registry));
+        const runtime::ModeTransitionHookConfig hook{hook_from, hook_to, true, {}};
+        const auto call = make_call("sim0/heater", "set_output");
+        hook_results.push_back(
+            call_router->execute_call(runtime::mode_hook_request(hook, call, prev, next, mode), *provider_registry));
     }
 
     static control::CallRequest HookRequest(automation::RuntimeMode next) {
@@ -1497,8 +1501,7 @@ TEST_F(EstopFaultHookTest, RungNoneRunsAfterTransitionFaultHooks) {
     EXPECT_TRUE(hook_results.empty()) << "the FAULT entry made the call a second time";
 }
 
-// Pressed in IDLE. The IDLE gate refuses the before_transition hook of any other
-// IDLE -> FAULT entry; the stop's own calls pass it, as its ladder's do.
+// Pressed in IDLE. The stop's own calls pass the IDLE gate, as its ladder's do.
 TEST_F(EstopFaultHookTest, PressedInIdleRunsTheHooksOfBothSites) {
     RegisterActuator();
     std::string err;
@@ -1514,9 +1517,25 @@ TEST_F(EstopFaultHookTest, PressedInIdleRunsTheHooksOfBothSites) {
     EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
 }
 
-// Without a stop, the IDLE gate still refuses that before_transition hook.
-TEST_F(EstopFaultHookTest, AnOrdinaryFaultEntryFromIdleHasItsBeforeHookRefused) {
+// #1207: without a stop, that before_transition hook passes the IDLE gate too.
+TEST_F(EstopFaultHookTest, AnOrdinaryFaultEntryFromIdleMakesItsBeforeHook) {
     RegisterActuator();
+    std::string err;
+    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::IDLE, err)) << err;
+    auto controller = make_controller();
+    Wire(*controller, Site::Before);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+
+    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::FAULT, err)) << err;
+    ASSERT_EQ(hook_results.size(), 1u);
+    EXPECT_TRUE(hook_results[0].success) << hook_results[0].error_message;
+}
+
+// One for leaving IDLE to any mode may switch an output on, and stays refused.
+TEST_F(EstopFaultHookTest, AnOrdinaryFaultEntryFromIdleHasItsLeavingHookRefused) {
+    RegisterActuator();
+    hook_from = "IDLE";
+    hook_to = "";
     std::string err;
     ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::IDLE, err)) << err;
     auto controller = make_controller();
@@ -1527,6 +1546,28 @@ TEST_F(EstopFaultHookTest, AnOrdinaryFaultEntryFromIdleHasItsBeforeHookRefused) 
     ASSERT_EQ(hook_results.size(), 1u);
     EXPECT_FALSE(hook_results[0].success);
     EXPECT_THAT(hook_results[0].error_message, HasSubstr("blocked in IDLE mode"));
+}
+
+// #1207: FAULT is left for MANUAL and then IDLE while its after-hooks still run.
+// The gate reads IDLE then, whatever the mode the change came from.
+TEST_F(EstopFaultHookTest, AFaultHookIsMadeWhenIdleIsEnteredBeforeIt) {
+    RegisterActuator();
+    std::string err;
+    mode.on_mode_change([&](automation::RuntimeMode, automation::RuntimeMode next) {
+        if (next == automation::RuntimeMode::FAULT) {
+            ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::MANUAL, err)) << err;
+            ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::IDLE, err)) << err;
+            hook_results.clear();  // of those two changes
+        }
+    });
+    auto controller = make_controller();
+    Wire(*controller, Site::After);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).Times(2).WillRepeatedly(Return(true));
+
+    ASSERT_TRUE(mode.set_mode(automation::RuntimeMode::FAULT, err)) << err;
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::IDLE);
+    ASSERT_EQ(hook_results.size(), 1u);
+    EXPECT_TRUE(hook_results[0].success) << hook_results[0].error_message;
 }
 
 // The per-output plan on an inventory shaped like provider-sim's (#640): two
@@ -1828,15 +1869,15 @@ TEST(ModeHookRequestTest, TagsOnlyTransitionsIntoFault) {
     }
 }
 
-// #1201: a call on a change to FAULT, unless its hook leaves IDLE or MANUAL for any mode.
-TEST(ModeHookRequestTest, WhichHookCallsPassAllowedModes) {
+// #1201, #1207: a call on a change to FAULT, unless its hook leaves IDLE or MANUAL for any mode.
+TEST(ModeHookRequestTest, WhichHookCallsAreSentInAnyMode) {
     using automation::RuntimeMode;
     const automation::ModeManager mode(RuntimeMode::MANUAL);
     const auto passes = [&mode](const char* from, const char* to, RuntimeMode prev, RuntimeMode next) {
         runtime::ModeTransitionHookConfig hook;
         hook.from = from;
         hook.to = to;
-        return runtime::mode_hook_request(hook, {}, prev, next, mode).passes_allowed_modes;
+        return runtime::mode_hook_request(hook, {}, prev, next, mode).sent_in_any_mode;
     };
     for (const auto prev : {RuntimeMode::IDLE, RuntimeMode::MANUAL, RuntimeMode::AUTO}) {
         const char* leaving = automation::mode_to_string(prev);
@@ -1851,6 +1892,24 @@ TEST(ModeHookRequestTest, WhichHookCallsPassAllowedModes) {
     }
     EXPECT_FALSE(passes("", "", RuntimeMode::MANUAL, RuntimeMode::AUTO));
     EXPECT_FALSE(passes("", "", RuntimeMode::AUTO, RuntimeMode::MANUAL));
+}
+
+// #1201, #1212: into FAULT or out of AUTO. MANUAL -> IDLE and the changes toward
+// actuation are neither.
+TEST(ModeHookRequestTest, WhichHookCallsPassTheMinimumInterval) {
+    using automation::RuntimeMode;
+    const automation::ModeManager mode(RuntimeMode::MANUAL);
+    const auto passes = [&mode](RuntimeMode prev, RuntimeMode next) {
+        return runtime::mode_hook_request({}, prev, next, mode).passes_min_interval;
+    };
+    EXPECT_TRUE(passes(RuntimeMode::AUTO, RuntimeMode::MANUAL));
+    EXPECT_TRUE(passes(RuntimeMode::AUTO, RuntimeMode::FAULT));
+    EXPECT_TRUE(passes(RuntimeMode::MANUAL, RuntimeMode::FAULT));
+    EXPECT_TRUE(passes(RuntimeMode::IDLE, RuntimeMode::FAULT));
+    EXPECT_FALSE(passes(RuntimeMode::MANUAL, RuntimeMode::IDLE));
+    EXPECT_FALSE(passes(RuntimeMode::MANUAL, RuntimeMode::AUTO));
+    EXPECT_FALSE(passes(RuntimeMode::IDLE, RuntimeMode::MANUAL));
+    EXPECT_FALSE(passes(RuntimeMode::FAULT, RuntimeMode::MANUAL));
 }
 
 // #1196: a hook of a change toward actuation carries when the change was asked
