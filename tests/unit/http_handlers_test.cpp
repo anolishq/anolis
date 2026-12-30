@@ -3358,7 +3358,9 @@ TEST_F(HttpAutomationTreeTest, StatusListsWhatTheDefinitionNamesAndTheMachineLac
                               {"not_checked", counts(1, 2, 5)}}),
               preflight());
 
-    definition_check.findings.assign(65, definition_check.findings[0]);
+    // From a copy: assign() may free the old elements before it reads the value.
+    const Finding first = definition_check.findings[0];
+    definition_check.findings.assign(65, first);
     const auto many = preflight();
     EXPECT_EQ(65, many["finding_count"]);
     EXPECT_EQ(64U, many["findings"].size());
