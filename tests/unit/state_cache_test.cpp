@@ -1954,6 +1954,61 @@ TEST(StateCachePollingTest, SlowProviderDoesNotDelayAnotherProvidersPolls) {
         << " ms over " << fast_reads.size() << " reads";
 }
 
+// Stopping does not wait for the rest of the interval (#1168): with a long one,
+// systemd killed the runtime before it had stopped its providers in order.
+TEST(StateCachePollingTest, StopDoesNotWaitOutTheInterval) {
+    using Clock = std::chrono::steady_clock;
+    constexpr int kIntervalMs = 20000;
+
+    registry::DeviceRegistry registry;
+    registry::ProviderRegistry providers{registry};
+    auto provider = std::make_shared<NiceMock<MockProviderHandle>>();
+    provider->_id = "rig0";
+    ON_CALL(*provider, is_available()).WillByDefault(Return(true));
+    ON_CALL(*provider, list_devices(_)).WillByDefault(Invoke([](std::vector<Device> &devices) {
+        Device device;
+        device.set_device_id("d");
+        devices.push_back(device);
+        return true;
+    }));
+    ON_CALL(*provider, describe_device("d", _))
+        .WillByDefault(Invoke([](const std::string &, DescribeDeviceResponse &response) {
+            response.mutable_device()->set_device_id("d");
+            auto *signal = response.mutable_capabilities()->add_signals();
+            signal->set_signal_id("v");
+            signal->set_value_type(anolis::deviceprovider::v1::VALUE_TYPE_DOUBLE);
+            signal->set_poll_hint_hz(1.0);
+            return true;
+        }));
+    std::atomic<int> reads{0};
+    ON_CALL(*provider, read_signals(_, _, _, _))
+        .WillByDefault(Invoke([&reads](const std::string &, const std::vector<std::string> &, ReadSignalsResponse &,
+                                       anolis::deviceprovider::v1::Status_Code &) {
+            ++reads;
+            return true;
+        }));
+    providers.add_provider("rig0", provider);
+    registry.discover_provider("rig0", *provider);
+
+    state::StateCache cache(registry, kIntervalMs);
+    ASSERT_TRUE(cache.initialize());
+    cache.start_polling(providers);
+    const auto give_up = Clock::now() + std::chrono::seconds(10);
+    while (reads == 0 && Clock::now() < give_up) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // Long enough for the thread to be waiting for its next poll.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    const auto stop = Clock::now();
+    cache.stop_polling();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - stop);
+
+    EXPECT_LT(took, std::chrono::milliseconds(kIntervalMs / 4)) << took.count() << " ms";
+    // The wait lasted until the stop, which starts no further poll.
+    EXPECT_EQ(reads, 1);
+}
+
 // A device whose successful reads are further apart than its provider's gap
 // limit is named, with the gap, so the trip it risks is not a surprise (#831).
 // One under its limit, with no limit set, or whose reads fail in between (a

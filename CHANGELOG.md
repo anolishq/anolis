@@ -378,6 +378,10 @@ commit messages only.
   a failed one, and the message has the number from the tree. A `uint64` argument
   takes every value up to 2^64 - 1; those from 2^63 were refused as negative. The
   check at start that compares a tree with the machine reports the same literals.
+- Stopping the runtime no longer waits for the rest of `polling.interval_ms` (#1168).
+  With an interval longer than the service's stop timeout, systemd killed the runtime
+  before it had stopped its providers in order. A poll in progress is still finished
+  first.
 
 ## [0.20.0] - 2026-12-28
 
