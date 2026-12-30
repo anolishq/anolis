@@ -753,7 +753,7 @@ Locks must be acquired in this order (never acquire a lock "earlier" in the list
 4. **EventEmitter** (`events/event_emitter.hpp`)
 5. **SubscriberQueue** (`events/subscriber_queue.hpp`)
 
-A call waits for its provider's turn (`ProviderTurn`, one per provider id, held for each exchange; #1117), and the router's last check, asked once the call has the turn, takes the `ModeManager` and `DeviceLossBook` mutexes (#1004, #1165). So code that holds either of those two mutexes must not call a provider or wait for its turn. That includes a mode commit guard. The book's mutex is a leaf: StateCache takes it under its own, and it calls out to nothing. For a call, this is the reverse of 1 before 3 above, and it is the order to follow.
+A call waits for its provider's turn (`ProviderTurn`, one per provider id, held for each exchange; #1117), and the router's last check, asked once the call has the turn, takes the `ModeManager` and `DeviceLossBook` mutexes (#1004, #1165). So code that holds either of those two mutexes must not call a provider or wait for its turn. That includes a mode commit guard. The book's mutex is a leaf: StateCache takes it under its own, and so does a mode commit guard, the one that keeps AUTO from a device still being re-asserted (D9); it calls out to nothing. For a call, this is the reverse of 1 before 3 above, and it is the order to follow.
 
 **Examples:**
 

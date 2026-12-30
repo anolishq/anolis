@@ -138,6 +138,27 @@ TEST(DeviceLossBookTest, AReassertDueOrRunningHoldsAutoBackAndIsNotReleased) {
     EXPECT_TRUE(book.is_latched("p0/lost-again"));
 }
 
+// D9: a loss the device answered, while its re-assert is due, does not latch
+// it again and does not end the re-assert: it still holds AUTO back, and the
+// re-arm keeps it until the re-assert has run.
+TEST(DeviceLossBookTest, ALossTheDeviceAnsweredStillHoldsAutoBack) {
+    DeviceLossBook book;
+    book.initialize({kDev});
+    book.read_failed(kDev, Status::Unavailable, false);
+    book.read_succeeded(kDev);
+    book.read_failed(kDev, Status::Internal, false);
+
+    EXPECT_FALSE(book.is_transport_lost(kDev));
+    EXPECT_EQ(book.holding_auto_back(), std::vector<std::string>{kDev});
+    EXPECT_TRUE(book.rearm().empty());
+    EXPECT_TRUE(book.is_latched(kDev));
+
+    EXPECT_EQ(book.take_due(), kDev);
+    book.finished(kDev);
+    EXPECT_TRUE(book.holding_auto_back().empty());
+    EXPECT_EQ(book.rearm(), std::vector<std::string>{kDev});
+}
+
 // Without automation a return releases the device (#565).
 TEST(DeviceLossBookTest, WithoutAutomationAReturnReleases) {
     DeviceLossBook book(DeviceLossBook::Release::OnReturn);

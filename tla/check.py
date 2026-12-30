@@ -43,6 +43,7 @@ DEVICE_LOSS_INVARIANTS = (
     "DroppedDarkLatched",
     "NoAutoWhileReassertDue",
     "NoReleaseWhileReassertDue",
+    "LatchedWhileReassertDue",
 )
 # Out-of-order delivery breaks ReassertAfterReturn (#1164), and with automation
 # on ReassertAfterLastReturn too, through a re-arm; those passing configurations

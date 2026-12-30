@@ -169,6 +169,17 @@ TEST(RuntimeAutoWaitsTest, AutoAskedForDuringAReassertIsRefused) {
     ASSERT_TRUE(eventually([&] { return !runtime.get_device_loss_book().is_running(kMotor); }));
     EXPECT_TRUE(mode->set_mode(RuntimeMode::AUTO, error)) << error;
     EXPECT_FALSE(runtime.get_device_loss_book().is_latched(kMotor)) << "the re-arm did not release motor0";
+
+    // In AUTO, a device that comes back does not end AUTO, and the operator
+    // may leave AUTO while its re-assert runs: only entering AUTO waits.
+    std::filesystem::remove(rig.bread0() / "calling");
+    set_file(rig.bread0() / "hold_call", "1");
+    set_file(rig.bread0() / "motor0_off", "1");
+    ASSERT_TRUE(eventually([&] { return runtime.get_device_loss_book().is_transport_lost(kMotor); }));
+    return_motor0(runtime, rig);
+    EXPECT_EQ(mode->current_mode(), RuntimeMode::AUTO) << "a device that came back ended AUTO";
+    EXPECT_TRUE(mode->set_mode(RuntimeMode::MANUAL, error)) << error;
+    std::filesystem::remove(rig.bread0() / "hold_call");
 }
 
 // AUTO asked for before the device came back, and committed while its

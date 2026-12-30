@@ -373,6 +373,10 @@ NoAutoWhileReassertDue == ~autoWhileDue
 \*    due or running: one that came back between the commit and the re-arm
 \*    stays latched until the operator enters AUTO again.
 NoReleaseWhileReassertDue == ~releasedWhileDue
+\*    Both hold by how the gate and the re-arm are written; stated over the
+\*    state instead: with automation, a device whose re-assert is due or
+\*    running is latched, so the tree cannot drive it before the re-assert.
+LatchedWhileReassertDue == (Release = "auto" /\ ReassertDue) => latched
 
 \* Reachability witnesses: each must fail, or the model is vacuous.
 NeverLatched == ~latched

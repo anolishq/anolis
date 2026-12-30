@@ -349,7 +349,8 @@ device as usual. A device the restarted provider no longer lists latches when
 it is dropped, since no read can report it any more (anolishq/anolis#801). That
 includes a device removed from the provider's own configuration: it stays in
 `device_loss_latched` until it is registered again and reads successfully, and
-then re-entering AUTO releases it, or until the runtime restarts.
+then re-entering AUTO releases it once its safe state has been re-asserted, or
+until the runtime restarts.
 
 Notes:
 
@@ -358,7 +359,12 @@ Notes:
    safe-state calls are unaffected — an operator commanding a device they can
    see is the deliberate action that "permit restarting" means.
 2. With automation, latches clear on a `MANUAL -> AUTO` transition, for devices with a
-   successful read since their loss, and on nothing else while the runtime runs.
+   successful read since their loss whose safe state has been re-asserted since,
+   and on nothing else while the runtime runs. While a device that came back is
+   having its safe state re-asserted, `POST /v0/mode` to `AUTO` is refused with
+   `409`, naming the device; send it again once those calls have finished,
+   whether or not they succeeded (kernel RFC D9). A device lost at the transport
+   again does not hold AUTO back; it stays latched.
    A device that never reads successfully again, including one removed from the inventory,
    stays latched until the runtime restarts. They are held in memory, so a restarted runtime starts
    with none, in `IDLE`, and automation still needs a deliberate

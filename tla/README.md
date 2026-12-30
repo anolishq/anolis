@@ -102,9 +102,11 @@ what checks them.
 
 The tree's call is one step, so `NoTreeCallToLatched` pins only that the router's
 refusal is in place; the gap between its check and its send is covered by tests,
-as in `ModeDispatch.tla`. In the same way `NoAutoWhileReassertDue` pins that the
-gate judges the commit, which is one step here; `NoReleaseWhileReassertDue` checks
-the window between the commit and the re-arm, where a device can come back.
+as in `ModeDispatch.tla`. In the same way `NoAutoWhileReassertDue` and
+`NoReleaseWhileReassertDue` hold by how the gate and the re-arm are written; their
+regressions find the interleavings, a device coming back between the commit and the
+re-arm among them. `LatchedWhileReassertDue` states the rule over the state: with
+automation, a device whose re-assert is due or running is latched.
 Without automation there is no AUTO to enter, and those steps change nothing.
 `regressions/device-loss-d9-*.cfg` are the rules before D9, and fail.
 
