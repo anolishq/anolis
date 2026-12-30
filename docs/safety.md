@@ -217,11 +217,11 @@ to the same provider waits for it, so that hook has the last word on that provid
 After a transition out of `AUTO` commits, `MANUAL -> IDLE` is refused ("a transition
 out of AUTO is still running its after-hooks") until the runtime has finished its
 work on that transition, `after_transition` hooks included, because the `IDLE` gate
-would refuse those hooks' calls. A mode request returns after the work it triggers
-itself, so a client meets this only when something else left `AUTO`: the runtime's
-own FAULT, an e-stop, another client, or an earlier request it stopped waiting for.
-Once that work is done, a retry of `MANUAL -> IDLE` is no longer refused for this
-reason.
+would refuse the calls of an `AUTO -> MANUAL` hook. A mode request returns after the
+work it triggers itself, so a client meets this only when something else left `AUTO`:
+the runtime's own FAULT, an e-stop, another client, or an earlier request it stopped
+waiting for. Once that work is done, a retry of `MANUAL -> IDLE` is no longer refused
+for this reason.
 
 Once a FAULT has been requested, a transition that moves toward actuation, into
 `AUTO`, `FAULT -> MANUAL` or `IDLE -> MANUAL`, that was requested before it has its

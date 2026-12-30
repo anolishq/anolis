@@ -298,7 +298,8 @@ void StateCache::start_polling(registry::ProviderRegistry &provider_registry) {
                     std::chrono::steady_clock::now() - poll_start);
                 const auto sleep_time = poll_interval_ - poll_duration;
                 if (sleep_time.count() > 0) {
-                    std::this_thread::sleep_for(sleep_time);
+                    std::unique_lock<std::mutex> lock(poll_wait_mutex_);
+                    poll_wait_.wait_for(lock, sleep_time, [this] { return !polling_active_; });
                 } else {
                     LOG_WARN("[StateCache] Poll of provider " << provider_id << " took longer than interval ("
                                                               << poll_duration.count() << "ms)");
@@ -310,7 +311,11 @@ void StateCache::start_polling(registry::ProviderRegistry &provider_registry) {
 }
 
 void StateCache::stop_polling() {
-    polling_active_ = false;
+    {
+        std::lock_guard<std::mutex> lock(poll_wait_mutex_);
+        polling_active_ = false;
+    }
+    poll_wait_.notify_all();
     for (auto &thread : polling_threads_) {
         if (thread.joinable()) {
             thread.join();

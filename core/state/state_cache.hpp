@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -215,7 +216,12 @@ public:
      */
     void start_polling(registry::ProviderRegistry &provider_registry);
 
-    /** @brief Stop the background polling threads and wait for them to exit. */
+    /**
+     * @brief Stop the background polling threads and wait for them to exit.
+     *
+     * A thread waiting for its next poll ends at once; one that is polling ends
+     * when that poll does.
+     */
     void stop_polling();
 
     /**
@@ -301,6 +307,8 @@ private:
 
     // Polling control
     std::atomic<bool> polling_active_;
+    std::mutex poll_wait_mutex_;  // held to clear polling_active_, so no waiting thread misses it
+    std::condition_variable poll_wait_;
     std::atomic<bool> initialized_;
     std::atomic<bool> preinit_poll_warning_emitted_;
     std::vector<std::thread> polling_threads_;

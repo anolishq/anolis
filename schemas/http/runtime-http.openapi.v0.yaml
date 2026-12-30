@@ -1395,7 +1395,8 @@ components:
             Minimum milliseconds between dispatched calls to the function; 0
             means none. Enforced: a call that arrives sooner is refused with
             FAILED_PRECONDITION and the time remaining, not deferred.
-            Safe-state calls and the hook calls of a change to FAULT are exempt.
+            Safe-state calls and the hook calls of a change to FAULT or out of
+            AUTO are exempt.
         requires_lease:
           type: boolean
           description: >-

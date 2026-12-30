@@ -28,7 +28,6 @@ struct Transition {
 enum class Origin : uint8_t { Operator, Tree, Hook, SafeState };
 // Rules a test may break, to show that the check notices.
 struct Rules {
-    bool model_exact = false;  // judge as tla/ModeDispatch.tla does, which is looser than the code
     bool tree_rechecks_leaving = true, tree_rechecks_mode = true, tree_rechecks_latch = true;
     bool fault_blocks_commit = true, commit_checks_cover = true, commit_checks_latch = true;
     bool idle_waits_at_commit = true, idle_waits_at_request = true, overtaken_refused = true,
@@ -65,13 +64,13 @@ struct Authority {
             if (t.phase == Phase::After && t.committed_from == Mode::Auto) return true;
         return false;
     }
-    void mark_fault_requested(const Rules& r) {
+    void mark_fault_requested() {
         for (auto& t : transitions)
-            if (r.model_exact ? (pending(t) && t.from == Mode::Fault) : t.phase != Phase::None) t.overtaken = true;
+            if (t.phase != Phase::None) t.overtaken = true;
     }
     std::optional<Refusal> request(int slot, Mode to, const Rules& r) {
         if (to == Mode::Fault)
-            mark_fault_requested(r);
+            mark_fault_requested();
         else if (fault_pending())
             return Refusal::FaultPending;
         if (!valid(mode, to)) return Refusal::BadTransition;
@@ -94,8 +93,7 @@ struct Authority {
             if (r.fault_blocks_commit && fault_pending()) return refuse(Refusal::FaultPending);
             if (t.to == Mode::Idle && r.idle_waits_at_commit && leave_auto_hooks_running())
                 return refuse(Refusal::AfterHooksRunning);
-            if (r.overtaken_refused && t.overtaken && (r.model_exact || toward_actuation(t.from, t.to)))
-                return refuse(Refusal::Overtaken);
+            if (r.overtaken_refused && t.overtaken && toward_actuation(t.from, t.to)) return refuse(Refusal::Overtaken);
             if (mode != t.from) return refuse(Refusal::ModeMoved);
             if (t.to == Mode::Auto && r.commit_checks_cover && !auto_covered) return refuse(Refusal::Uncovered);
             if (t.to == Mode::Auto && r.commit_checks_latch && stop_latched) return refuse(Refusal::Latched);
@@ -114,13 +112,12 @@ struct Authority {
         if (o == Origin::Tree &&
             ((r.tree_rechecks_mode && mode != Mode::Auto) || (r.tree_rechecks_leaving && leaving_auto())))
             return Refusal::AutoEnded;
-        if (o == Origin::Hook && !r.model_exact && transitions[slot].overtaken &&
+        if (o == Origin::Hook && transitions[slot].overtaken &&
             toward_actuation(transitions[slot].from, transitions[slot].to))
             return Refusal::Overtaken;
         if (mode == Mode::Idle) return Refusal::IdleMode;
         if (o == Origin::Operator && block_manual_in_auto && mode == Mode::Auto) return Refusal::ManualInAuto;
-        if (actuating && stop_latched && r.tree_rechecks_latch && !(r.model_exact && o == Origin::Hook))
-            return Refusal::Latched;
+        if (actuating && stop_latched && r.tree_rechecks_latch) return Refusal::Latched;
         return std::nullopt;
     }
 };

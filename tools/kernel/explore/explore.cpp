@@ -28,10 +28,10 @@ struct World {
         return k;
     }
 };
-static const char* check(const World& w, bool exact) {
+static const char* check(const World& w) {
     bool settled = w.tree == Tree::Idle;
     for (auto& t : w.a.transitions) settled = settled && t.phase == Phase::None;
-    if (!exact) settled = settled && (!w.a.stop_latched || w.laddered);  // the stop has finished as well
+    settled = settled && (!w.a.stop_latched || w.laddered);  // the stop has finished as well
     if (settled && w.a.mode != Mode::Auto && w.driven) return "SafeWhenSettledOutsideAuto";
     if (w.fault_lost) return "FaultAlwaysCommits";
     if (w.a.mode == Mode::Auto && !w.a.auto_covered) return "NoAutoWhenHookless";
@@ -46,7 +46,7 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
     const char* bad = nullptr;
     auto push = [&](const World& w) {
         if (!seen.insert(w.key()).second) return;
-        if (!bad) bad = check(w, r.model_exact);
+        if (!bad) bad = check(w);
         q.push_back(w);
     };
     for (Mode m : {Mode::Manual, Mode::Auto}) {
@@ -142,18 +142,14 @@ int main() {
     auto is = [](const char* found, const char* expected) {
         return found && expected ? !std::strcmp(found, expected) : found == expected;
     };
-    Rules exact;
-    exact.model_exact = true;
     for (bool before : {true, false}) {
-        // The first is what TLC finds, pinned in tla/check.py.
-        const std::size_t model = before ? 1113765 : 1187868;
-        const std::size_t code = before ? 2246082 : 2299170;
-        auto [n, bad] = run(before, exact);
-        std::printf("model rules, hook %-6s: %zu states, %s (TLC pins %zu)\n", before ? "before" : "after", n,
-                    bad ? bad : "ok", model);
-        auto [m, worse] = run(before, Rules{});
-        std::printf("code rules,  hook %-6s: %zu states, %s\n", before ? "before" : "after", m, worse ? worse : "ok");
-        as_published = as_published && !bad && !worse && n == model && m == code;
+        // What TLC finds for tla/ModeDispatch.tla, which has the code's rules
+        // since kernel step 9 (#1208), pinned in tla/check.py.
+        const std::size_t tlc = before ? 2246082 : 2299170;
+        auto [m, bad] = run(before, Rules{});
+        std::printf("code rules, hook %-6s: %zu states, %s (TLC pins %zu)\n", before ? "before" : "after", m,
+                    bad ? bad : "ok", tlc);
+        as_published = as_published && !bad && m == tlc;
     }
     struct Mut {
         const char* name;
