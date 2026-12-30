@@ -151,6 +151,12 @@ enum class FailureCause {
 
 const char *failure_cause_to_string(FailureCause cause);
 
+/**
+ * @brief Whether a hook that runs on a change to FAULT is for leaving IDLE or
+ *        MANUAL to any mode. It may switch an output on (#1195).
+ */
+bool leaves_for_any_mode(const runtime::ModeTransitionHookConfig &hook);
+
 /** @brief The function a declared call names, or nullptr if the inventory has none such. */
 const registry::FunctionSpec *declared_function(const registry::Inventory &inventory,
                                                 const runtime::ModeTransitionCallConfig &call);

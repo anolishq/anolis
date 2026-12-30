@@ -916,7 +916,7 @@ bool Runtime::init_automation(std::string &error) {
                     }
 
                     for (const auto &call : hook.calls) {
-                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        const auto request = mode_hook_request(hook, call, prev, next, *mode_manager_);
                         // The latch holds a FAULT entry's actuating hooks on
                         // purpose: the stop drives the outputs, with its ladder
                         // or with these calls (#251, #1195). Not made, so not
@@ -983,7 +983,7 @@ bool Runtime::init_automation(std::string &error) {
                     }
 
                     for (const auto &call : hook.calls) {
-                        const auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        const auto request = mode_hook_request(hook, call, prev, next, *mode_manager_);
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;
                             note_held_hook(call);
