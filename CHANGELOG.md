@@ -75,6 +75,10 @@ restarts the provider and can stay in `AUTO`. Until then the outputs of that pro
 stay as they are, a heater included, unless the board has a watchdog of its own that
 switches them off. The tree waits on each of its calls to it.
 
+**`FAULT` does not reach a provider that hangs**, and nothing is sent again when it is
+back: its outputs stay as the restarted provider leaves them, as in 0.20.0. Send a
+software stop once it is `AVAILABLE`, and look at the outputs.
+
 A lower `timeout_ms` shortens that time. `executor_failures: 1` does too, but then one
 slow reply is enough: in a test with a `timeout_ms` of 2 s, a single reply that took 2.6
 s ended in `FAULT`, and with the default the machine stayed in `AUTO`.
