@@ -9,6 +9,8 @@
  * the full SafeStateController (which itself depends on CallRouter).
  */
 
+#include <cstdint>
+
 namespace anolis {
 namespace control {
 
@@ -18,6 +20,16 @@ public:
 
     /** @brief True while a software e-stop is latched (actuation blocked). */
     virtual bool is_engaged() const = 0;
+
+    /**
+     * @brief How many stops have engaged or held the latch so far, cleared ones
+     *        and those that found it engaged included.
+     *
+     * Goes up only once the latch is engaged. So a caller that reads the count
+     * first, then finds the latch free, sees another count after any stop it
+     * did not see engaged (#1196).
+     */
+    virtual std::uint64_t stops() const { return 0; }
 
     /**
      * @brief True while the e-stop's own FAULT entry may run `-> FAULT` hooks.

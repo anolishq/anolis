@@ -465,6 +465,12 @@ is the thing that has failed.
    declared, go ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
+   An actuating call made before the stop is not sent after it. When its turn
+   comes it is refused, also if the stop has been cleared by then: the clear says
+   that the machine may be operated again, not that an earlier command still
+   counts (#1196). The same goes for a stop observed through `safety.stop_chain`.
+   A call that was sent before the stop is not recalled, and a provider that did
+   not answer it in time may still carry it out.
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
    has not come back) is not called: its entry is reported not driven

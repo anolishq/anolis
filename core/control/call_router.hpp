@@ -71,6 +71,13 @@ struct CallRequest {
     // requested. The call is refused once a FAULT has been requested since, so
     // it cannot act after FAULT's hooks (#775). Never set from an HTTP call.
     std::optional<std::uint64_t> fault_requests_at_transition;
+    // The count of stops when what sends this call was decided (stops_so_far),
+    // for a caller that decides before it calls: the behaviour tree at the start
+    // of its tick, a hook when its transition's hooks start, HTTP when the
+    // request arrives. Unset, the count
+    // when execute_call is entered. An actuating call is refused once another
+    // stop has come since, cleared or not (#1196).
+    std::optional<std::uint64_t> stops_at_decision;
 };
 
 /**
@@ -138,6 +145,9 @@ public:
      * carries `fault_entry_hook` while the latch admits FAULT-entry hooks.
      */
     void set_actuation_latch(const IActuationLatch *latch);
+
+    /** @brief The stops counted so far, for CallRequest::stops_at_decision. */
+    std::uint64_t stops_so_far() const;
 
     /**
      * @brief Supply the per-device loss latch (#285).
@@ -264,11 +274,12 @@ private:
     bool latch_holds(const CallRequest &request, const registry::FunctionSpec &spec) const;
 
     // Every check whose answer can change while a call waits: the e-stop latch,
-    // the mode and the device-loss latch. execute_call asks before the call
+    // a stop since `stops_at_decision`, the mode and the device-loss latch. execute_call asks before the call
     // waits for the provider's turn and again once it has it (#1004, #1117).
     // Fills `result` and returns true to refuse the call.
     bool refused_since_admitted(const CallRequest &request, const registry::FunctionSpec &spec,
-                                const std::string &resolved_function_name, CallResult &result) const;
+                                const std::string &resolved_function_name, std::uint64_t stops_at_decision,
+                                CallResult &result) const;
 
     // The mode checks, which execute_call also makes before the call waits
     // (#762). Each fills `result` and returns true to refuse the call.

@@ -30,6 +30,10 @@ struct BTServiceContext {
     state::StateCache* state_cache = nullptr;
     control::CallRouter* call_router = nullptr;
     registry::ProviderRegistry* provider_registry = nullptr;
+    /// The stops counted when this tick started. A tick that waits for a provider
+    /// can outlast a stop and its clear, and what it read and decided is from
+    /// before them (#1196).
+    std::uint64_t stops_at_tick = 0;
     /// Read-only: `ParameterManager::set` journals synchronously, which the
     /// tick thread must not do (#425).
     const ParameterManager* parameter_manager = nullptr;

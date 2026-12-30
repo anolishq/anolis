@@ -10,6 +10,10 @@
 namespace anolis {
 namespace http {
 
+// In a response's user_data: the count of stops when its request arrived
+// (std::uint64_t), for CallRequest::stops_at_decision (#1196).
+inline constexpr const char *kStopsAtArrival = "stops_at_arrival";
+
 // Helper: Parse provider_id and device_id from regex matches
 inline bool parse_path_params(const httplib::Request &req, std::string &provider_id, std::string &device_id) {
     if (req.matches.size() >= 3) {

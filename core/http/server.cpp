@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "control/call_router.hpp"
 #include "errors.hpp"
 #include "events/event_emitter.hpp"
 #include "handlers/utils.hpp"
@@ -26,6 +29,33 @@ constexpr int kStatusNotFound = 404;
 constexpr int kStatusInternal = 500;
 constexpr int kStatusForbidden = 403;
 constexpr int kStatusUnsupportedMediaType = 415;
+
+// On an HTTP thread, the count of stops when the connection it serves was
+// accepted, if another stop came while the connection waited for the thread.
+// Taken by the first request on the connection.
+thread_local std::optional<std::uint64_t> stops_when_accepted;
+
+// httplib's thread pool, which also notices a stop that came while a connection
+// waited for a thread (#1196). With every thread busy, a call can wait there
+// through a stop and its clear, which came over connections already served, and
+// would otherwise count as made after them.
+class ConnectionQueue : public httplib::TaskQueue {
+public:
+    ConnectionQueue(int threads, const control::CallRouter &router) : pool_(threads), router_(router) {}
+
+    bool enqueue(std::function<void()> serve) override {
+        return pool_.enqueue([this, accepted = router_.stops_so_far(), serve = std::move(serve)] {
+            stops_when_accepted =
+                router_.stops_so_far() == accepted ? std::nullopt : std::optional<std::uint64_t>(accepted);
+            serve();
+        });
+    }
+    void shutdown() override { pool_.shutdown(); }
+
+private:
+    httplib::ThreadPool pool_;
+    const control::CallRouter &router_;
+};
 
 // The first CORS allowlist entry that admits @p origin, or null. An entry is an
 // exact origin, "*", or a pattern with one '*' standing for any run of
@@ -191,7 +221,7 @@ bool HttpServer::start(std::string &error) {
     // Rule: thread_pool_size >= max_sse_clients + headroom for REST
     // Default is 40 threads (32 SSE clients + 8 headroom)
     int pool_size = config_.thread_pool_size;
-    server_->new_task_queue = [pool_size] { return new httplib::ThreadPool(pool_size); };
+    server_->new_task_queue = [this, pool_size] { return new ConnectionQueue(pool_size, call_router_); };
 
     // CORS headers, for an allowed origin, on every response: routed, refused
     // before routing (403, 415, 401) or answered as a preflight. This is the
@@ -236,10 +266,14 @@ bool HttpServer::start(std::string &error) {
     // answered here, 204 with no body, before the token check and without
     // reaching a handler (#460). Any other OPTIONS needs the token.
     const bool check_host = !config_.auth_enabled && !config_.allow_insecure_bind;
-    server_->set_pre_routing_handler([check_host, bind = config_.bind, origins = config_.cors_allowed_origins,
-                                      allow_credentials, auth_enabled = config_.auth_enabled,
+    server_->set_pre_routing_handler([&router = call_router_, check_host, bind = config_.bind,
+                                      origins = config_.cors_allowed_origins, allow_credentials,
+                                      auth_enabled = config_.auth_enabled,
                                       exempt_loopback = config_.auth_exempt_loopback,
                                       token = config_.auth_token](const httplib::Request &req, httplib::Response &res) {
+        // Before the body is read, which can take a while (#1196).
+        res.user_data.set(kStopsAtArrival,
+                          std::exchange(stops_when_accepted, std::nullopt).value_or(router.stops_so_far()));
         auto refuse = [&res](int status, const char *message) {
             res.status = status;
             res.set_content(std::string(R"({"error":")") + message + R"("})", "application/json");

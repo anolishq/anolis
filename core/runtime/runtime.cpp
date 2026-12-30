@@ -880,6 +880,7 @@ bool Runtime::init_automation(std::string &error) {
                                                      std::string &hook_error) {
                 // The others' hooks wait for a provider that does not answer once (#986).
                 const auto making_safe = provider_turns_.make_safe();
+                const auto stops_at_start = call_router_->stops_so_far();
                 std::size_t held = 0;
                 for (const auto &hook : before_hooks) {
                     if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
@@ -888,6 +889,7 @@ bool Runtime::init_automation(std::string &error) {
 
                     for (const auto &call : hook.calls) {
                         auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        request.stops_at_decision = stops_at_start;
                         request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
                         // Under a rung the latch holds a FAULT entry's actuating
                         // hooks on purpose: the ladder is the safe-state authority
@@ -942,6 +944,7 @@ bool Runtime::init_automation(std::string &error) {
                                               automation::RuntimeMode prev, automation::RuntimeMode next) {
                 // The others' hooks wait for a provider that does not answer once (#986).
                 const auto making_safe = provider_turns_.make_safe();
+                const auto stops_at_start = call_router_->stops_so_far();
                 std::size_t held = 0;
                 for (const auto &hook : after_hooks) {
                     if (!hook_mode_matches(hook.from, prev) || !hook_mode_matches(hook.to, next)) {
@@ -950,6 +953,7 @@ bool Runtime::init_automation(std::string &error) {
 
                     for (const auto &call : hook.calls) {
                         auto request = mode_hook_request(call, prev, next, *mode_manager_);
+                        request.stops_at_decision = stops_at_start;
                         request.stop = request.fault_entry_hook && safe_state_controller_->admits_fault_entry_hooks();
                         if (request.fault_entry_hook && call_router_->latch_refuses(request)) {
                             ++held;

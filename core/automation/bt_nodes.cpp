@@ -318,6 +318,7 @@ BT::NodeStatus CallDeviceNode::tick() {
     request.function_name = function_name.value();
     request.is_automated = true;      // Mark as automated (BT) call to bypass manual gating
     request.is_behavior_tree = true;  // Subject to the device-loss latch (#285)
+    request.stops_at_decision = services->stops_at_tick;
 
     // An args failure is a failed call: it is reported and counted like one,
     // so repeated failures reach FAULT, and no call goes out (#806).

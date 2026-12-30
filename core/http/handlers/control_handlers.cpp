@@ -1,3 +1,5 @@
+#include <cstdint>
+
 #include "../../control/call_router.hpp"
 #include "../../logging/logger.hpp"
 #include "../json.hpp"
@@ -45,6 +47,9 @@ void HttpServer::handle_post_call(const httplib::Request &req, httplib::Response
         call_request.device_handle = provider_id + "/" + device_id;
         call_request.function_id = function_id;
         call_request.args = args;
+        if (const auto *stops = res.user_data.get<std::uint64_t>(kStopsAtArrival)) {
+            call_request.stops_at_decision = *stops;
+        }
 
         // Execute call
         may_have_run = true;

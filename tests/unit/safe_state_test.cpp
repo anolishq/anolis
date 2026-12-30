@@ -1008,6 +1008,81 @@ TEST_F(EstopFaultHookTest, RungNoneRunsTheFaultEntryHooks) {
     EXPECT_FALSE(controller->admits_fault_entry_hooks()) << "the admission must not outlive the FAULT entry";
 }
 
+// #1196, with nothing declared: a call waits, the stop comes and runs its hook,
+// and is cleared. The hook, made after the stop was counted, is sent. The call
+// from before it is not.
+TEST_F(EstopFaultHookTest, ACallFromBeforeTheStopIsRefusedAfterTheClearAndTheStopsHookIsSent) {
+    RegisterActuator();
+    auto controller = make_controller();
+    Wire(*controller);
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    mock_provider->while_waiting_for_session = [&] {
+        mock_provider->while_waiting_for_session = nullptr;
+        EXPECT_TRUE(controller->trigger("test").fault_ok);
+        EXPECT_EQ(controller->clear(), std::nullopt);
+    };
+
+    control::CallRequest late;
+    late.device_handle = "sim0/heater";
+    late.function_name = "set_output";
+    late.args["pwm"] = 1.0;
+    const auto result = call_router->execute_call(late, *provider_registry);
+    EXPECT_FALSE(result.success);
+    EXPECT_FALSE(result.may_have_been_written);
+    EXPECT_THAT(result.error_message, HasSubstr("a stop came after this call was made"));
+    ASSERT_EQ(hook_results.size(), 1u);
+    EXPECT_TRUE(hook_results[0].success) << hook_results[0].error_message;
+
+    EXPECT_CALL(*mock_provider, call("heater", _, "set_output", _, _)).WillOnce(Return(true));
+    EXPECT_TRUE(call_router->execute_call(late, *provider_registry).success) << "made after the clear";
+}
+
+// Each stop counts, observed or not, and also one that finds the latch held.
+TEST_F(SafeStateTest, EachStopIsCountedAndAClearIsNot) {
+    auto controller = make_controller();
+    EXPECT_EQ(controller->stops(), 0U);
+    controller->trigger("test");
+    EXPECT_EQ(controller->stops(), 1U);
+    controller->trigger("again");
+    controller->hold("observed while latched");
+    EXPECT_EQ(controller->stops(), 3U);
+    EXPECT_EQ(controller->clear(), std::nullopt);
+    EXPECT_EQ(controller->stops(), 3U);
+    controller->hold("observed");
+    EXPECT_EQ(controller->stops(), 4U);
+}
+
+// Whoever reads a stop's count and then finds the latch free knows that the stop
+// has been cleared. Counted before the latch is set, a call that arrives in
+// between would hold the new count, find no latch, and pass after the clear.
+TEST_F(SafeStateTest, AStopIsCountedOnlyOnceTheLatchHolds) {
+    auto controller = make_controller();
+    std::atomic<std::uint64_t> clearing{0};  // the last stop whose clear has begun
+    std::atomic<bool> done{false};
+    std::uint64_t too_early = 0;
+    std::thread reader([&] {
+        while (!done) {
+            const auto counted = controller->stops();
+            const bool engaged = controller->is_engaged();
+            if (!engaged && clearing < counted) {
+                ++too_early;
+            }
+        }
+    });
+    for (std::uint64_t stop = 1; stop <= 20000; ++stop) {
+        if (stop % 2 == 0) {
+            controller->trigger("test");
+        } else {
+            controller->hold("test");
+        }
+        clearing = stop;
+        controller->clear();
+    }
+    done = true;
+    reader.join();
+    EXPECT_EQ(too_early, 0U);
+}
+
 TEST_F(EstopFaultHookTest, RungHooksStillRefusesTheFaultEntryHooks) {
     RegisterActuator();
     safety.safe_state.hooks.push_back(make_call("sim0/heater", "set_output"));

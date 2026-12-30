@@ -898,6 +898,7 @@ void BTRuntime::populate_blackboard(BT::Tree &tree) {
     BTServiceContext services;
     services.state_cache = &state_cache_;
     services.call_router = &call_router_;
+    services.stops_at_tick = call_router_.stops_so_far();
     services.provider_registry = &provider_registry_;
     services.parameter_manager = parameter_manager_;
     services.on_call_result = [this](const std::string &device_handle, const std::string &function, bool success,

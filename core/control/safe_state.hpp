@@ -263,6 +263,7 @@ public:
 
     // IActuationLatch
     bool is_engaged() const override;
+    std::uint64_t stops() const override { return stops_.load(); }
     bool admits_fault_entry_hooks() const override;
 
     /**
@@ -398,7 +399,9 @@ private:
     std::unique_ptr<PlanKeeper> plan_keeper_;
 
     std::atomic<bool> latched_{false};
-    // Counts trigger() and hold(), so clear() can tell a stop that came after it.
+    // Counts trigger() and hold(), so clear() can tell a stop that came after
+    // it, and the CallRouter one that came while a call waited (#1196). Goes up
+    // after latched_ is set, see IActuationLatch::stops().
     std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry under a plan that drives no
     // output; empty otherwise.
