@@ -599,11 +599,12 @@ left out, unless it stands among others that are made.
 - **What a `FAULT` hook switches on, a stop switches on too**, such as a vent, unless the
   safe state sets that output.
 - **Where the two disagree on an output, it changes more than once**: the safe state's
-  value, the hook's, and the safe state's again. **If one of the hook's calls is not
-  answered, the provider is given up, and the safe state's value cannot be sent again.**
-  What the hook set before that stays, and `safe_state_achieved` is `false`. The startup
-  log names a function that both call with different arguments. Where an argument picks
-  the output, as `relay_index` does, they may be for two outputs.
+  value, the hook's, and the safe state's again. The startup log names a function that
+  both call with different arguments. Where an argument picks the output, as
+  `relay_index` does, they may be for two outputs.
+- **Do not let a `FAULT` hook set a worse value than the safe state.** If a later call
+  to that provider is not answered before the safe state is sent again, the provider is
+  given up and the hook's value stays. `safe_state_achieved` is `false` then.
 - **The safe state's calls have to be safe to repeat** here, within one press.
 - **`safe_state_achieved` speaks for the safe state only.** It is `false` when its call
   could not be repeated after a hook's, since the hook's value may be on the output. The

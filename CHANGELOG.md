@@ -283,8 +283,10 @@ commit messages only.
   something else, and the safe state's calls for that device again, so that the safe
   state has the last word. **An output that your safe state leaves running on purpose
   now goes off if a `FAULT` hook turns it off**, and what such a hook switches on, a
-  stop switches on too. The calls of such a safe state have to be safe to repeat, and
-  hook calls that failed are in `failed_actions`. A safe state that makes every call of
+  stop switches on too. A hook must not set a worse value than the safe state: if its
+  next call is not answered, that value stays, and the reply says
+  `safe_state_achieved: false`. The calls of such a safe state have to be safe to
+  repeat, and hook calls that failed are in `failed_actions`. A safe state that makes every call of
   the hooks sends what it sent before, without the hook calls that only read. The
   startup log names a function that a hook and the safe state call with different
   arguments.

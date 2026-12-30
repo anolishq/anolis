@@ -151,6 +151,26 @@ def test_a_hook_call_that_hangs_does_not_cost_the_safe_state_its_own(start: Star
     )
 
 
+def test_a_worse_value_of_a_hook_stays_when_the_next_call_hangs(start: Start) -> None:
+    """A known limit: the safe state is sent again only after the whole sequence, as a
+    mode of its own in between could make the device refuse the rest."""
+    worse = call("rig/heater0", "set_duty", {"duty": 1})
+    machine = start({"before_transition": hook(worse, RIG_MODE)}, safe_state={"hooks": [RIG_HEATER]})
+    assert "safety.safe_state call rig/heater0/set_duty with different arguments" in machine.log()
+    machine.spoil("rig/heater0", "configure", SILENT)
+    reply = machine.press().done()
+    assert [(entry[1], (entry[2].get("duty") or {}).get("uint64Value")) for entry in sent(machine, "rig")] == [
+        ("set_duty", "0"),
+        ("set_duty", "1"),
+        ("configure", None),
+    ]
+    assert reply["safe_state_achieved"] is False
+    (action,) = reply["actions"]
+    assert (action["function"], action["success"], action["may_have_run"]) == ("set_duty", False, True)
+    assert action["error"].startswith("sent again after the calls of a FAULT hook: ")
+    assert [entry["function"] for entry in reply["failed_actions"]] == ["configure"]
+
+
 def test_the_safe_state_is_not_repeated_when_no_hook_call_was_sent(start: Start) -> None:
     nameless = call("rig2/pump0", "no_such_function", {})
     machine = start({"before_transition": hook(nameless)}, safe_state={"hooks": [PUMP]})
