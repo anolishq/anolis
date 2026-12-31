@@ -169,7 +169,10 @@ noticed before a provider may act on one.
 The runtime logs a warning when it withholds a provider's heartbeats, with the
 loop that is stalled, and a line when they go on. When it stops, it logs how many heartbeats
 each provider answered, the time between two, and how long each part of the
-exchange took, and the longest time between two turns of each loop.
+exchange took, and the longest time between two turns of each loop. The heartbeats end
+with the main loop, so when the rest of a shutdown takes longer than the heartbeat
+timeout, as it can while a stop's calls wait for a provider that hangs, a provider can
+log the loss of its controller then.
 
 A heartbeat goes ahead of the polls and calls that wait for the provider, and
 behind a software stop's. It waits at most 100 ms for its answer; one that comes
