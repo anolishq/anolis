@@ -2179,13 +2179,20 @@ TEST_F(ObservedStopCallsTest, WithoutAPlanTheNextChangeOfTheStatusTriesAgain) {
     controller->prepare_plan();
     const auto declared = safety.safe_state.hooks;
     safety.safe_state.hooks.pop_back();  // no longer the plan that is kept
-    const auto previous = registry::check::set_difference_handler(
-        [](const char*, const std::string&, const std::string&) { throw std::runtime_error("no plan"); });
+    std::atomic<int> without{0};
+    const auto previous =
+        registry::check::set_difference_handler([&](const char*, const std::string&, const std::string&) {
+            ++without;
+            throw std::runtime_error("no plan");
+        });
     controller->hold("in force");
+    EXPECT_TRUE(soon([&] { return without == 2; })) << "the devices outside the scope, and those in it";
+    // The status works out the plan too, and must not throw here.
+    registry::check::set_difference_handler([](const char*, const std::string&, const std::string&) {});
     EXPECT_TRUE(ends_as(State::Dropped));
     EXPECT_THAT(calls(), IsEmpty());
-    registry::check::set_difference_handler(previous);
     safety.safe_state.hooks = declared;
+    registry::check::set_difference_handler(previous);
     controller->hold("in force");
     ASSERT_TRUE(ends_as(State::Done));
     EXPECT_EQ(calls(), (Calls{"relay0"}));
