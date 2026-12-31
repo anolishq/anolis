@@ -55,7 +55,33 @@ struct ProviderConfig {
     // controller_loss.executor_failures: how many device requests in a row may
     // have no reply in time before the session is given up (#986).
     int executor_failures = 3;
+    // controller_loss.policy (#987): "observe" has a provider that supports it
+    // report when no heartbeat comes; "disabled" sends it none.
+    std::string controller_loss_policy = "observe";
+    std::optional<int> heartbeat_timeout_ms;  // unset: heartbeat_timeout_ms()
+    std::optional<int> progress_timeout_ms;   // unset: progress_timeout_ms()
 };
+
+/** @brief How long the provider waits for a heartbeat (#987): three times its `timeout_ms` unless set. */
+inline int heartbeat_timeout_ms(const ProviderConfig &config) {
+    return config.heartbeat_timeout_ms.value_or(
+        static_cast<int>(std::min<std::int64_t>(std::int64_t{config.timeout_ms} * 3, INT_MAX)));
+}
+
+/**
+ * @brief The least progress timeout for a loop that turns every `period_ms` (#987).
+ *
+ * Two periods of the slower of that loop and the main loop, which turns every
+ * 100 ms: with less, a loop that is only on its way to the next turn would
+ * count as stalled.
+ */
+inline int least_progress_timeout_ms(int period_ms) { return 2 * std::max(period_ms, 100); }
+
+/** @brief How long a loop may go without progress (#987): a third of the heartbeat timeout unless set. */
+inline int progress_timeout_ms(const ProviderConfig &config, int period_ms) {
+    return config.progress_timeout_ms.value_or(
+        std::max(heartbeat_timeout_ms(config) / 3, least_progress_timeout_ms(period_ms)));
+}
 
 /**
  * @brief The budget for one restart attempt of this provider (#556).

@@ -1782,13 +1782,52 @@ TEST_F(ConfigTest, ExecutorFailuresIsReadAndMustBeAtLeastOne) {
 TEST_F(ConfigTest, AnUnknownControllerLossKeyWarns) {
     const auto path = create_config_file(
         "ef_unknown.yaml",
-        "providers:\n  - id: p\n    command: /path/to/provider\n    controller_loss:\n      policy: observe\n");
+        "providers:\n  - id: p\n    command: /path/to/provider\n    controller_loss:\n      polcy: observe\n");
     RuntimeConfig config;
     std::string error;
     std::string log;
     ASSERT_TRUE(load_capturing_log(path, config, error, log)) << error;
-    EXPECT_NE(log.find("policy"), std::string::npos) << log;
+    EXPECT_NE(log.find("polcy"), std::string::npos) << log;
     EXPECT_EQ(config.providers[0].executor_failures, 3);
+}
+
+// ===== controller_loss: heartbeats (#987) =====
+
+TEST_F(ConfigTest, HeartbeatTimeoutsFollowTheProvidersTimeoutUnlessSet) {
+    const std::string base = "providers:\n  - id: p\n    command: /path/to/provider\n    timeout_ms: 2000\n";
+    RuntimeConfig config;
+    std::string error;
+    ASSERT_TRUE(load_config(create_config_file("hb_default.yaml", base), config, error)) << error;
+    EXPECT_EQ(config.providers[0].controller_loss_policy, "observe");
+    EXPECT_EQ(anolis::provider::heartbeat_timeout_ms(config.providers[0]), 6000);
+    EXPECT_EQ(anolis::provider::progress_timeout_ms(config.providers[0], 100), 2000);
+    // A slow tick loop is not stalled between two ticks.
+    EXPECT_EQ(anolis::provider::progress_timeout_ms(config.providers[0], 1500), 3000);
+
+    RuntimeConfig set;
+    ASSERT_TRUE(load_config(create_config_file("hb_set.yaml", base + "    controller_loss:\n      policy: disabled\n"
+                                                                     "      heartbeat_timeout_ms: 9000\n"
+                                                                     "      progress_timeout_ms: 700\n"),
+                            set, error))
+        << error;
+    EXPECT_EQ(set.providers[0].controller_loss_policy, "disabled");
+    EXPECT_EQ(anolis::provider::heartbeat_timeout_ms(set.providers[0]), 9000);
+    EXPECT_EQ(anolis::provider::progress_timeout_ms(set.providers[0], 100), 700);
+}
+
+TEST_F(ConfigTest, HeartbeatSettingsThatCannotWorkAreRefused) {
+    const std::string base = "providers:\n  - id: p\n    command: /path/to/provider\n    controller_loss:\n      ";
+    const std::vector<std::pair<std::string, std::string>> refused = {
+        {"policy: required\n", "controller_loss.policy must be 'observe' or 'disabled', not 'required'"},
+        {"heartbeat_timeout_ms: 299\n", "controller_loss.heartbeat_timeout_ms must be >= 300"},
+        {"progress_timeout_ms: 199\n", "controller_loss.progress_timeout_ms must be >= 200"},
+    };
+    for (const auto& [line, message] : refused) {
+        RuntimeConfig config;
+        std::string error;
+        EXPECT_FALSE(load_config(create_config_file("hb_refused.yaml", base + line), config, error)) << line;
+        EXPECT_NE(error.find(message), std::string::npos) << error;
+    }
 }
 
 TEST_F(ConfigTest, RestartTimeoutUnsetIsHelloPlusReadyTimeout) {

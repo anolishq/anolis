@@ -5,13 +5,21 @@
 // "answer" at once, "late:<ms>" after that long, "error:<ms>" with an error
 // after that long, "wrong-id" with a request id it was never sent, "half" with
 // the first half of a frame, and "garbage" with a frame that is no reply.
+// With `--will` it says it supports controller loss (#987), accepts SetWill and
+// answers heartbeats, the first with a loss report; `--refuse-will` refuses
+// SetWill, `--stuck-heartbeats` never answers a heartbeat, `--slow-heartbeats`
+// answers each after 600 ms, `--slow-first-heartbeat` only the first, and
+// `--refuse-first-heartbeat` answers only the first with an error. With `--no-will` it says
+// that it does not support it.
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -65,13 +73,16 @@ void write_response(const anolis::deviceprovider::v1::Response &response) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    const std::vector<std::string> args(argv + 1, argv + argc);
+    const auto given = [&args](const char *name) { return std::find(args.begin(), args.end(), name) != args.end(); };
 #ifdef _WIN32
     // Protobuf framing is binary; text mode can corrupt bytes (e.g., 0x1A EOF).
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
 
+    bool first_heartbeat = true;
     anolis::deviceprovider::v1::Request request;
     while (read_request(request)) {
         const std::string how = request.has_read_signals() && request.read_signals().signal_ids_size() > 0
@@ -114,6 +125,41 @@ int main() {
             hello->set_protocol_version("v1");
             hello->set_provider_name("stalled-read-helper");
             hello->set_provider_version("0.0.1");
+            if (given("--will")) {
+                (*hello->mutable_metadata())["supports_will"] = "true";
+            } else if (given("--no-will")) {
+                (*hello->mutable_metadata())["supports_will"] = "false";
+            }
+        } else if (request.has_set_will() && given("--will")) {
+            if (given("--refuse-will") || request.set_will().generation() != 1 ||
+                request.set_will().regime() != anolis::deviceprovider::v1::REGIME_OBSERVE ||
+                request.set_will().calls_size() != 0) {
+                response.mutable_status()->set_code(anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT);
+                response.mutable_status()->set_message("no");
+            } else {
+                response.mutable_set_will();
+            }
+        } else if (request.has_heartbeat() && given("--will")) {
+            if (given("--stuck-heartbeats")) {
+                continue;
+            }
+            const bool first = std::exchange(first_heartbeat, false);
+            if (given("--slow-heartbeats") || (first && given("--slow-first-heartbeat"))) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(600));
+            }
+            if (first && given("--refuse-first-heartbeat")) {
+                response.mutable_status()->set_code(anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT);
+                response.mutable_status()->set_message("no beats");
+                write_response(response);
+                continue;
+            }
+            auto *beat = response.mutable_heartbeat();
+            beat->set_regime(anolis::deviceprovider::v1::REGIME_OBSERVE);
+            if (first) {
+                beat->mutable_report()->set_episode(4);
+                beat->mutable_report()->mutable_started_at()->set_seconds(1000);
+                beat->mutable_report()->mutable_started_at()->set_nanos(500000000);
+            }
         } else if (request.has_read_signals()) {
             response.mutable_read_signals()->set_device_id(request.read_signals().device_id());
             if (how == "wrong-id") {

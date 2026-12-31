@@ -13,7 +13,9 @@
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <optional>
 #include <thread>
+#include <utility>
 
 #include "anolis_build_config.hpp"
 #include "logging/logger.hpp"
@@ -27,6 +29,29 @@ namespace provider {
 namespace {
 // What GetHealth's timeouts are counted under.
 constexpr const char *kHealth = "health";
+// How many SetWill and Heartbeat requests may have no reply before no more is
+// sent (#987).
+constexpr std::size_t kMostHeartbeatsOverdue = 3;
+
+bool is_heartbeat(const anolis::deviceprovider::v1::Request &request) {
+    return request.has_heartbeat() || request.has_set_will();
+}
+
+std::optional<ControllerLoss> loss_in(const anolis::deviceprovider::v1::Response &response) {
+    if (!response.has_heartbeat() || !response.heartbeat().has_report()) {
+        return std::nullopt;
+    }
+    const auto &report = response.heartbeat().report();
+    ControllerLoss loss;
+    loss.episode = report.episode();
+    if (report.has_started_at()) {
+        loss.started_at =
+            std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+                std::chrono::seconds(report.started_at().seconds()) +
+                std::chrono::nanoseconds(report.started_at().nanos())));
+    }
+    return loss;
+}
 }  // namespace
 
 ProviderHandle::ProviderHandle(const std::string &provider_id, const std::string &executable_path,
@@ -115,6 +140,9 @@ bool ProviderHandle::start_impl(std::optional<std::chrono::steady_clock::time_po
     handshake.provider_name = hello_response.provider_name();
     handshake.provider_version = hello_response.provider_version();
     handshake.metadata.insert(hello_response.metadata().begin(), hello_response.metadata().end());
+
+    const auto will = handshake.metadata.find("supports_will");
+    supports_will_.store(will != handshake.metadata.end() && will->second == "true", std::memory_order_release);
 
     bool supports_ready = hello_response.metadata().count("supports_wait_ready") &&
                           hello_response.metadata().at("supports_wait_ready") == "true";
@@ -343,6 +371,94 @@ Result<ProviderReport> ProviderHandle::health(std::optional<std::chrono::millise
     return to_provider_report(resp.get_health());
 }
 
+Result<HeartbeatReply> ProviderHandle::controller_exchange(const anolis::deviceprovider::v1::Request &request,
+                                                           anolis::deviceprovider::v1::Response &response,
+                                                           const DispatchCheck &may_dispatch) {
+    anolis::deviceprovider::v1::Status_Code status = anolis::deviceprovider::v1::Status_Code_CODE_OK;
+    std::string message;
+    Trace trace;
+    if (!send_request(request, response, request.request_id(), status, std::nullopt, std::nullopt, &message,
+                      &may_dispatch, &trace, Priority::Heartbeat) &&
+        !trace.no_reply) {
+        return ExchangeError{to_status(status), std::move(message), trace.written, trace.no_reply};
+    }
+    HeartbeatReply reply;
+    reply.answered = !trace.no_reply;
+    reply.losses = std::move(trace.losses);
+    reply.queue_wait = trace.queue_wait;
+    reply.write = trace.write;
+    reply.written_at = trace.written_at;
+    reply.reply =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - trace.written_at);
+    return reply;
+}
+
+Result<HeartbeatReply> ProviderHandle::observe_controller(std::chrono::milliseconds heartbeat_timeout,
+                                                          const DispatchCheck &may_dispatch) {
+    anolis::deviceprovider::v1::Request request;
+    request.set_request_id(next_request_id_.fetch_add(1, std::memory_order_relaxed));
+    auto *will = request.mutable_set_will();
+    // One will per session, so the same one again after a lost reply.
+    will->set_generation(1);
+    will->set_heartbeat_timeout_ms(static_cast<uint32_t>(heartbeat_timeout.count()));
+    will->set_regime(anolis::deviceprovider::v1::REGIME_OBSERVE);
+
+    anolis::deviceprovider::v1::Response response;
+    return controller_exchange(request, response, may_dispatch);
+}
+
+Result<HeartbeatReply> ProviderHandle::heartbeat(const DispatchCheck &may_dispatch) {
+    anolis::deviceprovider::v1::Request request;
+    request.set_request_id(next_request_id_.fetch_add(1, std::memory_order_relaxed));
+    request.mutable_heartbeat();
+
+    anolis::deviceprovider::v1::Response response;
+    return controller_exchange(request, response, may_dispatch);
+}
+
+bool ProviderHandle::is_late_reply(const anolis::deviceprovider::v1::Response &response) {
+    if (overdue_.erase(response.request_id()) == 0) {
+        return false;
+    }
+    if (heartbeats_overdue_.erase(response.request_id()) > 0) {
+        if (const auto loss = loss_in(response)) {
+            late_losses_.push_back(*loss);
+        }
+        if (response.status().code() != anolis::deviceprovider::v1::Status_Code_CODE_OK) {
+            late_refusal_ = "Provider returned error: " + response.status().message();
+        }
+    } else {
+        LOG_INFO("[" << process_.provider_id() << "] Discarded the late reply to request " << response.request_id());
+    }
+    return true;
+}
+
+bool ProviderHandle::may_send_heartbeat(anolis::deviceprovider::v1::Status_Code &status, std::string &message) {
+    while (!overdue_.empty() && process_.client().wait_for_data(0)) {
+        std::vector<uint8_t> frame;
+        anolis::deviceprovider::v1::Response late;
+        if (!process_.client().read_frame(frame, timeout_ms_) ||
+            !late.ParseFromArray(frame.data(), static_cast<int>(frame.size())) || !is_late_reply(late)) {
+            session_healthy_.store(false, std::memory_order_release);
+            status = anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
+            message = "Unexpected data from the provider: " + process_.client().last_error();
+            LOG_ERROR("[" << process_.provider_id() << "] " << message);
+            return false;
+        }
+    }
+    if (late_refusal_) {
+        status = anolis::deviceprovider::v1::Status_Code_CODE_INVALID_ARGUMENT;
+        message = *late_refusal_;
+        return false;
+    }
+    if (heartbeats_overdue_.size() >= kMostHeartbeatsOverdue) {
+        status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+        message = std::format("{} heartbeats have no answer yet", heartbeats_overdue_.size());
+        return false;
+    }
+    return true;
+}
+
 bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &request,
                                   anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                   anolis::deviceprovider::v1::Status_Code &status,
@@ -367,6 +483,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         return failed(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
     }
 
+    const auto asked = std::chrono::steady_clock::now();
     ProviderTurn::Held held;
     if (!lock_wait) {
         held = turn_->take(priority);
@@ -385,6 +502,11 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
     if (!session_healthy_.load(std::memory_order_acquire)) {
         message = "Provider session not healthy";
         return failed(anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE);
+    }
+
+    if (trace != nullptr) {
+        trace->queue_wait =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - asked);
     }
 
     // The last wait before the send is over, so this is the check that counts.
@@ -444,7 +566,16 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
         timeout_to_use = ready_timeout_ms_;
     }
 
+    if (is_heartbeat(request) && !may_send_heartbeat(status, message)) {
+        // A late refusal is the answer to one that was written.
+        if (trace != nullptr) {
+            trace->written = late_refusal_.has_value();
+        }
+        return false;
+    }
+
     // Send frame
+    const auto write_begins = std::chrono::steady_clock::now();
     if (!process_.client().write_frame(reinterpret_cast<const uint8_t *>(serialized.data()), serialized.size(),
                                        timeout_to_use)) {
         session_healthy_.store(false, std::memory_order_release);
@@ -452,6 +583,11 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     }
     if (trace != nullptr) {
         trace->written = true;  // the provider may act on it from here on (#1131)
+        trace->written_at = std::chrono::steady_clock::now();
+        trace->write = std::chrono::duration_cast<std::chrono::microseconds>(trace->written_at - write_begins);
+        if (is_heartbeat(request)) {
+            trace->losses = std::exchange(late_losses_, {});
+        }
     }
 
     // Wait for response with request_id validation. On failure it has already
@@ -461,8 +597,16 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
                                    : request.has_call()       ? "call " + request.call().device_id()
                                    : request.has_get_health() ? kHealth
                                                               : "";
-    if (!wait_for_response(response, request_id, timeout_to_use, starting, counted_as, status, message, trace)) {
+    const bool heartbeat = is_heartbeat(request);
+    if (!wait_for_response(response, request_id,
+                           heartbeat ? static_cast<int>(heartbeat_reply_wait_.count()) : timeout_to_use, heartbeat,
+                           starting, counted_as, status, message, trace)) {
         return false;
+    }
+    if (heartbeat && trace != nullptr) {
+        if (const auto loss = loss_in(response)) {
+            trace->losses.push_back(*loss);
+        }
     }
 
     // Capture status code
@@ -478,7 +622,7 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 }
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
-                                       int timeout_ms, bool starting, const std::string &counted_as,
+                                       int timeout_ms, bool heartbeat, bool starting, const std::string &counted_as,
                                        anolis::deviceprovider::v1::Status_Code &status, std::string &message,
                                        Trace *trace) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
@@ -491,6 +635,16 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
         // Check overall timeout
         auto elapsed = std::chrono::steady_clock::now() - start;
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+        if (elapsed_ms >= timeout_ms && heartbeat) {
+            overdue_.insert(expected_request_id);
+            heartbeats_overdue_.insert(expected_request_id);
+            status = anolis::deviceprovider::v1::Status_Code_CODE_DEADLINE_EXCEEDED;
+            message = std::format("No answer to the heartbeat within {} ms", timeout_ms);
+            if (trace != nullptr) {
+                trace->no_reply = true;
+            }
+            return false;
+        }
         if (elapsed_ms >= timeout_ms) {
             reply_overdue(expected_request_id, timeout_ms, counted_as, status, message, trace);
             return false;
@@ -516,6 +670,9 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
             if (read_timeout < 0) {
                 read_timeout = 0;
             }
+            if (heartbeat) {
+                read_timeout = timeout_ms_;  // a frame that has begun is read whole
+            }
 
             std::vector<uint8_t> frame_data;
             if (process_.client().read_frame(frame_data, read_timeout)) {
@@ -529,9 +686,7 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
 
                 // The reply to a request that timed out: its caller has gone, so
                 // it is dropped, and the wait for this one's goes on (#986).
-                if (overdue_.erase(response.request_id()) > 0) {
-                    LOG_INFO("[" << process_.provider_id() << "] Discarded the late reply to request "
-                                 << response.request_id());
+                if (is_late_reply(response)) {
                     continue;
                 }
 
@@ -546,7 +701,9 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
                     return false;
                 }
 
-                answered(counted_as);
+                if (!heartbeat) {
+                    answered(counted_as);
+                }
                 return true;
             }
 

@@ -303,9 +303,70 @@ bool Runtime::init_core_services(std::string & /*error*/) {
 }
 
 std::shared_ptr<provider::ProviderHandle> Runtime::make_provider(const provider::ProviderConfig &config) {
+    auto turn = provider_turns_.for_id(config.id);
+    // An exchange may take the timeout to write and again to be answered.
+    turn->set_exchange_limit(2 * std::chrono::milliseconds(config.timeout_ms));
     return std::make_shared<provider::ProviderHandle>(
         config.id, config.command, config.args, config.timeout_ms, config.hello_timeout_ms, config.ready_timeout_ms,
-        config_.runtime.shutdown_timeout_ms, provider_turns_.for_id(config.id), config.executor_failures);
+        config_.runtime.shutdown_timeout_ms, std::move(turn), config.executor_failures);
+}
+
+std::optional<std::string> Runtime::stalled(std::chrono::milliseconds progress_timeout,
+                                            std::chrono::milliseconds heartbeat_timeout) const {
+    const auto now = provider::LoopProgress::Clock::now();
+    if (const auto main = main_progress_.stalled_for(now, progress_timeout, heartbeat_timeout)) {
+        return std::format("the main loop has made no progress for {} ms", main->count());
+    }
+#if ANOLIS_ENABLE_AUTOMATION
+    if (bt_runtime_ && mode_manager_ && mode_manager_->current_mode() == automation::RuntimeMode::AUTO) {
+        if (const auto tick = provider_turns_.tick_progress()->stalled_for(now, progress_timeout, heartbeat_timeout)) {
+            return std::format("the behavior tree has made no progress for {} ms", tick->count());
+        }
+    }
+#endif
+    return std::nullopt;
+}
+
+void Runtime::start_heartbeats() {
+    for (const auto &config : config_.providers) {
+        if (config.controller_loss_policy == "disabled") {
+            continue;
+        }
+        const std::chrono::milliseconds heartbeat_timeout(provider::heartbeat_timeout_ms(config));
+        const std::chrono::milliseconds progress_timeout(
+            provider::progress_timeout_ms(config, tick_period_ms(config_)));
+        // The heartbeat can wait behind one exchange, which may take twice the
+        // provider's timeout. Said only of a value somebody chose: it holds at
+        // the default too, until stage 1 has measured these.
+        if (config.heartbeat_timeout_ms && heartbeat_timeout.count() <= std::int64_t{3} * config.timeout_ms) {
+            LOG_WARN("[Heartbeat] Provider '" << config.id << "': controller_loss.heartbeat_timeout_ms "
+                                              << heartbeat_timeout.count() << " is not more than three times its "
+                                              << "timeout_ms, so a slow exchange can be reported as a lost controller");
+        }
+        heartbeats_.push_back(std::make_unique<provider::HeartbeatSender>(
+            config.id, heartbeat_timeout,
+            [this, id = config.id]() -> std::shared_ptr<provider::ProviderSession> {
+                return provider_registry_.get_provider(id);
+            },
+            [this, progress_timeout, heartbeat_timeout] { return stalled(progress_timeout, heartbeat_timeout); }));
+        heartbeats_.back()->start();
+    }
+}
+
+void Runtime::stop_heartbeats() {
+    // All told first, so the wait is for the longest exchange, not for their sum.
+    for (const auto &heartbeat : heartbeats_) {
+        heartbeat->request_stop();
+    }
+    for (const auto &heartbeat : heartbeats_) {
+        heartbeat->stop();
+    }
+    if (!heartbeats_.empty()) {
+        LOG_INFO("[Heartbeat] Longest time between two turns: main loop "
+                 << main_progress_.longest_interval().count() << " ms, tick loop "
+                 << provider_turns_.tick_progress()->longest_interval().count() << " ms");
+    }
+    heartbeats_.clear();
 }
 
 bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std::string &error) {
@@ -1114,6 +1175,7 @@ bool Runtime::init_automation(std::string &error) {
             bt_runtime_->set_event_emitter(event_emitter_);
         }
 
+        bt_runtime_->set_progress(provider_turns_.tick_progress());
         bt_runtime_->set_stop_on_terminal(config_.automation.on_terminal == OnTerminal::STOP);
         bt_runtime_->set_max_consecutive_call_failures(config_.automation.max_consecutive_call_failures);
 
@@ -1360,8 +1422,12 @@ void Runtime::run() {
                              [this, id, &provider_config] { return restart_provider(id, provider_config); });
     };
 
+    main_progress_.turned();
+    start_heartbeats();
+
     // Main loop: polling, provider health monitoring, crash recovery
     while (running_) {
+        main_progress_.turned();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
         update_stop_chain();
@@ -1447,6 +1513,9 @@ void Runtime::run() {
             }
         }
     }
+
+    // This loop turns no more, so its heartbeats end here (#987).
+    stop_heartbeats();
 
     // The restart touches the registries shutdown() tears down, so it is
     // waited for, within its own start and discovery timeouts.

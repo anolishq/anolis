@@ -142,6 +142,49 @@ Key supervision fields:
 5. `supervision.circuit_open`
 6. `supervision.next_restart_in_ms`
 
+## Watching the runtime
+
+The polls go on when the behavior tree hangs, so to a provider a stalled runtime
+looks like a working one. A provider whose `Hello` says `supports_will: "true"`
+can watch for it (#987). The runtime then sends it a heartbeat every third of
+`controller_loss.heartbeat_timeout_ms`, and only while it makes progress:
+
+- its main loop has turned within `progress_timeout_ms`;
+- in `AUTO`, its tick loop has too. A tick that waits for a provider's reply makes
+  progress for as long as that exchange may take, twice that provider's
+  `timeout_ms`. One that waits behind other requests to a provider makes progress
+  for the heartbeat timeout, or for the time of one exchange there if that is
+  longer.
+
+A tree that goes on calling devices without ever finishing its tick is not seen as
+stalled, since each call is progress.
+
+When no heartbeat has come for the heartbeat timeout, the provider reports the
+loss of its controller in its answer to the next one, and the runtime logs a
+warning. **Nothing else happens: no output changes, and the machine is not made
+safe.** This is the first stage of the
+[controller-loss RFC](rfcs/controller-loss.md), which measures how soon a stall is
+noticed before a provider may act on one.
+
+The runtime logs a warning when it withholds a provider's heartbeats, with the
+loop that is stalled, and a line when they go on. When it stops, it logs how many heartbeats
+each provider answered, the time between two, and how long each part of the
+exchange took, and the longest time between two turns of each loop. The heartbeats end
+with the main loop, so when the rest of a shutdown takes longer than the heartbeat
+timeout, as it can while a stop's calls wait for a provider that hangs, a provider can
+log the loss of its controller then.
+
+A heartbeat goes ahead of the polls and calls that wait for the provider, and
+behind a software stop's. It waits at most 100 ms for its answer; one that comes
+later is taken in with the next exchange. So a provider that does not answer its
+heartbeats keeps its session, they do not count towards `executor_failures`, and
+one in progress holds up a software stop for that moment only. While three have no
+answer no more are sent. A provider that answers one with an error gets no more.
+While a software stop makes many slow calls to one provider, its heartbeats can wait
+for all of them, and it can then report the loss of its controller although the runtime
+is well.
+`controller_loss.policy: disabled` sends the provider none.
+
 ## Building a Provider
 
 Build it on [anolis-provider-sdk](https://github.com/anolishq/anolis-provider-sdk),

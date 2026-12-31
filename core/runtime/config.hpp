@@ -179,6 +179,11 @@ struct RuntimeConfig {
     std::string config_dir;
 };
 
+/** @brief The behaviour tree's tick period, or 0 without automation. */
+inline int tick_period_ms(const RuntimeConfig &config) {
+    return config.automation.enabled && config.automation.tick_rate_hz > 0 ? 1000 / config.automation.tick_rate_hz : 0;
+}
+
 /**
  * @brief The longest `Hello` and `WaitReady` may take at boot, over all
  * providers: they start one after another (#754).

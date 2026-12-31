@@ -115,6 +115,23 @@ public:
     /** @brief GetHealth, converted; with `max_wait`, waits at most that for a busy session (#411). */
     Result<ProviderReport> health(std::optional<std::chrono::milliseconds> max_wait) override;
 
+    bool supports_controller_loss() const override { return supports_will_.load(std::memory_order_acquire); }
+    /** @brief Issue `SetWill` for the observe regime (#987). */
+    Result<HeartbeatReply> observe_controller(std::chrono::milliseconds heartbeat_timeout,
+                                              const DispatchCheck &may_dispatch) override;
+    /**
+     * @brief Issue `Heartbeat` (#987).
+     *
+     * It waits 100 ms for the reply. One that comes later is left for the next
+     * exchange to take in, and a loss it reports is handed back by the next
+     * heartbeat. So one the provider does not answer neither ends the session
+     * nor counts towards the requests that do, and holds up a stop for a moment
+     * only. While three are unanswered no more is sent.
+     */
+    Result<HeartbeatReply> heartbeat(const DispatchCheck &may_dispatch) override;
+    /** @brief How long a heartbeat waits for its reply. For tests; before the handle is shared. */
+    void set_heartbeat_reply_wait(std::chrono::milliseconds wait) { heartbeat_reply_wait_ = wait; }
+
 private:
     /**
      * @brief The last error an exchange or a start step recorded, for start()'s own failure.
@@ -135,6 +152,7 @@ private:
 
     ProviderProcess process_;
     std::atomic<bool> session_healthy_{false};
+    std::atomic<bool> supports_will_{false};
     std::atomic<uint32_t> next_request_id_;
     // Who may make the next exchange (#1117): held for each one, and by stop().
     std::shared_ptr<ProviderTurn> turn_;
@@ -148,6 +166,12 @@ private:
     std::set<uint64_t> overdue_;
     int device_timeouts_ = 0;
     std::map<std::string, int> timeouts_by_request_;  // "read <device>", "call <device>" or "health"
+    // Those of overdue_ that are heartbeats, and the losses that late replies to
+    // them reported (#987). Only under the turn.
+    std::set<uint64_t> heartbeats_overdue_;
+    std::vector<ControllerLoss> late_losses_;
+    std::optional<std::string> late_refusal_;  // and an error that one of them was
+    std::chrono::milliseconds heartbeat_reply_wait_{100};
     const int timeouts_to_end_;
     // Guards only error_ and last_status_code_, never an exchange.
     mutable std::mutex error_mutex_;
@@ -177,7 +201,28 @@ private:
     struct Trace {
         bool written = false;   // the whole request was written (#1131)
         bool no_reply = false;  // and no reply came in time (#986)
+        // How long each part took (#987).
+        std::chrono::microseconds queue_wait{0};
+        std::chrono::microseconds write{0};
+        std::chrono::steady_clock::time_point written_at;
+        std::vector<ControllerLoss> losses;  // for HeartbeatReply
     };
+
+    /**
+     * @brief Take in the replies that are already there, and see whether another heartbeat may be sent (#987).
+     *
+     * A write to a provider that reads nothing blocks once its pipe is full, so
+     * no heartbeat is sent while three have no answer.
+     */
+    bool may_send_heartbeat(anolis::deviceprovider::v1::Status_Code &status, std::string &message);
+
+    /** @brief Whether `response` answers a request that timed out; such a reply is dropped (#986). */
+    bool is_late_reply(const anolis::deviceprovider::v1::Response &response);
+
+    /** @brief SetWill's and Heartbeat's exchange, with what it took. */
+    Result<HeartbeatReply> controller_exchange(const anolis::deviceprovider::v1::Request &request,
+                                               anolis::deviceprovider::v1::Response &response,
+                                               const DispatchCheck &may_dispatch);
 
     /**
      * @brief Serialize, send, and validate one ADPP request/response exchange.
@@ -253,7 +298,7 @@ private:
      * With `starting`, also gives up once `stopping_` is true.
      */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           bool starting, const std::string &counted_as,
+                           bool heartbeat, bool starting, const std::string &counted_as,
                            anolis::deviceprovider::v1::Status_Code &status, std::string &message, Trace *trace);
 
     /** @brief One exchange had no reply in time: counts it, and ends the session if it was one too many. */

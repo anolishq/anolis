@@ -13,6 +13,16 @@ commit messages only.
 
 ## [Unreleased]
 
+### Added
+
+- The runtime sends a heartbeat to a provider that supports it, only while its main
+  loop and, in `AUTO`, its behavior tree make progress (#987). When a stalled
+  runtime sends none, the provider reports the loss of its controller with the next
+  heartbeat it gets, and the runtime logs it. The polls go on when the tree hangs,
+  so nothing noticed that before. No output changes. It is on for every provider
+  that supports it; `providers[].controller_loss.policy: disabled` turns it off, and
+  `heartbeat_timeout_ms` and `progress_timeout_ms` beside it set the times.
+
 ### Fixed
 
 - An emergency stop that the runtime observes (`safety.stop_chain`) now turns off the
