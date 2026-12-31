@@ -223,9 +223,8 @@ struct EstopResult {
     bool no_plan = false;
     bool fault_requested = false;  // automation machine: FAULT drive attempted
     bool fault_ok = false;
-    // The -> FAULT hook calls this stop made, because its plan drives no
-    // actuating output, that did not succeed (#1193). They are no part of the
-    // verdict.
+    // The -> FAULT hook calls this stop made, as its plan does not make them
+    // (#1198), that did not succeed (#1193). They are no part of the verdict.
     std::vector<automation::FailedHookCall> failed_hook_calls;
 };
 
@@ -418,7 +417,7 @@ public:
      * @brief Hold the latch for an observed emergency stop (#483).
      *
      * Engages the latch, queues its save, and on an automation machine enters
-     * FAULT. The latch refuses that entry's actuating hook calls.
+     * FAULT. The hooks of that entry make no calls.
      *
      * Waits for no call. Once start_background_calls() has run, the worker makes
      * the calls a trigger() makes, except to devices whose power the stop may
@@ -567,7 +566,9 @@ private:
     enum class Reached { Nobody, OutsideTheScope, All };
     void run_jobs();
     void run_job(const Job &job);
-    void end_turn(bool press);  // takes mutex_
+    // Takes mutex_ itself. A job that belongs to the turn (#1221) has to be queued
+    // in here, or a clear could come between.
+    void end_turn(bool press);
     CallOutcome run_call(const runtime::ModeTransitionCallConfig &call, bool stop);
     CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec, bool stop);
 

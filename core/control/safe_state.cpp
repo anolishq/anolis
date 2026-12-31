@@ -1421,6 +1421,9 @@ void SafeStateController::hold(const std::string &reason) {
         ++stops_;
         // Not again for a device that has had its calls since the latch engaged:
         // nothing else can have changed it since. A press makes them all itself.
+        // `jobs_.empty()`: no job of an observed stop is waiting. One that is will do,
+        // as it asks for the status only when it runs. Another kind of job would not
+        // (#1221).
         if (worker_state_ == Worker::Runs && presses_ == 0 && jobs_.empty() &&
             reached_ < (in_force_() ? Reached::OutsideTheScope : Reached::All)) {
             jobs_.push_back({mode, turns_taken_++});

@@ -320,10 +320,11 @@ Notes:
    `skipped_devices` only at the end. An output that nothing in the config
    drives is not a failed call: `uncovered_functions` names it. `taken_over`
    means that a `POST /v0/estop` has come since, during these calls or after
-   them: look at its reply. Both lists are empty then. `done` with an empty `failed_actions` does not show that the outputs
-   are off. The object stays until the next such calls, also after a clear, and
-   is absent when there have been none since the runtime started. Treat a value
-   of `of` or `state` that you do not know as calls you cannot describe.
+   them: look at its reply. Both lists are empty then. `done` with an empty
+   `failed_actions` does not show that the outputs are off. The object stays
+   until the next such calls, also after a clear, and is absent when there
+   have been none since the runtime started. Treat a value of `of` or `state`
+   that you do not know as calls you cannot describe.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
