@@ -205,19 +205,20 @@ Equal counts are strong evidence that the two agree, not a proof. Device loss
 and a second provider are added as that code lands. The gap between check and
 send is covered by tests, not by this.
 
-### D6. Three locks, and the host brings the threads. Proposed
+### D6. Four locks, and the host brings the threads. Proposed
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop | a whole stop; for a clear or a hold, only the latch and queueing its erase or save (#910) | first |
+| Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never takes it (#1197) | first |
+| Latch | reading or changing the latch, its time, the count of stops and who has the stop turn; for a clear or a hold also queueing its erase or save (#910) | for a moment, before or inside the stop turn, and never while waiting for it. Never across an exchange or a mode transition, nor across a write to disk once the thread for the saves runs |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
 
 No thread waits for a turn, or saves the latch, while it holds the state lock.
 No thread starts a stop, a mode transition or a re-assert while it holds a turn
 (#427). A clear asks the stop chain as it arrives, then waits for earlier saves
-without the stop lock, and asks again once it has it. It is refused if a stop
-came in between, and answers once its erase has finished (#910). The stop lock is
+and until no stop has calls left to make, and asks again. It is refused if a stop
+came in between, and answers once its erase has finished (#910). That wait is
 what keeps a clear from restoring permission halfway through a stop (K3). A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.

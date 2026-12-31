@@ -47,6 +47,7 @@ std::future<void> LatchWriter::submit(std::function<void()> write) {
             return done;
         }
     }
+    std::lock_guard<std::mutex> one_at_a_time(write_mutex_);
     task();
     return done;
 }
@@ -62,7 +63,11 @@ void LatchWriter::run() {
         queue_.pop_front();
         writing_ = true;
         lock.unlock();
-        task();  // what it throws goes to its future
+        {
+            // A write that began before start() can still be running.
+            std::lock_guard<std::mutex> one_at_a_time(write_mutex_);
+            task();  // what it throws goes to its future
+        }
         lock.lock();
         writing_ = false;
     }

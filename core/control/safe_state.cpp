@@ -989,32 +989,58 @@ automation::RuntimeMode SafeStateController::read_mode_before_latch() {
 }
 
 EstopResult SafeStateController::trigger(const std::string &reason) {
-    // The mutex is held across the whole ladder so a trigger is atomic with
-    // respect to clear() and concurrent triggers. Consequence: capability()
-    // (the status surface) and clear() block for the ladder's duration, which
-    // is bounded by provider call timeouts. This is acceptable for a rare
-    // safety stop; is_engaged() stays lock-free so the CallRouter latch check is
-    // never blocked.
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto pressed_in = read_mode_before_latch();
+    // Latched and counted at once, whatever another stop is doing. Then this one
+    // waits for its turn to make its calls, and has no lock while it makes them.
+    std::unique_lock<std::mutex> lock(mutex_);
+    auto pressed_in = read_mode_before_latch();
     latched_.store(true);
     ++stops_;
-    latched_at_ms_ = now_epoch_ms();
+    const auto latched_at = now_epoch_ms();
+    latched_at_ms_ = latched_at;
     reset_restored_reason();
+    stop_step("the log", [&] { LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason))); });
+    // In the order they came, so the newest is the last to save the latch.
+    const auto turn_no = turns_taken_++;
+    if (turns_ended_ != turn_no) {
+        turn_ended_.wait(lock, [&] { return turns_ended_ == turn_no; });
+        if (mode_manager_ != nullptr) {
+            pressed_in = mode_manager_->current_mode();  // the hooks that count are those for the mode by now
+        }
+    }
+    lock.unlock();
+    // However this returns, the next stop gets its turn, and a clear its end.
+    struct Turn {
+        SafeStateController &controller;
+        Turn(const Turn &) = delete;
+        Turn &operator=(const Turn &) = delete;
+        explicit Turn(SafeStateController &owner) : controller(owner) {}
+        ~Turn() {
+            {
+                std::lock_guard<std::mutex> done(controller.mutex_);
+                ++controller.turns_ended_;
+            }
+            controller.turn_ended_.notify_all();
+        }
+    } const turn(*this);
+
     // From here on, whatever throws, the steps after it run and FAULT is entered:
     // the latch refuses the tree's calls, which would otherwise stay in AUTO.
     stop_step("saving the latch, which a restart may then lose,", [&] {
-        LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason)));
         // On disk before the ladder runs, so a crash or restart mid-ladder still
         // comes back latched (#482).
         if (latch_store_ != nullptr) {
             std::string error;
             bool saved = false;
-            latch_writer_.submit([&] { saved = latch_store_->save(*latched_at_ms_, reason, error); }).get();
+            latch_writer_
+                .submit([&] {
+                    saved = latch_store_->save(latched_at, reason, error);
+                    if (saved) {
+                        found_only_ = false;  // before a hold's save behind this one, which looks at it
+                    }
+                })
+                .get();
             if (!saved) {
                 LOG_ERROR("[SafeState] E-stop latch not persisted (" << error << "); " << unpersisted_consequence());
-            } else {
-                found_only_ = false;
             }
         }
     });
@@ -1107,6 +1133,9 @@ std::optional<std::string> SafeStateController::clear(const std::optional<StopMa
     // for without mutex_, so a stop observed meanwhile is held at once (#910).
     latch_writer_.submit([] {}).get();
     std::unique_lock<std::mutex> lock(mutex_);
+    // Nor before every stop that has come has made its calls: a clear between
+    // two of them would let others in (kernel RFC, K3).
+    turn_ended_.wait(lock, [this] { return turns_ended_ == turns_taken_; });
     if (clear_guard_) {
         if (auto refusal = clear_guard_()) {
             return refuse(std::move(*refusal));

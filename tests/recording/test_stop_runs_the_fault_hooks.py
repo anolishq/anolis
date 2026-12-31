@@ -23,7 +23,7 @@ import psutil
 import pytest
 import requests
 
-from tests.recording.machine import Script, config
+from tests.recording.machine import Script, config, reading
 from tests.support.runtime_fixture import RuntimeFixture
 
 BROKEN = {"status": {"code": "CODE_INTERNAL", "message": "bearing seized"}}
@@ -153,6 +153,7 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         tree: str | None = None,
         restart_after_ms: int = 600_000,
         mode: str = "MANUAL",
+        stop_chain: dict[str, Any] | None = None,
     ) -> Machine:
         scripts = {name: Script(tmp_path / f"{name}.json") for name in ("rig", "rig2")}
         settings = config(provider, scripts["rig"].path, tmp_path / "rig.jsonl", unique_port, tmp_path / "data")
@@ -167,6 +168,8 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         settings["safety"] = {"on_startup": "leave"}
         if safe_state is not None:
             settings["safety"]["safe_state"] = safe_state
+        if stop_chain is not None:
+            settings["safety"]["stop_chain"] = stop_chain
         if tree is not None:
             (tmp_path / "tree.xml").write_text(tree, encoding="utf-8")
             settings["automation"]["behavior_tree"] = (tmp_path / "tree.xml").as_posix()
@@ -463,6 +466,27 @@ def test_two_presses_at_once_each_make_the_whole_sequence(start: Start) -> None:
     assert machine.received() == [*BOTH, "pump0/set_speed"] * 2
 
 
+def test_a_press_that_waited_makes_the_hooks_for_the_mode_by_then(start: Start) -> None:
+    """The first press makes the one for leaving MANUAL. By the second, FAULT was entered from IDLE."""
+    hooks = [
+        *hook(RIG_PUMP, PUMP),
+        *hook(PUMP_ON, from_mode="MANUAL", to="*"),
+        *hook(HEATER, from_mode="IDLE", to="*"),
+    ]
+    machine = start({"after_transition": hooks})
+    before = len(machine.speeds())
+    machine.hang()
+    presses = [machine.press()]
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    presses.append(machine.press())
+    machine.until("the second press", lambda: machine.log().count("E-stop engaged") == 2)
+    machine.enter("IDLE").done()
+    assert all(press.is_alive() for press in presses), "control: a press had ended"
+    for press in presses:
+        press.done()
+    assert machine.speeds()[before:] == [0.0, 100.0, 0.0]
+
+
 @pytest.mark.parametrize("to", ["FAULT", "*"])
 def test_a_clear_and_another_press_while_a_stop_waits_for_its_provider(start: Start, to: str) -> None:
     """What was asked for before a stop is not sent after the clear (#1196). A stop's
@@ -507,6 +531,33 @@ def test_the_tree_is_not_charged_for_calls_that_a_stop_refuses(start: Start, saf
     assert "engine_fault" not in json.dumps(status), status
 
 
+def test_the_status_answers_while_a_stop_makes_its_calls(start: Start) -> None:
+    machine = start({"before_transition": hook(RIG_PUMP, PUMP)})
+    machine.hang()
+    stop = machine.press()
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    began = time.monotonic()
+    status = requests.get(f"{machine.url}/v0/runtime/status", timeout=30).json()
+    assert time.monotonic() - began < TIMEOUT_S / 3
+    assert stop.is_alive(), "control: the stop had ended"
+    assert (status["mode"], status["estop"]["latched"]) == ("MANUAL", True)
+    stop.done()
+
+
+def test_an_observed_stop_enters_fault_while_a_press_makes_its_calls(start: Start) -> None:
+    """The main loop takes it, so it goes on watching the providers and the stop chain."""
+    chain = {"status": {"signal": "rig2/estop0/open"}, "devices": ["rig/heater0"]}
+    machine = start({"before_transition": hook(RIG_PUMP, PUMP)}, stop_chain=chain)
+    machine.hang()
+    stop = machine.press()
+    machine.until("the call that hangs", lambda: machine.received("rig") != [])
+    machine.scripts["rig2"].read_as("estop0", reading("open", "bool", True))
+    machine.until("FAULT", lambda: not stop.is_alive() or machine.mode() == "FAULT")
+    assert stop.is_alive(), "FAULT came only with the end of the press"
+    stop.done()
+    assert machine.received() == ["pump0/set_speed"]
+
+
 def test_leaving_fault_while_the_stop_runs(start: Start) -> None:
     """MANUAL and IDLE do not keep a call from being made, and the stop ends in FAULT."""
     machine = start({"before_transition": hook(RIG_PUMP, HEATER, PUMP)})
@@ -537,6 +588,19 @@ def test_a_press_during_a_providers_restart_and_one_after(start: Start) -> None:
     machine.until("the restart", lambda: "Provider restarted successfully: rig" in machine.log())
     assert machine.press().done()["failed_actions"] == []
     assert (machine.received("rig"), machine.received()) == (["pump0/set_speed"], BOTH * 2)
+
+
+def test_a_provider_that_restarts_during_a_press_gets_its_call(start: Start) -> None:
+    """While the press waits for the other provider."""
+    machine = start({"before_transition": hook(PUMP, RIG_PUMP)}, restart_after_ms=100)
+    machine.spoil("rig2/pump0", "set_speed", SILENT)
+    press = machine.press()
+    machine.until("the call that hangs", lambda: machine.received() != [])
+    machine.process("rig").kill()
+    machine.until("the restart", lambda: "Provider rig restarted and devices rediscovered" in machine.log())
+    assert press.is_alive(), "control: the press had ended"
+    assert [entry["device_handle"] for entry in press.done()["failed_actions"]] == ["rig2/pump0"]
+    assert machine.received("rig") == ["pump0/set_speed"]
 
 
 def test_no_hook_that_matches_is_said_in_the_log(start: Start) -> None:

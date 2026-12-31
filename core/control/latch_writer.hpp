@@ -11,10 +11,11 @@
  * that followed it.
  *
  * Before start(), and if the thread cannot be created, submit() runs the write
- * before it returns. Callers then keep the order by submitting under one lock.
+ * before it returns, also one at a time.
  *
- * Lock order: `mutex_` is a leaf, and is not held while a write runs. A write
- * must not take a lock that a thread waiting for a write may hold.
+ * Lock order: `write_mutex_` is held while a write runs, whichever thread runs
+ * it. `mutex_` is a leaf, and never held then. A write must not take a lock that a
+ * thread waiting for a write may hold.
  */
 
 #include <condition_variable>
@@ -46,6 +47,7 @@ public:
 private:
     void run();
 
+    std::mutex write_mutex_;  // held while a write runs
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<std::packaged_task<void()>> queue_;

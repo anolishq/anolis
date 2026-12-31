@@ -1833,6 +1833,192 @@ protected:
     control::EstopResult result;
 };
 
+// A stop whose first call does not end until it is let go.
+class EstopThatWaitsTest : public SafeStateInventoryTest {
+protected:
+    void SetUp() override {
+        SafeStateInventoryTest::SetUp();
+        safety.safe_state.hooks = {relay("set_relay_ch1"), motor(0.0)};
+        controller = make_controller();
+        controller->set_mode_manager(&mode);
+        EXPECT_CALL(*mock_provider, call(_, _, _, _, _))
+            .WillRepeatedly([this](const std::string& device, uint32_t, const std::string&, const auto&, auto&) {
+                std::unique_lock<std::mutex> lock(mutex);
+                got.push_back(device);
+                changed.notify_all();
+                changed.wait(lock, [this] { return let_go; });
+                return true;
+            });
+    }
+
+    std::future<control::EstopResult> press(const std::string& reason = "test") {
+        const auto before = controller->stops();
+        auto stop = std::async(std::launch::async, [this, reason] { return controller->trigger(reason); });
+        EXPECT_TRUE(soon([&] { return controller->stops() > before; })) << "the stop was not counted at once";
+        return stop;
+    }
+
+    void wait_for_the_first_call() {
+        std::unique_lock<std::mutex> lock(mutex);
+        EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [this] { return !got.empty(); }));
+    }
+
+    void go_on() {
+        std::lock_guard<std::mutex> lock(mutex);
+        let_go = true;
+        changed.notify_all();
+    }
+
+    static bool soon(const std::function<bool()>& holds) {
+        for (int i = 0; i < 300 && !holds(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return holds();
+    }
+
+    // Whether `step` returns while the call waits. If not, the call is let go, so that the test ends.
+    bool returns_meanwhile(const std::function<void()>& step) {
+        auto done = std::async(std::launch::async, step);
+        const bool returned = done.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+        if (!returned) {
+            go_on();
+        }
+        done.get();
+        return returned;
+    }
+
+    static bool is_running(const std::future<control::EstopResult>& stop) {
+        return stop.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout;
+    }
+
+    automation::ModeManager mode{automation::RuntimeMode::MANUAL};
+    std::unique_ptr<control::SafeStateController> controller;
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool let_go = false;
+    std::vector<std::string> got;
+};
+
+TEST_F(EstopThatWaitsTest, TheStatusIsReadWhileAStopMakesItsCalls) {
+    auto stop = press();
+    wait_for_the_first_call();
+    control::EstopCapability status;
+    EXPECT_TRUE(returns_meanwhile([&] {
+        status = controller->capability();
+        (void)controller->startup_report();
+    }));
+    EXPECT_TRUE(is_running(stop)) << "control";
+    EXPECT_TRUE(status.latched);
+    EXPECT_TRUE(status.latched_at_epoch_ms.has_value());
+    go_on();
+    stop.get();
+}
+
+// It runs on the main loop, which also watches the providers.
+TEST_F(EstopThatWaitsTest, AHoldCountsAndEntersFaultWhileAStopMakesItsCalls) {
+    auto stop = press();
+    wait_for_the_first_call();
+    EXPECT_TRUE(returns_meanwhile([&] { controller->hold("observed"); }));
+    EXPECT_TRUE(is_running(stop)) << "control";
+    EXPECT_EQ(controller->stops(), 2u);
+    EXPECT_EQ(mode.current_mode(), automation::RuntimeMode::FAULT);
+    go_on();
+    EXPECT_TRUE(stop.get().safe_state_achieved);
+}
+
+TEST_F(EstopThatWaitsTest, TwoStopsDoNotMixTheirCalls) {
+    auto first = press();
+    wait_for_the_first_call();
+    auto second = press();
+    EXPECT_TRUE(is_running(first) && is_running(second)) << "control";
+    go_on();
+    first.get();
+    second.get();
+    EXPECT_EQ(got, (std::vector<std::string>{"relay0", "motor0", "relay0", "motor0"}));
+}
+
+// The latch on disk ends as the newest press's, as the status shows it. Between two
+// turns it is that of the press before, which latches a restart as well.
+TEST_F(EstopThatWaitsTest, WaitingStopsSaveTheLatchInTheOrderTheyCame) {
+    const auto dir = std::filesystem::path(::testing::TempDir()) / "anolis-1197-waiting-stops";
+    std::filesystem::remove_all(dir);
+    std::atomic<int> failures{0};
+    controller->attach_latch_store(std::make_unique<control::LatchStore>(
+        dir, "cfg", [&](const std::filesystem::path&, bool) { return failures.exchange(0) == 0; }));
+    controller->start_latch_writer();
+    const auto on_disk = [&] { return control::LatchStore(dir, "cfg").load(); };
+    for (int round = 0; round < 10; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            let_go = false;
+            got.clear();
+        }
+        std::vector<std::future<control::EstopResult>> stops;
+        stops.push_back(press("press 0"));
+        wait_for_the_first_call();
+        for (int i = 1; i < 5; ++i) {
+            stops.push_back(press("press " + std::to_string(i)));
+        }
+        EXPECT_THAT(on_disk().detail, HasSubstr("press 0")) << "what a crash now would leave";
+        // One of those that wait cannot save. Later ones do so all the same.
+        failures = round % 2;
+        go_on();
+        for (auto& stop : stops) {
+            stop.get();
+        }
+        const auto file = on_disk();
+        EXPECT_THAT(file.detail, HasSubstr("press 4"));
+        EXPECT_EQ(file.latched_at_epoch_ms, controller->capability().latched_at_epoch_ms);
+        EXPECT_EQ(controller->clear(), std::nullopt);
+    }
+    controller.reset();
+}
+
+// Not only for the one that makes its calls now. Many clears wait, as any of them
+// could be first when that one ends.
+TEST_F(EstopThatWaitsTest, AClearWaitsForEveryStopThatHasCome) {
+    for (int round = 0; round < 10; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            let_go = false;
+            got.clear();
+        }
+        auto first = press();
+        wait_for_the_first_call();
+        auto second = press();
+        std::vector<std::future<std::size_t>> clears;
+        for (int i = 0; i < 8; ++i) {
+            clears.push_back(std::async(std::launch::async, [this, asked = controller->mark()] {
+                EXPECT_EQ(controller->clear(asked), std::nullopt);
+                std::lock_guard<std::mutex> lock(mutex);
+                return got.size();
+            }));
+        }
+        EXPECT_EQ(clears.front().wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+        EXPECT_TRUE(controller->is_engaged());
+        go_on();
+        for (auto& clear : clears) {
+            EXPECT_EQ(clear.get(), 4u) << "a clear came between two stops";
+        }
+        first.get();
+        second.get();
+        EXPECT_FALSE(controller->is_engaged());
+    }
+}
+
+// A clear that waits is outdated by a stop that comes meanwhile.
+TEST_F(EstopThatWaitsTest, AClearThatWaitsDoesNotReleaseAStopThatComesMeanwhile) {
+    auto first = press();
+    wait_for_the_first_call();
+    auto clear =
+        std::async(std::launch::async, [this, asked = controller->mark()] { return controller->clear(asked); });
+    EXPECT_TRUE(returns_meanwhile([&] { controller->hold("observed"); }));
+    go_on();
+    first.get();
+    EXPECT_THAT(clear.get().value_or(""), HasSubstr("a stop was engaged after this clear arrived"));
+    EXPECT_TRUE(controller->is_engaged());
+}
+
 TEST_F(EstopHookOrderTest, AnOutputThePlanLeavesUndrivenGetsTheFaultHook) {
     safety.safe_state.setpoints = {relay("set_relay_ch1"), relay("set_relay_ch2")};
     EXPECT_EQ(Press({motor(0.0), relay("set_relay_ch1")}),
@@ -2408,22 +2594,54 @@ TEST_F(SlowDiskTest, AClearDoesNotReleaseASoftwareStopSentWhileItWaited) {
     auto cleared = std::async(std::launch::async, [this] { return controller->clear(); });
     EXPECT_TRUE(clears_have_arrived(1));
 
-    // The stop has the lock once a status read waits for it.
     auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
-    bool stop_is_running = false;
-    for (int i = 0; i < 50 && !stop_is_running; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        auto status = std::async(std::launch::async, [this] { (void)controller->capability(); });
-        stop_is_running = status.wait_for(std::chrono::milliseconds(500)) == std::future_status::timeout;
-        if (stop_is_running) {
-            stall(false);
-        }
+    for (int i = 0; i < 500 && controller->stops() < 2; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    EXPECT_EQ(controller->stops(), 2u);
     stall(false);
-    EXPECT_TRUE(stop_is_running);
     stopped.get();
     EXPECT_TRUE(cleared.get().has_value()) << "the clear released a stop that came after it";
     EXPECT_TRUE(controller->is_engaged());
+    EXPECT_THAT(latch_file(), HasSubstr("operator"));
+}
+
+// The runtime started latched for another project's stop, so a hold saves too. One
+// that comes during a press must not replace the press's record.
+TEST_F(SlowDiskTest, AHoldDuringAPressLeavesThePressOnDisk) {
+    std::string error;
+    ASSERT_TRUE(control::LatchStore(data_dir, "/no/such/project").save(1, "before a move", error)) << error;
+    attach();
+    ASSERT_TRUE(controller->is_engaged());
+    const int before = writes_reaching_disk();
+    stall(true);
+    auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
+    ASSERT_TRUE(write_is_stalled(before));
+    EXPECT_TRUE(returns_while_stalled([this] { controller->hold("observed"); }));
+    stall(false);
+    stopped.get();
+    controller.reset();  // finishes what is queued
+    EXPECT_THAT(latch_file(), HasSubstr("operator"));
+}
+
+// The HTTP server is up before the thread that writes the latch.
+TEST_F(SlowDiskTest, AHoldAfterTheWriterStartsWaitsForAPressThatSavesSinceBefore) {
+    std::string error;
+    ASSERT_TRUE(control::LatchStore(data_dir, "/no/such/project").save(1, "before a move", error)) << error;
+    controller->attach_latch_store(std::make_unique<control::LatchStore>(
+        data_dir, "cfg", [this](const std::filesystem::path&, bool) { return sync(); }));
+    ASSERT_TRUE(controller->is_engaged());
+    const int before = writes_reaching_disk();
+    stall(true);
+    auto stopped = std::async(std::launch::async, [this] { controller->trigger("operator"); });
+    ASSERT_TRUE(write_is_stalled(before));
+    controller->start_latch_writer();
+    EXPECT_TRUE(returns_while_stalled([this] { controller->hold("observed"); }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(writes_reaching_disk(), before + 1) << "two saves at once";
+    stall(false);
+    stopped.get();
+    controller.reset();
     EXPECT_THAT(latch_file(), HasSubstr("operator"));
 }
 

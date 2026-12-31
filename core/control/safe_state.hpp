@@ -11,6 +11,7 @@
  */
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -252,10 +253,34 @@ struct StartupSafeStateReport {
 /**
  * @brief Owns the e-stop latch and the declared safe-state ladder.
  *
- * Threading: `is_engaged()` is lock-free (atomic). `trigger()` and `clear()`
- * are serialized by an internal mutex that also guards latch metadata. The
- * latch's saves and erases run in order on a LatchWriter, which never takes
- * that mutex, so `trigger()` can wait for its save while it holds it (#910).
+ * Threading: `is_engaged()` and `stops()` are lock-free. There is one lock,
+ * `mutex_`. It guards the latch's metadata and whose turn it is to make a stop's
+ * calls. It is held for moments only: never over a call or a change of mode, nor
+ * over a wait for the disk once start_latch_writer() has its thread. So whoever
+ * sets the latch, counts a stop, or reads the status waits for no provider.
+ * Without that thread a hold() or a clear() writes the latch under the lock.
+ *
+ * - trigger() latches and counts under the lock, then waits for its turn. Turns
+ *   go in the order the stops came. It has the turn, and no lock, from its save
+ *   to its FAULT entry, so two stops never mix their calls, and the latch on disk
+ *   ends as the newest one's.
+ * - hold() latches and counts under the lock, and enters FAULT without it. It
+ *   makes no calls and takes no turn.
+ * - clear() waits until every turn taken has ended, then
+ *   decides and releases the latch under the same lock, so no stop comes between.
+ * - reassert_for() and drive_safe_state() take neither, but for the report.
+ *
+ * Lock order: `mutex_` before the LatchWriter's two, the stop chain's (in the
+ * clear guard) and the ModeManager's (its mode, read before the latch, and again
+ * by a trigger() that had to wait). The logger's comes last of all. A latch write
+ * never takes `mutex_`.
+ *
+ * What the code relies on besides:
+ * - `entries_at_latch_` is read without `mutex_` during a turn. It is written only
+ *   while the latch is free, and a clear waits for every turn.
+ * - `fault_entry_thread_` holds one thread, as one stop at a time has the turn.
+ * - `is_engaged()` and `stops()` have to stay lock-free: the ModeManager's guards
+ *   ask them under its lock.
  */
 class SafeStateController : public IActuationLatch {
 public:
@@ -295,9 +320,9 @@ public:
     void start_latch_writer();
 
     /**
-     * @brief True on a thread that is inside trigger()'s FAULT entry. It holds
-     *        the lock a hold() on the main loop takes, so it must not wait for
-     *        the disk there (#910). trigger() has seen to the -> FAULT hook
+     * @brief True on a thread that is inside trigger()'s FAULT entry. The next
+     *        stop's calls and a clear wait for it, so it must not wait for the
+     *        disk there (#910). trigger() has seen to the -> FAULT hook
      *        calls by then, so the hooks of that entry make none (#1195).
      */
     bool entering_fault_on_this_thread() const;
@@ -319,6 +344,10 @@ public:
      * change to FAULT that is under way, so without this their outputs would
      * stay on (#1195). The latch refuses every other hook that actuates, on this
      * FAULT entry and later ones.
+     *
+     * Latches at once, and then waits until every trigger() before it has
+     * returned from its FAULT entry. The mode that decides which hooks count is
+     * that after the wait.
      */
     EstopResult trigger(const std::string &reason);
 
@@ -333,7 +362,8 @@ public:
      * that waited before this call; unset, it arrives now. Returns the reason
      * it was refused, or nullopt once the latch is released and its file's
      * removal has succeeded or failed. Saves pending when it arrives finish
-     * before the latch is released.
+     * before the latch is released, and so does every trigger() that has come,
+     * with up to a timeout for each provider that does not answer.
      */
     std::optional<std::string> clear(const std::optional<StopMark> &asked = std::nullopt);
 
@@ -481,6 +511,8 @@ private:
     std::atomic<bool> latched_{false};
     // The changes to FAULT as read just before the latch was set: the latch cut
     // short the hooks of those still running then, and of every one since (#1195).
+    // Written under mutex_ while the latch is free. So a turn reads it without: a
+    // clear waits for every turn.
     automation::ModeManager::FaultEntries entries_at_latch_;
     // Counts trigger() and hold(), so clear() can tell a stop that came after
     // it, and the CallRouter one that came while a call waited (#1196). Goes up
@@ -488,7 +520,10 @@ private:
     std::atomic<std::uint64_t> stops_{0};
     // The thread running trigger()'s FAULT entry; empty otherwise.
     std::atomic<std::thread::id> fault_entry_thread_{};
-    mutable std::mutex mutex_;                                 // serialize trigger()/clear(); guard metadata
+    mutable std::mutex mutex_;                                 // see the class comment
+    std::condition_variable turn_ended_;                       // with mutex_
+    std::uint64_t turns_taken_ = 0;                            // one for each trigger(); guarded by mutex_
+    std::uint64_t turns_ended_ = 0;                            // also the number of the turn now; guarded by mutex_
     std::optional<int64_t> latched_at_ms_;                     // guarded by mutex_
     std::unique_ptr<LatchStore> latch_store_;                  // optional; set once at startup
     std::optional<std::string> restored_reason_;               // guarded by mutex_
