@@ -79,8 +79,11 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    hook call that the stop's own plan makes too is in `actions` only, where each call of
    the plan has one entry, also when it is sent again after a hook's. Every
    entry that did not succeed, there, in `actions` and in `failed_actions` of
-   `startup_safe_state`, carries `may_have_run`, with the meaning it has in the error
-   reply of `POST /v0/call`.
+   `startup_safe_state` and `estop.background_calls`, carries `may_have_run`, with the
+   meaning it has in the error reply of `POST /v0/call`.
+10. `estop.background_calls` of `/v0/runtime/status` is present once an observed
+   emergency stop made calls. `of` and `state` can get new values, so a client
+   must accept one it does not know.
 
 ## Validation Gates
 

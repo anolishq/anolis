@@ -1109,8 +1109,8 @@ bool Runtime::init_automation(std::string &error) {
             }
             // The change is queued for the open run's event stream already. Three
             // threads must not wait for the disk: the tick (#282), the main loop,
-            // and a software stop, which holds the lock a hold on the main loop
-            // takes (#910). Any other has it on disk before set_mode returns.
+            // and a software stop, whose end the next stop and a clear wait for
+            // (#910). Any other has it on disk before set_mode returns.
             const bool must_not_wait = std::this_thread::get_id() == main_loop_thread_.load() ||
                                        safe_state_controller_->entering_fault_on_this_thread() ||
                                        (bt_runtime_ != nullptr && bt_runtime_->on_tick_thread());
@@ -1266,6 +1266,7 @@ bool Runtime::init_http(std::string &error) {
         dependencies.staleness_policy = {config_.polling.interval_ms, config_.health.staleness.warn_after_ms,
                                          config_.health.staleness.stale_after_ms};
         dependencies.staleness_policy.excluded_signals = config_.health.excluded_signals;
+        dependencies.health_reports = health_reports_.get();
         http_server_ =
             std::make_unique<http::HttpServer>(config_.http, config_.polling.interval_ms, std::move(dependencies));
 
@@ -1327,7 +1328,8 @@ bool Runtime::init_telemetry(std::string & /*error*/) {
 #endif
                 health_snapshot_task_ = std::make_unique<telemetry::HealthSnapshotTask>(
                     config_.telemetry.health_interval_ms, influx_config.runtime_name, provider_registry_, *state_cache_,
-                    supervisor_.get(), *telemetry_sink_, std::move(health_policy), std::move(automation_health));
+                    supervisor_.get(), *telemetry_sink_, *health_reports_, std::move(health_policy),
+                    std::move(automation_health));
                 health_snapshot_task_->start();
             }
         }
@@ -1386,6 +1388,12 @@ void Runtime::run() {
     // The loop below holds for an observed stop, and must not wait for the
     // disk while the latch is written (#910).
     safe_state_controller_->start_latch_writer();
+    // Nor for the calls of that stop (#1197).
+    if (stop_chain_ && stop_chain_->configured()) {
+        safe_state_controller_->start_background_calls(
+            [this](const std::string &handle) { return stop_chain_->in_scope(handle); },
+            [this] { return stop_chain_->snapshot().state == control::StopChainState::InForce; });
+    }
 
     // Start BT tick loop if automation enabled
 #if ANOLIS_ENABLE_AUTOMATION
@@ -1535,11 +1543,21 @@ void Runtime::shutdown() {
         http_server_->stop();
     }
 
+    // An observed stop's calls to devices that still have power (#1197), while
+    // the providers and the reads after each call are still there.
+    if (safe_state_controller_) {
+        safe_state_controller_->finish_background_calls();
+    }
+
     // Stop health ingestion before its sink
     if (health_snapshot_task_) {
         LOG_INFO("[Runtime] Stopping health snapshot task");
         health_snapshot_task_->stop();
     }
+
+    // Both that ask for the providers' health have ended; the providers are
+    // still up for a question in progress.
+    health_reports_->stop();
 
     // Stop telemetry sink
     if (telemetry_sink_) {

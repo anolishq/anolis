@@ -17,7 +17,8 @@ modes, IDLE, MANUAL, AUTO and FAULT, and in AUTO a behaviour tree ticks
 state is a ladder of calls declared in `safety.safe_state`
 ([configuration-schema.md](../configuration-schema.md)), run at startup and
 by the software stop (`POST /v0/estop`). An observed emergency stop
-(`safety.stop_chain`) holds the same latch without sending any call.
+(`safety.stop_chain`) holds the same latch and makes the same calls, except to
+the devices it cuts off.
 
 ## The problem
 

@@ -130,6 +130,12 @@ Notes:
    registry does not carry (`registered: false`, such as one that failed its
    startup probe) is never polled, so its `health` is always `UNKNOWN`. Its
    provider's view is in `reported.state`, for example `STATE_UNREACHABLE`.
+5. `GET /v0/providers/health` asks the available providers together for their own
+   reports. It waits a second for each, or twice as long as the slowest of that
+   provider's last five answers took when that is longer. A provider's `reported` is
+   `null` when it has not answered by then, is busy with another request, or answers with
+   an error. One that needs longer than a second can therefore have none on the first request, on
+   the first after one it did not answer, and when it answers much slower than before.
 
 ### Discovery and capabilities
 
@@ -299,7 +305,26 @@ Notes:
    After a crash or a loss of power before the write has finished, the runtime
    starts latched only if the stop chain still holds. A clear sent meanwhile
    waits for that write, and the latch holds until then. A stop observed while
-   `POST /v0/estop` waits for its own write still waits with it.
+   `POST /v0/estop` waits for its own write does not wait for it.
+
+   Such a stop makes its calls in the background
+   ([safety.md](safety.md#a-stop-that-the-runtime-observes)), and
+   `estop.background_calls` in `GET /v0/runtime/status` tells of them (#1197):
+   `of`, whose calls they are, `observed_stop`; `state`, which is `running`,
+   `done`, `taken_over`, or `dropped` when not all were made, because of a
+   shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those
+   not called because the emergency stop cuts them off; and `failed_actions`,
+   in the shape of the `/v0/estop` actions, for the safe state and the `FAULT`
+   hooks alike. `failed_actions` fills in when the devices outside
+   `safety.stop_chain.devices` are done, and again at the end;
+   `skipped_devices` only at the end. An output that nothing in the config
+   drives is not a failed call: `uncovered_functions` names it. `taken_over`
+   means that a `POST /v0/estop` has come since, during these calls or after
+   them: look at its reply. Both lists are empty then. `done` with an empty
+   `failed_actions` does not show that the outputs are off. The object stays
+   until the next such calls, also after a clear, and is absent when there
+   have been none since the runtime started. Treat a value of `of` or `state`
+   that you do not know as calls you cannot describe.
 5. What `safety.on_startup` did at startup is surfaced under
    `startup_safe_state` in `GET /v0/runtime/status`: `on_startup`, `ran`,
    `software_safe_state`, `safe_state_achieved` (the same verdict) and
@@ -410,11 +435,9 @@ tied to a run by its time window.
 
 1. `POST /v0/runs` - open a run. Optional body: `label`, `params` (any
    object), `tag_scope`. Returns `409` while another run is open, and `500`
-   when the run cannot be written to the run log (no run opens). A run's
-   record carries `label` and, until 0.21.0, the same value as the deprecated
-   `experiment_label`. A request that sends `experiment_label` is refused with
-   `400`: send `label`.
-   <!-- DEPRECATED(remove-in: 0.21.0): drop the experiment_label sentence. -->
+   when the run cannot be written to the run log (no run opens). A request that
+   sends `experiment_label`, the old name of `label`, is refused with `400`: send
+   `label`.
 2. `GET /v0/runs` - list runs, newest first (`limit`, `offset`).
 3. `GET /v0/runs/{run_id}` - one run.
 4. `POST /v0/runs/{run_id}/close` - close a run; idempotent. Optional

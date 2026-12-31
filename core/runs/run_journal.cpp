@@ -245,9 +245,6 @@ nlohmann::json to_json(const Run& run) {
                         {"tag_scope", to_json(run.tag_scope)}};
     j["build"] = run.build.has_value() ? anolis::to_json(*run.build) : nlohmann::json();
     j["label"] = run.label.has_value() ? nlohmann::json(*run.label) : nlohmann::json();
-    // DEPRECATED(remove-in: 0.21.0): read `label`. Kept for anolis-telemetry-export
-    // 0.2.0 and earlier, which read only this name (anolishq/.github#205).
-    j["experiment_label"] = j["label"];
     j["close_reason"] = run.close_reason.has_value() ? nlohmann::json(to_string(*run.close_reason)) : nlohmann::json();
     j["ended_at_epoch_ms"] =
         run.ended_at_epoch_ms.has_value() ? nlohmann::json(*run.ended_at_epoch_ms) : nlohmann::json();

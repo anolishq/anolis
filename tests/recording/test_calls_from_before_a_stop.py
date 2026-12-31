@@ -224,7 +224,8 @@ def test_a_waiting_call_is_not_sent_after_a_stop_and_a_later_clear(start: Start,
 
 
 def test_a_waiting_call_is_not_sent_after_an_observed_stop(start: Start) -> None:
-    machine = start()
+    # The stop calls only the other provider, so rig2 keeps its session.
+    machine = start(off=OFF_AT_RIG)
     machine.hold_still()
     reads, late = machine.queue(on())
     machine.script.read_as("estop0", reading("open", "bool", True))

@@ -165,8 +165,9 @@ config `safety.stop_chain` (v0.1.53): an observed stop status and a per-device
 scope. The machine profile's `estop_topology` field remains alongside it. With
 `safety.stop_chain` configured, a stop status that reads `in_force` or
 `unknown` holds the software-stop latch, and a device in its scope that goes
-unreachable while the stop is in force is reported as the stop. Without it,
-device loss is handled as described under Runtime Mode Safety Semantics,
+unreachable while the stop is in force is reported as the stop. The runtime also
+[makes the calls of a stop](#a-stop-that-the-runtime-observes) to the devices that
+still have power. Without it, device loss is handled as described under Runtime Mode Safety Semantics,
 whatever caused it.
 
 Design work on this model is tracked in anolishq/anolis#283.
@@ -178,9 +179,9 @@ according to what it does, not who made it:
 
 - **A board that moves or heats: logic and load both on the switched supply.**
   Cutting only its load supply (a motor or heater rail) is not enough. While the
-  stop is in force, nothing writes to the board: an observed stop
-  (`safety.stop_chain`) holds the latch without sending safe-state calls, and the
-  latch refuses the `-> FAULT` hooks' actuating calls. A board whose logic stays
+  stop is in force, nothing writes to the board: an observed stop makes no calls
+  to the devices in `safety.stop_chain.devices`, and its latch refuses all others.
+  A board whose logic stays
   powered therefore keeps its last command, and drives it again the moment the
   stop releases and its load supply returns, with no operator action: the
   restart a stop's release must not cause. With its logic on the switched
@@ -266,12 +267,13 @@ The runtime does enter FAULT autonomously in three cases:
 - **A provider restart republishes an inventory that fails the refuse-hookless gate**
   while in AUTO (#233).
 - **An observed stop chain changes to `in_force` or `unknown`** after startup, on
-  an automation machine, whether or not the software-stop latch is already held (`safety.stop_chain`, #483). The latch is held without running
-  the ladder. A stop chain that holds at startup holds the latch and enters FAULT
+  an automation machine, whether or not the software-stop latch is already held (`safety.stop_chain`, #483). The latch
+  is held at once, and the [calls of the stop](#a-stop-that-the-runtime-observes)
+  follow in the background. A stop chain that holds at startup holds the latch and enters FAULT
   once automation is initialised (#547).
 
 In each case the declared `*->FAULT` mode hooks run, unless the machine is already
-in FAULT (in the third, the held latch refuses their actuating calls), and recovery is the ordinary
+in FAULT (in the third, they are among the calls of the stop), and recovery is the ordinary
 `FAULT -> MANUAL` path. If FAULT is requested again between the recovery's request
 and its commit, by the runtime, an e-stop press, a stop-chain change or a client,
 the recovery is refused at its commit ("a FAULT was requested during this
@@ -470,7 +472,7 @@ is the thing that has failed.
    software stop: it runs the declared safe-state ladder and
    refuses further actuating calls until `POST /v0/estop/clear`. It works whether
    or not automation is enabled; on an automation machine it also drives `FAULT`.
-   Its calls, and those of the `FAULT` hooks when no safe state is declared, go
+   Its calls, and those of the `FAULT` hooks that it makes, go
    ahead of every request that waits for the same provider: polls,
    the tree's calls and other clients' (#986). A request in progress is finished
    first, and normally at most one more comes in between two of the stop's.
@@ -559,11 +561,10 @@ that is under way, so each output gets the stop's call last.
   for every device is not given up, so its times add up (#679). Presses queue: a second
   one starts when the first has ended.
 - **Until its last call is made, a press shows little.** The latch holds from the start,
-  but `GET /v0/mode` still gives the mode from before unless the tree goes to `FAULT`
-  itself, and `GET /v0/runtime/status` answers only when the calls are done.
-- **An observed emergency stop makes no calls** (`safety.stop_chain`), and its latch
-  still cuts short the hooks of a change to `FAULT` that is under way, also for devices
-  outside its scope (#1197). A press after it makes the calls.
+  but `GET /v0/mode` still gives the mode from before, unless the tree goes to `FAULT`
+  itself or an emergency stop is observed meanwhile. `GET /v0/runtime/status` says at once
+  that the latch holds, and so does the log, where a press that waits stands before the
+  results of the one before it.
 - **One physical device behind two providers** can get its calls in either order. The
   runtime orders the calls to each provider, not between them.
 
@@ -574,6 +575,61 @@ ends in an internal error is listed too, with `may_have_run: true`, and the stop
 with the next one and enters `FAULT`. **An empty list does not show that the outputs are
 off.** It is empty when the calls worked, and also when no hook matched. The reply is
 the same in both cases, so check the outputs.
+
+### A stop that the runtime observes
+
+When the hardware emergency stop comes in force, or the runtime can no longer read whether
+it is (`safety.stop_chain`), the runtime does what a press does, for the devices that may
+still have power (#1197). The latch holds and `FAULT` is entered at once. Then the calls of
+a press follow, in the same order: the safe state's, and on an automation machine those of
+the `-> FAULT` hooks. What differs:
+
+- **With the stop in force, the devices in `safety.stop_chain.devices` get no calls.** The
+  stop makes them safe, and a call to a board without power costs a `timeout_ms`.
+- **With the status `unknown`, every device gets its calls, those in `devices` last.** A
+  signal that is lost does not say that the power is off. So **as soon as the stop's signal
+  cannot be read, the whole machine stops, and every output that the safe state or a hook
+  turns off goes off**, those in `devices` too. One bad poll is enough: a read that fails, a
+  reading whose quality is not `OK`, or a provider that crashes. A provider that hangs counts
+  after three poll intervals, at least a second, so after 1.5 s with the default interval.
+- **The status counts when a device's turn comes.** When it turns from `unknown` to
+  `in_force` before, the devices in `devices` that are left get no calls. When the stop is
+  released before, they do get theirs. When it goes from `in_force` to `unknown` later,
+  they get them then.
+- **A stop that is pressed and released between two polls is not seen.** The signal is read
+  every `polling.interval_ms`, 500 ms by default. Use a stop that latches.
+- **These calls can switch something on**, as those of a press can: a fan that a
+  `to: FAULT` hook starts now runs after an emergency stop, also when only the signal was
+  lost. A hook for leaving `MANUAL` or `IDLE` without a `to` can leave a pump on. The latch
+  refused both before.
+- **List a device in `devices` only if the stop makes it safe.** One with
+  `expect: reports_estop` gets no calls either while the stop is in force, for now, although
+  its controller keeps its power. A device that the stop does not reach, for example a pump
+  on another supply, belongs outside the list.
+- **A change of the status does not repeat the calls**, until the clear. The one exception
+  is a device in `devices` whose turn comes while the status changes: it can get its calls
+  twice. A press makes all calls again, to the devices in `devices` too. When it comes
+  before the others are done, it takes over: they end after the call in progress.
+- **A call that failed is not tried again.** When the provider is back, press the stop.
+- **Nobody gets a reply.** `estop.background_calls` in `GET /v0/runtime/status` says how
+  far they are, which devices were left out and which calls failed. An output that such a
+  call turns off may still be on. The list of failed calls fills in when the devices
+  outside `devices` are done, and again at the end. A press empties it: look at its
+  reply then.
+- **A clear waits for them**, as for those of a press.
+- **A stop that is found at startup makes none until its status changes.** Until then
+  [`safety.on_startup`](#outputs-at-startup) has decided about the outputs. After the
+  first change, from `in_force` to `unknown` for example, the calls are made as above, also
+  with `on_startup: leave`, and also when the latch is still held from before the restart.
+- **A shutdown waits for the calls to the devices outside `devices`** and drops the others.
+  It waits about one `timeout_ms` for each provider that does not answer. One that answers
+  late for every call is not given up, so its times add up. The runtime has no limit of its
+  own for this; systemd ends it after 90 s, unless the unit says otherwise.
+- **That needs providers that still run.** `systemctl stop` sends `SIGTERM` to the
+  providers as well, in the unit as shipped. Those that end at once cannot take the calls,
+  which are then reported as failed, and the outputs are as the providers leave them. The
+  [controller-loss RFC](rfcs/controller-loss.md#the-problem) has what each does, and plans
+  to change the unit. Do not count on a shutdown to turn an output off.
 
 ### A safe state and FAULT hooks
 

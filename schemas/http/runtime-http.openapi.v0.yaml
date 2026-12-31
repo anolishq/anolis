@@ -1051,6 +1051,8 @@ components:
             name: the project may have moved. Says which, with the reason
             stored with the stop.
             Absent after a clear or a fresh software stop.
+        background_calls:
+          $ref: '#/components/schemas/BackgroundCalls'
         uncovered_actuating_functions:
           type: integer
           description: >-
@@ -1072,6 +1074,47 @@ components:
             The functions uncovered_actuating_functions counts, as
             "provider/device/function": what the software safe state leaves as
             it was. A software stop still changes one that a FAULT hook drives.
+    BackgroundCalls:
+      type: object
+      additionalProperties: false
+      description: >-
+        The calls of a stop that nobody waits for a reply of. An observed
+        emergency stop makes the calls of a POST /v0/estop, except to devices
+        it cuts off. Absent until there were some, and then kept, also after a
+        clear, until the next ones.
+      required: [of, state, started_epoch_ms, skipped_devices, failed_actions]
+      properties:
+        of:
+          type: string
+          description: >-
+            Whose calls: "observed_stop". Accept a value you do not know.
+        state:
+          type: string
+          description: >-
+            "running"; "done"; "taken_over", when a POST /v0/estop has come
+            since: look at its reply; or "dropped", when not all were made,
+            because of a shutdown or an internal error. Accept a value you do
+            not know.
+        started_epoch_ms:
+          type: integer
+          description: Epoch milliseconds when the first of them was due.
+        skipped_devices:
+          type: array
+          description: >-
+            Devices in safety.stop_chain.devices that got no call, as the stop
+            in force cuts them off. Filled in at the end; empty when taken over.
+          items:
+            type: string
+        failed_actions:
+          type: array
+          description: >-
+            The calls that did not succeed, of the safe state and of the FAULT
+            hooks. An output that one turns off may still be on. Filled in when
+            the devices outside safety.stop_chain.devices are done, and at the
+            end; empty when taken over. An empty list does not show that the
+            outputs are off.
+          items:
+            $ref: '#/components/schemas/EstopAction'
     StartupSafeStateStatus:
       type: object
       additionalProperties: false
@@ -1829,7 +1872,6 @@ components:
         - params
         - tag_scope
         - label
-        - experiment_label  # DEPRECATED(remove-in: 0.21.0)
       properties:
         schema_version: { type: integer }
         run_id:
@@ -1868,14 +1910,6 @@ components:
             - { type: string }
             - { type: "null" }
           description: What the operator called the run, or null.
-        experiment_label:
-          oneOf:
-            - { type: string }
-            - { type: "null" }
-          deprecated: true
-          description: >-
-            Deprecated alias of label, always equal to it; read label.
-            DEPRECATED(remove-in: 0.21.0).
     RunResponse:
       type: object
       additionalProperties: false
@@ -2418,6 +2452,11 @@ components:
           description: Number of provider-reported devices in UNREACHABLE or FAULT state.
           type: integer
         reported:
+          description: >-
+            The provider's own report. Null when the provider is not available,
+            is busy with another request, answers with an error, or does not
+            answer within a second, or within twice the time that the slowest of
+            its last five answers took when that is longer.
           oneOf:
             - $ref: '#/components/schemas/ReportedProviderHealth'
             - type: "null"

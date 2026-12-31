@@ -95,13 +95,13 @@ MUST_FAIL = {
     "regressions/issue-762-mode-recheck-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-774-fault-counted-only-in-fault.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
     "regressions/issue-774-fault-during-recovery.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
-    "regressions/issue-776-fault-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-776-idle-before-after-hook.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-776-idle-checked-at-request-only.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/stop-latch-not-rechecked.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
     "regressions/settled-ignores-stop.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-763-without-the-mark.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-1196-stale-mark-ignored.cfg": (MODE_DISPATCH, "NothingFromBeforeAStopActs"),
+    "regressions/issue-1195-ladder-hooks-on-entry.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
     "regressions/device-loss-issue-1164.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-issue-285.cfg": (DEVICE_LOSS, "NoTreeCallToLatched"),
     "regressions/device-loss-issue-403.cfg": (DEVICE_LOSS, "LatchAgreesAtRest"),
@@ -142,6 +142,10 @@ UNREACHED = {
         "only a move toward actuation is refused overtaken",
     ),
     "unreached/hook-ignores-latch.cfg": (MODE_DISPATCH, "before", "the latch refuses a hook's call"),
+    # Since #1207 a FAULT hook's call passes the IDLE gate, so this fix for #776
+    # no longer has to hold IDLE back for FAULT's after-hooks.
+    "regressions/issue-776-fault-after-hook.cfg": (MODE_DISPATCH, "after", "IDLE waits for FAULT's after-hooks"),
+    "unreached/fault-hooks-meet-idle-gate.cfg": (MODE_DISPATCH, "after", "a FAULT hook's call passes the IDLE gate"),
 }
 
 WEAKENING = re.compile(r"\b(ACTION_CONSTRAINTS?|CONSTRAINTS?|CHECK_DEADLOCK)\b")
