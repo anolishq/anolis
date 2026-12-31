@@ -39,6 +39,7 @@
 
 #include "events/event_emitter.hpp"
 #include "events/event_types.hpp"
+#include "health/health_reports.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
 #include "registry/provider_registry.hpp"
@@ -925,7 +926,8 @@ TEST(HealthSnapshotTaskTest, TheAutomationRowIsWrittenBeforeAHungProviderAnswers
     }));
     providers.add_provider("sim0", provider);
 
-    anolis::telemetry::HealthSnapshotTask task(20, "rig", providers, state_cache, nullptr, sink,
+    anolis::health::HealthReports reports;
+    anolis::telemetry::HealthSnapshotTask task(20, "rig", providers, state_cache, nullptr, sink, reports,
                                                anolis::health::StalenessPolicy{100, 0, 0}, [] {
                                                    anolis::telemetry::AutomationHealthRow row;
                                                    row.execution_status = "blocked";

@@ -226,6 +226,7 @@ anolis_apply_warnings(anolis_state)
 # both /v0/providers/health and the InfluxDB health ingestion (#203).
 add_library(anolis_health STATIC
     health/health_snapshot.cpp
+    health/health_reports.cpp
     telemetry/health_snapshot_task.cpp
 )
 
