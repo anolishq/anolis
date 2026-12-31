@@ -180,6 +180,9 @@ later is taken in with the next exchange. So a provider that does not answer its
 heartbeats keeps its session, they do not count towards `executor_failures`, and
 one in progress holds up a software stop for that moment only. While three have no
 answer no more are sent. A provider that answers one with an error gets no more.
+While a software stop makes many slow calls to one provider, its heartbeats can wait
+for all of them, and it can then report the loss of its controller although the runtime
+is well.
 `controller_loss.policy: disabled` sends the provider none.
 
 ## Building a Provider
