@@ -2128,6 +2128,7 @@ TEST_F(ObservedStopCallsTest, APressTakesTheRestOver) {
     in_force = false;
     controller->hold("unknown");
     wait_for_the_first_call();
+    controller->hold("the status has changed");  // which makes more calls due
     auto stop = press();
     EXPECT_TRUE(is_running(stop)) << "control";
     go_on();
@@ -2137,6 +2138,7 @@ TEST_F(ObservedStopCallsTest, APressTakesTheRestOver) {
     controller->hold("unknown again");
     clear();
     EXPECT_EQ(calls().size(), 3u) << "the press has made them all";
+    EXPECT_EQ(report().state, State::TakenOver);
 }
 
 TEST_F(ObservedStopCallsTest, AStopObservedDuringAPressAddsNoCalls) {

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import signal
 import sys
+import threading
 import time
 from typing import Any
 
@@ -216,7 +217,8 @@ def test_a_clear_waits_for_the_calls(start: Start) -> None:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="sends SIGTERM")
 def test_a_shutdown_waits_for_the_devices_that_have_power(start: Start) -> None:
-    machine = begin(start, hooks={"after_transition": hook(RIG_PUMP, HEATER, PUMP)})
+    """There are many, so that they are not done by chance before the providers end."""
+    machine = begin(start, hooks={"after_transition": hook(RIG_PUMP, *[HEATER, PUMP] * 100)})
     machine.hang()
     shows(machine, is_open=True)
     machine.until("the call that hangs", lambda: machine.received("rig") != [])
@@ -226,6 +228,32 @@ def test_a_shutdown_waits_for_the_devices_that_have_power(start: Start) -> None:
     machine.until("the signal", lambda: "Signal received, stopping" in machine.log())
     assert machine.received() == [], "control: seen while the call hangs"
     assert process.wait(timeout=20) == 0
+    assert machine.received() == BOTH * 100
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="sends SIGTERM")
+def test_health_questions_do_not_keep_the_calls_or_the_shutdown_from_ending(start: Start) -> None:
+    """They ask the provider that hangs too, from threads of their own (#454)."""
+    machine = begin(start, hooks={"after_transition": hook(RIG_PUMP, HEATER, PUMP)})
+    machine.process("rig").suspend()
+    health = f"{machine.url}/v0/providers/health"
+    answers: list[Any] = []
+    asking = [
+        threading.Thread(target=lambda: answers.append(requests.get(health, timeout=30).json())) for _ in range(4)
+    ]
+    for question in asking:
+        question.start()
+    shows(machine, is_open=True)
+    machine.until("FAULT", lambda: machine.mode() == "FAULT")
+    assert machine.fixture.process_info is not None
+    process = machine.fixture.process_info.process
+    process.send_signal(signal.SIGTERM)
+    assert process.wait(timeout=20) == 0
+    for question in asking:
+        question.join()
+    for answer in answers:
+        assert {one["provider_id"]: one["reported"] is not None for one in answer["providers"]}["rig"] is False
+    assert len(answers) == len(asking)
     assert machine.received() == BOTH
 
 
