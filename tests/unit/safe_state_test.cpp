@@ -1944,7 +1944,7 @@ TEST_F(EstopThatWaitsTest, WaitingStopsSaveTheLatchInTheOrderTheyCame) {
     std::filesystem::remove_all(dir);
     std::atomic<int> failures{0};
     controller->attach_latch_store(std::make_unique<control::LatchStore>(
-        dir, "cfg", [&](const std::filesystem::path&, bool) { return failures == 0 || failures-- == 0; }));
+        dir, "cfg", [&](const std::filesystem::path&, bool) { return failures.exchange(0) == 0; }));
     controller->start_latch_writer();
     const auto on_disk = [&] { return control::LatchStore(dir, "cfg").load(); };
     for (int round = 0; round < 10; ++round) {
