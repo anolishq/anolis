@@ -88,7 +88,9 @@ systemd unit, and with `--with-observability` also `INFLUXDB_TOKEN`.
 ## Stopping
 
 `SIGINT` (Ctrl+C) and `SIGTERM` stop the runtime: it stops the HTTP server and
-shuts down each provider, waiting up to `runtime.shutdown_timeout_ms`.
+shuts down each provider, waiting up to `runtime.shutdown_timeout_ms`. A software stop
+or an observed emergency stop that is still making its calls finishes them first, which
+can take longer ([safety.md](safety.md#a-stop-that-the-runtime-observes)).
 
 During startup they do the same. The wait for a provider's `Hello` or
 `WaitReady` ends at once; any other step in progress, such as driving the

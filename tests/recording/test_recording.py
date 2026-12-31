@@ -404,7 +404,16 @@ def drive_provider_restart(record: Recorder, script: Script, kill_provider: Call
 
 def drive_stop_chain(record: Recorder, script: Script) -> None:
     def latched(status: Any) -> bool:
-        return status["estop"]["latched"] is True and status["mode"] == "FAULT"
+        calls = status["estop"].get("background_calls", {})
+        return status["estop"]["latched"] is True and status["mode"] == "FAULT" and calls.get("state") == "done"
+
+    def unknown(status: Any) -> bool:
+        # With the stop in force before, the calls to its scope are due only now.
+        return (
+            latched(status)
+            and status["stop_chain"]["state"] == "unknown"
+            and status["estop"]["background_calls"]["skipped_devices"] == []
+        )
 
     def chain(wanted: str) -> Callable[[Any], bool]:
         return lambda status: status["stop_chain"]["state"] == wanted
@@ -417,13 +426,13 @@ def drive_stop_chain(record: Recorder, script: Script) -> None:
     record.get("/v0/runtime/status")
     record.ask("POST", "/v0/estop/clear", {})
     script.read_as("estop0", reading("open", "bool", False, "UNSPECIFIED"))
-    record.until("an unknown stop chain", "/v0/runtime/status", chain("unknown"))
+    record.until("an unknown stop chain", "/v0/runtime/status", unknown)
     record.get("/v0/runtime/status")
     script.restore_reads("estop0")
     record.until("a clear stop chain", "/v0/runtime/status", chain("clear"))
     record.ask("POST", "/v0/estop/clear", {})
     script.fail_reads("estop0", "UNAVAILABLE", "estop0 did not answer")
-    record.until("a stop chain with no reading", "/v0/runtime/status", chain("unknown"))
+    record.until("a stop chain with no reading", "/v0/runtime/status", unknown)
     record.get("/v0/runtime/status")
     script.restore_reads("estop0")
     record.until("a clear stop chain", "/v0/runtime/status", chain("clear"))

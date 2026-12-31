@@ -15,21 +15,34 @@ commit messages only.
 
 ### Fixed
 
+- An emergency stop that the runtime observes (`safety.stop_chain`) now turns off the
+  devices that still have power (#1197). It only held the latch and entered `FAULT`, so
+  a pump on another supply kept running. It now also makes the calls of a
+  `POST /v0/estop`, in the background. While the stop is in force, the devices in
+  `safety.stop_chain.devices` get none. **Check that `devices` lists only what the stop
+  makes safe. And as soon as the stop's signal cannot be read, every output that the
+  safe state or a hook turns off now goes off, those in `devices` too.** One bad poll is
+  enough: a read that fails, a reading whose quality is not `OK`, or a provider that
+  crashes. What a `FAULT` hook switches on, a fan for example, now goes on too. A call
+  that fails is not tried again: press the stop when the provider is back.
+  [safety.md](docs/safety.md#a-stop-that-the-runtime-observes) has the rest, such as
+  what happens at startup and at a shutdown. `estop.background_calls` in
+  `GET /v0/runtime/status` is new and tells how far the calls are, which devices were
+  left out and which calls failed. A client that validates responses against an older
+  copy of the OpenAPI file refuses it.
 - `GET /v0/runtime/status` answers while a software stop makes its calls, and says that
   the latch holds (#1197). It waited until the last call was made, up to one
   `timeout_ms` for each provider that did not answer. An emergency stop observed
-  meanwhile no longer waits for those calls to enter `FAULT`, and the runtime then goes
-  on watching its providers and the signal to shut down. It still ends only after the
-  presses. Both still wait for a `FAULT` hook that only reads, when its provider does
-  not answer. A clear still waits until every stop has made its calls. When several
-  presses are waiting, a clear sent after the last one now releases the latch once they
-  are done. It got a `409`, as if they had come after it. It is the same when the
-  emergency stop was pressed and released again while a press was making its calls: a
-  clear sent after that releases both stops, as it already did when no press was
-  running. If an emergency stop is observed during a press and someone then changes the
-  mode, the next press can also make the hooks for leaving the mode in which the
-  emergency stop was observed. One with `from: MANUAL` or `from: IDLE` and no
-  `to: FAULT` may switch something on.
+  meanwhile now enters `FAULT` at once, and the runtime goes on watching its providers
+  and the signal to shut down. It still ends only after the presses. A clear still waits
+  until every stop has made its calls. When several presses are waiting, a clear sent
+  after the last one now releases the latch once they are done. It got a `409`, as if
+  they had come after it. It is the same when the emergency stop was pressed and
+  released again while a press was making its calls: a clear sent after that releases
+  both stops, as it already did when no press was running. If an emergency stop is
+  observed during a press and someone then changes the mode, the next press can also
+  make the hooks for leaving the mode in which the emergency stop was observed. One with
+  `from: MANUAL` or `from: IDLE` and no `to: FAULT` may switch something on.
 - A provider that hangs no longer holds up `GET /v0/providers/health`, or the health
   written to InfluxDB, for its whole `timeout_ms` (#454). Every provider was asked in
   turn. They are now asked together, and the reply waits a second for them, or twice as

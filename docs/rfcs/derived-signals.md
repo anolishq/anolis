@@ -899,10 +899,12 @@ Two things are already clear:
 - **A derived signal must not be a stop chain's status.** Decided: a
   stop chain whose status names a derived signal is refused when the
   config is loaded. The stop chain
-  observes a stop that has already happened. When its status reads in force
-  or unknown, the runtime holds the latch and sends no safe-state calls
-  (`core/runtime/runtime.cpp`, `core/control/stop_chain.cpp`). A derived over-temperature trip named
-  there would latch the machine and leave the heater on, and one that is not
+  observes a stop that has already happened. When its status reads in force,
+  the runtime holds the latch and sends no calls to the devices that the stop
+  is said to cut off; the others get those of a software stop (#1197). When it
+  reads unknown, all outputs go off. A derived over-temperature trip named
+  there would leave the heater on if the heater is listed, one that is not
+  good for a moment would stop the whole machine, and one that is not
   ready at startup would hold on every boot. Nothing forbids it today: the
   stop chain accepts any cached boolean with quality `OK`
   (`core/control/stop_chain.cpp`).
