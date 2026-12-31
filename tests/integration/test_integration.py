@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from tests.integration import (
     authoring_guide_suite,
     http_auth_suite,
+    hung_provider_health_suite,
     process_cleanup_suite,
     provider_config_suite,
     signal_fault_injection_suite,
@@ -107,6 +109,13 @@ def test_device_loss_suite(
         check_fn(tester)
     finally:
         tester.cleanup()
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+@pytest.mark.skipif(sys.platform == "win32", reason="freezes a provider with SIGSTOP")
+def test_health_does_not_wait_for_a_frozen_provider(runtime_exe: Path, provider_exe: Path, unique_port: int) -> None:
+    hung_provider_health_suite.check(runtime_exe, provider_exe, unique_port)
 
 
 @pytest.mark.integration

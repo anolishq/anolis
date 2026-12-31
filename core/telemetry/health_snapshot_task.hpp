@@ -8,7 +8,7 @@
  * view `GET /v0/providers/health` serves) and enqueues it on the InfluxSink as
  * `anolis_provider_health` / `anolis_device_health` line protocol. With
  * automation it writes an `anolis_automation_health` row first (#1106), before
- * the provider round-trips, which a hung provider can hold up.
+ * the provider round-trips, which a slow provider can hold up.
  *
  * Cadence is a real cost decision, not a free parameter: each snapshot is a
  * live ADPP GetHealth round-trip per provider, and a provider may answer that
@@ -49,7 +49,8 @@ public:
 
     HealthSnapshotTask(int interval_ms, std::string runtime_name, registry::ProviderRegistry &provider_registry,
                        state::StateCache &state_cache, provider::ProviderSupervisor *supervisor, InfluxSink &sink,
-                       health::StalenessPolicy staleness_policy, AutomationHealthSource automation_health = {});
+                       health::HealthReports &reports, health::StalenessPolicy staleness_policy,
+                       AutomationHealthSource automation_health = {});
 
     ~HealthSnapshotTask();
 
@@ -63,7 +64,7 @@ public:
      * @brief Request stop and join.
      *
      * Interrupts the interval sleep immediately, but an in-flight snapshot
-     * completes first — bounded by the per-provider ADPP request timeout.
+     * completes first; it waits a second for a provider that hangs, or longer for one known to be slow (#454).
      */
     void stop();
 
@@ -78,6 +79,7 @@ private:
     InfluxSink &sink_;
     health::StalenessPolicy staleness_policy_;
     AutomationHealthSource automation_health_;
+    health::HealthReports &reports_;  // bounds the wait for a provider that hangs (#454)
 
     std::mutex mutex_;
     std::condition_variable cv_;

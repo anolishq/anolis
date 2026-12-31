@@ -196,6 +196,8 @@ struct ProviderHealthSnapshot {
 std::vector<std::string> unmatched_excluded_signals(
     const std::map<std::string, std::set<std::string>> &excluded_signals, const registry::DeviceRegistry &registry);
 
+class HealthReports;
+
 /**
  * @brief How long collect_providers_health() waits for a provider session
  * that another call holds before leaving that provider's report out (#411).
@@ -224,11 +226,13 @@ inline constexpr std::chrono::milliseconds kGetHealthSessionWait{250};
  * @param supervisor may be nullptr when supervision is disabled.
  * @param staleness_policy cadence-derived liveness bounds (#220).
  * @param fixed_now fixed time for deterministic tests; unset reads the clock.
+ * @param reports asks the providers together and bounds the wait for one that
+ *        hangs (#454). nullptr asks them in turn, each for up to its timeout.
  */
 std::vector<ProviderHealthSnapshot> collect_providers_health(
     registry::ProviderRegistry &provider_registry, state::StateCache &state_cache,
     provider::ProviderSupervisor *supervisor, const StalenessPolicy &staleness_policy,
-    std::optional<std::chrono::system_clock::time_point> fixed_now = std::nullopt);
+    std::optional<std::chrono::system_clock::time_point> fixed_now = std::nullopt, HealthReports *reports = nullptr);
 
 /**
  * @brief Devices with an ACTUATE function whose provider reports the
