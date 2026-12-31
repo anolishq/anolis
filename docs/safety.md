@@ -587,15 +587,17 @@ the `-> FAULT` hooks. What differs:
 - **With the stop in force, the devices in `safety.stop_chain.devices` get no calls.** The
   stop makes them safe, and a call to a board without power costs a `timeout_ms`.
 - **With the status `unknown`, every device gets its calls, those in `devices` last.** A
-  signal that is lost does not say that the power is off. So **when the stop's signal is
-  missing for a second or two, the whole machine stops, and every output that the safe state
-  or a hook turns off goes off**, those in `devices` too. It takes three poll intervals and
-  at least a second, so 1.5 s with the default interval of 500 ms. A provider that hangs for
-  that long once is enough, or one that crashes and restarts.
+  signal that is lost does not say that the power is off. So **as soon as the stop's signal
+  cannot be read, the whole machine stops, and every output that the safe state or a hook
+  turns off goes off**, those in `devices` too. One bad poll is enough: a read that fails, a
+  reading whose quality is not `OK`, or a provider that crashes. A provider that hangs counts
+  after three poll intervals, at least a second, so after 1.5 s with the default interval.
 - **The status counts when a device's turn comes.** When it turns from `unknown` to
   `in_force` before, the devices in `devices` that are left get no calls. When the stop is
   released before, they do get theirs. When it goes from `in_force` to `unknown` later,
   they get them then.
+- **A stop that is pressed and released between two polls is not seen.** The signal is read
+  every `polling.interval_ms`, 500 ms by default. Use a stop that latches.
 - **These calls can switch something on**, as those of a press can: a fan that a
   `to: FAULT` hook starts now runs after an emergency stop, also when only the signal was
   lost. A hook for leaving `MANUAL` or `IDLE` without a `to` can leave a pump on. The latch
@@ -612,8 +614,8 @@ the `-> FAULT` hooks. What differs:
 - **Nobody gets a reply.** `estop.background_calls` in `GET /v0/runtime/status` says how
   far they are, which devices were left out and which calls failed. An output that such a
   call turns off may still be on. The list of failed calls fills in when the devices
-  outside `devices` are done, and again at the end. A press empties it, as its own reply
-  has the result.
+  outside `devices` are done, and again at the end. A press empties it: look at its
+  reply then.
 - **A clear waits for them**, as for those of a press.
 - **A stop that is found at startup makes none until its status changes.** Until then
   [`safety.on_startup`](#outputs-at-startup) has decided about the outputs. After the

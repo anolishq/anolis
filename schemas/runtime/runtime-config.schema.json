@@ -1134,7 +1134,7 @@
           "title": "Stop chain",
           "type": "object",
           "additionalProperties": true,
-          "description": "Observing the emergency stop (rfcs/stop-chain.md). The runtime only observes: it never drives the chain. While the status reads in force, or cannot be read, the software stop's latch holds, AUTO is refused, and the latch cannot be cleared. The runtime then makes the calls of a software stop, but none to the listed devices while the stop is in force. If the signal is missing for a second or two, those calls go to all devices. Absent means no stop is observed.",
+          "description": "Observing the emergency stop (rfcs/stop-chain.md). The runtime only observes: it never drives the chain. While the status reads in force, or cannot be read, the software stop's latch holds, AUTO is refused, and the latch cannot be cleared. The runtime then makes the calls of a software stop, but none to the listed devices while the stop is in force. As soon as the signal cannot be read, those calls go to all devices. Absent means no stop is observed.",
           "properties": {
             "status": {
               "title": "Stop status",

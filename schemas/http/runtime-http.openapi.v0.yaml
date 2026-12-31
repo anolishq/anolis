@@ -1092,9 +1092,9 @@ components:
           type: string
           description: >-
             "running"; "done"; "taken_over", when a POST /v0/estop has come
-            since, which makes all of the calls and has the result in its
-            reply; or "dropped", when not all were made, because of a shutdown
-            or an internal error. Accept a value you do not know.
+            since: look at its reply; or "dropped", when not all were made,
+            because of a shutdown or an internal error. Accept a value you do
+            not know.
         started_epoch_ms:
           type: integer
           description: Epoch milliseconds when the first of them was due.

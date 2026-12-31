@@ -370,7 +370,9 @@ Loading fails when the status signal or a device names a provider that is not in
 1. The status reads `in_force`, `clear` or `unknown`. A signal that is stale
    (three poll intervals old, at least one second), reported with any quality
    other than `OK` (including `UNSPECIFIED`), unregistered or not a bool is
-   `unknown`, never `clear`.
+   `unknown`, never `clear`. A stop that is pressed and released between two
+   polls (`polling.interval_ms`, 500 ms by default) is not seen, so use one
+   that latches.
 2. On `in_force` or `unknown`, at startup after the first poll or at any
    time after, the software stop's latch engages. An automation machine also
    enters `FAULT`, at startup once automation is initialised, and `AUTO` is
@@ -381,11 +383,11 @@ Loading fails when the status signal or a device names a provider that is not in
    ([safety.md](safety.md#a-stop-that-the-runtime-observes)). List a device
    only if the stop makes it safe.
 
-   **If the stop's signal is missing for a second or two, the machine stops,
-   and every output that the safe state or a hook turns off goes off, those
-   in `devices` too.** It takes three poll intervals and at least one second,
-   so 1.5 s with the default `polling.interval_ms` of 500. A provider that
-   hangs once for that long is enough, or one that crashes and restarts.
+   **As soon as the stop's signal cannot be read, the machine stops, and
+   every output that the safe state or a hook turns off goes off, those in
+   `devices` too.** One bad poll is enough: a read that fails, a reading whose
+   quality is not `OK`, or a provider that crashes. A provider that hangs
+   counts after three poll intervals, at least one second.
 3. While `in_force` or `unknown`, `POST /v0/estop/clear` is refused. Releasing
    the stop never clears the latch: the operator clears it once it reads
    `clear`.

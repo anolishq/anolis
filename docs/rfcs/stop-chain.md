@@ -87,7 +87,11 @@ only increments 1 and 2 change behaviour.
    no device got any, so one on another supply kept running. Now the others get
    the calls of a software stop, and with `unknown` all do, those in `devices`
    last. For a stop found at startup that starts with the next change of the
-   status. After startup, an automation machine with
+   status. One poll without a good reading is enough for these calls, without
+   a delay: one failed read, one reading that is not `QUALITY_OK`, or a
+   provider that crashes. By then the tree has stopped and the latch holds,
+   so nothing controls the outputs any more, and off is the safer state
+   (#1197). After startup, an automation machine with
    HTTP enabled also enters FAULT; at startup the mode stays IDLE and AUTO is
    refused while the latch holds. The clear is refused with `409` until the
    status reads `clear`, so `SafeStateController::clear()` returns a reason
@@ -96,8 +100,8 @@ only increments 1 and 2 change behaviour.
    `reports_estop` (#503). A device that contradicts it while the stop is in
    force raises "Stop not reaching *device*". The hold is the same either way.
    A `reports_estop` device keeps its controller's power, so it could take a
-   call while the stop is in force. For now it gets none, as every device in
-   `devices` while the stop is in force (#1197).
+   call while the stop is in force. For now it gets none, like every device
+   in `devices` (#1197).
 5. The workbench shows the stop status and the devices in scope, and the
    existing two-step clear is the reset (anolishq/anolis-workbench#641,
    anolishq/anolis-workbench#644).

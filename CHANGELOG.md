@@ -22,20 +22,20 @@ commit messages only.
   `POST /v0/estop`, those of the safe state and of the `-> FAULT` hooks. While the stop
   is in force, the devices in `safety.stop_chain.devices` get none. While its status is
   `unknown`, all get theirs, those in `devices` last. **Check that `devices` lists only
-  what the stop makes safe. And if the stop's signal is missing for a second or two, the
-  machine now stops, and every output that the safe state or a hook turns off goes off,
-  those in `devices` too.** With the default poll interval that takes 1.5 s. One
-  provider that hangs for that long, or crashes and restarts, is enough. What a `FAULT`
-  hook switches on, a fan for example, now goes on too. The latch and `FAULT` come at
-  once and the calls follow in the background, and a later change of the status does not
-  repeat them. One that fails is not tried again: press the stop when the provider is
-  back. A press takes over what is left, and a clear waits. For a stop found at startup
-  `safety.on_startup` still decides, until the status changes. A shutdown finishes such
-  calls first and can take longer. `systemctl stop` ends the providers at the same time,
-  so the calls can fail there. `estop.background_calls` in `GET /v0/runtime/status` is
-  new and tells of them: `of`, `state`, `started_epoch_ms`, `skipped_devices` and
-  `failed_actions`. A client that validates responses against an older copy of the
-  OpenAPI file refuses it.
+  what the stop makes safe. And as soon as the stop's signal cannot be read, every
+  output that the safe state or a hook turns off now goes off, those in `devices` too.**
+  One bad poll is enough: a read that fails, a reading whose quality is not `OK`, or a
+  provider that crashes. A provider that hangs counts after three poll intervals, at
+  least a second. What a `FAULT` hook switches on, a fan for example, now goes on too.
+  The latch and `FAULT` come at once and the calls follow in the background, and a later
+  change of the status does not repeat them. One that fails is not tried again: press
+  the stop when the provider is back. A press takes over what is left, and a clear
+  waits. For a stop found at startup `safety.on_startup` still decides, until the status
+  changes. A shutdown finishes such calls first and can take longer. `systemctl stop`
+  ends the providers at the same time, so the calls can fail there.
+  `estop.background_calls` in `GET /v0/runtime/status` is new and tells of them: `of`,
+  `state`, `started_epoch_ms`, `skipped_devices` and `failed_actions`. A client that
+  validates responses against an older copy of the OpenAPI file refuses it.
 - `GET /v0/runtime/status` answers while a software stop makes its calls, and says that
   the latch holds (#1197). It waited until the last call was made, up to one
   `timeout_ms` for each provider that did not answer. An emergency stop observed

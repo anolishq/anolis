@@ -305,7 +305,7 @@ Notes:
    After a crash or a loss of power before the write has finished, the runtime
    starts latched only if the stop chain still holds. A clear sent meanwhile
    waits for that write, and the latch holds until then. A stop observed while
-   `POST /v0/estop` waits for its own write still waits with it.
+   `POST /v0/estop` waits for its own write does not wait for it.
 
    Such a stop makes its calls in the background
    ([safety.md](safety.md#a-stop-that-the-runtime-observes)), and
@@ -315,11 +315,12 @@ Notes:
    shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those
    not called because the emergency stop cuts them off; and `failed_actions`,
    in the shape of the `/v0/estop` actions, for the safe state and the `FAULT`
-   hooks alike. Both lists fill in when the devices outside
-   `safety.stop_chain.devices` are done, and again at the end. `taken_over`
+   hooks alike. `failed_actions` fills in when the devices outside
+   `safety.stop_chain.devices` are done, and again at the end;
+   `skipped_devices` only at the end. An output that nothing in the config
+   drives is not a failed call: `uncovered_functions` names it. `taken_over`
    means that a `POST /v0/estop` has come since, during these calls or after
-   them. It makes all the calls itself and its reply has the result, so both
-   lists are empty then. `done` with an empty `failed_actions` does not show that the outputs
+   them: look at its reply. Both lists are empty then. `done` with an empty `failed_actions` does not show that the outputs
    are off. The object stays until the next such calls, also after a clear, and
    is absent when there have been none since the runtime started. Treat a value
    of `of` or `state` that you do not know as calls you cannot describe.

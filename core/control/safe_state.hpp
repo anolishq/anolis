@@ -240,7 +240,7 @@ struct BackgroundCalls {
     enum class State {
         Running,
         Done,
-        TakenOver,  // a press has come since, which makes all the calls and answers with the outcome
+        TakenOver,  // a press has come since: its reply has the outcome
         Dropped,    // not all were made: a shutdown, an internal error, or no plan
     };
     std::string of;  // whose calls: "observed_stop"
@@ -563,7 +563,7 @@ private:
         automation::RuntimeMode pressed_in;
         std::uint64_t turn_no;
     };
-    // How far the calls got since the latch engaged. A press gets to All.
+    // How far the calls got since the latch engaged. A press with a plan gets to All.
     enum class Reached { Nobody, OutsideTheScope, All };
     void run_jobs();
     void run_job(const Job &job);

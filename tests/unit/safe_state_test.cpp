@@ -2171,6 +2171,23 @@ TEST_F(ObservedStopCallsTest, AnOutputThatNothingDrivesIsNotAFailedCall) {
     EXPECT_GT(controller->capability().uncovered_functions.size(), 0u) << "control: one is not driven";
 }
 
+// One that the config declares for an output, and that is refused, is. The status does
+// not name it as uncovered, as another setpoint drives the same function.
+TEST_F(ObservedStopCallsTest, ARefusedSetpointIsAFailedCall) {
+    safety.safe_state.hooks.clear();
+    safety.safe_state.setpoints = {motor(0.0), motor(99.0, 2)};
+    controller = make_controller();
+    controller->start_background_calls([](const std::string&) { return false; }, [] { return true; });
+    go_on();
+    controller->hold("in force");
+    ASSERT_TRUE(ends_as(State::Done));
+    ASSERT_EQ(report().failed_actions.size(), 1u);
+    EXPECT_EQ(report().failed_actions[0].device_handle, "sim0/motor0");
+    EXPECT_EQ(report().failed_actions[0].cause, control::FailureCause::Config);
+    EXPECT_THAT(controller->capability().uncovered_functions, Not(Contains("sim0/motor0/set_motor_duty")));
+    EXPECT_EQ(calls(), (Calls{"motor0"}));
+}
+
 TEST_F(ObservedStopCallsTest, WithoutAPlanTheNextChangeOfTheStatusTriesAgain) {
     if (!registry::check::enabled()) {
         GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY can make the plan throw";
@@ -2193,6 +2210,24 @@ TEST_F(ObservedStopCallsTest, WithoutAPlanTheNextChangeOfTheStatusTriesAgain) {
     EXPECT_THAT(calls(), IsEmpty());
     safety.safe_state.hooks = declared;
     registry::check::set_difference_handler(previous);
+    controller->hold("in force");
+    ASSERT_TRUE(ends_as(State::Done));
+    EXPECT_EQ(calls(), (Calls{"relay0"}));
+}
+
+TEST_F(ObservedStopCallsTest, AfterAPressWithoutAPlanTheNextChangeOfTheStatusMakesTheCalls) {
+    if (!registry::check::enabled()) {
+        GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY can make the plan throw";
+    }
+    go_on();
+    controller->prepare_plan();
+    const auto declared = safety.safe_state.hooks;
+    safety.safe_state.hooks.pop_back();  // no longer the plan that is kept
+    const auto previous = registry::check::set_difference_handler(
+        [](const char*, const std::string&, const std::string&) { throw std::runtime_error("no plan"); });
+    EXPECT_TRUE(controller->trigger("test").no_plan);
+    registry::check::set_difference_handler(previous);
+    safety.safe_state.hooks = declared;
     controller->hold("in force");
     ASSERT_TRUE(ends_as(State::Done));
     EXPECT_EQ(calls(), (Calls{"relay0"}));

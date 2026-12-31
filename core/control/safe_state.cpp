@@ -287,6 +287,12 @@ std::string function_of(const PlanStep &step) {
     return step.kind == PlanStep::Kind::Call ? function_of(*step.call) : step.spec.function_name;
 }
 
+// Not so for a refused setpoint of a function that another setpoint drives.
+bool is_uncovered(const WorkedPlan &plan, const PlanStep &step) {
+    const auto &uncovered = plan.summary.uncovered;
+    return std::find(uncovered.begin(), uncovered.end(), handle_of(step) + "/" + function_of(step)) != uncovered.end();
+}
+
 bool achieved(const EstopResult &result) {
     return result.kind != SafeStateKind::None && !result.actions.empty() &&
            std::all_of(result.actions.begin(), result.actions.end(), [](const CallOutcome &a) { return a.success; });
@@ -691,8 +697,7 @@ CallOutcome SafeStateController::run_step(const PlanStep &step, bool skip_lost, 
     const std::string &handle = handle_of(step);
     const std::string function = function_of(step);
     return made_or_failed(handle, function, [&]() -> CallOutcome {
-        // One that is not driven was never due a call, so a job does not report it.
-        if (leave_out && (step.kind == PlanStep::Kind::NotDriven || leave_out(handle, repeat))) {
+        if (leave_out && leave_out(handle, repeat)) {
             return {handle, function, false, "left out", FailureCause::Run, false, false, true};
         }
         if (step.kind == PlanStep::Kind::NotDriven) {
@@ -742,6 +747,12 @@ EstopResult SafeStateController::run_ladder(const WorkedPlan &plan, const std::s
                 result.skipped.push_back({handle, function_of(step), it->second});
                 continue;
             }
+        }
+        if (leave_out && step.kind == PlanStep::Kind::NotDriven && is_uncovered(plan, step)) {
+            // Never due a call, and the status names it as uncovered: not a job's failure.
+            result.actions.push_back(
+                {handle_of(step), function_of(step), false, step.why, FailureCause::Config, false, false, true});
+            continue;
         }
         result.actions.push_back(run_step(step, skip_lost, stop, leave_out));
     }
@@ -1230,7 +1241,6 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     stop_step("the log", [&] { LOG_WARN("[SafeState] E-stop engaged" << (reason.empty() ? "" : (": " + reason))); });
     // It makes every call, so an observed stop leaves the rest of its own to it.
     ++presses_;
-    reached_ = Reached::All;
     if (!background_calls_.of.empty()) {
         background_calls_.state = BackgroundCalls::State::TakenOver;
         background_calls_.skipped_devices.clear();
@@ -1277,6 +1287,11 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     });
 
     auto result = make_calls(pressed_in, nullptr);
+    {
+        // Without a plan, a later change of an observed stop's status tries again.
+        std::lock_guard<std::mutex> done(mutex_);
+        reached_ = result.no_plan ? Reached::Nobody : Reached::All;
+    }
 
     // On an automation machine, also drive FAULT: any->FAULT is always valid and
     // cannot be vetoed, so it stops the behavior tree and routes the operator to
