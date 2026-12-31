@@ -311,11 +311,15 @@ Notes:
    ([safety.md](safety.md#a-stop-that-the-runtime-observes)), and
    `estop.background_calls` in `GET /v0/runtime/status` tells of them (#1197):
    `of`, whose calls they are, `observed_stop`; `state`, which is `running`,
-   `done`, `taken_over` by a `POST /v0/estop`, whose reply tells the rest, or
-   `dropped` by a shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those not
-   called because the emergency stop cuts them off; and `failed_actions`, in the
-   shape of the `/v0/estop` actions, for the safe state and the `FAULT` hooks
-   alike. `done` with an empty `failed_actions` does not show that the outputs
+   `done`, `taken_over`, or `dropped` when not all were made, because of a
+   shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those
+   not called because the emergency stop cuts them off; and `failed_actions`,
+   in the shape of the `/v0/estop` actions, for the safe state and the `FAULT`
+   hooks alike. Both lists fill in when the devices outside
+   `safety.stop_chain.devices` are done, and again at the end. `taken_over`
+   means that a `POST /v0/estop` has come since, during these calls or after
+   them. It makes all the calls itself and its reply has the result, so both
+   lists are empty then. `done` with an empty `failed_actions` does not show that the outputs
    are off. The object stays until the next such calls, also after a clear, and
    is absent when there have been none since the runtime started. Treat a value
    of `of` or `state` that you do not know as calls you cannot describe.

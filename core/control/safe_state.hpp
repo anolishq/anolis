@@ -240,12 +240,13 @@ struct BackgroundCalls {
     enum class State {
         Running,
         Done,
-        TakenOver,  // by a press, which makes the whole list and answers with the outcome
-        Dropped,    // ended early, by a shutdown or an internal error
+        TakenOver,  // a press has come since, which makes all the calls and answers with the outcome
+        Dropped,    // not all were made: a shutdown, an internal error, or no plan
     };
     std::string of;  // whose calls: "observed_stop"
     State state = State::Running;
     int64_t started_epoch_ms = 0;
+    // These fill in when the devices outside the scope are done, and at the end.
     std::vector<std::string> skipped_devices;  // not called, as the stop cuts them off
     std::vector<CallOutcome> failed_actions;   // of the safe state and of the FAULT hooks
 };
@@ -422,8 +423,9 @@ public:
      * Waits for no call. Once start_background_calls() has run, the worker makes
      * the calls a trigger() makes, except to devices whose power the stop may
      * have cut (#1197): with the stop in force those in its scope get none, and
-     * while its status is unknown they come last. Each device gets them once
-     * from the latch's engaging to its clear, however often the status changes.
+     * while its status is unknown they come last. The calls are not made again
+     * until the clear, however often the status changes, but for a device in the
+     * scope when the stop comes in force and goes again while they are made.
      *
      * A latch already held is left as it is, its time and file unchanged, and
      * FAULT is still entered (#547). One held only for another project's stop

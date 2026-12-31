@@ -144,6 +144,17 @@ def test_each_device_gets_its_calls_once_until_the_clear(start: Start) -> None:
     machine.until("the calls of the next stop", lambda: machine.received() == BOTH * 2)
 
 
+def test_a_stop_found_at_startup_makes_calls_once_its_status_changes(start: Start) -> None:
+    """Until then `safety.on_startup` has decided, here `leave`."""
+    machine = start(HOOKS, stop_chain=chain(), mode="IDLE", estop=reading("open", "bool", True))
+    assert (machine.mode(), status(machine)["estop"]["latched"]) == ("FAULT", True)
+    time.sleep(0.5)
+    assert (machine.received(), calls(machine)) == ([], {})
+    shows(machine, quality="UNKNOWN")
+    ended(machine)
+    assert (machine.received(), machine.received("rig")) == (BOTH, BOTH[:1])
+
+
 def test_a_press_takes_over_and_makes_every_call(start: Start) -> None:
     hooks = {"after_transition": hook(RIG_PUMP, HEATER, PUMP)}
     machine = begin(start, hooks=hooks)

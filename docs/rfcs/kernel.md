@@ -238,7 +238,8 @@ The kernel starts no thread. The host runs five things:
   a slow disk cannot hide a stop (#910). At shutdown the host finishes them;
 - the calls of an observed stop, apart from the stop-chain check, so a provider
   that does not answer cannot hide the next change (#1197). At shutdown the host
-  finishes those to devices that the stop does not cut off.
+  finishes those to devices that the stop does not cut off, as far as their
+  providers still run.
 
 A host with one thread cannot keep them apart. For it, a polling pass can be run
 one exchange at a time, with the stop-chain check between them. That adds up to

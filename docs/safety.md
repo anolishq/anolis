@@ -578,33 +578,56 @@ the same in both cases, so check the outputs.
 
 ### A stop that the runtime observes
 
-When the hardware emergency stop is in force, or the runtime cannot read whether it is
-(`safety.stop_chain`), the runtime does what a press does, for the devices that may still
-have power (#1197). The latch holds and `FAULT` is entered at once. Then the calls of
+When the hardware emergency stop comes in force, or the runtime can no longer read whether
+it is (`safety.stop_chain`), the runtime does what a press does, for the devices that may
+still have power (#1197). The latch holds and `FAULT` is entered at once. Then the calls of
 a press follow, in the same order: the safe state's, and on an automation machine those of
 the `-> FAULT` hooks. What differs:
 
 - **With the stop in force, the devices in `safety.stop_chain.devices` get no calls.** The
   stop makes them safe, and a call to a board without power costs a `timeout_ms`.
 - **With the status `unknown`, every device gets its calls, those in `devices` last.** A
-  signal that is lost does not say that the power is off. When the status turns to
-  `in_force` meanwhile, the rest of the devices in `devices` get none. When it goes from
-  `in_force` to `unknown`, they get theirs then.
+  signal that is lost does not say that the power is off. So **when the stop's signal is
+  missing for a second or two, the whole machine stops, and every output that the safe state
+  or a hook turns off goes off**, those in `devices` too. It takes three poll intervals and
+  at least a second, so 1.5 s with the default interval of 500 ms. A provider that hangs for
+  that long once is enough, or one that crashes and restarts.
+- **The status counts when a device's turn comes.** When it turns from `unknown` to
+  `in_force` before, the devices in `devices` that are left get no calls. When the stop is
+  released before, they do get theirs. When it goes from `in_force` to `unknown` later,
+  they get them then.
+- **These calls can switch something on**, as those of a press can: a fan that a
+  `to: FAULT` hook starts now runs after an emergency stop, also when only the signal was
+  lost. A hook for leaving `MANUAL` or `IDLE` without a `to` can leave a pump on. The latch
+  refused both before.
 - **List a device in `devices` only if the stop makes it safe.** One with
-  `expect: reports_estop` gets no calls either, for now, although its controller keeps its
-  power. A device that the stop does not reach, for example a pump on another supply,
-  belongs outside the list.
-- **Each device gets its calls once until the clear**, however often the status changes. A
-  press makes all of them again, to the devices in `devices` too. When it comes before the
-  others are done, it takes over: they end after the call in progress.
+  `expect: reports_estop` gets no calls either while the stop is in force, for now, although
+  its controller keeps its power. A device that the stop does not reach, for example a pump
+  on another supply, belongs outside the list.
+- **A change of the status does not repeat the calls**, until the clear. The one exception
+  is a device in `devices` whose turn comes while the status changes: it can get its calls
+  twice. A press makes all calls again, to the devices in `devices` too. When it comes
+  before the others are done, it takes over: they end after the call in progress.
+- **A call that failed is not tried again.** When the provider is back, press the stop.
 - **Nobody gets a reply.** `estop.background_calls` in `GET /v0/runtime/status` says how
   far they are, which devices were left out and which calls failed. An output that such a
-  call turns off may still be on.
+  call turns off may still be on. The list of failed calls fills in when the devices
+  outside `devices` are done, and again at the end. A press empties it, as its own reply
+  has the result.
 - **A clear waits for them**, as for those of a press.
-- **None are made for a stop that is found at startup.** There
-  [`safety.on_startup`](#outputs-at-startup) decides about the outputs.
-- **A shutdown waits for the calls to the devices outside `devices`**, with about one
-  `timeout_ms` for each provider that does not answer, and drops the others.
+- **A stop that is found at startup makes none until its status changes.** Until then
+  [`safety.on_startup`](#outputs-at-startup) has decided about the outputs. After the
+  first change, from `in_force` to `unknown` for example, the calls are made as above, also
+  with `on_startup: leave`, and also when the latch is still held from before the restart.
+- **A shutdown waits for the calls to the devices outside `devices`** and drops the others.
+  It waits about one `timeout_ms` for each provider that does not answer. One that answers
+  late for every call is not given up, so its times add up. The runtime has no limit of its
+  own for this; systemd ends it after 90 s, unless the unit says otherwise.
+- **That needs providers that still run.** `systemctl stop` sends `SIGTERM` to the
+  providers as well, in the unit as shipped. Those that end at once cannot take the calls,
+  which are then reported as failed, and the outputs are as the providers leave them. The
+  [controller-loss RFC](rfcs/controller-loss.md#the-problem) has what each does, and plans
+  to change the unit. Do not count on a shutdown to turn an output off.
 
 ### A safe state and FAULT hooks
 

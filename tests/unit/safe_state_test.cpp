@@ -2141,6 +2141,56 @@ TEST_F(ObservedStopCallsTest, APressTakesTheRestOver) {
     EXPECT_EQ(report().state, State::TakenOver);
 }
 
+// What a press has done since is in its reply, so the failure is no longer shown.
+TEST_F(ObservedStopCallsTest, APressAfterTheCallsReplacesTheirReport) {
+    fails_for = "relay0";
+    go_on();
+    controller->hold("in force");
+    ASSERT_TRUE(ends_as(State::Done));
+    ASSERT_EQ(report().failed_actions.size(), 1u);
+    fails_for.clear();
+    EXPECT_TRUE(controller->trigger("test").safe_state_achieved);
+    for (int i = 0; i < 2; ++i) {
+        EXPECT_EQ(report().state, State::TakenOver);
+        EXPECT_THAT(report().failed_actions, IsEmpty());
+        EXPECT_THAT(report().skipped_devices, IsEmpty());
+        clear();
+    }
+}
+
+TEST_F(ObservedStopCallsTest, AnOutputThatNothingDrivesIsNotAFailedCall) {
+    safety.safe_state.hooks.clear();
+    safety.safe_state.setpoints = {relay("set_relay_ch1")};
+    controller = make_controller();
+    controller->start_background_calls([](const std::string&) { return false; }, [] { return true; });
+    go_on();
+    controller->hold("in force");
+    ASSERT_TRUE(ends_as(State::Done));
+    EXPECT_EQ(calls(), (Calls{"relay0"}));
+    EXPECT_THAT(report().failed_actions, IsEmpty());
+    EXPECT_GT(controller->capability().uncovered_functions.size(), 0u) << "control: one is not driven";
+}
+
+TEST_F(ObservedStopCallsTest, WithoutAPlanTheNextChangeOfTheStatusTriesAgain) {
+    if (!registry::check::enabled()) {
+        GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY can make the plan throw";
+    }
+    go_on();
+    controller->prepare_plan();
+    const auto declared = safety.safe_state.hooks;
+    safety.safe_state.hooks.pop_back();  // no longer the plan that is kept
+    const auto previous = registry::check::set_difference_handler(
+        [](const char*, const std::string&, const std::string&) { throw std::runtime_error("no plan"); });
+    controller->hold("in force");
+    EXPECT_TRUE(ends_as(State::Dropped));
+    EXPECT_THAT(calls(), IsEmpty());
+    registry::check::set_difference_handler(previous);
+    safety.safe_state.hooks = declared;
+    controller->hold("in force");
+    ASSERT_TRUE(ends_as(State::Done));
+    EXPECT_EQ(calls(), (Calls{"relay0"}));
+}
+
 TEST_F(ObservedStopCallsTest, AStopObservedDuringAPressAddsNoCalls) {
     in_force = false;
     auto stop = press();
@@ -2178,8 +2228,19 @@ TEST_F(ObservedStopCallsTest, AShutdownStillCallsTheDevicesOutsideTheScope) {
     finished.get();
     EXPECT_EQ(calls(), (Calls{"relay0", "motor0"}));
     EXPECT_EQ(report().state, State::Done);
-    controller->hold("after the end");
+}
+
+// Nobody would make them, and a clear would wait for ever.
+TEST_F(ObservedStopCallsTest, AStopObservedAfterTheShutdownLeavesNoCallsDue) {
+    go_on();
+    controller->hold("in force");
+    ASSERT_TRUE(ends_as(State::Done));
+    controller->finish_background_calls();
+    in_force = false;
+    controller->hold("unknown, so the motor would be due");
+    ASSERT_EQ(report().state, State::Done);
     clear();
+    EXPECT_EQ(calls(), (Calls{"relay0"}));
 }
 
 TEST_F(ObservedStopCallsTest, AShutdownDropsTheCallsToTheScope) {
@@ -2303,6 +2364,33 @@ TEST_F(EstopHookOrderTest, AnObservedStopEndsWithTheSafeStateWhereAHookWasSent) 
     EXPECT_EQ(controller->clear(), std::nullopt);
     EXPECT_EQ(got, (std::vector<std::string>{"relay0/set_relay_ch1", "relay0/set_relay_ch2", "relay0/set_relay_ch1"}));
     EXPECT_THAT(controller->capability().background_calls.value().skipped_devices, ElementsAre("sim0/motor0"));
+    controller.reset();
+}
+
+// But not when a press has come: it makes them all itself.
+TEST_F(EstopHookOrderTest, AnObservedStopLeavesTheRepeatToAPress) {
+    safety.safe_state.hooks = {relay("set_relay_ch1")};
+    Prepare({relay("set_relay_ch2")});
+    std::future<control::EstopResult> press;
+    std::promise<void> pressed;
+    fails = [&](const auto& calls) {
+        if (calls.size() == 2) {
+            const auto before = controller->stops();
+            press = std::async(std::launch::async, [this] { return controller->trigger("test"); });
+            while (controller->stops() == before) {
+                std::this_thread::yield();
+            }
+            (void)controller->capability();  // waits until the press has counted itself
+            pressed.set_value();
+        }
+        return false;
+    };
+    controller->start_background_calls([](const std::string&) { return false; }, [] { return true; });
+    controller->hold("in force");
+    pressed.get_future().wait();
+    EXPECT_TRUE(press.get().safe_state_achieved);
+    EXPECT_EQ(got, (std::vector<std::string>{"relay0/set_relay_ch1", "relay0/set_relay_ch2", "relay0/set_relay_ch1",
+                                             "relay0/set_relay_ch2", "relay0/set_relay_ch1"}));
     controller.reset();
 }
 

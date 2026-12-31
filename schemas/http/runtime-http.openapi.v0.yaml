@@ -1091,9 +1091,10 @@ components:
         state:
           type: string
           description: >-
-            "running"; "done"; "taken_over" by a POST /v0/estop, which makes
-            all of the calls and tells of them in its reply; or "dropped",
-            ended early by a shutdown or an internal error. Accept a value you do not know.
+            "running"; "done"; "taken_over", when a POST /v0/estop has come
+            since, which makes all of the calls and has the result in its
+            reply; or "dropped", when not all were made, because of a shutdown
+            or an internal error. Accept a value you do not know.
         started_epoch_ms:
           type: integer
           description: Epoch milliseconds when the first of them was due.
@@ -1101,15 +1102,17 @@ components:
           type: array
           description: >-
             Devices in safety.stop_chain.devices that got no call, as the stop
-            in force cuts them off.
+            in force cuts them off. Filled in at the end; empty when taken over.
           items:
             type: string
         failed_actions:
           type: array
           description: >-
             The calls that did not succeed, of the safe state and of the FAULT
-            hooks. An output that one turns off may still be on. An empty list
-            does not show that the outputs are off.
+            hooks. An output that one turns off may still be on. Filled in when
+            the devices outside safety.stop_chain.devices are done, and at the
+            end; empty when taken over. An empty list does not show that the
+            outputs are off.
           items:
             $ref: '#/components/schemas/EstopAction'
     StartupSafeStateStatus:

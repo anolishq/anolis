@@ -691,7 +691,8 @@ CallOutcome SafeStateController::run_step(const PlanStep &step, bool skip_lost, 
     const std::string &handle = handle_of(step);
     const std::string function = function_of(step);
     return made_or_failed(handle, function, [&]() -> CallOutcome {
-        if (leave_out && leave_out(handle, repeat)) {
+        // One that is not driven was never due a call, so a job does not report it.
+        if (leave_out && (step.kind == PlanStep::Kind::NotDriven || leave_out(handle, repeat))) {
             return {handle, function, false, "left out", FailureCause::Run, false, false, true};
         }
         if (step.kind == PlanStep::Kind::NotDriven) {
@@ -1127,7 +1128,9 @@ void SafeStateController::run_jobs() {
         lock.unlock();
         if (!stop_step("the calls of an observed stop", [&] { run_job(job); })) {
             std::lock_guard<std::mutex> report(mutex_);
-            background_calls_.state = BackgroundCalls::State::Dropped;
+            if (presses_ == 0) {
+                background_calls_.state = BackgroundCalls::State::Dropped;
+            }
         }
         end_turn(false);
         lock.lock();
@@ -1141,8 +1144,7 @@ void SafeStateController::run_job(const Job &job) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (presses_ > 0) {
-            background_calls_.state = State::TakenOver;
-            return;
+            return;  // a press has taken over
         }
         rest_only = reached_ == Reached::OutsideTheScope;
         if (reached_ == Reached::All || (rest_only && in_force_())) {
@@ -1155,12 +1157,17 @@ void SafeStateController::run_job(const Job &job) {
     LOG_WARN("[SafeState] Making the calls of the observed stop");
     bool taken_over = false;
     bool dropped = false;
+    bool no_plan = false;
     std::set<std::string> cut_off;
     const auto report = [&](State state) {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (presses_ > 0) {
+            return State::TakenOver;  // trigger() has said so
+        }
         background_calls_.state = state;
         background_calls_.skipped_devices.assign(cut_off.begin(), cut_off.end());
         background_calls_.failed_actions = failed;
+        return state;
     };
     // The devices outside the scope, and then those in it, whose power may be cut.
     for (const bool scope : {false, true}) {
@@ -1187,6 +1194,7 @@ void SafeStateController::run_job(const Job &job) {
             dropped = dropped || shutting_down;
             return shutting_down;
         });
+        no_plan = no_plan || result.no_plan;
         for (const auto &action : result.actions) {
             if (!action.success && !action.left_out) {
                 failed.push_back(action);
@@ -1198,16 +1206,15 @@ void SafeStateController::run_job(const Job &job) {
         }
         report(State::Running);
     }
-    if (!taken_over) {
+    // Without a plan the next change of the status tries again.
+    if (!taken_over && !no_plan) {
         std::lock_guard<std::mutex> lock(mutex_);
         reached_ = std::max(reached_, cut_off.empty() && !dropped ? Reached::All : Reached::OutsideTheScope);
     }
-    report(taken_over ? State::TakenOver : dropped ? State::Dropped : State::Done);
-    LOG_WARN("[SafeState] The calls of the observed stop have ended: "
-             << background_state_to_string(taken_over ? State::TakenOver
-                                           : dropped  ? State::Dropped
-                                                      : State::Done)
-             << ", " << failed.size() << " failed, " << cut_off.size() << " device(s) without power left out");
+    const auto end = report(dropped || no_plan ? State::Dropped : State::Done);
+    LOG_WARN("[SafeState] The calls of the observed stop have ended: " << background_state_to_string(end) << ", "
+                                                                       << failed.size() << " failed, " << cut_off.size()
+                                                                       << " device(s) without power left out");
 }
 
 EstopResult SafeStateController::trigger(const std::string &reason) {
@@ -1224,6 +1231,11 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     // It makes every call, so an observed stop leaves the rest of its own to it.
     ++presses_;
     reached_ = Reached::All;
+    if (!background_calls_.of.empty()) {
+        background_calls_.state = BackgroundCalls::State::TakenOver;
+        background_calls_.skipped_devices.clear();
+        background_calls_.failed_actions.clear();
+    }
     // In the order they came, so the newest is the last to save the latch.
     const auto turn_no = turns_taken_++;
     if (turns_ended_ != turn_no) {

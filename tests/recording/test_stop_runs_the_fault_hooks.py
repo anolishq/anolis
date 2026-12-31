@@ -155,8 +155,11 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         mode: str = "MANUAL",
         stop_chain: dict[str, Any] | None = None,
         automation: bool = True,
+        estop: dict[str, Any] | None = None,
     ) -> Machine:
         scripts = {name: Script(tmp_path / f"{name}.json") for name in ("rig", "rig2")}
+        if estop is not None:
+            scripts["rig2"].read_as("estop0", estop)
         settings = config(provider, scripts["rig"].path, tmp_path / "rig.jsonl", unique_port, tmp_path / "data")
         first = settings["providers"][0]
         first["timeout_ms"] = int(TIMEOUT_S * 1000)

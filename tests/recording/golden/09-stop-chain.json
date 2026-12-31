@@ -500,16 +500,7 @@
     "device_loss_latched": [],
     "estop": {
      "background_calls": {
-      "failed_actions": [
-       {
-        "cause": "config",
-        "device_handle": "rig/heater0",
-        "error": "cannot zero: no numeric required argument to drive to zero",
-        "function": "service",
-        "may_have_run": false,
-        "success": false
-       }
-      ],
+      "failed_actions": [],
       "of": "observed_stop",
       "skipped_devices": [],
       "started_epoch_ms": "<now>",
@@ -597,16 +588,7 @@
     ],
     "estop": {
      "background_calls": {
-      "failed_actions": [
-       {
-        "cause": "config",
-        "device_handle": "rig/heater0",
-        "error": "cannot zero: no numeric required argument to drive to zero",
-        "function": "service",
-        "may_have_run": false,
-        "success": false
-       }
-      ],
+      "failed_actions": [],
       "of": "observed_stop",
       "skipped_devices": [],
       "started_epoch_ms": "<now>",
