@@ -61,6 +61,12 @@ commit messages only.
   second can therefore have none on the first request, on the first after one it did not answer,
   and when it answers much slower than before. When a provider is given up does not
   change.
+- A large call to a provider that hangs no longer blocks for good (#1232). One with more
+  than about 64 KB of arguments waited without end for the provider to read it. From then
+  on a software stop did not answer, the providers after that one did not get its calls,
+  and the runtime did not shut down. Such a call now fails with a `503` after the
+  provider's `timeout_ms`, with `may_have_run: false`, and the provider is given up at
+  once.
 
 ## [0.21.0] - 2026-12-30
 
