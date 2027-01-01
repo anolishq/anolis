@@ -306,11 +306,9 @@ std::shared_ptr<provider::ProviderHandle> Runtime::make_provider(const provider:
     auto turn = provider_turns_.for_id(config.id);
     // An exchange may take the timeout to write and again to be answered.
     turn->set_exchange_limit(2 * std::chrono::milliseconds(config.timeout_ms));
-    auto provider = std::make_shared<provider::ProviderHandle>(
+    return std::make_shared<provider::ProviderHandle>(
         config.id, config.command, config.args, config.timeout_ms, config.hello_timeout_ms, config.ready_timeout_ms,
         config_.runtime.shutdown_timeout_ms, std::move(turn), config.executor_failures);
-    provider->abandon_health_reports_when(&SignalHandler::is_shutdown_requested);
-    return provider;
 }
 
 std::optional<std::string> Runtime::stalled(std::chrono::milliseconds progress_timeout,
@@ -1572,8 +1570,8 @@ void Runtime::shutdown() {
         health_snapshot_task_->stop();
     }
 
-    // All that ask for the providers' health have ended. A question in progress
-    // ends at the signal to stop (#1234); the providers are still up for it.
+    // All that ask for the providers' health have ended; the providers are
+    // still up for a question in progress.
     health_reports_->stop();
 
     // Stop telemetry sink
@@ -1989,7 +1987,9 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     const HealthRead read = read_health(provider_id);
     (void)preflight_declared_calls(read);
     (void)preflight_min_rates(provider_id, &read);
-    // Its devices' watchdog timeouts may have changed with its config (#831).
+    // Its devices' watchdog timeouts may have changed with its config (#831), so
+    // without a report it has no limit: the one it had was the old process's.
+    poll_gap_limits_.erase(provider_id);
     refresh_poll_gap_limits(read);
 
 #if ANOLIS_ENABLE_AUTOMATION

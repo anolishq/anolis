@@ -157,8 +157,9 @@ private:
      *
      * At startup, in turn, each for up to its timeout. After a restart only
      * `restarted` is asked so: nothing reads it again for these checks until
-     * the next restart. The others are asked together, through HealthReports,
-     * and one that hangs is unreadable after about a second (#1234).
+     * the next restart. The others are asked together, through HealthReports
+     * (#1234): one is unreadable when it is busy with something else for
+     * kGetHealthSessionWait, or has not answered after about a second.
      */
     HealthRead read_health(const std::string &restarted = "") const;
 
@@ -204,7 +205,7 @@ private:
      * @brief Give StateCache each provider's read-gap limit: three quarters of
      *        the shortest command watchdog timeout its devices report (#831).
      *        At startup and after a provider restart. One whose health was not
-     *        read keeps the limit it had (#1234).
+     *        read keeps the limit it had, unless it is the one restarted (#1234).
      */
     void refresh_poll_gap_limits(const HealthRead &read);
 

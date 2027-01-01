@@ -83,15 +83,6 @@ public:
      */
     void abandon_start_when(std::function<bool()> stopping) { stopping_ = std::move(stopping); }
 
-    /**
-     * @brief Have health() with a `max_wait` give up its wait for the reply once `stopping` is true (#1234).
-     *
-     * A provider that hangs then holds up a shutdown for about 50 ms, not for
-     * its timeout. The session stays usable, for the calls a shutdown makes, and
-     * the reply does not count as missed. Set before the handle is shared.
-     */
-    void abandon_health_reports_when(std::function<bool()> stopping) { abandon_health_ = std::move(stopping); }
-
     /** @brief Report whether the process is alive and the ADPP session is healthy. */
     bool is_available() const override {
         return session_healthy_.load(std::memory_order_acquire) && process_.is_running();
@@ -187,8 +178,7 @@ private:
     std::string error_;
     anolis::deviceprovider::v1::Status_Code last_status_code_ = anolis::deviceprovider::v1::Status_Code_CODE_OK;
 
-    std::function<bool()> stopping_;        // abandon_start_when(); empty when nothing ends a start early
-    std::function<bool()> abandon_health_;  // abandon_health_reports_when(); or empty
+    std::function<bool()> stopping_;  // abandon_start_when(); empty when nothing ends a start early
 
     int timeout_ms_;        // ADPP operation timeout
     int hello_timeout_ms_;  // Process liveness check timeout
@@ -277,7 +267,7 @@ private:
     bool exchange_locked(const anolis::deviceprovider::v1::Request &request,
                          anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                          anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
-                         std::string &message, Trace *trace = nullptr, bool may_abandon = false);
+                         std::string &message, Trace *trace = nullptr);
 
     /** @brief start(), with `Hello` and `WaitReady` cut short at `deadline` when given. */
     bool start_impl(std::optional<std::chrono::steady_clock::time_point> deadline, Handshake &handshake);
@@ -305,11 +295,10 @@ private:
      * later wait. A reply to any other request, and a frame that is not whole
      * when the time is up, end the session.
      *
-     * With `starting`, also gives up once `stopping_` is true, and with
-     * `may_abandon` once `abandon_health_` is.
+     * With `starting`, also gives up once `stopping_` is true.
      */
     bool wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id, int timeout_ms,
-                           bool heartbeat, bool starting, bool may_abandon, const std::string &counted_as,
+                           bool heartbeat, bool starting, const std::string &counted_as,
                            anolis::deviceprovider::v1::Status_Code &status, std::string &message, Trace *trace);
 
     /** @brief One exchange had no reply in time: counts it, and ends the session if it was one too many. */

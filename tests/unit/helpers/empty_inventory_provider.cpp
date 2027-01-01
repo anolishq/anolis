@@ -63,8 +63,9 @@
 // with `--undescribed` it lists broken0, whose DescribeDevice fails. With
 // `--fail-health-when <path>`, every GetHealth fails while that file exists.
 // `--no-hint-if <path>` is --stop-chain-no-hint if that file exists when it
-// starts, so a restart can add a hint (#1173). With `--watchdog-ms <n>` the
-// health of sensor0 has watchdog_timeout_ms n (#1234).
+// starts, so a restart can add a hint (#1173). With `--watchdog-from <path>`
+// the health of sensor0 has what that file holds as watchdog_timeout_ms, and no
+// such metric while it is empty or missing (#1234).
 
 #include <array>
 #include <chrono>
@@ -243,7 +244,7 @@ int main(int argc, char **argv) {
     std::string count_health;
     bool undescribed = false;
     std::string fail_health_when;
-    std::string watchdog_ms;
+    std::string watchdog_from;
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--exit-when" && i + 1 < argc) {
             exit_when = argv[i + 1];
@@ -308,8 +309,8 @@ int main(int argc, char **argv) {
             count_health = argv[i + 1];
         } else if (std::string(argv[i]) == "--fail-health-when" && i + 1 < argc) {
             fail_health_when = argv[i + 1];
-        } else if (std::string(argv[i]) == "--watchdog-ms" && i + 1 < argc) {
-            watchdog_ms = argv[i + 1];
+        } else if (std::string(argv[i]) == "--watchdog-from" && i + 1 < argc) {
+            watchdog_from = argv[i + 1];
         } else if (std::string(argv[i]) == "--undescribed") {
             undescribed = true;
         } else if (std::string(argv[i]) == "--slow-health-when" && i + 1 < argc) {
@@ -614,7 +615,8 @@ int main(int argc, char **argv) {
                     device->set_state(adpp::DeviceHealth::STATE_OK);
                 }
             }
-            if (sensor && !watchdog_ms.empty()) {
+            if (const std::string watchdog_ms = sensor && !watchdog_from.empty() ? read_word(watchdog_from) : "";
+                !watchdog_ms.empty()) {
                 auto *sensor_device = health->add_devices();
                 sensor_device->set_device_id("sensor0");
                 sensor_device->set_state(adpp::DeviceHealth::STATE_OK);

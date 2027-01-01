@@ -6,13 +6,17 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <memory>
-#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -290,124 +294,195 @@ std::vector<pid_t> launched(const std::filesystem::path &dir) {
 bool gone(pid_t pid) { return ::kill(pid, 0) == -1 && errno == ESRCH; }
 
 }  // namespace
+#endif
 
-// #1234: other0 is frozen, as a provider that hangs is, and its timeout_ms is
-// 15 s. bread0 crashes twice. A restart asked other0 for its health and waited
-// that long, so the second could not begin. other0 was not read then, so the
-// limit its watchdog had given before the first restart still holds: the time
-// it was frozen is a gap between two reads of sensor0 that is warned about.
-TEST(RuntimeRestartBudgetTest, ARestartDoesNotWaitForAnotherProviderThatHangsNorForgetItsWatchdog) {
-    const auto dir = scratch_dir("anolis-1234-restart");
-    const auto pids = dir / "pids";
-    const auto other_pids = dir / "other-pids";
-    std::filesystem::create_directories(pids);
-    std::filesystem::create_directories(other_pids);
-    const auto trigger = dir / "exit-now";
-    const auto reads = dir / "reads";
-    std::string yaml =
-        config_yaml("{}", "\"--exit-when\", " + quoted(trigger) + ", \"--pid-dir\", " + quoted(pids), 2000, 5000, "");
-    yaml.replace(yaml.find("max_attempts: 1"), 15, "max_attempts: 3");
-    yaml.replace(yaml.find("[50]"), 4, "[50, 50, 50]");
-    yaml.insert(yaml.find("polling:\n"), "  - id: other0\n    command: \"" + std::string(kEmptyInventoryProviderPath) +
-                                             "\"\n    timeout_ms: 15000\n    args: [\"--sensor-unless\", " +
-                                             quoted(dir / "never") + ", \"--watchdog-ms\", \"4000\", \"--pid-dir\", " +
-                                             quoted(other_pids) + ", \"--log-requests\", " + quoted(reads) + "]\n");
-    anolis::runtime::Runtime runtime(load(dir, yaml));
-    std::string error;
-    ASSERT_TRUE(runtime.initialize(error)) << error;
-    ASSERT_EQ(launched(other_pids).size(), 1u);
-    const pid_t other = launched(other_pids).front();
-    const auto first = runtime.get_provider_registry().get_provider("bread0");
+namespace {
 
-    std::optional<std::chrono::steady_clock::time_point> frozen_at;
-    bool crashed_again = false;
-    bool third = false;
-    std::uintmax_t read_before = 0;
-    std::string log;
-    const bool reached = run_until(
-        runtime, dir / "not-yet", std::chrono::seconds(20),
-        [&] {
-            if (!frozen_at) {
-                if (!std::filesystem::exists(reads) || std::filesystem::file_size(reads) < 60) {
-                    return false;  // some good polls first, for the gap to begin at
-                }
-                ::kill(other, SIGSTOP);
-                frozen_at = std::chrono::steady_clock::now();
-                std::ofstream(trigger) << "exit";
+using Limits = std::map<std::string, std::chrono::milliseconds>;
+
+// #1234: bread0 restarts beside other0, which is not restarted when it is down.
+// Each has sensor0, whose watchdog timeout is what `<id>-watchdog` holds, and the
+// limit on the gap between polls is three quarters of it. Each restart of bread0
+// comes with a new timeout for it, so its limit says when the restart has given
+// the limits, all of them at once.
+class RestartHealthTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        dir_ =
+            scratch_dir(std::string("anolis-1234-") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+        std::filesystem::create_directories(dir_ / "other0-pids");
+        set_watchdog("bread0", "1000");
+        set_watchdog("other0", "2000");
+    }
+    void TearDown() override {
+        stop();
+        std::filesystem::remove_all(dir_);
+    }
+
+    void start(int interval_ms = 200, const std::string &more_polling = "", int other_timeout_ms = 30000) {
+        const auto args = [&](const std::string &id) {
+            return "\"--sensor-unless\", " + quoted(dir_ / (id + "-no-sensor")) + ", \"--watchdog-from\", " +
+                   quoted(dir_ / (id + "-watchdog")) + ", \"--exit-when\", " + quoted(dir_ / (id + "-exit")) +
+                   ", \"--fail-health-when\", " + quoted(dir_ / (id + "-fails")) + ", \"--count-health\", " +
+                   quoted(dir_ / (id + "-health"));
+        };
+        std::string yaml = config_yaml("{shutdown_timeout_ms: 500}", args("bread0"), 2000, 5000, "");
+        yaml.replace(yaml.find("max_attempts: 1"), 15, "max_attempts: 3");
+        yaml.replace(yaml.find("[50]"), 4, "[50, 50, 50]");
+        const std::string polling = "polling:\n  interval_ms: 200\n";
+        yaml.replace(yaml.find(polling), polling.size(),
+                     "  - id: other0\n    command: \"" + std::string(kEmptyInventoryProviderPath) +
+                         "\"\n    timeout_ms: " + std::to_string(other_timeout_ms) + "\n    args: [" + args("other0") +
+                         ", \"--pid-dir\", " + quoted(dir_ / "other0-pids") +
+                         "]\npolling:\n  interval_ms: " + std::to_string(interval_ms) + "\n" + more_polling);
+        runtime_ = std::make_unique<anolis::runtime::Runtime>(load(dir_, yaml));
+        std::string error;
+        ASSERT_TRUE(runtime_->initialize(error)) << error;
+        cerr_ = std::cerr.rdbuf(captured_.rdbuf());
+        anolis::runtime::SignalHandler::install();
+        loop_ = std::thread([this] { runtime_->run(); });
+    }
+    // Waits for a restart in progress. Returns the log since start().
+    std::string stop() {
+        if (loop_.joinable()) {
+            std::raise(SIGTERM);
+            loop_.join();
+            runtime_->shutdown();
+            anolis::runtime::SignalHandler::install();
+            std::cerr.rdbuf(cerr_);
+        }
+        return captured_.str();
+    }
+
+    void set_watchdog(const std::string &id, const std::string &ms) const {
+        std::ofstream(dir_ / (id + "-watchdog")) << ms;
+    }
+    void touch(const std::string &name) const { std::ofstream(dir_ / name) << "1"; }
+    Limits limits() const { return runtime_->get_state_cache().poll_gap_limits(); }
+    std::shared_ptr<anolis::provider::Provider> provider(const std::string &id) const {
+        return runtime_->get_provider_registry().get_provider(id);
+    }
+    static bool wait_for(const std::function<bool()> &condition) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!condition()) {
+            if (std::chrono::steady_clock::now() > deadline) {
                 return false;
             }
-            if (!crashed_again) {
-                const auto current = runtime.get_provider_registry().get_provider("bread0");
-                if (current != first && current->is_available()) {
-                    std::ofstream(trigger) << "exit";
-                    crashed_again = true;
-                }
-                return false;
-            }
-            if (!third) {
-                // The third launch: the first restart has ended, and the limits it set are in force.
-                if (launched(pids).size() < 3 ||
-                    std::chrono::steady_clock::now() - *frozen_at < std::chrono::seconds(4)) {
-                    return false;
-                }
-                third = true;
-                read_before = std::filesystem::file_size(reads);
-                ::kill(other, SIGCONT);
-            }
-            return std::filesystem::file_size(reads) > read_before + 20;  // more than one read since
-        },
-        log);
-    ::kill(other, SIGCONT);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return true;
+    }
+    ::testing::AssertionResult restarts_with_watchdog(int ms) {
+        set_watchdog("bread0", std::to_string(ms));
+        touch("bread0-exit");
+        if (wait_for([&] { return limits()["bread0"] == std::chrono::milliseconds(ms * 3 / 4); })) {
+            return ::testing::AssertionSuccess();
+        }
+        return ::testing::AssertionFailure() << "the restart gave no limits within 20 s";
+    }
+    std::ptrdiff_t health_reads(const std::string &id) const {
+        std::ifstream in(dir_ / (id + "-health"));
+        return std::count(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), '\n');
+    }
 
-    EXPECT_TRUE(third) << "the second restart did not begin within 20 s\n" << log;
-    EXPECT_TRUE(reached) << log;
-    EXPECT_NE(log.find("over 3000 ms, three quarters of the shortest command watchdog timeout other0's devices report"),
+    std::filesystem::path dir_;
+    std::unique_ptr<anolis::runtime::Runtime> runtime_;
+    std::thread loop_;
+    std::ostringstream captured_;
+    std::streambuf *cerr_ = nullptr;
+};
+
+TEST_F(RestartHealthTest, AReportThatComesGivesANewLimitOrNone) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    EXPECT_EQ(limits(),
+              (Limits{{"bread0", std::chrono::milliseconds(750)}, {"other0", std::chrono::milliseconds(1500)}}));
+    set_watchdog("other0", "4000");
+    ASSERT_TRUE(restarts_with_watchdog(1200));
+    EXPECT_EQ(limits()["other0"], std::chrono::milliseconds(3000));
+    set_watchdog("other0", "");
+    ASSERT_TRUE(restarts_with_watchdog(1400));
+    EXPECT_EQ(limits(), (Limits{{"bread0", std::chrono::milliseconds(1050)}})) << "other0 has no watchdog now";
+}
+
+TEST_F(RestartHealthTest, AProviderThatIsDownKeepsItsLimit) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    touch("other0-exit");
+    ASSERT_TRUE(wait_for([&] { return !provider("other0")->is_available(); }));
+    ASSERT_TRUE(restarts_with_watchdog(1200));
+    EXPECT_EQ(limits()["other0"], std::chrono::milliseconds(1500));
+}
+
+// The limit it had was for the process that is gone.
+TEST_F(RestartHealthTest, ARestartedProviderWhoseReportFailsHasNoLimit) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    touch("bread0-fails");
+    touch("bread0-exit");
+    EXPECT_TRUE(wait_for([&] { return !limits().contains("bread0"); }));
+    EXPECT_EQ(limits(), (Limits{{"other0", std::chrono::milliseconds(1500)}}));
+}
+
+// The rate's device is one bread0 reports missing. The read that the other
+// checks use says so too.
+TEST_F(RestartHealthTest, ADeclaredRateForAMissingDeviceCostsNoOtherRead) {
+    ASSERT_NO_FATAL_FAILURE(
+        start(200, "  min_rates:\n    - {device_handle: bread0/dcmt0, signal_id: input, min_hz: 5}\n"));
+    const auto before = health_reads("bread0");
+    const auto other_before = health_reads("other0");
+    ASSERT_TRUE(restarts_with_watchdog(1200));
+    const std::string log = stop();
+    EXPECT_EQ(health_reads("bread0"), before + 1);
+    EXPECT_EQ(health_reads("other0"), other_before + 1);
+    EXPECT_NE(log.find("[WARN]  [Runtime] preflight: polling.min_rates: bread0/dcmt0/input is not sampled"),
               std::string::npos)
         << log;
-    std::filesystem::remove_all(dir);
 }
 
-// #1234: and a signal to stop, while a restart or the question it left behind
-// waits for a provider that hangs, does not wait out its timeout_ms of 30 s.
-TEST(RuntimeRestartBudgetTest, AStopDoesNotWaitForTheHealthOfAProviderThatHangs) {
-    const auto dir = scratch_dir("anolis-1234-stop");
-    const auto other_pids = dir / "other-pids";
-    std::filesystem::create_directories(other_pids);
-    const auto trigger = dir / "exit-now";
-    std::string yaml = config_yaml("{shutdown_timeout_ms: 500}", "\"--exit-when\", " + quoted(trigger), 2000, 5000, "");
-    yaml.replace(yaml.find("interval_ms: 200"), 16, "interval_ms: 60000");  // no poll of it while it is frozen
-    yaml.insert(yaml.find("polling:\n"), "  - id: other0\n    command: \"" + std::string(kEmptyInventoryProviderPath) +
-                                             "\"\n    timeout_ms: 30000\n    args: [\"--pid-dir\", " +
-                                             quoted(other_pids) + "]\n");
-    anolis::runtime::Runtime runtime(load(dir, yaml));
-    std::string error;
-    ASSERT_TRUE(runtime.initialize(error)) << error;
-    ASSERT_EQ(launched(other_pids).size(), 1u);
-    const pid_t other = launched(other_pids).front();
-    const auto first = runtime.get_provider_registry().get_provider("bread0");
+#ifndef _WIN32
+// A restart asked other0 in turn and waited up to its timeout_ms of 30 s. It keeps
+// the limit of its last report, which came at a restart and not at startup, over
+// every restart that gets none.
+TEST_F(RestartHealthTest, AProviderThatHangsHoldsUpNoRestartAndKeepsItsLimit) {
+    ASSERT_NO_FATAL_FAILURE(start());
+    set_watchdog("other0", "4000");
+    ASSERT_TRUE(restarts_with_watchdog(1200));
+    ASSERT_EQ(limits()["other0"], std::chrono::milliseconds(3000));
+
+    const pid_t other = launched(dir_ / "other0-pids").front();
     ::kill(other, SIGSTOP);
-
-    std::chrono::steady_clock::time_point stopped;
-    std::string log;
-    const bool restarted = run_until(
-        runtime, trigger, std::chrono::seconds(20),
-        [&] {
-            const auto current = runtime.get_provider_registry().get_provider("bread0");
-            if (current == first || !current->is_available()) {
-                return false;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));  // for other0 to be asked
-            stopped = std::chrono::steady_clock::now();
-            return true;
-        },
-        log);
-    const auto took = std::chrono::steady_clock::now() - stopped;
-
-    EXPECT_TRUE(restarted) << log;
-    EXPECT_LT(took, std::chrono::seconds(15)) << log;
-    EXPECT_TRUE(gone(other)) << log;
-    std::filesystem::remove_all(dir);
+    const bool second = static_cast<bool>(restarts_with_watchdog(1400));
+    const auto after_second = limits()["other0"];
+    const bool third = second && restarts_with_watchdog(1600);
+    const auto after_third = limits()["other0"];
+    ::kill(other, SIGCONT);
+    EXPECT_TRUE(second) << "the restart waited for other0";
+    EXPECT_TRUE(third) << "the next restart waited for other0";
+    EXPECT_EQ(after_second, std::chrono::milliseconds(3000));
+    EXPECT_EQ(after_third, std::chrono::milliseconds(3000));
 }
+
+// A shutdown waits for the question a restart asked a provider that hangs. That
+// is one timeout_ms, where the restart left it two questions to wait for.
+TEST_F(RestartHealthTest, AShutdownDuringARestartWaitsForOneQuestionToAProviderThatHangs) {
+    touch("other0-no-sensor");  // so nothing else is asked of it
+    ASSERT_NO_FATAL_FAILURE(start(200, "", 2000));
+    const auto first = provider("bread0");
+    const pid_t other = launched(dir_ / "other0-pids").front();
+    ::kill(other, SIGSTOP);
+    touch("bread0-exit");
+    const bool restarted = wait_for([&] { return provider("bread0") != first; });
+    const std::string log = stop();
+    EXPECT_TRUE(restarted) << log;
+    EXPECT_TRUE(gone(other)) << log;
+    const std::string timeout = "[other0] Timeout waiting for response";
+    const auto at = log.find(timeout);
+    ASSERT_NE(at, std::string::npos) << "it was not asked\n" << log;
+    EXPECT_EQ(log.find(timeout, at + 1), std::string::npos) << "it was asked again\n" << log;
+}
+#endif
+
+}  // namespace
+
+#ifndef _WIN32
 
 // An explicit timeout_ms smaller than hello_timeout_ms + ready_timeout_ms
 // still bounds the attempt: WaitReady gets what Hello left of the 2 s, so the

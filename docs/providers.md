@@ -48,7 +48,9 @@ Practical consequences:
    comes back up. Restarts run one at a time: a second provider that is down
    waits for the first restart to finish. At its end a restart asks every
    provider for its health. The one it restarted has its `timeout_ms` to
-   answer, the others about a second, or longer for one known to be slow.
+   answer. The others have about a second, or longer for one known to be slow,
+   and one that is busy with another request for 250 ms is not asked. What is
+   not known then is logged as unknown.
 5. Each provider runs in its own process group (a job object on Windows).
    Stopping a provider ends anything it started too, such as a wrapper
    script's worker, and a restart does not start the replacement while any

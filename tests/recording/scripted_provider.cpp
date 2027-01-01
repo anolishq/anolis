@@ -14,16 +14,20 @@
 //             none, "unparsable" and "oversized" send a bad frame, "exit" ends
 //             the provider
 //   health    GetHealthResponse
+//   waits     by "device/function" or "health": how many ms the provider takes
+//             before it answers that; may be left out
 //
 // The log gets one line of JSON per request, without its request id.
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -86,6 +90,14 @@ std::string fault(const json &script, const adpp::Request &request) {
     }
     const auto key = request.call().device_id() + "/" + request.call().function_name();
     return script.at("calls").value(key, json::object()).value("fault", "");
+}
+
+// How long the provider takes before it answers this request.
+std::chrono::milliseconds wait_before(const json &script, const adpp::Request &request) {
+    const std::string key = request.has_call() ? request.call().device_id() + "/" + request.call().function_name()
+                            : request.has_get_health() ? "health"
+                                                       : "";
+    return std::chrono::milliseconds(script.value("waits", json::object()).value(key, 0));
 }
 
 void answer(const json &script, const adpp::Request &request, adpp::Response &response) {
@@ -159,6 +171,7 @@ int main(int argc, char **argv) {
             log_request(args[3], request);
             std::ifstream file(args[1]);
             const json script = json::parse(file);
+            std::this_thread::sleep_for(wait_before(script, request));
             const std::string spoiled = fault(script, request);
             if (spoiled == "exit") {
                 return 0;
