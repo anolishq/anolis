@@ -31,7 +31,8 @@ echo "apt-get $*" >> "${CALLS}"
 calls=$(grep -c '^apt-get' "${CALLS}")
 exec 9> "${STATE}/lock"
 flock -n 9 || { echo "E: Could not get lock" >&2; exit 100; }
-if [[ ${calls} -le ${HANGS} ]]; then
+[[ "$1" != update ]] || sleep "${UPDATE_SECONDS:-0}"
+if [[ ${calls} -le ${HANGS} || ( -n "${HANG_PACKAGES:-}" && "$*" == *--download-only* ) ]]; then
     [[ -z "${IGNORE_TERM:-}" ]] || trap '' TERM
     sleep 60 < /dev/null > /dev/null 2>&1 3>&- 9>&- &
     echo "$$ $!" >> "${STATE}/pids"
@@ -98,6 +99,25 @@ apt-get install -y --no-download ninja-build g++" ]
     [[ "$output" == *"::error::The package download ran over 1 seconds and was stopped, on the second try too"* ]]
     [ "$(grep -c '^apt-get' "${CALLS}")" -eq 2 ]
     [ ! -e "${STATE}/dpkg" ]
+}
+
+@test "a slow update leaves the packages only the rest of its try" {
+    export APT_LIMIT=4 UPDATE_SECONDS=3 HANG_PACKAGES=1
+    SECONDS=0
+    run "${SCRIPT}" jq
+    # Two tries of 4 seconds. With a limit for each command it took 14.
+    [ "${SECONDS}" -lt 12 ]
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"::error::The package download ran over 4 seconds and was stopped, on the second try too"* ]]
+    [ "$(grep -c -- '--download-only' "${CALLS}")" -eq 2 ]
+}
+
+@test "a try with no time left still has a limit" {
+    export APT_LIMIT=0 HANG_PACKAGES=1
+    SECONDS=0
+    run "${SCRIPT}" jq
+    [ "${SECONDS}" -lt 20 ]
+    [ "$status" -eq 1 ]
 }
 
 @test "an apt-get that ignores SIGTERM is killed" {
