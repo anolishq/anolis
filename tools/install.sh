@@ -2039,9 +2039,9 @@ _obs_setup_influx() {
         sleep 2
     done
 
-    # Only a clear yes or no counts (#1241): a fresh influxd can fail this
-    # request after /health answered. Ten tries of at most 5 s, 2 s apart: 68 s
-    # at the most, after at most 103 s for /health above.
+    # Only a clear yes or no counts (#1241): influxd 2.10 answers /health and
+    # /ready before its API, which gives a 503 until then. Ten tries of at most
+    # 5 s, 2 s apart: 68 s at the most, after at most 103 s in the loop above.
     local answer last
     for i in $(seq 1 10); do
         if answer=$(curl -fsS --max-time 5 "${INFLUX_HOST}/api/v2/setup" 2>/dev/null); then

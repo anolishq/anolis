@@ -197,7 +197,11 @@ _is_untouched() {
         [ "$status" -eq 1 ]
         [ "$(_count question)" -eq 10 ]
         [[ "${output}" != *"already set up —"* ]]
-        [[ "${output}" == *"did not say whether it is already set up"* ]]
+        if [[ "${body}" == cut:* ]]; then
+            [[ "${output}" == *"did not say whether it is already set up (last try: curl exit status 18)"* ]]
+        else
+            [[ "${output}" == *"did not say whether it is already set up (last try: an answer that is neither yes nor no)"* ]]
+        fi
         _is_untouched
     done
 }
@@ -221,11 +225,12 @@ _is_untouched() {
 }
 
 @test "1241: without a yes or no the install goes on and says so, and the next one finishes the step" {
+    ARCH=arm64
     hostname() { echo pi-test; }
     PREFIX="${T}/prefix"
     _answers exit:22
-    phase_observability >"${T}/first" 2>&1
-    phase_summary >>"${T}/first" 2>&1
+    # With set -u, as the script runs: the summary reads what this run never set.
+    (set -u; phase_observability; phase_summary) >"${T}/first" 2>&1 || { cat "${T}/first"; return 1; }
     cat "${T}/first"
     _is_untouched
     [ "$(_count "provision grafana")" -eq 0 ]
