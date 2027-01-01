@@ -77,6 +77,7 @@ WITH_OBSERVABILITY=0
 GRAFANA_NETWORK=0
 _OBS_GRAFANA_WAS_NETWORK=0
 _OBS_GRAFANA_BIND_APPLIED=0
+_OBS_INFLUX_READY=0
 _OBS_GRAFANA_PW_UNKNOWN=0
 NO_START=0
 UNINSTALL=0
@@ -2033,14 +2034,32 @@ _obs_write_cli_config() {
 _obs_setup_influx() {
     local i
     for i in $(seq 1 15); do
-        curl -fsS "${INFLUX_HOST}/health" &>/dev/null && break
+        curl -fsS --max-time 5 "${INFLUX_HOST}/health" &>/dev/null && break
         [[ ${i} -eq 15 ]] && { log_warn "observability: influxdb did not come up on ${INFLUX_HOST}"; return 1; }
         sleep 2
     done
 
-    local setup_allowed
-    setup_allowed=$(curl -fsS "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -o '"allowed": *[a-z]*' | grep -o 'true\|false' || true)
-    if [[ "${setup_allowed}" != "true" ]]; then
+    # Only a clear yes or no counts (#1241): a fresh influxd can fail this
+    # request after /health answered. Ten tries of at most 5 s, 2 s apart: 68 s
+    # at the most, after at most 103 s for /health above.
+    local answer last
+    for i in $(seq 1 10); do
+        if answer=$(curl -fsS --max-time 5 "${INFLUX_HOST}/api/v2/setup" 2>/dev/null); then
+            answer="${answer//[[:space:]]/}"
+            [[ "${answer}" == '{"allowed":true}' || "${answer}" == '{"allowed":false}' ]] && break
+            last="an answer that is neither yes nor no"
+        else
+            last="curl exit status $?"
+        fi
+        if [[ ${i} -eq 10 ]]; then
+            log_warn "observability: influxdb did not say whether it is already set up (last try: ${last}) — nothing was changed in it, and Grafana was not provisioned in this run"
+            log_info "  See why: sudo systemctl status influxdb; sudo journalctl -u influxdb --no-pager -n 50"
+            log_info "  Once influxdb answers, run this install again with --with-observability to finish this step."
+            return 1
+        fi
+        sleep 2
+    done
+    if [[ "${answer}" == '{"allowed":false}' ]]; then
         log_skip "observability: influxdb already set up — bucket/tokens left alone"
         _obs_reuse_credentials
         return
@@ -2369,6 +2388,7 @@ phase_observability() {
     { systemctl enable influxdb && systemctl restart influxdb; } 2>/dev/null \
         || { log_warn "observability: failed to start influxdb"; return 0; }
     _obs_setup_influx || return 0
+    _OBS_INFLUX_READY=1
     _obs_provision_grafana || { log_warn "observability: grafana provisioning failed — grafana-server NOT enabled/started"; return 0; }
     # Restart, not `enable --now`: a running grafana-server keeps the drop-in,
     # env file and datasource it read at start, and starting it is a no-op.
@@ -3401,7 +3421,9 @@ phase_summary() {
             [[ "${tunnel_host}" == "localhost" ]] && tunnel_host="<host>"
             log_info "  from another machine: ssh -L 3000:127.0.0.1:3000 ${SUDO_USER:-<user>}@${tunnel_host}, then http://localhost:3000"
         fi
-        log_info "InfluxDB:  ${INFLUX_HOST} (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
+        if [[ ${_OBS_INFLUX_READY} -eq 1 ]]; then
+            log_info "InfluxDB:  ${INFLUX_HOST} (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
+        fi
     fi
 
     if [[ "${ARCH}" != "x86_64" ]]; then
