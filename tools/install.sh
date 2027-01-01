@@ -2087,10 +2087,11 @@ _obs_setup_influx() {
     # setup on a cold data dir (first boot), so the call can transiently fail
     # even though the health-gate above passed. Retry with a short backoff;
     # capture output so a genuine failure is diagnosable rather than masked.
-    # Ten rounds of at most 30 s, 5 s and a 2 s pause: 370 s at the most.
+    # The setup request has no limit: InfluxDB can carry out one that was cut
+    # off, and the admin token, which is only in memory here, would be lost.
     local setup_out setup_ok=0
     for i in $(seq 1 10); do
-        setup_out=$(curl -sS --fail-with-body --max-time 30 -H 'Content-Type: application/json' --data-binary @- \
+        setup_out=$(curl -sS --fail-with-body -H 'Content-Type: application/json' --data-binary @- \
             "${INFLUX_HOST}/api/v2/setup" 2>&1 \
             <<< "{\"username\":\"admin\",\"password\":\"${admin_pw}\",\"token\":\"${admin_token}\",\"org\":\"anolis\",\"bucket\":\"anolis\",\"retentionPeriodSeconds\":${retention}}") \
             && { setup_ok=1; break; }

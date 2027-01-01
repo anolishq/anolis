@@ -67,10 +67,10 @@ commit messages only.
   up to ten times, for at most 68 s, and only a clear yes or no counts. Without one it
   says so and changes nothing in InfluxDB. The install still goes on and exits 0, and
   running it again with the flag once InfluxDB answers finishes the step. Each request
-  of the `/health` check after InfluxDB's start now has a limit of 5 s, 103 s in all. The
-  setup request has one of 30 s, and its up to ten tries end after 370 s at the latest.
-  One of these requests that hung held up the install for good. The summary has its
-  `InfluxDB:` line, with the org and bucket, only when the install got that far.
+  of the `/health` check after InfluxDB's start now has a limit of 5 s, 103 s in all. One
+  that hung held up the install for good. So did the check that follows a failed setup
+  request, which has the same limit now. The summary has its `InfluxDB:` line, with the
+  org and bucket, only when the install got that far.
 
 ## [0.21.0] - 2026-12-30
 

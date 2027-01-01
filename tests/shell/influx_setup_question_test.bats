@@ -9,7 +9,8 @@
 #   exit:N  curl fails with status N, as -f does with 22 on an HTTP error
 #   cut:B   curl prints the body B and fails, as when the connection breaks
 #   hang    InfluxDB accepts the request and never answers
-# SETUP=hang does the same to the setup request. BODIES has what each one sent.
+# The first SETUP_FAILS setup requests end with a closed connection (status 52).
+# BODIES has what each one sent.
 # WAITED adds up the seconds the run would have spent in hangs and sleeps.
 
 INSTALL_SH="${BATS_TEST_DIRNAME}/../../tools/install.sh"
@@ -35,7 +36,7 @@ setup() {
     [[ "${TELEMETRY_ENV_FILE}" == "${ETC}/telemetry-export.env" ]]
     [[ "${INFLUX_CLI_CONFIG}" == "${T}/"* && "${INFLUX_DROPIN_DIR}" == "${T}/"* && "${GRAFANA_DB}" == "${T}/"* ]]
 
-    export CALLS="${T}/calls.log" ANSWERS="${T}/answers" WAITED="${T}/waited" BODIES="${T}/bodies" HEALTH=ok SETUP=ok
+    export CALLS="${T}/calls.log" ANSWERS="${T}/answers" WAITED="${T}/waited" BODIES="${T}/bodies" HEALTH=ok SETUP_FAILS=0
     : >"${CALLS}"
     : >"${WAITED}"
     cat >"${T}/bin/curl" <<'STUB'
@@ -50,7 +51,8 @@ hang() {
 }
 case "$*" in
     */health) echo health >>"${CALLS}"; [[ "${HEALTH}" == hang ]] && hang "$@"; exit 0 ;;
-    *@-*/api/v2/setup*) cat >>"${BODIES}"; echo setup >>"${CALLS}"; [[ "${SETUP}" == hang ]] && hang "$@"; exit 0 ;;
+    *@-*/api/v2/setup*) cat >>"${BODIES}"; echo setup >>"${CALLS}"
+        [[ "$(grep -cx setup "${CALLS}")" -gt "${SETUP_FAILS}" ]] || exit 52 ;;
     */api/v2/setup)
         echo question >>"${CALLS}"
         answer="$(head -n 1 "${ANSWERS}")"
@@ -263,8 +265,8 @@ _is_untouched() {
     grep -qx 'INFLUX_TOKEN=r' "${GRAFANA_ENV_FILE}"
 }
 
-@test "1241: a setup that timed out but was carried out counts, with the token it sent" {
-    SETUP=hang
+@test "1241: a setup that failed but was carried out counts, with the token it sent" {
+    SETUP_FAILS=2
     # Yes; then after the first setup request no answer, and after the second a no.
     _answers "${YES}" hang "${NO}"
     run _obs_setup_influx
@@ -280,15 +282,25 @@ _is_untouched() {
     grep -qx 'INFLUXDB_TOKEN=fake-minted-write' "${RUNTIME_ENV_FILE}"
 }
 
-@test "1241: the setup ends, also when it and every check after it hang" {
-    SETUP=hang
+@test "1241: a setup that failed and can still be made is made again" {
+    SETUP_FAILS=1
+    _answers "${YES}"
+    run _obs_setup_influx
+    [ "$status" -eq 0 ]
+    [ "$(_count setup)" -eq 2 ]
+    [ "$(_count question)" -eq 2 ]
+    grep -qx 'INFLUXDB_TOKEN=fake-minted-write' "${RUNTIME_ENV_FILE}"
+}
+
+@test "1241: a check after a failed setup that hangs does not hold up the install" {
+    SETUP_FAILS=10
     _answers "${YES}" hang
     run _obs_setup_influx
     [ "$status" -eq 1 ]
     [[ "${output}" == *"influxdb setup failed after retries"* ]]
     [ "$(_count setup)" -eq 10 ]
     if grep forever "${WAITED}"; then return 1; fi
-    [ "$(awk '{ s += $1 } END { print s }' "${WAITED}")" -eq 370 ]
+    [ "$(awk '{ s += $1 } END { print s }' "${WAITED}")" -eq 70 ]
     [ ! -e "${INFLUX_CLI_CONFIG}" ]
 }
 
