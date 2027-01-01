@@ -9,6 +9,7 @@
 #   exit:N  curl fails with status N, as -f does with 22 on an HTTP error
 #   cut:B   curl prints the body B and fails, as when the connection breaks
 #   hang    InfluxDB accepts the request and never answers
+# SETUP=hang does the same to the setup request. BODIES has what each one sent.
 # WAITED adds up the seconds the run would have spent in hangs and sleeps.
 
 INSTALL_SH="${BATS_TEST_DIRNAME}/../../tools/install.sh"
@@ -34,7 +35,7 @@ setup() {
     [[ "${TELEMETRY_ENV_FILE}" == "${ETC}/telemetry-export.env" ]]
     [[ "${INFLUX_CLI_CONFIG}" == "${T}/"* && "${INFLUX_DROPIN_DIR}" == "${T}/"* && "${GRAFANA_DB}" == "${T}/"* ]]
 
-    export CALLS="${T}/calls.log" ANSWERS="${T}/answers" WAITED="${T}/waited" HEALTH=ok
+    export CALLS="${T}/calls.log" ANSWERS="${T}/answers" WAITED="${T}/waited" BODIES="${T}/bodies" HEALTH=ok SETUP=ok
     : >"${CALLS}"
     : >"${WAITED}"
     cat >"${T}/bin/curl" <<'STUB'
@@ -49,7 +50,7 @@ hang() {
 }
 case "$*" in
     */health) echo health >>"${CALLS}"; [[ "${HEALTH}" == hang ]] && hang "$@"; exit 0 ;;
-    *@-*/api/v2/setup*) cat >/dev/null; echo setup >>"${CALLS}"; exit 0 ;;
+    *@-*/api/v2/setup*) cat >>"${BODIES}"; echo setup >>"${CALLS}"; [[ "${SETUP}" == hang ]] && hang "$@"; exit 0 ;;
     */api/v2/setup)
         echo question >>"${CALLS}"
         answer="$(head -n 1 "${ANSWERS}")"
@@ -260,4 +261,46 @@ _is_untouched() {
     [ "$(_count setup)" -eq 0 ]
     grep -qx 'INFLUXDB_TOKEN=w' "${RUNTIME_ENV_FILE}"
     grep -qx 'INFLUX_TOKEN=r' "${GRAFANA_ENV_FILE}"
+}
+
+@test "1241: a setup that timed out but was carried out counts, with the token it sent" {
+    SETUP=hang
+    # Yes; then after the first setup request no answer, and after the second a no.
+    _answers "${YES}" hang "${NO}"
+    run _obs_setup_influx
+    echo "${output}"
+    [ "$status" -eq 0 ]
+    [[ "${output}" != *"already set up"* ]]
+    [ "$(_count setup)" -eq 2 ]
+    local token
+    token="$(sed -n 's/^INFLUXDB_ADMIN_TOKEN=//p' "${OBSERVABILITY_ENV_FILE}")"
+    [ "${#token}" -ge 8 ]
+    [ "$(grep -cF "\"token\":\"${token}\"" "${BODIES}")" -eq 2 ]
+    grep -qF "token = \"${token}\"" "${INFLUX_CLI_CONFIG}"
+    grep -qx 'INFLUXDB_TOKEN=fake-minted-write' "${RUNTIME_ENV_FILE}"
+}
+
+@test "1241: the setup ends, also when it and every check after it hang" {
+    SETUP=hang
+    _answers "${YES}" hang
+    run _obs_setup_influx
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"influxdb setup failed after retries"* ]]
+    [ "$(_count setup)" -eq 10 ]
+    if grep forever "${WAITED}"; then return 1; fi
+    [ "$(awk '{ s += $1 } END { print s }' "${WAITED}")" -eq 370 ]
+    [ ! -e "${INFLUX_CLI_CONFIG}" ]
+}
+
+@test "1241: the summary has the InfluxDB line when only Grafana failed" {
+    ARCH=arm64
+    hostname() { echo pi-test; }
+    PREFIX="${T}/prefix"
+    _obs_provision_grafana() { return 1; }
+    _answers "${YES}"
+    (set -u; phase_observability; phase_summary) >"${T}/out" 2>&1 || { cat "${T}/out"; return 1; }
+    cat "${T}/out"
+    grep -qF "grafana provisioning failed" "${T}/out"
+    grep -qF "the observability step did not finish" "${T}/out"
+    grep -qF "InfluxDB:  ${INFLUX_HOST} (org anolis, bucket anolis" "${T}/out"
 }
