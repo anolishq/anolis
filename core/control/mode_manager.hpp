@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
+#include "control/authority.hpp"
 #include "control/i_actuation_latch.hpp"
+#include "control/runtime_mode.hpp"
 
 namespace anolis {
 
@@ -18,35 +20,6 @@ enum class FailureCause;  // safe_state.hpp
 }
 
 namespace automation {
-
-/**
- * Runtime operating modes for automation layer.
- *
- * State transitions:
- * - MANUAL <-> AUTO (normal operation)
- * - MANUAL <-> IDLE (operator signaling standby)
- * - Any -> FAULT (error condition)
- * - FAULT -> MANUAL (manual recovery)
- * - FAULT -X-> AUTO (must recover through MANUAL first)
- */
-enum class RuntimeMode {
-    MANUAL,  // BT stopped, manual calls allowed
-    AUTO,    // BT running, manual calls gated by policy
-    IDLE,    // BT stopped, control calls blocked (default, safe startup)
-    FAULT    // BT stopped due to error, manual calls allowed for recovery
-};
-
-/**
- * Convert RuntimeMode enum to string.
- */
-const char* mode_to_string(RuntimeMode mode);
-
-/**
- * Parse string to RuntimeMode enum.
- * Returns std::nullopt if string is invalid.
- * Valid values: "MANUAL", "AUTO", "IDLE", "FAULT"
- */
-std::optional<RuntimeMode> string_to_mode(const std::string& str);
 
 /** Whether a hook's `from` or `to` matches `mode`: it names it, or is empty or "*". */
 bool mode_filter_matches(const std::string& filter, RuntimeMode mode);
@@ -137,6 +110,9 @@ public:
         FaultEntries entries;
     };
     FaultReading fault_reading() const;
+
+    /** The mode manager's part of authority, in one reading (#1208). */
+    control::ModeReading authority_reading() const;
 
     /**
      * Check if currently in IDLE mode (thread-safe).
@@ -284,6 +260,9 @@ private:
      */
     bool is_valid_transition(RuntimeMode from, RuntimeMode to) const;
 
+    // authority_reading, with mutex_ held.
+    control::ModeReading authority_reading_locked() const;
+
     mutable std::mutex mutex_;
     RuntimeMode current_mode_;
     FaultEntries fault_entries_;
@@ -297,6 +276,9 @@ private:
     int leave_auto_after_callbacks_running_ = 0;
     // FAULT requests made so far, a no-op one in FAULT included (#774).
     std::uint64_t fault_requests_ = 0;
+    // Changes to the mode and to the three counts of transitions in progress,
+    // for control::ModeReading::changes.
+    std::uint64_t changes_ = 0;
     std::vector<BeforeModeChangeCallback> before_callbacks_;
     std::vector<CommitGuard> commit_guards_;
     std::vector<ModeChangeCallback> commit_listeners_;

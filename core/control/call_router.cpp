@@ -10,7 +10,6 @@
 #include "call_router.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <format>
 #include <limits>
@@ -22,6 +21,7 @@
 #include "control/mode_manager.hpp"
 #include "logging/logger.hpp"
 #include "provider/value_codec.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "state/i_device_loss_latch.hpp"
 
 namespace anolis {
@@ -64,6 +64,28 @@ std::string format_value(const values::Value& value) {
         value);
 }
 
+// Who is asking, from the flags its caller sets, for the check build's
+// comparison (#1208). A re-assert sets the startup safe state's flags.
+Caller caller_of(const CallRequest& request) {
+    using Kind = Caller::Kind;
+    if (request.safe_state) {
+        return {request.stop ? Kind::Stop : Kind::StartupSafeState, std::nullopt, false};
+    }
+    if (request.is_behavior_tree) {
+        return {Kind::Tree, std::nullopt, false};
+    }
+    if (!request.is_automated) {
+        return {Kind::Operator, std::nullopt, false};
+    }
+    if (request.fault_entry_hook) {
+        return {Kind::HookEnteringFault, std::nullopt, !request.sent_in_any_mode};
+    }
+    if (request.makes_safe) {
+        return {Kind::HookMakingSafe, std::nullopt, false};
+    }
+    return {Kind::HookTowardActuation, request.fault_requests_at_transition, false};
+}
+
 }  // namespace
 
 void CallRouter::log_call_record(const CallRequest& request, const std::string& function_name,
@@ -102,6 +124,33 @@ bool CallRouter::is_stale(const StopMark& mark) const {
 }
 
 void CallRouter::set_device_loss_latch(const state::IDeviceLossLatch* latch) { device_loss_latch_ = latch; }
+
+Authority CallRouter::read_authority() const {
+    Authority authority;
+    if (actuation_latch_ != nullptr) {
+        authority.stop = read_stop(*actuation_latch_);
+    }
+    if (mode_manager_ != nullptr) {
+        authority.mode = mode_manager_->authority_reading();
+    }
+    if (device_loss_latch_ != nullptr) {
+        authority.lost_devices = device_loss_latch_->latched();
+    }
+    return authority;
+}
+
+void CallRouter::compare_with_unit(const char* kind, const Authority& before, const std::optional<Refusal>& unit,
+                                   bool refused, const CallResult& result) const {
+    // Only a device re-armed and lost again between the two readings reads the
+    // same: a change into AUTO, its re-arm and a loss within one check.
+    if (read_authority() != before) {
+        return;
+    }
+    const std::optional<Refusal> own =
+        refused ? std::optional<Refusal>(Refusal{result.error_message, result.status_code, result.automation_stopped})
+                : std::nullopt;
+    registry::check::compare(kind, describe(own), describe(unit));
+}
 
 bool CallRouter::automation_stopped_refuses(const CallRequest& request, CallResult& result) const {
     if (request.safe_state || !request.is_behavior_tree || mode_manager_ == nullptr ||
@@ -146,19 +195,7 @@ bool CallRouter::mode_gates_refuse(const CallRequest& request, CallResult& resul
 }
 
 std::optional<std::string> CallRouter::modes_excluding(const registry::FunctionSpec& spec, const std::string& mode) {
-    if (spec.allowed_modes.empty() ||
-        std::any_of(spec.allowed_modes.begin(), spec.allowed_modes.end(), [&mode](std::string declared) {
-            std::transform(declared.begin(), declared.end(), declared.begin(),
-                           [](unsigned char c) { return std::toupper(c); });
-            return declared == mode;
-        })) {
-        return std::nullopt;
-    }
-    std::string modes;
-    for (const auto& declared : spec.allowed_modes) {
-        modes += (modes.empty() ? "" : ", ") + declared;
-    }
-    return modes;
+    return control::modes_excluding(spec.allowed_modes, mode);
 }
 
 bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry::FunctionSpec& spec,
@@ -182,50 +219,61 @@ bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry
 bool CallRouter::refused_since_admitted(const CallRequest& request, const registry::FunctionSpec& spec,
                                         const std::string& resolved_function_name, const StopMark& asked,
                                         CallResult& result) const {
-    // An e-stop could have engaged (and its ladder run to completion for this
-    // provider) while this call waited; without this check an actuating call
-    // would land after the safe state was applied. Safe-state calls are exempt.
-    // The tree is not charged a failed call here or for a stale one below, as
-    // neither says anything about the device, and the stop ends AUTO (#1195).
-    if (latch_holds(request, spec)) {
-        result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
-        result.status_code = values::Status::FailedPrecondition;
-        result.automation_stopped = request.is_behavior_tree;
-        LOG_WARN("[CallRouter] " << result.error_message);
-        return true;
-    }
+    const std::optional<Authority> before =
+        registry::check::enabled() ? std::optional<Authority>(read_authority()) : std::nullopt;
+    const bool refused = [&] {
+        // An e-stop could have engaged (and its ladder run to completion for this
+        // provider) while this call waited; without this check an actuating call
+        // would land after the safe state was applied. Safe-state calls are exempt.
+        // The tree is not charged a failed call here or for a stale one below, as
+        // neither says anything about the device, and the stop ends AUTO (#1195).
+        if (latch_holds(request, spec)) {
+            result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
+            result.status_code = values::Status::FailedPrecondition;
+            result.automation_stopped = request.is_behavior_tree;
+            LOG_WARN("[CallRouter] " << result.error_message);
+            return true;
+        }
 
-    // Or it has been cleared again (#1196), see StopMark. Asked after the latch:
-    // a stop that comes and is cleared between the two shows here.
-    if (!request.safe_state && !request.makes_safe && registry::is_actuating(spec) && is_stale(asked)) {
-        result.error_message = "Refused: this call is from before a stop, or from while it held; it was not sent";
-        result.status_code = values::Status::FailedPrecondition;
-        result.automation_stopped = request.is_behavior_tree;
-        LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
-        return true;
-    }
+        // Or it has been cleared again (#1196), see StopMark. Asked after the latch:
+        // a stop that comes and is cleared between the two shows here.
+        if (!request.safe_state && !request.makes_safe && registry::is_actuating(spec) && is_stale(asked)) {
+            result.error_message = "Refused: this call is from before a stop, or from while it held; it was not sent";
+            result.status_code = values::Status::FailedPrecondition;
+            result.automation_stopped = request.is_behavior_tree;
+            LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
+            return true;
+        }
 
-    // The mode may have changed (#762). Automation is refused from the moment a
-    // transition out of AUTO starts, while the mode still reads AUTO, so a tree
-    // command cannot land after a before-hook made the output safe. Safe-state
-    // calls are exempt so the ladder can always run.
-    if (automation_stopped_refuses(request, result) || mode_gates_refuse(request, result) ||
-        allowed_modes_refuse(request, spec, resolved_function_name, result)) {
-        return true;
-    }
+        // The mode may have changed (#762). Automation is refused from the moment a
+        // transition out of AUTO starts, while the mode still reads AUTO, so a tree
+        // command cannot land after a before-hook made the output safe. Safe-state
+        // calls are exempt so the ladder can always run.
+        if (automation_stopped_refuses(request, result) || mode_gates_refuse(request, result) ||
+            allowed_modes_refuse(request, spec, resolved_function_name, result)) {
+            return true;
+        }
 
-    // The device could have gone unreachable, and the tree's command would land
-    // on a device nobody has re-armed.
-    if (!request.safe_state && request.is_behavior_tree && device_loss_latch_ != nullptr &&
-        device_loss_latch_->is_latched(request.device_handle) && registry::is_actuating(spec)) {
-        result.error_message =
-            "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
-            "automation";
-        result.status_code = values::Status::FailedPrecondition;
-        LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
-        return true;
+        // The device could have gone unreachable, and the tree's command would land
+        // on a device nobody has re-armed.
+        if (!request.safe_state && request.is_behavior_tree && device_loss_latch_ != nullptr &&
+            device_loss_latch_->is_latched(request.device_handle) && registry::is_actuating(spec)) {
+            result.error_message =
+                "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
+                "automation";
+            result.status_code = values::Status::FailedPrecondition;
+            LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
+            return true;
+        }
+        return false;
+    }();
+    if (before) {
+        compare_with_unit("admit_since", *before,
+                          admit_since(*before, caller_of(request), spec, resolved_function_name, request.device_handle,
+                                      asked, manual_gating_policy_ == "BLOCK"),
+                          refused, result);
     }
-    return false;
+    return refused;
 }
 
 CallResult CallRouter::execute_call(const CallRequest& request, registry::ProviderRegistry& provider_registry) {
@@ -239,7 +287,15 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // validation-only path useful for static checks while reserving runtime
     // mode/provider availability enforcement for real execution. Asked first, so
     // a tree call refused because AUTO ended is always classified as that (#762).
-    if (automation_stopped_refuses(request, result) || mode_gates_refuse(request, result)) {
+    const std::optional<Authority> before_mode =
+        registry::check::enabled() ? std::optional<Authority>(read_authority()) : std::nullopt;
+    const bool refused_by_mode = automation_stopped_refuses(request, result) || mode_gates_refuse(request, result);
+    if (before_mode) {
+        compare_with_unit("admit_mode", *before_mode,
+                          admit_mode(*before_mode, caller_of(request), manual_gating_policy_ == "BLOCK"),
+                          refused_by_mode, result);
+    }
+    if (refused_by_mode) {
         return result;
     }
 
@@ -308,39 +364,53 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // mode manager and the runtime is under manual control, so the call is judged
     // as MANUAL. AUTO may have ended since the first gate; that is not a refusal
     // of this function (#762).
-    if (automation_stopped_refuses(request, result) ||
-        allowed_modes_refuse(request, *func_spec, resolved_function_name, result)) {
-        return result;
-    }
+    const std::optional<Authority> before_function =
+        registry::check::enabled() ? std::optional<Authority>(read_authority()) : std::nullopt;
+    const bool refused_by_function = [&] {
+        if (automation_stopped_refuses(request, result) ||
+            allowed_modes_refuse(request, *func_spec, resolved_function_name, result)) {
+            return true;
+        }
 
-    // Refuse actuating calls while the e-stop latch is engaged. Fail closed:
-    // only a function declared READ passes (registry::is_actuating), so CONFIG
-    // and unclassified functions are refused too. Safe-state actions are
-    // unaffected.
-    if (latch_holds(request, *func_spec)) {
-        result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
-        result.status_code = values::Status::FailedPrecondition;
-        result.automation_stopped = request.is_behavior_tree;
-        LOG_WARN("[CallRouter] " << result.error_message);
-        return result;
-    }
+        // Refuse actuating calls while the e-stop latch is engaged. Fail closed:
+        // only a function declared READ passes (registry::is_actuating), so CONFIG
+        // and unclassified functions are refused too. Safe-state actions are
+        // unaffected.
+        if (latch_holds(request, *func_spec)) {
+            result.error_message = "Actuation latched by e-stop (POST /v0/estop/clear to release)";
+            result.status_code = values::Status::FailedPrecondition;
+            result.automation_stopped = request.is_behavior_tree;
+            LOG_WARN("[CallRouter] " << result.error_message);
+            return true;
+        }
 
-    // Refuse behaviour-tree calls to a device that went unreachable and has not
-    // been re-armed (#285). Without this, a device that loses power and returns
-    // is re-commanded by the tree's keepalive -- measured at ~1.4 s after power
-    // returned on the reference rig -- which is the machine restarting because
-    // power came back rather than because anyone decided it should.
-    //
-    // Scoped to `is_behavior_tree`, NOT `is_automated`: mode-transition hooks
-    // set the latter too, and refusing them vetoes the very MANUAL -> AUTO
-    // transition that clears this latch.
-    if (!request.safe_state && request.is_behavior_tree && device_loss_latch_ != nullptr &&
-        device_loss_latch_->is_latched(request.device_handle) && registry::is_actuating(*func_spec)) {
-        result.error_message =
-            "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
-            "automation";
-        result.status_code = values::Status::FailedPrecondition;
-        LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
+        // Refuse behaviour-tree calls to a device that went unreachable and has not
+        // been re-armed (#285). Without this, a device that loses power and returns
+        // is re-commanded by the tree's keepalive -- measured at ~1.4 s after power
+        // returned on the reference rig -- which is the machine restarting because
+        // power came back rather than because anyone decided it should.
+        //
+        // Scoped to `is_behavior_tree`, NOT `is_automated`: mode-transition hooks
+        // set the latter too, and refusing them vetoes the very MANUAL -> AUTO
+        // transition that clears this latch.
+        if (!request.safe_state && request.is_behavior_tree && device_loss_latch_ != nullptr &&
+            device_loss_latch_->is_latched(request.device_handle) && registry::is_actuating(*func_spec)) {
+            result.error_message =
+                "Device was unreachable and has not been re-armed; once a read succeeds, re-enter AUTO to resume "
+                "automation";
+            result.status_code = values::Status::FailedPrecondition;
+            LOG_WARN("[CallRouter] " << result.error_message << " (" << request.device_handle << ")");
+            return true;
+        }
+        return false;
+    }();
+    if (before_function) {
+        compare_with_unit("admit_function", *before_function,
+                          admit_function(*before_function, caller_of(request), *func_spec, resolved_function_name,
+                                         request.device_handle),
+                          refused_by_function, result);
+    }
+    if (refused_by_function) {
         return result;
     }
 

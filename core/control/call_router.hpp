@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "control/authority.hpp"
 #include "control/i_actuation_latch.hpp"
 #include "provider/provider_session.hpp"
 #include "registry/device_registry.hpp"
@@ -295,6 +296,17 @@ private:
     // Log the call a provider received, with its source, arguments and result.
     void log_call_record(const CallRequest &request, const std::string &function_name,
                          const std::map<std::string, values::Value> &args, const std::string &result);
+
+    // Authority as it stands, read in D6's order: the stop, the mode manager,
+    // then the loss book (#1208).
+    Authority read_authority() const;
+
+    // In the check build: the authority unit's answer, worked out from `before`,
+    // beside the router's own, which refused if `refused` and then filled
+    // `result`. Compared only when authority reads the same after the router's
+    // checks as before them; else the two may have read different moments.
+    void compare_with_unit(const char *kind, const Authority &before, const std::optional<Refusal> &unit, bool refused,
+                           const CallResult &result) const;
 
     // The e-stop latch check execute_call makes, on a resolved function.
     bool latch_holds(const CallRequest &request, const registry::FunctionSpec &spec) const;
