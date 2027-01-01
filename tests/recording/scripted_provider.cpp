@@ -12,18 +12,20 @@
 //             a call with no entry succeeds with no results. {"fault": ...}
 //             spoils the reply to a call the provider has had: "silent" sends
 //             none, "unparsable" and "oversized" send a bad frame, "exit" ends
-//             the provider
+//             the provider. "delay_ms" in the entry has the answer come late
 //   health    GetHealthResponse
 //
 // The log gets one line of JSON per request, without its request id.
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -80,12 +82,11 @@ void log_request(const std::string &path, adpp::Request request) {
 }
 
 // How the script spoils the reply to this request, or empty.
-std::string fault(const json &script, const adpp::Request &request) {
+json call_entry(const json &script, const adpp::Request &request) {
     if (!request.has_call()) {
-        return "";
+        return json::object();
     }
-    const auto key = request.call().device_id() + "/" + request.call().function_name();
-    return script.at("calls").value(key, json::object()).value("fault", "");
+    return script.at("calls").value(request.call().device_id() + "/" + request.call().function_name(), json::object());
 }
 
 void answer(const json &script, const adpp::Request &request, adpp::Response &response) {
@@ -159,7 +160,9 @@ int main(int argc, char **argv) {
             log_request(args[3], request);
             std::ifstream file(args[1]);
             const json script = json::parse(file);
-            const std::string spoiled = fault(script, request);
+            const json entry = call_entry(script, request);
+            std::this_thread::sleep_for(std::chrono::milliseconds(entry.value("delay_ms", 0)));
+            const std::string spoiled = entry.value("fault", "");
             if (spoiled == "exit") {
                 return 0;
             }

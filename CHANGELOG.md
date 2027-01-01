@@ -23,6 +23,23 @@ commit messages only.
   that supports it; `providers[].controller_loss.policy: disabled` turns it off, and
   `heartbeat_timeout_ms` and `progress_timeout_ms` beside it set the times.
 
+### Changed
+
+- `POST /v0/estop` calls a device that is held as lost only after `FAULT` and the reply
+  (#1221). Until now it made no safe-state call to one at all, so an output stayed on when
+  only the reads of its device failed. And when a `FAULT` hook does something there that
+  the safe state does not, it made both calls before `FAULT`: with boards that
+  answer "no ack" after 1 s a press took 3 s for one board and 9 s for three, and a clear
+  sent meanwhile as long. Now the device is called once the stop has answered, and given up
+  at its first call that is not answered. An observed emergency stop does the same.
+  **What a client has to know:** the outcome of these calls is in `estop.background_calls`
+  of `GET /v0/runtime/status` and not in the reply, which names the devices in the new
+  field `called_later`. `safe_state_achieved` is then `false`, also where it was `true`
+  because the hook's calls to a lost device worked. **A clear cancels the calls not yet
+  made.** [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest. A client
+  that validates replies against an older copy of the OpenAPI file refuses one with
+  `called_later`.
+
 ### Fixed
 
 - An emergency stop that the runtime observes (`safety.stop_chain`) now turns off the

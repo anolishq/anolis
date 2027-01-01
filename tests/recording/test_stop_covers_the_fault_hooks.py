@@ -225,15 +225,18 @@ def test_a_hook_call_that_only_reads_stays_in_a_sequence(start: Start) -> None:
 
 
 def test_a_device_held_as_lost_gets_the_safe_state_after_the_hook(start: Start) -> None:
-    """Its reads fail and its calls work, as with a broken sensor, so it never returns."""
+    """Its reads fail and its calls work, as with a broken sensor, so it never returns. The
+    calls come after FAULT and the reply (#1221)."""
     runs = call("rig2/pump0", "set_speed", {"rpm": 1})
     machine = start({"before_transition": hook(runs)}, safe_state={"hooks": [PUMP]})
     machine.scripts["rig2"].fail_reads("pump0", "UNAVAILABLE", "no answer")
     machine.until("the loss", lambda: "rig2/pump0" in status(machine)["device_loss_latched"])
     reply = machine.press().done()
-    assert machine.speeds() == [1.0, 0.0]
-    assert [(entry["function"], entry["success"]) for entry in reply["actions"]] == [("set_speed", True)]
-    assert reply["safe_state_achieved"] is True
+    assert [(entry["function"], entry["success"]) for entry in reply["actions"]] == [("set_speed", False)]
+    assert (reply["safe_state_achieved"], reply["called_later"]) == (False, ["rig2/pump0"])
+    machine.until("the calls", lambda: status(machine)["estop"]["background_calls"]["state"] == "done")
+    assert machine.speeds() == [0.0, 1.0, 0.0]
+    assert status(machine)["estop"]["background_calls"]["failed_actions"] == []
 
 
 @pytest.mark.parametrize("site", SITES)

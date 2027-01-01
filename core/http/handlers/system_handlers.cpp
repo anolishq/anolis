@@ -324,6 +324,9 @@ void HttpServer::handle_post_estop(const httplib::Request &req, httplib::Respons
                                {"actions", encode_actions(result.actions)},
                                {"safe_state_achieved", result.safe_state_achieved},
                                {"failed_actions", encode_failed_hook_calls(result.failed_hook_calls)}};
+    if (!result.called_later.empty()) {
+        response["called_later"] = result.called_later;
+    }
     if (const auto warning = control::warning_for(result)) {
         response["warning"] = *warning;
     }

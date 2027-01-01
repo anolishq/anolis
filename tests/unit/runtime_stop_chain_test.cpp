@@ -469,10 +469,11 @@ anolis::runtime::RuntimeConfig config_with_slow_restarting_provider(const Rig &r
 
 }  // namespace
 
-// #679: a software stop does not call a device the device-loss latch holds for
-// a transport loss. It is recorded as not driven, so the stop is not achieved,
-// and the device's return re-asserts its safe state.
-TEST(RuntimeStopChainExpectTest, AStopSkipsADeviceLostOnTransportAndItsReturnDrivesIt) {
+// #679: a software stop does not wait for a device the device-loss latch holds
+// for a transport loss. It is recorded as not driven, so the stop is not achieved.
+// It is called once the stop has returned (#1221), as only its reads may fail, and
+// its return re-asserts its safe state.
+TEST(RuntimeStopChainExpectTest, AStopCallsADeviceLostOnTransportAfterItReturnsAndSoDoesItsReturn) {
     const auto rig = fresh_rig("anolis-679-transport-loss");
     set_chain(rig, "0");
     set_file(rig, "estop", "0");
@@ -491,16 +492,22 @@ TEST(RuntimeStopChainExpectTest, AStopSkipsADeviceLostOnTransportAndItsReturnDri
     ASSERT_TRUE(eventually([&] { return runtime.get_device_loss_book().is_transport_lost("bread0/motor0"); }));
     const auto result = runtime.get_safe_state().trigger("operator");
 
-    EXPECT_EQ(calls_made(rig).find("motor0/"), std::string::npos) << calls_made(rig);
+    EXPECT_EQ(result.called_later, (std::vector<std::string>{"bread0/motor0"}));
     const auto motor0 = std::find_if(result.actions.begin(), result.actions.end(),
                                      [](const auto &action) { return action.device_handle == "bread0/motor0"; });
     ASSERT_NE(motor0, result.actions.end());
     EXPECT_FALSE(motor0->sent);
     EXPECT_NE(motor0->error.find("is unreachable"), std::string::npos) << motor0->error;
     EXPECT_FALSE(result.safe_state_achieved);
+    ASSERT_TRUE(eventually([&] {
+        const auto calls = runtime.get_safe_state().capability().background_calls;
+        return calls && calls->state == anolis::control::BackgroundCalls::State::Done;
+    }));
+    const auto before = calls_made(rig);
+    EXPECT_NE(before.find("motor0/"), std::string::npos) << "the stop did not call it";
 
     set_file(rig, "motor0_off", "");
-    EXPECT_TRUE(eventually([&] { return calls_made(rig).find("motor0/") != std::string::npos; }))
+    EXPECT_TRUE(eventually([&] { return calls_made(rig).find("motor0/", before.size()) != std::string::npos; }))
         << "motor0's return did not re-assert its safe state";
 }
 

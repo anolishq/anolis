@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -186,6 +187,10 @@ struct CallOutcome {
     bool may_have_run = false;
     // Not called on purpose: see SafeStateController::LeaveOut. Not a failure.
     bool left_out = false;
+    // Neither the device nor its provider answered.
+    bool unanswered = false;
+    // Not called yet: the calls to its device follow in the background (#1221).
+    bool later = false;
 };
 
 /**
@@ -226,6 +231,8 @@ struct EstopResult {
     // The -> FAULT hook calls this stop made, as its plan does not make them
     // (#1198), that did not succeed (#1193). They are no part of the verdict.
     std::vector<automation::FailedHookCall> failed_hook_calls;
+    // The devices called only after FAULT and the reply (#1221). BackgroundCalls has the outcome.
+    std::vector<std::string> called_later;
 };
 
 /** @brief What the reply of a stop warns of, or nothing. */
@@ -240,12 +247,13 @@ struct BackgroundCalls {
         Running,
         Done,
         TakenOver,  // a press has come since: its reply has the outcome
-        Dropped,    // not all were made: a shutdown, an internal error, or no plan
+        Dropped,    // not all were made: a clear, a shutdown, an internal error, or no plan
     };
-    std::string of;  // whose calls: "observed_stop"
+    std::string of;  // whose calls: "observed_stop" or "pressed_stop"
     State state = State::Running;
     int64_t started_epoch_ms = 0;
-    // These fill in when the devices outside the scope are done, and at the end.
+    // These fill in when the devices outside the scope are done, at the end, and
+    // after each device that was set aside.
     std::vector<std::string> skipped_devices;  // not called, as the stop cuts them off
     std::vector<CallOutcome> failed_actions;   // of the safe state and of the FAULT hooks
 };
@@ -261,7 +269,7 @@ struct EstopCapability {
     std::vector<std::string> uncovered_functions;  // the same, as "provider/device/function" (#698)
     // Set while the latch is one this runtime started with, read from disk (#482): why.
     std::optional<std::string> restored_reason;
-    // The last calls of a stop observed since this start; none until there were some (#1197).
+    // The last calls a stop made in the background; none until there were some (#1197).
     std::optional<BackgroundCalls> background_calls;
 };
 
@@ -294,8 +302,16 @@ struct StartupSafeStateReport {
  *   class, so that the main loop goes on (#1197).
  * - A job takes a turn as a trigger() does. When one comes, the worker leaves it
  *   the rest, before its next call.
+ * - Both set aside the devices that may not answer, and do not call them (#1221).
+ *   end_turn() leaves these in `late_`, under the lock that ends the turn. The
+ *   worker calls them one by one, each in a turn of its own. It takes that turn only
+ *   when nobody else has one or waits for one, and no clear waits. When somebody
+ *   comes, it ends the turn before its next call, and the device is due again. A
+ *   trigger() empties the list as its turn begins: it sees to every device itself.
  * - clear() waits until every turn taken has ended, then decides and releases the
- *   latch under the same lock, so no stop comes between.
+ *   latch under the same lock, so no stop comes between. What is left in `late_` goes
+ *   with the latch. So a clear waits for one of those devices at most, and nothing of
+ *   a stop is sent after it. One that is refused drops nothing.
  * - reassert_for() and drive_safe_state() take neither, but for the report.
  *
  * Lock order: `mutex_` before the LatchWriter's two, the stop chain's (in the
@@ -349,18 +365,22 @@ public:
     void start_latch_writer();
 
     /**
-     * @brief Start the thread that makes the calls of an observed stop (#1197).
+     * @brief Start the thread that makes the calls of an observed stop (#1197), and
+     *        those to the devices that a stop sets aside (#1221).
      *
      * Before this a hold() makes none: at startup safety.on_startup has seen to
-     * the outputs. The probes say whether a device is in the scope of the stop
-     * chain, and whether the stop is in force now, so that its power may be cut.
+     * the outputs. A trigger() then sets nothing aside: it leaves out a lost device
+     * that the plan covers, and makes the hooks' calls to lost ones last. The probes
+     * say whether a device is in the scope of the stop chain, and whether the stop
+     * is in force now, so that its power may be cut.
      */
     void start_background_calls(std::function<bool(const std::string &device_handle)> in_scope,
                                 std::function<bool()> in_force);
 
     /**
      * @brief End those calls before a shutdown: devices outside the scope still
-     *        get theirs, the others not. Returns when the thread has ended.
+     *        get theirs, the others and those set aside not. Returns when the
+     *        thread has ended.
      */
     void finish_background_calls();
 
@@ -381,11 +401,12 @@ public:
      * @brief Engage the latch, run the safe-state ladder, and (if automation) drive FAULT.
      *
      * On an automation machine a stop does at least what a change to FAULT does
-     * (#1198), except on a lost device that the plan covers (#679). After the
-     * plan's calls it makes those of the `-> FAULT` hooks: for a device where
-     * the hooks do something that the plan does not, their whole sequence and
-     * then the plan's calls for that device again; then for the devices only the
-     * hooks name; then the same for lost devices. FAULT is entered last. That is
+     * (#1198). After the plan's calls it makes those of the `-> FAULT` hooks: for a
+     * device where the hooks do something that the plan does not, their whole
+     * sequence and then the plan's calls for that device again; then for the devices
+     * only the hooks name. FAULT is entered last. A lost device gets the same calls
+     * after that, from the worker, which gives it up at the first one it does not
+     * answer (#679, #1221). That is
      * so in any mode, FAULT included: the latch holds the hooks of another
      * change to FAULT that is under way, so without this their outputs would
      * stay on (#1195). The latch refuses every other hook that actuates, on this
@@ -409,7 +430,8 @@ public:
      * it was refused, or nullopt once the latch is released and its file's
      * removal has succeeded or failed. Saves pending when it arrives finish
      * before the latch is released, and so does every trigger() that has come,
-     * with up to a timeout for each provider that does not answer.
+     * with up to a timeout for each provider that does not answer. Of the devices a
+     * stop has set aside it waits for the one being called; the rest get no calls.
      */
     std::optional<std::string> clear(const std::optional<StopMark> &asked = std::nullopt);
 
@@ -434,6 +456,9 @@ public:
      */
     void hold(const std::string &reason);
 
+    /** @brief How many clears wait for the stops' calls. For tests. */
+    int clears_waiting() const;
+
     /** @brief Consulted by clear(): a reason to refuse it, or nullopt. Set once at startup. */
     void set_clear_guard(std::function<std::optional<std::string>()> guard);
 
@@ -445,9 +470,9 @@ public:
      *
      * The runtime sets it to the device-loss latch's transport loss: a device
      * that could not answer and has not come back, whose return re-asserts its
-     * safe state. Such a device is not called. It is recorded as not driven,
-     * so the verdict stays not achieved, and a stop does not wait out a
-     * timeout per call on a bus that is down (#679). The startup run calls
+     * safe state. A stop does not call such a device before FAULT. It is recorded
+     * as not driven, so the verdict stays not achieved, and a stop does not wait
+     * out a timeout per call on a bus that is down (#679). The startup run calls
      * every device. Set once at startup.
      */
     void set_unreachable_probe(std::function<bool(const std::string &device_handle)> probe);
@@ -524,13 +549,12 @@ private:
     // `repeat`: for the safe state's calls after a hook's, which only a press,
     // that makes them itself, does away with.
     using LeaveOut = std::function<bool(const std::string &device, bool repeat)>;
+    struct Run;  // `run`: of a stop; null for the startup run and a re-assert
     EstopResult run_ladder(const detail::WorkedPlan &plan, const std::string *only_device = nullptr,
-                           const AbsentDevices *absent = nullptr, bool skip_lost = true, bool stop = false,
-                           const LeaveOut &leave_out = nullptr);
-    CallOutcome run_step(const detail::PlanStep &step, bool skip_lost, bool stop, const LeaveOut &leave_out = nullptr,
-                         bool repeat = false);
+                           const AbsentDevices *absent = nullptr, bool skip_lost = true, Run *run = nullptr);
+    CallOutcome run_step(const detail::PlanStep &step, bool skip_lost, Run *run = nullptr, bool repeat = false);
     // Whether the device-loss latch holds the device for a transport loss.
-    bool is_lost(const std::string &handle) const;
+    bool is_lost(const std::string &handle, bool if_unknown = false) const;
     // Gives the mode, and keeps the changes to FAULT unless the latch is set
     // already. Called with mutex_ held, just before the latch is set.
     automation::RuntimeMode read_mode_before_latch();
@@ -545,30 +569,60 @@ private:
     // of the config.
     std::vector<HookCall> fault_hook_calls(automation::RuntimeMode pressed_in) const;
     CallOutcome run_hook_call(const HookCall &hook);
+    // A stop's calls in one go: a press's, a job's, or those to one device that was set aside.
+    struct Run {
+        automation::RuntimeMode pressed_in = automation::RuntimeMode::MANUAL;
+        LeaveOut leave_out;              // none for a press
+        bool sets_aside = false;         // whether there is a worker to call what is set aside
+        std::vector<std::string> aside;  // the devices set aside, which are all lost
+        std::vector<HookCall> hooks;     // those that count; given for a device that was set aside
+        // The rest is for the calls to a device that was set aside.
+        bool late = false;
+        bool returned = false;                // its re-assert makes the plan's calls
+        bool interrupted = false;             // somebody came, so it is due again
+        std::optional<std::string> no_more;   // why it gets no more calls
+        std::vector<CallOutcome> not_called;  // the hooks' calls not made for that reason
+    };
+    // Whether the calls to the device come after FAULT: once one of them does, all that follow.
+    bool set_aside(Run &run, const std::string &device) const;
+    // Whether the device that was set aside gets no more calls now.
+    bool ends_here(Run &run, bool repeat) const;
+    // Notes what the outcome says of the device that was set aside.
+    void note(Run &run, const CallOutcome &outcome) const;
     // Makes the hook calls that the plan does not make, as trigger() says. `plan`
-    // is null when none could be worked out. A lost device is called too: its
-    // return re-asserts only the plan.
-    void run_fault_hooks(automation::RuntimeMode pressed_in, const detail::WorkedPlan *plan, EstopResult &result,
-                         const LeaveOut &leave_out = nullptr);
+    // is null when none could be worked out.
+    void run_fault_hooks(const detail::WorkedPlan *plan, EstopResult &result, Run &run);
     // Sends the plan's calls for `device` again. Each entry of `actions` then
     // tells of its second call, or of both if that one failed.
-    void repeat_plan(const detail::WorkedPlan &plan, const std::string &device, EstopResult &result,
-                     const LeaveOut &leave_out);
+    void repeat_plan(const detail::WorkedPlan &plan, const std::string &device, EstopResult &result, Run &run);
     // The plan's calls and then the hooks', as far as one could be worked out.
-    EstopResult make_calls(automation::RuntimeMode pressed_in, const LeaveOut &leave_out);
+    EstopResult make_calls(Run &run);
 
-    // Calls to make with nobody waiting. A list, so that other kinds can follow (#1221).
+    // The calls of an observed stop, to make with nobody waiting.
     struct Job {
         automation::RuntimeMode pressed_in;
         std::uint64_t turn_no;
     };
+    // A device that a stop has set aside, to call after FAULT (#1221).
+    struct Late {
+        std::string device;
+        bool pressed = false;             // by a press, else by an observed stop
+        int order = 0;                    // those least likely to answer last
+        std::vector<HookCall> hooks;      // that count in that stop: by the device's turn the mode may be another
+        std::vector<CallOutcome> missed;  // what the report lists if it gets no more calls
+    };
+    static std::vector<CallOutcome> failures_of(const EstopResult &result);
+    static std::vector<Late> late_devices(const Run &run, const EstopResult &result, bool pressed);
+    void run_late(Late late);
+    // None of the devices in the list gets calls. Needs mutex_.
+    void drop_late(const std::string &why);
     // How far the calls got since the latch engaged. A press with a plan gets to All.
     enum class Reached { Nobody, OutsideTheScope, All };
     void run_jobs();
-    void run_job(const Job &job);
-    // Takes mutex_ itself. A job that belongs to the turn (#1221) has to be queued
-    // in here, or a clear could come between.
-    void end_turn(bool press);
+    std::vector<Late> run_job(const Job &job);  // gives the devices it has set aside
+    // Takes mutex_ itself. What the turn has set aside goes in the list here, or a
+    // clear could come between.
+    void end_turn(bool press, std::vector<Late> late);
     CallOutcome run_call(const runtime::ModeTransitionCallConfig &call, bool stop);
     CallOutcome run_zero_call(const std::string &device_handle, const registry::FunctionSpec &spec, bool stop);
 
@@ -599,6 +653,10 @@ private:
     std::uint64_t turns_ended_ = 0;       // also the number of the turn now; guarded by mutex_
     int presses_ = 0;                     // the trigger()s not yet done; guarded by mutex_
     std::deque<Job> jobs_;                // not yet begun; guarded by mutex_
+    std::deque<Late> late_;               // not yet begun; guarded by mutex_
+    bool late_incomplete_ = false;        // calls of the same stop were dropped; guarded by mutex_
+    std::set<std::string> given_up_;      // set aside, and did not answer since the latch engaged; guarded by mutex_
+    int clears_waiting_ = 0;              // for the turns to end; guarded by mutex_
     Reached reached_ = Reached::Nobody;   // guarded by mutex_
     BackgroundCalls background_calls_;    // `of` is empty until there were some; guarded by mutex_
     enum class Worker { None, Runs, Finishes, Ends } worker_state_ = Worker::None;  // guarded by mutex_

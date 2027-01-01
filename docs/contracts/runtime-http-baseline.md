@@ -81,9 +81,12 @@ Freeze implemented `/v0` HTTP behavior so OpenAPI, examples, and conformance tes
    entry that did not succeed, there, in `actions` and in `failed_actions` of
    `startup_safe_state` and `estop.background_calls`, carries `may_have_run`, with the
    meaning it has in the error reply of `POST /v0/call`.
-10. `estop.background_calls` of `/v0/runtime/status` is present once an observed
-   emergency stop made calls. `of` and `state` can get new values, so a client
+10. `estop.background_calls` of `/v0/runtime/status` is present once a stop made calls
+   that no reply waits for. `of` and `state` can get new values, so a client
    must accept one it does not know.
+11. `called_later` of the `200` of `POST /v0/estop` is present when this stop calls
+   devices only after the reply. Their calls are in `actions` as not made, and their
+   outcome is in `estop.background_calls`.
 
 ## Validation Gates
 
