@@ -515,7 +515,8 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
         return false;
     }
 
-    if (!exchange_locked(request, response, request_id, status, timeout_ms, message, trace)) {
+    const bool may_abandon = request.has_get_health() && lock_wait.has_value();
+    if (!exchange_locked(request, response, request_id, status, timeout_ms, message, trace, may_abandon)) {
         return failed(status);
     }
     return true;
@@ -524,7 +525,7 @@ bool ProviderHandle::send_request(const anolis::deviceprovider::v1::Request &req
 bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &request,
                                      anolis::deviceprovider::v1::Response &response, uint64_t request_id,
                                      anolis::deviceprovider::v1::Status_Code &status, std::optional<int> timeout_ms,
-                                     std::string &message, Trace *trace) {
+                                     std::string &message, Trace *trace, bool may_abandon) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
@@ -600,7 +601,7 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
     const bool heartbeat = is_heartbeat(request);
     if (!wait_for_response(response, request_id,
                            heartbeat ? static_cast<int>(heartbeat_reply_wait_.count()) : timeout_to_use, heartbeat,
-                           starting, counted_as, status, message, trace)) {
+                           starting, may_abandon, counted_as, status, message, trace)) {
         return false;
     }
     if (heartbeat && trace != nullptr) {
@@ -622,9 +623,9 @@ bool ProviderHandle::exchange_locked(const anolis::deviceprovider::v1::Request &
 }
 
 bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &response, uint64_t expected_request_id,
-                                       int timeout_ms, bool heartbeat, bool starting, const std::string &counted_as,
-                                       anolis::deviceprovider::v1::Status_Code &status, std::string &message,
-                                       Trace *trace) {
+                                       int timeout_ms, bool heartbeat, bool starting, bool may_abandon,
+                                       const std::string &counted_as, anolis::deviceprovider::v1::Status_Code &status,
+                                       std::string &message, Trace *trace) {
     using anolis::deviceprovider::v1::Status_Code_CODE_INTERNAL;
     using anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE;
 
@@ -652,6 +653,13 @@ bool ProviderHandle::wait_for_response(anolis::deviceprovider::v1::Response &res
 
         if (starting && stopping_ && stopping_()) {
             session_healthy_.store(false, std::memory_order_release);
+            message = "The runtime is stopping";
+            status = Status_Code_CODE_UNAVAILABLE;
+            return false;
+        }
+
+        if (may_abandon && abandon_health_ && abandon_health_()) {
+            overdue_.insert(expected_request_id);  // its reply may still come; not counted as missed
             message = "The runtime is stopping";
             status = Status_Code_CODE_UNAVAILABLE;
             return false;

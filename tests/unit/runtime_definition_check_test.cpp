@@ -21,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "health/health_reports.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"
@@ -245,7 +246,7 @@ TEST_F(RuntimeDefinitionCheckTest, AMissingDeviceCostsNoHealthRead) {
         reads_with(R"(<CallDevice device_handle="bread0/motor0" function_name="set_pwm" args="{a}"/>)");
     const auto with = reads_with(kAllThree);
     EXPECT_GT(without[0], 0);
-    EXPECT_GT(without[1], without[0]) << "a restart reads the health too";
+    EXPECT_EQ(without[1], without[0] + 1) << "a restart reads the health too, once (#1234)";
     EXPECT_EQ(without, with);
 }
 
@@ -380,6 +381,22 @@ TEST_F(RuntimeDefinitionCheckTest, TheCheckDoesNotWaitForAHealthRead) {
         return causes(runtime_->check_automation_definition()) ==
                Causes{{"bread0/rlht0/set_power", "device_absent"}, {"bread0/sensor0/ok", "unknown_device"}};
     }));
+}
+
+// #1234: a restart gives the other providers about a second to report their
+// health. The one it restarted has its whole timeout: nothing reads its missing
+// devices again before the next restart.
+TEST_F(RuntimeDefinitionCheckTest, ASlowFirstHealthReportOfARestartedProviderIsWaitedFor) {
+    ASSERT_NO_FATAL_FAILURE(initialize(kAllThree));
+    run();
+    touch("slow-health");
+    crash_provider();
+    ASSERT_TRUE(wait_for([&] { return fs::exists(dir_ / "slow-health.waiting"); })) << "no health read was held";
+    std::this_thread::sleep_for(2 * anolis::health::kHealthReportWait);
+    fs::remove(dir_ / "slow-health");
+    EXPECT_TRUE(wait_for(
+        [&] { return causes(runtime_->check_automation_definition()).at("bread0/rlht0/set_power") == "device_absent"; },
+        std::chrono::seconds(5)));
 }
 
 // Checks race with restarts that add and drop sensor0 and set_pwm together, so

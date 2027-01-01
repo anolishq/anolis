@@ -240,6 +240,37 @@ TEST(ProviderHandleTest, AStopEndsTheWaitForHelloAndForWaitReady) {
     }
 }
 
+// #1234: a health read that waits only so long for the session also gives up its
+// reply once the runtime is stopping. The session stays usable for the calls a
+// shutdown makes, and the reply that comes late is not taken for another's.
+TEST(ProviderHandleTest, AStopEndsTheWaitForAHealthReport) {
+    const auto hold = std::filesystem::path(::testing::TempDir()) / "anolis-1234-hold-health";
+    std::filesystem::remove(hold);
+    anolis::provider::ProviderHandle handle("held", kEmptyInventoryProviderPath,
+                                            {"--slow-health-when", hold.generic_string()}, 9000, 5000, 5000, 500);
+    std::atomic<bool> stopping{false};
+    handle.abandon_health_reports_when([&stopping] { return stopping.load(); });
+    ASSERT_TRUE(started(handle));
+    EXPECT_TRUE(handle.health(250ms).ok()) << "nothing is stopping";
+
+    std::ofstream(hold) << "hold";
+    std::thread stop([&stopping] {
+        std::this_thread::sleep_for(300ms);
+        stopping = true;
+    });
+    const auto start = std::chrono::steady_clock::now();
+    const auto given_up = handle.health(250ms);
+    EXPECT_LT(elapsed_since(start), 5000ms);
+    stop.join();
+    ASSERT_FALSE(given_up.ok());
+    EXPECT_EQ(given_up.error().message, "The runtime is stopping");
+    EXPECT_TRUE(handle.is_available());
+
+    std::filesystem::remove(hold);  // both replies come now, the late one first
+    EXPECT_TRUE(handle.health(std::nullopt).ok()) << "one without a limit is waited for";
+    EXPECT_TRUE(handle.stop());
+}
+
 #ifndef _WIN32
 // #559: SIGTERM and SIGINT now arrive while providers start, and a signal
 // always interrupts poll(). That is not a failure of the provider's pipe.

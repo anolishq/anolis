@@ -25,9 +25,11 @@ namespace anolis {
 
 namespace provider {
 class ProviderSupervisor;
+struct ProviderReport;
 }  // namespace provider
 namespace registry {
 class DeviceRegistry;
+class Inventory;
 class ProviderRegistry;
 }  // namespace registry
 
@@ -282,13 +284,15 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderR
  * @brief The shortest `watchdog_timeout_ms` each provider's registered devices
  *        report, keyed by provider id (#831).
  *
- * The runtime gives StateCache half of it as the longest gap that provider may
- * go between polls: `polling.interval_ms` is the shortest gap, and a slow call
- * or read can stretch it. Values are read as watchdog_timeouts_under_poll_margin
- * reads them; a provider with no device reporting one is absent. One live
- * GetHealth round-trip per available provider.
+ * The runtime gives StateCache three quarters of it as the longest gap that
+ * provider may go between polls: `polling.interval_ms` is the shortest gap, and
+ * a slow call or read can stretch it. Values are read as
+ * watchdog_timeouts_under_poll_margin reads them; a provider with no device
+ * reporting one, or with no report, is absent. Asks no provider: `reports` are
+ * those of `inventory`'s sessions.
  */
-std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry);
+std::map<std::string, int64_t> shortest_watchdog_timeouts(
+    const registry::Inventory &inventory, const std::map<std::string, provider::ProviderReport> &reports);
 
 }  // namespace health
 }  // namespace anolis

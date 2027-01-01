@@ -764,6 +764,14 @@ protected:
             return true;
         }));
     }
+
+    std::map<std::string, int64_t> ShortestTimeouts() {
+        std::map<std::string, provider::ProviderReport> reports;
+        if (auto read = mock_provider->health(std::nullopt)) {
+            reports.emplace("sim0", read.value());
+        }
+        return health::shortest_watchdog_timeouts(*provider_registry->inventory(), reports);
+    }
 };
 
 TEST_F(WatchdogMarginTest, WarnsForATimeoutUnderTwiceThePollingInterval) {
@@ -798,14 +806,14 @@ TEST_F(WatchdogMarginTest, NoClaimIsSilent) {
 // as the margin check reads it, for the poll gap limit.
 TEST_F(WatchdogMarginTest, ShortestTimeoutPerProvider) {
     ReportWatchdogTimeouts({{"drive", "10000"}, {"sensor", "5000"}});
-    EXPECT_EQ(health::shortest_watchdog_timeouts(*provider_registry), (std::map<std::string, int64_t>{{"sim0", 5000}}));
+    EXPECT_EQ(ShortestTimeouts(), (std::map<std::string, int64_t>{{"sim0", 5000}}));
 }
 
 TEST_F(WatchdogMarginTest, ShortestTimeoutIgnoresNoClaim) {
     ReportWatchdogTimeouts({{"drive", "0"}, {"sensor", "soon"}, {"ghost", "100"}});
-    EXPECT_TRUE(health::shortest_watchdog_timeouts(*provider_registry).empty());
+    EXPECT_TRUE(ShortestTimeouts().empty());
     ReportWatchdogTimeouts({{"drive", "0"}, {"sensor", "7000"}, {"ghost", "100"}});
-    EXPECT_EQ(health::shortest_watchdog_timeouts(*provider_registry), (std::map<std::string, int64_t>{{"sim0", 7000}}));
+    EXPECT_EQ(ShortestTimeouts(), (std::map<std::string, int64_t>{{"sim0", 7000}}));
     ON_CALL(*mock_provider, get_health(_)).WillByDefault(Return(false));
-    EXPECT_TRUE(health::shortest_watchdog_timeouts(*provider_registry).empty());
+    EXPECT_TRUE(ShortestTimeouts().empty());
 }

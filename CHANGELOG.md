@@ -61,6 +61,15 @@ commit messages only.
   second can therefore have none on the first request, on the first after one it did not answer,
   and when it answers much slower than before. When a provider is given up does not
   change.
+- A provider that hangs no longer holds up the restart of another, or a shutdown during
+  one, for two or three times its `timeout_ms` (#1234). After a restart the runtime asks
+  every provider for its health, to check the config again and to know how long the gaps
+  between polls may be. It asked two or three times, one provider after the other. It now
+  asks once. The restarted provider still has its whole `timeout_ms`, and the others have
+  about a second, as for `GET /v0/providers/health`. One that has not answered by then
+  keeps the longest gap it had, so the warning about its watchdog stays. A shutdown no
+  longer waits for a health report, except for that of a provider that has just
+  restarted.
 
 ## [0.21.0] - 2026-12-30
 

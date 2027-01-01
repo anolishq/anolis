@@ -306,9 +306,11 @@ std::shared_ptr<provider::ProviderHandle> Runtime::make_provider(const provider:
     auto turn = provider_turns_.for_id(config.id);
     // An exchange may take the timeout to write and again to be answered.
     turn->set_exchange_limit(2 * std::chrono::milliseconds(config.timeout_ms));
-    return std::make_shared<provider::ProviderHandle>(
+    auto provider = std::make_shared<provider::ProviderHandle>(
         config.id, config.command, config.args, config.timeout_ms, config.hello_timeout_ms, config.ready_timeout_ms,
         config_.runtime.shutdown_timeout_ms, std::move(turn), config.executor_failures);
+    provider->abandon_health_reports_when(&SignalHandler::is_shutdown_requested);
+    return provider;
 }
 
 std::optional<std::string> Runtime::stalled(std::chrono::milliseconds progress_timeout,
@@ -445,7 +447,7 @@ bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std
     // A declared call whose argument has the wrong type for the function it
     // calls, or a value that type cannot hold, can never dispatch, so it is refused now, not found out when the
     // safe state or a mode transition needs it (review of #886).
-    if (const auto mismatches = preflight_declared_calls(); !mismatches.empty()) {
+    if (const auto mismatches = preflight_declared_calls(read_health()); !mismatches.empty()) {
         error = "declared call argument has a value its function cannot take: " + mismatches.front();
         if (mismatches.size() > 1) {
             error += " (and " + std::to_string(mismatches.size() - 1) + " more, logged above)";
@@ -473,54 +475,69 @@ bool Runtime::init_providers(std::chrono::steady_clock::time_point deadline, std
          health::watchdog_timeouts_under_poll_margin(provider_registry_, config_.polling.interval_ms)) {
         LOG_WARN("[Runtime] " << line);
     }
-    refresh_poll_gap_limits();
+    refresh_poll_gap_limits(read_health());
     return true;
 }
 
-void Runtime::refresh_poll_gap_limits() {
+void Runtime::refresh_poll_gap_limits(const HealthRead &read) {
     // While it runs, what a watchdog sees is the gap between two reads of its
     // device, which a slow call or read stretches past the interval (#831).
     // Three quarters of the timeout leaves #599's margin quiet: a 5000 ms
     // board polled every 2500 ms warns from 3750 ms.
     std::map<std::string, std::chrono::milliseconds> gap_limits;
-    for (const auto &[provider_id, timeout_ms] : health::shortest_watchdog_timeouts(provider_registry_)) {
+    for (const auto &[provider_id, timeout_ms] : health::shortest_watchdog_timeouts(*read.inventory, read.reports)) {
         gap_limits.emplace(provider_id, std::chrono::milliseconds(timeout_ms * 3 / 4));
     }
+    // A provider whose health was not read keeps the limit it had (#1234).
+    for (const auto &[provider_id, why] : read.unreadable) {
+        if (const auto known = poll_gap_limits_.find(provider_id); known != poll_gap_limits_.end()) {
+            gap_limits.insert(*known);
+        }
+    }
+    poll_gap_limits_ = gap_limits;
     state_cache_->set_poll_gap_limits(std::move(gap_limits));
 }
 
-// `unreadable`, when given, gets each provider whose health could not be read,
-// with why: whether its devices are missing is then unknown (#995).
-control::AbsentDevices Runtime::devices_reported_missing(std::map<std::string, std::string> *unreadable) const {
-    return devices_reported_missing(*registry_->inventory(), unreadable);
-}
-
-control::AbsentDevices Runtime::devices_reported_missing(const registry::Inventory &inventory,
-                                                         std::map<std::string, std::string> *unreadable) {
-    control::AbsentDevices absent;
-    for (const auto &[provider_id, published] : inventory.providers()) {
+Runtime::HealthRead Runtime::read_health(const std::string &restarted) const {
+    HealthRead read{registry_->inventory(), {}, {}};
+    health::HealthReports::Sessions others;
+    for (const auto &[provider_id, published] : read.inventory->providers()) {
         const auto &provider = published.session;
         if (provider == nullptr) {
             continue;
         }
         if (!provider->is_available()) {
-            if (unreadable != nullptr) {
-                (*unreadable)[provider_id] = "the provider is unavailable";
-            }
+            read.unreadable[provider_id] = "the provider is unavailable";
             continue;
         }
-        const auto health = provider->health(std::nullopt);
-        if (!health) {
+        if (!restarted.empty() && provider_id != restarted) {
+            others.emplace(provider_id, provider);
+            continue;
+        }
+        if (auto health = provider->health(std::nullopt)) {
+            read.reports.emplace(provider_id, std::move(health.value()));
+        } else {
             // Not last_error(): after a restart another exchange can have set it
             // since (#950).
-            if (unreadable != nullptr) {
-                (*unreadable)[provider_id] = "get_health failed";
-            }
-            continue;
+            read.unreadable[provider_id] = "get_health failed";
         }
-        for (const auto &device : health.value().devices) {
+    }
+    auto answers = health_reports_->ask(others);
+    for (const auto &[provider_id, session] : others) {
+        if (!answers.contains(provider_id)) {
+            read.unreadable[provider_id] = "no health report in time";
+        }
+    }
+    read.reports.merge(answers);
+    return read;
+}
+
+control::AbsentDevices Runtime::devices_reported_missing(const HealthRead &read) {
+    control::AbsentDevices absent;
+    for (const auto &[provider_id, report] : read.reports) {
+        for (const auto &device : report.devices) {
             if (device.state != provider::DeviceState::Unreachable ||
-                inventory.find_device(provider_id, device.device_id) != nullptr) {
+                read.inventory->find_device(provider_id, device.device_id) != nullptr) {
                 continue;
             }
             absent[provider_id + "/" + device.device_id] =
@@ -585,7 +602,7 @@ void Runtime::preflight_automation_definition(const std::string &provider_id) co
 }
 #endif
 
-std::vector<std::string> Runtime::preflight_min_rates(const std::string &provider_id) const {
+std::vector<std::string> Runtime::preflight_min_rates(const std::string &provider_id, const HealthRead *given) const {
     std::vector<MinRateConfig> min_rates = config_.polling.min_rates;
     if (!provider_id.empty()) {
         std::erase_if(min_rates, [&](const auto &rate) { return !rate.device_handle.starts_with(provider_id + "/"); });
@@ -594,15 +611,15 @@ std::vector<std::string> Runtime::preflight_min_rates(const std::string &provide
     if (!unregistered.empty()) {
         // A device its provider reports missing is a machine fault, not a wrong
         // config, and the runtime starts without it (#461).
-        std::map<std::string, std::string> unreadable;
-        const control::AbsentDevices absent = devices_reported_missing(&unreadable);
+        const HealthRead read = given != nullptr ? *given : read_health();
+        const control::AbsentDevices absent = devices_reported_missing(read);
         for (const auto &rate : unregistered) {
             const std::string provider = rate.device_handle.substr(0, rate.device_handle.find('/'));
             if (const auto found = absent.find(rate.device_handle); found != absent.end()) {
                 LOG_WARN("[Runtime] preflight: polling.min_rates: " << rate.device_handle << "/" << rate.signal_id
                                                                     << " is not sampled, its device is missing ("
                                                                     << found->second << ")");
-            } else if (const auto down = unreadable.find(provider); down != unreadable.end()) {
+            } else if (const auto down = read.unreadable.find(provider); down != read.unreadable.end()) {
                 // Still refused: a misspelt device id would otherwise pass.
                 unsampled.push_back(std::format(
                     "no registered device '{}', and {}'s health could not be read ({}), so whether it is missing "
@@ -619,7 +636,7 @@ std::vector<std::string> Runtime::preflight_min_rates(const std::string &provide
     return unsampled;
 }
 
-std::vector<std::string> Runtime::preflight_declared_calls() {
+std::vector<std::string> Runtime::preflight_declared_calls(const HealthRead &read) {
     // Every call the config declares is dispatched at a moment when nobody is
     // watching a terminal: a mode transition, or an operator pulling the e-stop.
     // A call that cannot resolve or type-check stays invisible until then. This
@@ -655,9 +672,9 @@ std::vector<std::string> Runtime::preflight_declared_calls() {
     size_t absent_calls = 0;
     // A call to a device its provider reports missing is expected not to
     // dispatch until the device comes up: a warning, not an error (#461).
-    std::map<std::string, std::string> unreadable;
-    const auto inventory = registry_->inventory();
-    const control::AbsentDevices absent = devices_reported_missing(*inventory, &unreadable);
+    const auto &unreadable = read.unreadable;
+    const auto &inventory = read.inventory;
+    const control::AbsentDevices absent = devices_reported_missing(read);
 #if ANOLIS_ENABLE_AUTOMATION
     {
         std::lock_guard<std::mutex> lock(missing_reports_mutex_);
@@ -1555,8 +1572,8 @@ void Runtime::shutdown() {
         health_snapshot_task_->stop();
     }
 
-    // Both that ask for the providers' health have ended; the providers are
-    // still up for a question in progress.
+    // All that ask for the providers' health have ended. A question in progress
+    // ends at the signal to stop (#1234); the providers are still up for it.
     health_reports_->stop();
 
     // Stop telemetry sink
@@ -1808,7 +1825,7 @@ void Runtime::apply_startup_outputs() {
     // unpowered, so their calls are skipped and reported; devices outside its
     // scope are powered and still driven. An unknown status runs it all: the
     // status source may be down while the devices are powered.
-    control::AbsentDevices skip = devices_reported_missing();
+    control::AbsentDevices skip = devices_reported_missing(read_health());
     if (stop_chain_ != nullptr && stop_chain_->snapshot().state == control::StopChainState::InForce) {
         for (const auto &handle : config_.safety.stop_chain.devices) {
             skip.emplace(handle, "stop chain in force");
@@ -1967,10 +1984,13 @@ bool Runtime::restart_provider(const std::string &provider_id, const provider::P
     // registered now, for the same reason the hookless gate is re-checked below.
     // The machine is running, so a type mismatch, or a declared rate for a signal
     // no longer sampled, is reported here, not refused.
-    (void)preflight_declared_calls();
-    (void)preflight_min_rates(provider_id);
+    // All from one read of the providers' health, which waits about a second
+    // for another that hangs (#1234).
+    const HealthRead read = read_health(provider_id);
+    (void)preflight_declared_calls(read);
+    (void)preflight_min_rates(provider_id, &read);
     // Its devices' watchdog timeouts may have changed with its config (#831).
-    refresh_poll_gap_limits();
+    refresh_poll_gap_limits(read);
 
 #if ANOLIS_ENABLE_AUTOMATION
     // #233: a restarted provider can publish an inventory with new actuating
