@@ -126,7 +126,7 @@ constexpr const char *kAfterHooksRunning = "Refused: a transition out of AUTO is
 std::optional<std::string> modes_excluding(const std::vector<std::string> &allowed_modes, const std::string &mode) {
     if (allowed_modes.empty() || std::any_of(allowed_modes.begin(), allowed_modes.end(), [&mode](std::string declared) {
             std::transform(declared.begin(), declared.end(), declared.begin(),
-                           [](unsigned char c) { return std::toupper(c); });
+                           [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
             return declared == mode;
         })) {
         return std::nullopt;
