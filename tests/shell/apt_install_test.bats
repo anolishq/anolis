@@ -43,6 +43,7 @@ fi
 [[ ${calls} -gt ${FAILURES} ]] || { echo "E: Failed to fetch" >&2; exit 100; }
 if [[ "$*" == *--no-download* ]]; then
     sleep "${DPKG_SECONDS:-0}"
+    [[ -z "${DPKG_FAILS:-}" ]] || exit 100
     echo "configured" >> "${STATE}/dpkg"
 fi
 STUB
@@ -150,6 +151,13 @@ apt-get install -y --no-download ninja-build g++" ]
     run "${SCRIPT}" jq
     [ "$status" -eq 0 ]
     [ "$(< "${STATE}/dpkg")" = "configured" ]
+}
+
+@test "an install that fails ends the script with its exit status" {
+    export DPKG_FAILS=1
+    run "${SCRIPT}" jq
+    [ "$status" -eq 100 ]
+    [ "$(grep -c -- '--no-download' "${CALLS}")" -eq 1 ]
 }
 
 @test "no package is a usage error" {

@@ -7,8 +7,8 @@
 # `apt-get update` once hung for 50 minutes, until the job's limit ended it.
 # A try, the index and the packages together, gets 180 seconds, and one that
 # fails or runs over is made once more. The longest seen to succeed took 118
-# seconds. Two tries, each with up to 10 seconds more to end, take 380 of the
-# step's 480 (timeout-minutes: 8), so the error below comes before that limit.
+# seconds. Two tries, each with up to 10 seconds more to end, take about 380 of
+# the step's 480 (timeout-minutes: 8), so the error below comes before that limit.
 #
 # Only a download is ever stopped, never dpkg, so no package is left half
 # configured. What a stopped apt-get leaves does not hinder the second try: its
