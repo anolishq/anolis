@@ -245,7 +245,9 @@ Notes:
    in the commanded state. The same verdict is logged when a returning
    device's safe state is re-asserted.
 
-   A device that is held as lost is called only after the reply (#1221). `called_later`
+   A device that may not answer is called only after the reply: one that is held as lost
+   (#1221), and one in `safety.stop_chain.devices` while the emergency stop is in force
+   (#1231), which may have no power then. `called_later`
    lists those devices, and is absent when there are none. Their calls are in `actions` as
    not made, with `may_have_run: false`, so `safe_state_achieved` is `false`. It stays so
    when they succeed later. Calls that only a `FAULT` hook makes are in neither list.
@@ -326,7 +328,7 @@ Notes:
    in the shape of the `/v0/estop` actions, for the safe state and the `FAULT`
    hooks alike. `failed_actions` fills in when the devices outside
    `safety.stop_chain.devices` are done, again at the end, and after each device that is
-   held as lost; `skipped_devices` only at the end. A call to such a device that was not
+   called last; `skipped_devices` only at the end. A call to such a device that was not
    made is in `failed_actions` with the reason in `error` and `may_have_run: false`. An output that nothing in the config
    drives is not a failed call: `uncovered_functions` names it. `taken_over`
    means that a `POST /v0/estop` has come since, during these calls or after

@@ -2151,6 +2151,7 @@ TEST_F(ObservedStopCallsTest, APressAfterTheCallsReplacesTheirReport) {
     ASSERT_TRUE(ends_as(State::Done));
     ASSERT_EQ(report().failed_actions.size(), 1u);
     fails_for.clear();
+    scope = "none";  // so that the press leaves no calls of its own
     EXPECT_TRUE(controller->trigger("test").safe_state_achieved);
     for (int i = 0; i < 2; ++i) {
         EXPECT_EQ(report().state, State::TakenOver);
@@ -2494,7 +2495,7 @@ protected:
                         lost.erase("sim0/" + device);
                     }
                     changed.notify_all();
-                    changed.wait(lock, [&] { return stops_at != made; });
+                    changed.wait_for(lock, std::chrono::seconds(10), [&] { return stops_at != made; });
                     return !fails.contains(made);
                 });
         start();
@@ -2517,8 +2518,14 @@ protected:
         });
         controller->set_clear_guard([this] { return guard ? guard() : std::nullopt; });
         if (worker) {
-            controller->start_background_calls([this](const std::string& device) { return device == scope; },
-                                               [this] { return in_force.load(); });
+            controller->start_background_calls(
+                [this](const std::string& device) { return scope.find(device) != std::string::npos; },
+                [this] {
+                    if (in_force_throws) {
+                        throw std::runtime_error("not known");
+                    }
+                    return in_force.load();
+                });
         }
     }
 
@@ -2598,8 +2605,9 @@ protected:
     provider::ProviderTurns turns;
     std::unique_ptr<control::SafeStateController> controller;
     std::function<std::optional<std::string>()> guard;
-    std::string scope = "none";
+    std::string scope = "none";  // one device or more
     std::atomic<bool> in_force{false};
+    std::atomic<bool> in_force_throws{false};
     std::atomic<anolis::deviceprovider::v1::Status_Code> code{anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE};
     std::mutex mutex;  // guards the rest
     std::condition_variable changed;
@@ -2748,6 +2756,27 @@ TEST_F(SetAsideTest, AClearWaitsForOneDeviceAndTheOthersGetNoCalls) {
     }
     controller.reset();  // ends the worker
     EXPECT_EQ(calls(), (Calls{relay_call}));
+}
+
+// A clear that comes while the press still makes its own calls waits for none of them. Many
+// rounds, as the end of the press wakes both the worker and the clear.
+TEST_F(SetAsideTest, AClearThatWaitsForThePressCancelsWhatItSetsAside) {
+    for (int round = 0; round < 200; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            got.clear();
+            lost = {"sim0/relay0"};
+        }
+        stop_at(temp_call);
+        auto press = press_that_waits();
+        await(temp_call);
+        auto clear = clear_that_waits();
+        go_on();
+        EXPECT_EQ(clear.get(), std::nullopt);
+        EXPECT_THAT(press.get().called_later, ElementsAre("sim0/relay0"));
+        EXPECT_EQ(report().state, State::Dropped);
+        ASSERT_EQ(calls(), (Calls{motor_call, temp_call}));
+    }
 }
 
 // Without a seam: whoever comes first, no call is made after the clear.
@@ -2899,6 +2928,39 @@ TEST_F(SetAsideTest, OnlyTheLastOfSeveralPressesLeavesCalls) {
     EXPECT_EQ(calls(), (Calls{motor_call, temp_call, motor_call, temp_call, relay_call}));
 }
 
+// What the press before had set aside is not called, nor shown as due, when this one has
+// called it.
+TEST_F(SetAsideTest, APressLeavesNothingOfThePressBeforeIt) {
+    lost = {"sim0/relay0"};
+    stops_at = motor_call;
+    auto first = press_that_waits();
+    await(motor_call);
+    auto second = press_that_waits();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        lost.clear();
+    }
+    go_on();
+    first.get();
+    EXPECT_TRUE(second.get().safe_state_achieved);
+    EXPECT_FALSE(controller->capability().background_calls.has_value());
+    EXPECT_EQ(controller->clear(), std::nullopt);
+
+    // And from the list that the worker has begun.
+    got.clear();
+    scope = "sim0/relay0 sim0/temp0";
+    in_force = true;
+    stop_at(relay_call);
+    controller->trigger("third");
+    await(relay_call);
+    auto fourth = press_that_waits();
+    in_force = false;
+    go_on();
+    EXPECT_TRUE(fourth.get().safe_state_achieved);
+    EXPECT_EQ(controller->clear(), std::nullopt);
+    EXPECT_EQ(calls(), (Calls{motor_call, relay_call, relay_call, motor_call, temp_call}));
+}
+
 // Which may switch something on. It was not due in the stop, pressed in FAULT.
 TEST_F(SetAsideTest, ARecoveryMeanwhileDoesNotAddTheHooksForLeavingManual) {
     std::string error;
@@ -3018,6 +3080,8 @@ TEST_F(SetAsideTest, AStopObservedWhileAPressesDevicesAreCalledAddsNoCalls) {
 }
 
 TEST_F(SetAsideTest, AShutdownDropsThemAfterTheCallInProgress) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch2"), temp(20.0)};
+    start();
     lost = all;
     stops_at = relay_call;
     controller->trigger("test");
@@ -3041,6 +3105,8 @@ TEST_F(SetAsideTest, AShutdownDropsThemAfterTheCallInProgress) {
 }
 
 TEST_F(SetAsideTest, TheDestructorWaitsForOneCallAtMost) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch2"), temp(20.0)};
+    start();
     lost = all;
     stops_at = relay_call;
     controller->trigger("test");
@@ -3050,6 +3116,71 @@ TEST_F(SetAsideTest, TheDestructorWaitsForOneCallAtMost) {
     go_on();
     gone.get();
     EXPECT_EQ(calls(), (Calls{relay_call}));
+}
+
+// #1231: the emergency stop in force may have cut their power, and then the press would
+// wait for each. One that still has power is turned off all the same.
+TEST_F(SetAsideTest, APressInForceCallsTheDevicesOfTheScopeAfterFault) {
+    scope = "sim0/relay0";
+    in_force = true;
+    hook({relay("set_relay_ch2")});
+    stops_at = relay_call;
+    const auto result = controller->trigger("test");
+    EXPECT_TRUE(result.fault_ok);
+    EXPECT_FALSE(result.safe_state_achieved) << "not known yet";
+    EXPECT_THAT(result.called_later, ElementsAre("sim0/relay0"));
+    EXPECT_THAT(result.actions.at(0).error, HasSubstr("the emergency stop in force may have cut the power of"));
+    in_force = false;  // it is called whatever the status by then
+    go_on();
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{motor_call, temp_call, relay_call, relay_hook, relay_call}));
+    EXPECT_THAT(fault_by_then, ElementsAre(false, false, true, true, true));
+    EXPECT_THAT(failed(), IsEmpty());
+    EXPECT_THAT(report().skipped_devices, IsEmpty());
+
+    // An observed stop sends them nothing, as before (#1230).
+    EXPECT_EQ(controller->clear(), std::nullopt);
+    in_force = true;
+    controller->hold("in force");
+    ends_as(State::Done);
+    EXPECT_EQ(calls().size(), 7u);
+    EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/relay0"));
+}
+
+TEST_F(SetAsideTest, APressCallsTheScopeAtOnceUnlessTheStopReadsInForce) {
+    scope = "sim0/relay0";
+    EXPECT_TRUE(controller->trigger("unknown").safe_state_achieved);
+    in_force_throws = true;
+    EXPECT_TRUE(controller->trigger("it cannot be told").safe_state_achieved);
+    EXPECT_THAT(fault_by_then, ElementsAre(false, false, false, true, true, true));
+    EXPECT_FALSE(controller->capability().background_calls.has_value());
+}
+
+// Its calls are then made again from the first, as the hooks' are due.
+TEST_F(SetAsideTest, ADeviceIsSetAsideWhenTheStopComesInForceDuringThePress) {
+    scope = "sim0/relay0";
+    hook({relay("set_relay_ch2")});
+    stops_at = motor_call;
+    auto press = press_that_waits();
+    await(motor_call);
+    in_force = true;
+    go_on();
+    const auto result = press.get();
+    EXPECT_THAT(result.called_later, ElementsAre("sim0/relay0"));
+    EXPECT_TRUE(result.actions.at(0).success);
+    EXPECT_FALSE(result.safe_state_achieved) << "a hook's call and the safe state's again are to come";
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call, relay_call, relay_hook, relay_call}));
+}
+
+// So that the clear that cancels the rest finds them done.
+TEST_F(SetAsideTest, DevicesWhoseReadsStillWorkComeBeforeLostOnes) {
+    lost = {"sim0/relay0", "sim0/motor0"};
+    scope = "sim0/temp0";
+    in_force = true;
+    EXPECT_THAT(controller->trigger("test").called_later, ElementsAre("sim0/relay0", "sim0/motor0", "sim0/temp0"));
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{temp_call, relay_call, motor_call}));
 }
 
 // A press that comes before the worker leaves it nothing, or a clear would wait for ever.

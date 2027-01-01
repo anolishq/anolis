@@ -406,7 +406,8 @@ public:
      * sequence and then the plan's calls for that device again; then for the devices
      * only the hooks name. FAULT is entered last. A lost device gets the same calls
      * after that, from the worker, which gives it up at the first one it does not
-     * answer (#679, #1221). That is
+     * answer (#679, #1221). So does a device in the scope of the stop chain while that
+     * stop is in force, as it may have no power (#1231). That is
      * so in any mode, FAULT included: the latch holds the hooks of another
      * change to FAULT that is under way, so without this their outputs would
      * stay on (#1195). The latch refuses every other hook that actuates, on this
@@ -555,6 +556,8 @@ private:
     CallOutcome run_step(const detail::PlanStep &step, bool skip_lost, Run *run = nullptr, bool repeat = false);
     // Whether the device-loss latch holds the device for a transport loss.
     bool is_lost(const std::string &handle, bool if_unknown = false) const;
+    // Whether the emergency stop in force may have cut the device's power.
+    bool is_cut_off(const std::string &handle) const;
     // Gives the mode, and keeps the changes to FAULT unless the latch is set
     // already. Called with mutex_ held, just before the latch is set.
     automation::RuntimeMode read_mode_before_latch();
@@ -572,12 +575,18 @@ private:
     // A stop's calls in one go: a press's, a job's, or those to one device that was set aside.
     struct Run {
         automation::RuntimeMode pressed_in = automation::RuntimeMode::MANUAL;
-        LeaveOut leave_out;              // none for a press
-        bool sets_aside = false;         // whether there is a worker to call what is set aside
-        std::vector<std::string> aside;  // the devices set aside, which are all lost
-        std::vector<HookCall> hooks;     // those that count; given for a device that was set aside
+        LeaveOut leave_out;  // none for a press
+        bool pressed = false;
+        bool sets_aside = false;  // whether there is a worker to call what is set aside
+        struct Aside {
+            std::string device;
+            bool lost;  // else it is set aside for the emergency stop in force
+        };
+        std::vector<Aside> aside;
+        std::vector<HookCall> hooks;  // those that count; given for a device that was set aside
         // The rest is for the calls to a device that was set aside.
         bool late = false;
+        bool was_lost = false;
         bool returned = false;                // its re-assert makes the plan's calls
         bool interrupted = false;             // somebody came, so it is due again
         std::optional<std::string> no_more;   // why it gets no more calls
@@ -607,12 +616,13 @@ private:
     struct Late {
         std::string device;
         bool pressed = false;             // by a press, else by an observed stop
+        bool was_lost = false;            // so that its return re-asserts the plan's calls
         int order = 0;                    // those least likely to answer last
         std::vector<HookCall> hooks;      // that count in that stop: by the device's turn the mode may be another
         std::vector<CallOutcome> missed;  // what the report lists if it gets no more calls
     };
     static std::vector<CallOutcome> failures_of(const EstopResult &result);
-    static std::vector<Late> late_devices(const Run &run, const EstopResult &result, bool pressed);
+    static std::vector<Late> late_devices(const Run &run, const EstopResult &result);
     void run_late(Late late);
     // None of the devices in the list gets calls. Needs mutex_.
     void drop_late(const std::string &why);

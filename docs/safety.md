@@ -610,7 +610,8 @@ the `-> FAULT` hooks. What differs:
   on another supply, belongs outside the list.
 - **A change of the status does not repeat the calls**, until the clear. The one exception
   is a device in `devices` whose turn comes while the status changes: it can get its calls
-  twice. A press makes all calls again, to the devices in `devices` too. When it comes
+  twice. A press makes all calls again, to the devices in `devices` too, but to those
+  [after `FAULT`](#devices-that-may-not-answer) while the stop is in force. When it comes
   before the others are done, it takes over: they end after the call in progress.
 - **A call that failed is not tried again.** When the provider is back, press the stop.
 - **Nobody gets a reply.** `estop.background_calls` in `GET /v0/runtime/status` says how
@@ -638,11 +639,17 @@ the `-> FAULT` hooks. What differs:
 ### Devices that may not answer
 
 A call to a device without power can take a `timeout_ms`, and a stop with seven such
-devices once took 33 s to enter `FAULT` (#679). So a stop, pressed or observed, sets aside
-each device that is held as lost. It makes all its other calls, enters `FAULT` and answers.
-Then it calls the devices that it set aside in the background, one after the other (#1221).
-Only the reads of such a device may fail, as with a broken sensor, and then these calls turn
-its outputs off.
+devices once took 33 s to enter `FAULT` (#679). So a stop sets aside:
+
+- **each device that is held as lost**, whether the stop is pressed or observed (#1221). Only
+  its reads may fail, as with a broken sensor, and then a call still turns its outputs off;
+- **with a press while the emergency stop is in force: each device in
+  `safety.stop_chain.devices`** (#1231). The stop may have cut its power. If it has not, the
+  press turns it off. With the status `unknown` a press calls them at once, with all others,
+  as they may well have power.
+
+The stop makes all its other calls, enters `FAULT` and answers. Then it calls the devices that
+it set aside in the background, one after the other, lost ones last.
 
 - **They get the same calls in the same order**: the safe state's, and where a `FAULT` hook
   does something else, the hook's and then the safe state's again.
@@ -651,12 +658,17 @@ its outputs off.
   made. When a hook's call is not answered, the safe state's still follow.
 - **The outcome is in the status, not in the reply.** The reply names these devices in
   `called_later`, and `safe_state_achieved` is `false` if the safe state has one of them,
-  also when its calls work a moment later. `estop.background_calls` in
+  also when its calls work a moment later. So **a press while the emergency stop is in force
+  no longer answers `safe_state_achieved: true`** on a machine whose safe state has a
+  device in `safety.stop_chain.devices`. `estop.background_calls` in
   `GET /v0/runtime/status` says how far they are and which calls failed or were not made.
-- **A clear cancels those not yet called.** It waits for the one device being called, and
-  the others get no calls: an output on them stays as it is. The status then says `dropped`
-  and names the calls, and the log names the devices. So look at the status before you
-  clear a stop whose reply has `called_later`. A clear that is refused cancels nothing.
+- **A clear cancels those not yet called, devices in `safety.stop_chain.devices` included.**
+  It waits for the one device being called, and the others get no calls: an output on them
+  stays as it is, also if the device has power. A clear is refused while the emergency stop is
+  in force, so for a listed device that takes a release and a clear before its turn. The
+  status then says `dropped` and names the calls, and the log names the devices. So look at
+  the status before you clear a stop whose reply has `called_later`. A clear that is refused
+  cancels nothing.
 - **A second press starts again.** It waits for one call at most. Devices that have not
   answered since the latch engaged come last.
 - **A device that comes back before its turn** gets the safe state's calls from its return,

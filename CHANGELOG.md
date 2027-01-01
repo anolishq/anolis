@@ -25,7 +25,7 @@ commit messages only.
 
 ### Changed
 
-- `POST /v0/estop` calls a device that is held as lost only after `FAULT` and the reply
+- **Breaking:** `POST /v0/estop` calls a device held as lost only after `FAULT` and the reply
   (#1221). Until now it made no safe-state call to one at all, so an output stayed on when
   only the reads of its device failed. And when a `FAULT` hook does something there that
   the safe state does not, it made both calls before `FAULT`: with boards that
@@ -39,6 +39,14 @@ commit messages only.
   made.** [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest. A client
   that validates replies against an older copy of the OpenAPI file refuses one with
   `called_later`.
+- **Breaking:** `POST /v0/estop` while the emergency stop is in force calls the devices in
+  `safety.stop_chain.devices` only after `FAULT` and the reply (#1231). The emergency stop
+  may have cut their power, and the press waited for each: with two boards that answer "no
+  ack" after 1 s and three calls each, 6 s. **So `safe_state_achieved` is `false`
+  in that reply when the safe state has one of them, also where it was `true` because they
+  had power.** `called_later` names them, and `estop.background_calls` has their outcome.
+  A clear sent before their turn cancels their calls. With the status `unknown` they are
+  called at once, as before.
 
 ### Fixed
 

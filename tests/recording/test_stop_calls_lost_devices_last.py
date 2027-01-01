@@ -1,12 +1,14 @@
-"""A stop enters FAULT and answers before it calls the devices that may not answer (#1221)."""
+"""A stop enters FAULT and answers before it calls the devices that may not answer: those
+held as lost (#1221), and those that the emergency stop in force cuts off (#1231)."""
 
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 
-from tests.recording.test_observed_stop_makes_calls import RIG_HEATER, calls, ended, status
+from tests.recording.test_observed_stop_makes_calls import RIG_HEATER, calls, chain, ended, shows, status
 from tests.recording.test_stop_runs_the_fault_hooks import (
     HEATER,
     PUMP,
@@ -46,16 +48,18 @@ def lose(machine: Machine, handle: str) -> None:
     machine.until("the loss", lambda: handle in status(machine)["device_loss_latched"])
 
 
-def without_power(start: Start, boards: int) -> Machine:
+def without_power(start: Start, boards: int, *, is_lost: bool = True, **more: Any) -> Machine:
     """A machine whose first boards answer no read, and each call only after ACK_S."""
     names = list(ZERO)[:boards]
     machine = start(
         {"before_transition": hook(*(OTHER[name] for name in names), PUMP)},
         safe_state={"hooks": [*(ZERO[name] for name in names), PUMP]},
+        **more,
     )
     for name in names:
         machine.spoil(name, str(ZERO[name]["function_name"]), NO_ACK)
-        lose(machine, name)
+        if is_lost:
+            lose(machine, name)
     return machine
 
 
@@ -116,3 +120,40 @@ def test_a_board_that_hangs_keeps_the_session_of_the_devices_beside_it(start: St
     assert ended(machine)["failed_actions"] != []
     assert "1 of 3 in a row that end the session" in machine.log()
     assert "ending the session" not in machine.log()
+
+
+def in_force(machine: Machine) -> None:
+    machine.until("a clear chain", lambda: status(machine)["stop_chain"]["state"] == "clear")
+    shows(machine, is_open=True)
+    machine.until("the stop", lambda: status(machine)["stop_chain"]["state"] == "in_force")
+    ended(machine)
+
+
+@pytest.mark.parametrize("is_lost", [True, False])
+def test_a_press_in_force_does_not_wait_for_the_boards_that_are_cut_off(start: Start, is_lost: bool) -> None:
+    """Right after the emergency stop they are not held as lost yet."""
+    listed = list(ZERO)[:2]
+    machine = without_power(start, 2, is_lost=is_lost, stop_chain=chain("rig2", *listed))
+    in_force(machine)
+    assert machine.received("rig") == [], "an observed stop sends them nothing"
+    press = machine.press()
+    reply = press.done()
+    assert press.took < ACK_S / 2
+    assert (reply["safe_state_achieved"], reply["called_later"]) == (False, listed)
+    machine.until("the calls' end", lambda: calls(machine)["state"] == "done")
+    assert machine.received("rig") == ["pump0/set_speed", "heater0/set_duty"]
+
+
+def test_a_press_in_force_turns_off_a_listed_device_that_has_power(start: Start) -> None:
+    machine = start({}, safe_state={"hooks": [PUMP]}, stop_chain=chain("rig", "rig2/pump0"))
+    Request(f"{machine.url}/v0/call", TURN_ON).done()
+    machine.until("a clear chain", lambda: status(machine)["stop_chain"]["state"] == "clear")
+    shows(machine, provider="rig", is_open=True)
+    machine.until("the stop", lambda: status(machine)["stop_chain"]["state"] == "in_force")
+    assert (ended(machine)["skipped_devices"], machine.speeds()) == (["rig2/pump0"], [100.0])
+    reply = machine.press().done()
+    assert (reply["safe_state_achieved"], reply["called_later"]) == (False, ["rig2/pump0"])
+    assert "the emergency stop in force may have cut the power of rig2/pump0" in reply["actions"][0]["error"]
+    machine.until("the calls of the press", lambda: calls(machine)["of"] == "pressed_stop")
+    assert ended(machine)["failed_actions"] == []
+    assert machine.speeds() == [100.0, 0.0]

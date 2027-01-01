@@ -86,7 +86,9 @@ only increments 1 and 2 change behaviour.
    to the devices in `stop_chain.devices`, which may be unpowered. Until #1197
    no device got any, so one on another supply kept running. Now the others get
    the calls of a software stop, and with `unknown` all do, those in `devices`
-   last. For a stop found at startup that starts with the next change of the
+   last. A `POST /v0/estop` while the status is `in_force` calls those in `devices`
+   too, once it has entered FAULT and answered (#1231): the signal can be wrong,
+   and a board without power must not hold up the press. For a stop found at startup that starts with the next change of the
    status. One poll without a good reading is enough for these calls, without
    a delay: one failed read, one reading that is not `QUALITY_OK`, or a
    provider that crashes. By then the tree has stopped and the latch holds,

@@ -1279,7 +1279,8 @@ components:
           description: >-
             Present when there are some. The devices, as "provider/device", that
             are called only after this reply, because they may not answer: those
-            held as lost. So their outcome is not here, neither in actions nor in
+            held as lost, and while the emergency stop is in force those in
+            safety.stop_chain.devices. So their outcome is not here, neither in actions nor in
             failed_actions: estop.background_calls of GET /v0/runtime/status has
             it. A device that only a FAULT hook names is listed nowhere else.
           items:
