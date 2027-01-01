@@ -115,7 +115,13 @@ TEST_F(FramedStdioClientTest, AFrameLargerThanThePipeArrivesWhole) {
     for (size_t i = 0; i < payload.size(); ++i) {
         payload[i] = static_cast<uint8_t>(i % 251);
     }
-    auto write = write_in_background(payload, 20'000);
+    auto write = std::async(std::launch::async, [&] {
+        const bool written = client_.write_frame(payload.data(), payload.size(), 20'000);
+        if (!written) {
+            client_.close_stdin();  // ends the reads below
+        }
+        return written;
+    });
     std::this_thread::sleep_for(50ms);  // the pipe is full by now
 
     std::vector<uint8_t> received;

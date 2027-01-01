@@ -130,7 +130,8 @@ Controller loss fields:
    ends its session. They are counted together over all its devices, and reads and
    calls apart for each device. Health requests have a count of their own. With 1,
    the first one ends it. One is also enough for every other request (`Hello`,
-   `WaitReady` and discovery), while a software stop, a re-assert or a mode
+   `WaitReady` and discovery), for one that the provider has not taken in whole by
+   then, while a software stop, a re-assert or a mode
    change's hooks run, and until startup has run its safe state.
    See [Provider Supervision](providers.md#provider-supervision).
 2. `policy` (`observe` or `disabled`, default `observe`): with `observe`, a

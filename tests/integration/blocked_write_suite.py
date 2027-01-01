@@ -53,7 +53,8 @@ def check(runtime_path: Path, provider_path: Path, port: int, *, stop_during_the
             }
             for provider_id in ("frozen", "well")
         ],
-        "polling": {"interval_ms": 200},
+        # No poll while it is frozen: one could have its turn when the call comes.
+        "polling": {"interval_ms": 60000},
         "telemetry": {"enabled": False},
         "automation": {"enabled": False},
         "safety": {
@@ -90,6 +91,7 @@ def check(runtime_path: Path, provider_path: Path, port: int, *, stop_during_the
             reply = call.result()
 
         assert reply.status_code == 503, reply.text
+        assert "Failed to write request" in reply.text, "the call never got to the write"
         assert reply.json()["may_have_run"] is False, reply.text
         providers = requests.get(f"{base_url}/v0/runtime/status", timeout=5).json()["providers"]
         assert {p["provider_id"]: p["state"] for p in providers} == {"frozen": "UNAVAILABLE", "well": "AVAILABLE"}

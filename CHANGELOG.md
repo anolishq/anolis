@@ -67,8 +67,9 @@ commit messages only.
   and the runtime did not shut down. Such a call now fails with a `503` after the
   provider's `timeout_ms`, with `may_have_run: false`, and the provider is given up at
   once. **So is a provider that works but needs longer than its `timeout_ms` to take in a
-  large call.** Before, such a call could still succeed. If you send calls that large, set
-  `timeout_ms` with room for them.
+  large call.** Before, such a call could still succeed. And a software stop pressed
+  meanwhile reached that provider, where now its calls to it fail. If you send calls that
+  large, set `timeout_ms` with room for them.
 
 ## [0.21.0] - 2026-12-30
 
