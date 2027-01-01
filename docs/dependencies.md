@@ -91,7 +91,9 @@ SDKs reach 1.0 separately, after they adopt controller-loss
 - **Merge queue**: PRs merge to `main` through a merge queue, set by anolishq/.github's
   `scripts/apply-branch-protection.sh`. A PR need not be up to date with `main`: the queue tests it merged onto the
   latest `main`, runs the CI workflow on that (`merge_group`), and merges once `ok` passes. Clang-tidy and the
-  `main`-only lanes do not run in the queue, and neither does the changelog check, which needs a pull request. Queue a PR with auto-merge (`gh pr merge --auto`); the queue squashes.
+  `main`-only lanes do not run in the queue, and neither does the changelog check, which needs a pull request. The TLA+ model
+  check runs in the queue only when the change touches what it reads; on `main` it always runs. Queue a PR with
+  auto-merge (`gh pr merge --auto`); the queue squashes.
 - **Advisory lanes**: optional non-blocking lanes may be added as needed.
 - **Extended lanes** (outside the required `ok` gate): sanitizer (ASan/UBSan), coverage, valgrind and fuzz run
   through `extended.yml` and `hardening.yml` on each push to `main` (path-filtered), nightly at 01:30 UTC and on

@@ -681,17 +681,19 @@ jobs:
       # one) configure alone takes about 29 minutes here, past the default 30.
       timeout-minutes: 60
 
-  # The model check runs when what it reads changes, and on every run that is
-  # not a pull request. A pull request that changes only Markdown gets the
-  # wording check alone, which scans every tracked *.md and needs no Java.
+  # On a pull request and in the merge queue the model check runs when what it
+  # reads changes (#1228); every other run, a push to main included, has it, so a
+  # Java update is still seen. A change to other Markdown alone gets the wording
+  # check alone, which scans every tracked *.md and needs no Java. A merge group's
+  # changes are those since its base_sha, as in the changes job.
   tla:
     name: TLA+ model
     needs: [changes]
-    if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || github.event_name != 'pull_request'
+    if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
-      MODEL: ${{ needs.changes.outputs.tla == 'true' || github.event_name != 'pull_request' }}
+      MODEL: ${{ needs.changes.outputs.tla == 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
