@@ -53,6 +53,7 @@ case "$*" in
     */health) echo health >>"${CALLS}"; [[ "${HEALTH}" == hang ]] && hang "$@"; exit 0 ;;
     *@-*/api/v2/setup*) cat >>"${BODIES}"; echo setup >>"${CALLS}"
         [[ "$(grep -cx setup "${CALLS}")" -gt "${SETUP_FAILS}" ]] || exit 52 ;;
+    */api/v2/me) cat >/dev/null; printf 200 ;;
     */api/v2/setup)
         echo question >>"${CALLS}"
         answer="$(head -n 1 "${ANSWERS}")"

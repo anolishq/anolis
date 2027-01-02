@@ -15,6 +15,11 @@ setup() {
     curl() { return 127; }
     apt-get() { :; }
     systemctl() { :; }
+    # A program too, because timeout(1) would run the real one.
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\n' >"${BATS_TEST_TMPDIR}/bin/systemctl"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/systemctl"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
 }
 
 plain() { sed 's/\x1b\[[0-9;]*m//g' <<< "$1"; }

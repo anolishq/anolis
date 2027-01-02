@@ -88,6 +88,21 @@ _hung_and_ended() {
     grep -qx 'readonly INFLUX_CLI_LIMIT=30' "${INSTALL_SH}"
 }
 
+# A function does not stop timeout(1) from running the real systemctl.
+@test "1246: every test file that runs phase_observability has a program for systemctl" {
+    local file lines missing=""
+    for file in "${BATS_TEST_DIRNAME}"/*.bats; do
+        # Not in a comment, the name of a test, or a list of phases to stub.
+        # Not in a pipe to grep -q: that ends sed early, which fails the pipe.
+        lines=$(sed -E 's/(^|[[:space:]])#.*//; /^@test/d; /phase_observability/{/phase_[a-z]+.* phase_observability|phase_observability phase_/d}' "${file}")
+        [[ "${lines}" == *phase_observability* ]] || continue
+        echo "${file##*/} runs it"
+        grep -q 'bin/systemctl"' "${file}" || missing+=" ${file##*/}"
+    done
+    echo "without one:${missing}"
+    [ -z "${missing}" ]
+}
+
 @test "1246: an InfluxDB that never gets ready does not hold up the install, and it says so" {
     export START=hang INVOCATION=0123456789abcdef0123456789abcdef
     INFLUX_START_LIMIT=3
@@ -264,6 +279,8 @@ STUB
     source <(sed -n '/^_obs_setup_influx() {/,/^}/p' "${INSTALL_SH}")
     curl() { [[ "$*" != *"@- "* ]] || { cat >/dev/null; return 0; }; [[ "$*" != */api/v2/setup ]] || echo '{"allowed":true}'; }
     INFLUX_CLI_LIMIT=3
+    install() { command install -m 600 /dev/null "${!#}"; }
+    chown() { :; }
     local at
     for at in 1 2 3; do
         : >"${PIDS}"
@@ -320,7 +337,7 @@ STUB
     [ "${out}" = "token=fake-token args=bucket list" ]
     INFLUX_TOKEN=fake-token _obs_influx bucket list >/dev/null || true
     [ -z "${INFLUX_TOKEN:-}" ]
-    if env | grep -q fake-token; then return 1; fi
+    if env | grep fake-token; then return 1; fi
 }
 
 # Runs $3 as an installer of its own, sends it signal $1 once the command

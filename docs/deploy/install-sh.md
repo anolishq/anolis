@@ -240,6 +240,31 @@ not restart an InfluxDB that already has the installer's loopback bind, unless t
 run installed packages (#1246). After a change to `/etc/default/influxdb2`, or an
 apt upgrade of influxdb2 outside the install, restart it yourself.
 
+Before it sets a new InfluxDB up, it saves the admin credentials in
+`/etc/anolis/influxdb-setup.env` (mode 0600, root). If the setup does not finish,
+re-run with the flag after a few minutes: it goes on with them, and removes the
+file once they are in `observability.env`.
+
+When InfluxDB is set up but refuses them, the install says so, keeps the file and
+uses what was recorded before. It cannot tell why, so look yourself:
+
+- If InfluxDB works with other credentials, someone else set it up: delete
+  `/etc/anolis/influxdb-setup.env`. Until then each run checks it again.
+- If it was set up just now, the setup can still be under way: wait some minutes,
+  and re-run with the flag.
+- If the token stays refused, the setup has probably stopped halfway. Only if this
+  InfluxDB is new and has no data to keep, run `sudo systemctl stop influxdb`, move
+  `/var/lib/influxdb` away, and re-run with the flag. The data of an InfluxDB 1.x
+  is in that directory too.
+
+When a new InfluxDB is set up and `observability.env` still has earlier
+credentials, they are kept beside it in `observability.env.replaced-<UTC time>`,
+with the same mode. The recorded Grafana password stays in use as long as
+Grafana's database exists. An uninstall treats the copies like the file itself.
+
+The admin password that it sends is hex digits, so an InfluxDB with
+`INFLUXD_STRONG_PASSWORDS` set refuses the setup.
+
 Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.md`
 ("Data Retention") on the trade-offs first.
 
@@ -324,7 +349,9 @@ does not ship, such as a dropped provider, so that you can delete them.
 > system user. With observability installed, the InfluxDB credentials in
 > `/etc/anolis/observability.env` and
 > `/etc/anolis/observability-grafana.env` are kept with the instance they
-> unlock, and a later `--with-observability` install reuses them. On a host an
+> unlock, and a later `--with-observability` install reuses them. It also
+> keeps `/etc/anolis/influxdb-setup.env`, if a setup did not finish, and the copies
+> of earlier credentials, `/etc/anolis/observability.env.replaced-<UTC time>`. On a host an
 > uninstall before 0.1.54 stripped of them, that install mints new tokens with
 > the admin token in root's influx CLI config (`/root/.influxdbv2/configs`,
 > also kept) and records them; with no CLI config it stops and names it. A

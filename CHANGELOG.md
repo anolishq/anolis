@@ -127,13 +127,25 @@ commit messages only.
   not start, or for an `influx` CLI call or a request to Grafana's health page that hangs
   (#1246). It waits up to 10 minutes for InfluxDB to start, then shows what InfluxDB last
   wrote and goes on without the step. InfluxDB itself goes on starting. Each CLI call now
-  has a limit of 30 s and each request to Grafana one of 5 s. The request that sets
-  InfluxDB up still has none.
+  has a limit of 30 s and each request to Grafana one of 5 s.
 - `install.sh --with-observability` no longer restarts an InfluxDB that already has the
   installer's loopback bind, unless the run installed packages (#1246). One that needs
   longer than the limit to start would begin again with every install. **After a change
   to `/etc/default/influxdb2`, or an apt upgrade of influxdb2 outside the install, restart
   it yourself:** `sudo systemctl restart influxdb`.
+- When InfluxDB carries out a setup request that was cut off, its admin credentials are no
+  longer lost (#1246). `install.sh --with-observability` now saves the admin credentials in
+  `/etc/anolis/influxdb-setup.env` (mode 0600, root), on the disk, before it sends the
+  setup request, and the next install with the flag goes on with them. It removes the file once they are
+  in `observability.env`. The request now has a limit of 60 s, and none is sent after two
+  minutes. When InfluxDB says that it is set up after a failed request, the install waits
+  until it accepts the admin token, for 115 s at most. If it does not, the install keeps
+  the file and says what to do.
+- Setting a new InfluxDB up no longer loses what `observability.env` held (#1246). It is
+  kept in `observability.env.replaced-<UTC time>`, and the recorded Grafana password stays
+  in use as long as Grafana's database exists, which would not take a new one. An install
+  that is stopped before the runtime and Grafana have the new tokens is finished by the
+  next one.
 - `install.sh` says so when it could not check the startup safe state (#1244). It asked
   the runtime once and said nothing when that failed, so an install that has to fail
   because its safe state cannot run on the machine's devices passed. It now asks up to

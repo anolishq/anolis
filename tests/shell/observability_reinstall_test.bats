@@ -126,6 +126,37 @@ _fresh_install_files() {
     [[ "${output}" != *"not-a-secret"* ]]
 }
 
+@test "1246: uninstall treats the credentials of an unfinished InfluxDB setup the same way" {
+    _fresh_install_files
+    echo 'INFLUXDB_ADMIN_TOKEN=fake-admin-token-not-a-secret' >"${INFLUX_SETUP_FILE}"
+    run do_uninstall
+    [ "$status" -eq 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [[ "${output}" == *"Kept: the InfluxDB credentials in "*"${INFLUX_SETUP_FILE}"* ]]
+    [[ "${output}" == *"rm -f ${OBSERVABILITY_ENV_FILE} ${GRAFANA_ENV_FILE} ${INFLUX_SETUP_FILE}"* ]]
+    _obs_provisioned() { return 1; }
+    run do_uninstall
+    [ ! -e "${INFLUX_SETUP_FILE}" ]
+}
+
+@test "1246: uninstall treats the copies of earlier InfluxDB credentials the same way" {
+    _fresh_install_files
+    # The .new one is from an install that was killed while it wrote it.
+    local copies=("${OBSERVABILITY_ENV_FILE}.new" "${OBSERVABILITY_ENV_FILE}.replaced-20270101T000000Z" "${OBSERVABILITY_ENV_FILE}.replaced-20270102T000000Z") copy
+    for copy in "${copies[@]}"; do echo 'INFLUXDB_ADMIN_TOKEN=fake-admin-token-not-a-secret' >"${copy}"; done
+    run do_uninstall
+    [ "$status" -eq 0 ]
+    for copy in "${copies[@]}"; do
+        [ -s "${copy}" ]
+        [[ "${output}" == *"Kept: the InfluxDB credentials in "*"${copy}"* ]]
+        [[ "${output}" == *"rm -f "*"${copy}"* ]]
+    done
+    _obs_provisioned() { return 1; }
+    run do_uninstall
+    [ "$status" -eq 0 ]
+    for copy in "${copies[@]}"; do [ ! -e "${copy}" ]; done
+}
+
 @test "469: without observability provisioned, uninstall still removes the files" {
     _fresh_install_files
     _obs_provisioned() { return 1; }
