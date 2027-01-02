@@ -193,8 +193,9 @@ prototype of D4, explored over the model's actions, showed two things:
 Of nine rules I removed one at a time, seven broke an invariant and two did not.
 Since step 9 the model has the code's rules, the stop mark (#1196) and a ladder
 that turns the output off in any mode (#1195), and the
-prototype and TLC both reach 6,341,806 and 6,444,606 states; of twelve rules
-removed one at a time, nine break an invariant.
+prototype and TLC both reach, with the stop's own request for FAULT (#1222) and
+symmetry over the two ordinary callers, 13,318,879 and 13,505,847 states; of
+thirteen rules removed one at a time, ten break an invariant.
 The prototype covers calls of the tree and of the hook on leaving AUTO, one
 provider, modes and the stop. It does not cover device loss, the stop chain or
 the gap between the check and the send.

@@ -35,7 +35,8 @@ struct Rules {
     bool tree_rechecks_leaving = true, tree_rechecks_mode = true, tree_rechecks_latch = true;
     bool fault_blocks_commit = true, commit_checks_cover = true, commit_checks_latch = true;
     bool idle_waits_at_commit = true, idle_waits_at_request = true, overtaken_refused = true,
-         fault_tolerates_move = true, stale_refused = true, fault_hooks_pass_idle = true, ladder_any_mode = true;
+         fault_tolerates_move = true, stale_refused = true, fault_hooks_pass_idle = true, ladder_any_mode = true,
+         stop_fault_marks = true;
 };
 struct Authority {
     Mode mode = Mode::Idle;
@@ -97,6 +98,13 @@ struct Authority {
             t.asked_stale = false;
             return why;
         };
+        // A FAULT that finds FAULT committed, by the stop, returns at once with no
+        // after-phase (mode_manager.cpp, "a concurrent FAULT entry").
+        if (t.to == Mode::Fault && mode == Mode::Fault) {
+            t.phase = Phase::None;
+            t.asked_stale = false;
+            return std::nullopt;
+        }
         if (t.to != Mode::Fault) {
             if (r.fault_blocks_commit && fault_pending()) return refuse(Refusal::FaultPending);
             if (t.to == Mode::Idle && r.idle_waits_at_commit && leave_auto_hooks_running())

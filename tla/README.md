@@ -11,7 +11,8 @@ Markdown.
 
 ## What it covers
 
-How these interleave, for two ordinary `set_mode` callers and one FAULT caller:
+How these interleave, for two ordinary `set_mode` callers, the tree's FAULT and
+the software stop's own request for FAULT:
 
 - `ModeManager`'s request, before-callback, commit and after-callback phases
 - the behaviour tree's tick and a node waiting for its provider's turn
@@ -54,10 +55,26 @@ meets one: `unreached/fault-hooks-meet-idle-gate.cfg` drops the rule and passes,
 and so does `regressions/issue-776-fault-after-hook.cfg`, a fix for #776 that held
 IDLE back only for MANUAL's after-hooks, which now has FAULT's pass the gate.
 
-With these rules it reaches 6,341,806 and 6,444,606 states, the counts
-`tools/kernel/explore` reaches for its prototype of the kernel's authority under the
-same rules (kernel RFC D5): equal counts are strong evidence that the two agree, not
-a proof.
+The stop requests FAULT itself (#1222). A pressed stop does so after its calls, so
+the mode can still read AUTO once its ladder has run, and only the latch keeps the
+tree's calls out; an observed one does so as it latches, before its calls (#1197).
+Its `set_mode(FAULT)` is one step here: counted, marking every transition in
+progress, then committed, or a no-op in FAULT. Its hooks make no calls (the latch
+refuses them, and the stop makes them itself), and a clear waits for a press's. The
+tree's FAULT, finding FAULT committed at its own commit, returns without its
+after-callbacks, as the code does. `regressions/issue-1222-stop-fault-not-counted.cfg`
+has a stop request that marks nothing, and a recovery in flight commits after it;
+`witnesses/fault-finds-fault.cfg` and `witnesses/fault-before-ladder.cfg` show that
+both paths are reached. With an observed stop, the old ladder of
+`regressions/issue-1195-ladder-hooks-on-entry.cfg` fails sooner: the stop enters
+FAULT, and the ladder, finding FAULT, turns nothing off.
+
+With these rules it reaches 13,318,879 and 13,505,847 states. The two ordinary
+callers are alike, so the passing configurations ask for `SYMMETRY` over them, and
+TLC keeps one state of each pair that differs only by which is which. These are the
+counts `tools/kernel/explore` reaches for its prototype of the kernel's authority
+under the same rules and the same symmetry (kernel RFC D5): equal counts are strong
+evidence that the two agree, not a proof.
 
 The code paths it stands for are `core/control/mode_manager.cpp`,
 `core/control/call_router.cpp` (from the wait for the provider's turn onwards),
@@ -107,9 +124,12 @@ same of `fault_blocks_commit`. `regressions/issue-763-without-the-mark.cfg` drop
 both and fails, with the hook before the commit: AUTO commits while a FAULT is
 pending, the tree drives, and FAULT commits after the leave-AUTO hook was chosen
 for MANUAL. Refusing only a move toward actuation as overtaken, and the latch
-refusing a hook's call, refuse more and change no output. There is one
-FAULT caller, so a FAULT requested while another FAULT runs its after-hooks is
-not modelled, the stop's own request for FAULT after its ladder included (#1222). A restart that faults a machine in AUTO and a transition vetoed by
+refusing a hook's call, refuse more and change no output. The stop's
+`set_mode(FAULT)` has no before-callbacks of its own here, so nothing is requested
+or committed while they run. An observed stop enters FAULT as it latches here, but
+`SafeStateController::hold` enters it after releasing its lock and holds no turn for
+it, so in the code a clear can land first and FAULT follow the clear; a FAULT that
+comes late only stops more, and is not modelled. A restart that faults a machine in AUTO and a transition vetoed by
 a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
 only says a FAULT request is not refused at its commit and not overtaken by a
 recovery.
