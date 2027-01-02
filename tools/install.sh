@@ -58,6 +58,12 @@ readonly INFLUX_HOST="http://127.0.0.1:8086"
 # The influx CLI's config, with the admin token in it, as `influx setup` writes
 # it. An uninstall keeps it with the instance (#514).
 readonly INFLUX_CLI_CONFIG="/root/.influxdbv2/configs"
+# Seconds to wait for InfluxDB to start (#1246). Its unit has no limit of its
+# own, and it is ready only once every shard is loaded: with a large database on
+# a slow card that can take minutes, and a limit it runs into skips the step.
+readonly INFLUX_START_LIMIT=600
+# Seconds for one call of the influx CLI, which has no limit of its own either.
+readonly INFLUX_CLI_LIMIT=30
 # Grafana's database, which keeps the admin password it was first booted
 # with, and its binary by full path: /usr/sbin is not always on PATH (#514).
 readonly GRAFANA_DB="/var/lib/grafana/grafana.db"
@@ -1897,6 +1903,28 @@ _grafana_dropin_is_network() {
     grep -qx 'Environment=GF_SERVER_HTTP_ADDR=0.0.0.0' "$1" 2>/dev/null
 }
 
+# _with_limit <seconds> <command...>: run the command, and end it when it takes
+# longer. The exit status is the command's, or 124 as with timeout(1), which
+# cannot run a shell function.
+_with_limit() {
+    local limit="$1" out status
+    shift
+    exec {out}>&1
+    if ! read -r -t "${limit}" status < <(
+        "$@" >&"${out}" </dev/null &
+        child=$!
+        trap 'kill "${child}" 2>/dev/null' TERM
+        status=0
+        wait "${child}" || status=$?
+        echo "${status}"
+    ); then
+        kill "$!" 2>/dev/null || true
+        status=124
+    fi
+    exec {out}>&-
+    return "${status}"
+}
+
 # InfluxDB's default bind is every interface (:8086). Nothing off the device
 # needs it: the runtime and Grafana reach it at ${INFLUX_HOST}.
 emit_influxdb_dropin() {
@@ -2113,12 +2141,12 @@ _obs_setup_influx() {
 
     # INFLUX_TOKEN rather than --token, for the same reason as above.
     local bucket_id write_token read_token
-    bucket_id=$(INFLUX_TOKEN="${admin_token}" influx bucket list --host "${INFLUX_HOST}" --name anolis --hide-headers | awk '{print $1}')
+    bucket_id=$(INFLUX_TOKEN="${admin_token}" _with_limit "${INFLUX_CLI_LIMIT}" influx bucket list --host "${INFLUX_HOST}" --name anolis --hide-headers | awk '{print $1}')
     [[ -n "${bucket_id}" ]] || { log_warn "observability: could not resolve bucket id"; return 1; }
-    write_token=$(INFLUX_TOKEN="${admin_token}" influx auth create --host "${INFLUX_HOST}" --org anolis \
+    write_token=$(INFLUX_TOKEN="${admin_token}" _with_limit "${INFLUX_CLI_LIMIT}" influx auth create --host "${INFLUX_HOST}" --org anolis \
         --write-bucket "${bucket_id}" --description "anolis-runtime telemetry write" --json \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
-    read_token=$(INFLUX_TOKEN="${admin_token}" influx auth create --host "${INFLUX_HOST}" --org anolis \
+    read_token=$(INFLUX_TOKEN="${admin_token}" _with_limit "${INFLUX_CLI_LIMIT}" influx auth create --host "${INFLUX_HOST}" --org anolis \
         --read-bucket "${bucket_id}" --description "anolis grafana/export read" --json \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
     [[ -n "${write_token}" && -n "${read_token}" ]] || { log_warn "observability: token creation failed"; return 1; }
@@ -2191,16 +2219,16 @@ _obs_mint_from_cli_config() {
         return 1
     fi
     log_info "observability: influxdb is set up but its tokens are gone; minting new ones with ${INFLUX_CLI_CONFIG}"
-    bucket_id=$(influx bucket list --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" \
+    bucket_id=$(_with_limit "${INFLUX_CLI_LIMIT}" influx bucket list --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" \
         --name anolis --hide-headers 2>/dev/null | awk '{print $1}') || bucket_id=""
     if [[ -z "${bucket_id}" ]]; then
         log_err "observability: could not find the anolis bucket with ${INFLUX_CLI_CONFIG} — Grafana not provisioned"
         return 1
     fi
-    write_token=$(influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
+    write_token=$(_with_limit "${INFLUX_CLI_LIMIT}" influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
         --write-bucket "${bucket_id}" --description "anolis-runtime telemetry write" --json 2>/dev/null \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4) || write_token=""
-    read_token=$(influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
+    read_token=$(_with_limit "${INFLUX_CLI_LIMIT}" influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
         --read-bucket "${bucket_id}" --description "anolis grafana/export read" --json 2>/dev/null \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4) || read_token=""
     if [[ -z "${write_token}" || -z "${read_token}" ]]; then
@@ -2387,8 +2415,18 @@ phase_observability() {
     # Restart, not `enable --now`: a running influxd keeps the bind address it
     # read at start, so a re-run over an older install would leave :8086 open.
     _obs_write_influx_dropin || { log_warn "observability: could not write the influxdb drop-in — skipped"; return 0; }
-    { systemctl enable influxdb && systemctl restart influxdb; } 2>/dev/null \
-        || { log_warn "observability: failed to start influxdb"; return 0; }
+    log_info "observability: starting influxdb (waits up to $((INFLUX_START_LIMIT / 60)) min)"
+    local started=0
+    { systemctl enable influxdb && _with_limit "${INFLUX_START_LIMIT}" systemctl restart influxdb; } 2>/dev/null || started=$?
+    if [[ ${started} -eq 124 ]]; then
+        log_warn "observability: influxdb was not ready after $((INFLUX_START_LIMIT / 60)) min — skipped"
+        log_info "  systemd goes on starting it. See why it takes so long: sudo journalctl -u influxdb --no-pager -n 50"
+        log_info "  Once 'systemctl is-active influxdb' says active, run this install again with --with-observability to finish this step."
+        return 0
+    elif [[ ${started} -ne 0 ]]; then
+        log_warn "observability: failed to start influxdb"
+        return 0
+    fi
     _obs_setup_influx || return 0
     _OBS_INFLUX_READY=1
     _obs_provision_grafana || { log_warn "observability: grafana provisioning failed — grafana-server NOT enabled/started"; return 0; }
@@ -2402,7 +2440,7 @@ phase_observability() {
 
     local i
     for i in $(seq 1 15); do
-        if curl -fsS http://127.0.0.1:3000/api/health &>/dev/null; then
+        if curl -fsS --max-time 5 http://127.0.0.1:3000/api/health &>/dev/null; then
             log_ok "observability: influxdb (:8086) and grafana (:3000) up"
             return 0
         fi

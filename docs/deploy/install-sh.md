@@ -230,6 +230,12 @@ holds when a repo is reachable but its index is mid-publish ("Mirror sync in
 progress?"): `apt-get update` is tried 3 times, 15 s and then 45 s apart, and
 the warning then names the failing step and apt's first error.
 
+It waits up to 10 minutes for InfluxDB to start, which with a large database on
+a slow card can take a while. After that it warns and skips the rest of the step
+as above, and systemd goes on starting InfluxDB. Re-run with the flag once
+`systemctl is-active influxdb` says `active`: a re-run before that starts
+InfluxDB over (#1246).
+
 Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.md`
 ("Data Retention") on the trade-offs first.
 
