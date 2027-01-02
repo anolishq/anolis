@@ -12,8 +12,10 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -3370,6 +3372,18 @@ TEST_F(SetAsideTest, ADeviceThatIsLostJustAfterItWasAskedAboutIsCalled) {
     EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call}));
 }
 
+// Its hooks are one sequence, with the safe state's calls after the last. Without the worker,
+// where lost devices are called last.
+TEST_F(SetAsideTest, ADeviceThatIsLostBetweenTwoOfItsHooksKeepsItsSequence) {
+    start(false);
+    hook({relay("set_relay_ch2"), relay("set_relay_ch2"), motor(1.0)});
+    std::atomic<int> asked{0};
+    lost_asked = [&](const std::string& handle) { return handle == "sim0/relay0" && ++asked > 2; };
+    controller->trigger("test");
+    EXPECT_EQ(calls(),
+              (Calls{relay_call, motor_call, temp_call, relay_hook, relay_hook, relay_call, motor_call, motor_call}));
+}
+
 // The status is lost, comes in force and is lost again: the devices of the scope get their
 // calls again, and the status says how these went.
 TEST_F(SetAsideTest, TheReportOfADeviceIsThatOfItsLastCalls) {
@@ -3431,6 +3445,27 @@ TEST_F(SetAsideTest, AFailureGoesWhenALaterJobCallsTheDevice) {
     EXPECT_THAT(failed(), IsEmpty());
 }
 
+// It got none this time, so what was said of its calls before is still so.
+TEST_F(SetAsideTest, AFailureStaysWhenTheDeviceIsLeftOutTheNextTime) {
+    scope = "sim0/relay0 sim0/motor0";
+    lost = {"sim0/relay0", "sim0/motor0"};
+    fails = {relay_call};
+    std::atomic<bool> again{false};
+    in_force_asked = [&] {  // from the first call to the relay on, and then from that to the motor on
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::ranges::count(got, again ? motor_call : relay_call) > 0;
+    };
+    controller->hold("unknown");
+    ends_as(State::Done);
+    EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/motor0"));
+    again = true;
+    controller->hold("unknown again");
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{temp_call, relay_call, motor_call}));
+    EXPECT_THAT(failed(), ElementsAre(StartsWith("sim0/relay0/set_relay_ch1: Provider call failed")));
+    EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/relay0"));
+}
+
 TEST_F(SetAsideTest, AnObservedStopCallsALostDeviceLastToo) {
     lost = {"sim0/relay0"};
     scope = "sim0/temp0";
@@ -3489,6 +3524,27 @@ TEST_F(SetAsideTest, AStatusThatTurnsBackAsADeviceIsLeftOutMakesItsCallsDue) {
     await(motor_call);
     ends_as(State::Done);
     EXPECT_EQ(calls(), (Calls{temp_call, relay_call, motor_call}));
+}
+
+// The stop is released while the device's turn ends, so no hold follows. One that came before that
+// turn does not count: it was for a status that the device's turn has seen.
+TEST_F(SetAsideTest, AReleaseAsADeviceIsLeftOutMakesNoCallsDue) {
+    lost = {"sim0/relay0", "sim0/motor0"};
+    scope = "sim0/motor0";
+    stops_at = relay_call;
+    controller->hold("unknown");
+    await(relay_call);  // so the job has ended
+    std::atomic<bool> released{false};
+    in_force_asked = [&, here = std::this_thread::get_id()] {
+        return std::this_thread::get_id() == here ? !released : !released.exchange(true);
+    };
+    controller->hold("in force");
+    go_on();
+    ends_as(State::Done);
+    EXPECT_EQ(controller->clear(), std::nullopt);
+    EXPECT_TRUE(released) << "control: the motor was asked about";
+    EXPECT_EQ(calls(), (Calls{temp_call, relay_call}));
+    EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/motor0"));
 }
 
 // A job that has nothing to do says nothing of the devices that are left.
@@ -3737,6 +3793,55 @@ TEST_F(SetAsideTest, CallsLeftOutForWantOfAPlanAreNotDone) {
         std::lock_guard<std::mutex> lock(mutex);
         got.clear();
     }
+}
+
+// Presses, observed stops and clears at once, with devices that are lost or do not answer. In
+// whatever order they come, the safe state follows a hook's call, and the worker comes to rest.
+TEST_F(SetAsideTest, InAnyOrderNoHooksValueStaysAndTheWorkerComesToRest) {
+    hook({relay("set_relay_ch2")});
+    int hooks_called = 0;
+    for (unsigned round = 0; round < 300; ++round) {
+        std::mt19937 random(round);
+        const auto some = [&](const std::set<std::string>& of) {
+            std::set<std::string> chosen;
+            std::ranges::copy_if(of, std::inserter(chosen, chosen.end()),
+                                 [&](const auto&) { return random() % 2 == 0; });
+            return chosen;
+        };
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            got.clear();
+            lost = some(all);
+            fails = some({relay_call, relay_hook, motor_call});
+        }
+        scope = random() % 2 == 0 ? "sim0/relay0" : "sim0/motor0 sim0/temp0";
+        in_force = false;
+        const auto thrice = [&](const std::function<void(unsigned)>& step) {
+            return std::async(std::launch::async, [step, own = std::mt19937(random())]() mutable {
+                for (int i = 0; i < 3; ++i) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(own() % 200));
+                    step(own());
+                }
+            });
+        };
+        {
+            const auto presses = thrice([&](unsigned) { controller->trigger("test"); });
+            const auto holds = thrice([&](unsigned number) {
+                in_force = number % 2 == 0;
+                controller->hold("observed");
+            });
+            const auto clears = thrice([&](unsigned) { controller->clear(); });
+        }
+        until([&] { return report().state != State::Running || report().of.empty(); });
+        ASSERT_FALSE(HasFatalFailure()) << "a device was forgotten in round " << round;
+        EXPECT_EQ(controller->clear(), std::nullopt);
+        const auto made = calls();
+        const auto hook_call = std::find(made.rbegin(), made.rend(), relay_hook);
+        hooks_called += hook_call != made.rend() ? 1 : 0;
+        ASSERT_TRUE(hook_call == made.rend() || std::find(made.rbegin(), hook_call, relay_call) != hook_call)
+            << "the hook's value stayed in round " << round;
+    }
+    EXPECT_GT(hooks_called, 100) << "control";
 }
 
 // A press that comes before the worker leaves it nothing, or a clear would wait for ever.

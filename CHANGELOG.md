@@ -35,10 +35,10 @@ commit messages only.
   provider's session. An observed emergency stop does the same.
   **What a client has to know:** the outcome of these calls is in `estop.background_calls`
   of `GET /v0/runtime/status` and not in the reply, which names the devices in the new
-  field `called_later`. A device that comes back before its turn is in the status as
-  `left_to_reassert`, also new: its return has sent it the safe state. `safe_state_achieved` is then `false`, also where it was `true`
-  because the hook's calls to a lost device worked. **A clear cancels the calls not yet
-  made.** [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest. A client
+  field `called_later`. `safe_state_achieved` is then `false`, also where it was `true`
+  because the hook's calls to a lost device worked. A device that comes back before its
+  turn is in the status as `left_to_reassert`, also new: its return has sent it the safe
+  state. **A clear cancels the calls not yet made.** [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest. A client
   that validates replies against an older copy of the OpenAPI file refuses one with
   `called_later`, and a status with `left_to_reassert`.
 - **Breaking:** `POST /v0/estop` while the emergency stop is in force calls the devices in

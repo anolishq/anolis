@@ -673,24 +673,29 @@ it set aside in the background, one after the other, lost ones last.
   `GET /v0/runtime/status` says how far they are and which calls failed or were not made.
 - **These calls give way to the polls.** They go ahead of the other requests that wait, but
   let one of those through after a call and the reading that follows it, and between two
-  devices the runtime pauses for as long as the calls to the first took. One that is not answered does not
-  count towards the end of its provider's session, which the polls still notice.
-- **One slow call can make the emergency stop's signal stale** when both are on the same
-  provider and the call takes longer than the limit for the signal: three poll intervals, at
-  least a second. The status reads `unknown` then, and the devices in
-  `safety.stop_chain.devices` get their calls although the stop is in force. Any other slow
-  call does the same. Put the signal on a provider that has no such devices.
+  devices the runtime pauses for as long as the calls to the first took. One that is not
+  answered does not count towards the end of its provider's session, which the polls still
+  notice.
+- **Slow calls to one device can make the emergency stop's signal stale** when both are on the
+  same provider. The signal's limit is three poll intervals, at least a second. One call that
+  takes longer does it, and so do several that take longer together, as each holds up a poll
+  and the pause comes only between two devices: four calls of 0.45 s did it with a limit of
+  1 s. The status reads `unknown` then, and the devices in `safety.stop_chain.devices` get
+  their calls although the stop is in force. Any other slow calls do the same. Put the signal
+  on a provider that has no such devices.
 - **A clear cancels those not yet called, devices in `safety.stop_chain.devices` included.**
   It waits for the one device being called: for the call in progress, and if that is a hook's,
-  for all of the safe state's calls to that device. Each of them can take a `timeout_ms`. The
-  others get no calls: an output on them
-  stays as it is, also if the device has power. A clear is refused while the emergency stop is
+  for all of the safe state's calls to that device. Each of them can take a `timeout_ms`, and
+  between two of them one request of another client can come, with its own time. With four
+  calls that hang and a `timeout_ms` of 1500 the wait was 6.4 s, and 9.2 s with ten clients
+  waiting. The others get no calls: an output on them stays as it is, also if the device has
+  power. A clear is refused while the emergency stop is
   in force, so for a listed device that takes a release and a clear before its turn. The
   status then says `dropped` and names the calls, and the log names the devices. So look at
   the status before you clear a stop whose reply has `called_later`. A clear that is refused
   cancels nothing: the device whose calls it cut short starts again from its first call.
-- **A second press starts again.** It waits as long as a clear does.
-  Devices that have not answered since the latch engaged come last.
+- **A second press starts again.** It waits as long as a clear does. Devices that have not
+  answered since the latch engaged come last.
 - **A device that comes back before its turn** gets the safe state's calls from its return,
   and here only what a hook does besides. `estop.background_calls` names it in
   `left_to_reassert`. Whether its calls worked is only in the log.
