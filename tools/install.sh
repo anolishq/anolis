@@ -64,6 +64,13 @@ readonly INFLUX_CLI_CONFIG="/root/.influxdbv2/configs"
 readonly INFLUX_START_LIMIT=600
 # Seconds for one call of the influx CLI, which has no limit of its own either.
 readonly INFLUX_CLI_LIMIT=30
+# The admin credentials of an InfluxDB setup that is not finished (#1246). They
+# are saved before the setup request, because InfluxDB can carry out one that
+# was cut off, and removed once they are recorded in OBSERVABILITY_ENV_FILE.
+readonly INFLUX_SETUP_FILE="/etc/anolis/influxdb-setup.env"
+# Seconds for one setup request, and after which no further one is sent.
+readonly INFLUX_SETUP_LIMIT=60
+readonly INFLUX_SETUP_TRY_FOR=120
 # Grafana's database, which keeps the admin password it was first booted
 # with, and its binary by full path: /usr/sbin is not always on PATH (#514).
 readonly GRAFANA_DB="/var/lib/grafana/grafana.db"
@@ -2079,6 +2086,90 @@ _obs_write_cli_config() {
             "${INFLUX_HOST}" "$1" > "${INFLUX_CLI_CONFIG}"
 }
 
+# True when InfluxDB accepts the admin token $1. It says that it is set up as
+# soon as the user exists, before the token does, so a setup that is still
+# under way gets 12 tries 5 s apart, 115 s at the most. 1 when it refuses the
+# token to the end, 2 when the last try got no answer.
+_obs_admin_token_works() {
+    local i code
+    for i in $(seq 1 12); do
+        # On stdin, as an argument shows in `ps` (#96).
+        code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -H @- "${INFLUX_HOST}/api/v2/me" 2>/dev/null \
+            <<< "Authorization: Token $1") || code=""
+        [[ "${code}" != 200 ]] || return 0
+        [[ ${i} -eq 12 ]] || sleep 5
+    done
+    [[ "${code}" == 401 ]] && return 1
+    return 2
+}
+
+# Save the admin password $1 and token $2 of a setup that is about to be sent.
+_obs_save_setup_credentials() {
+    install -m 600 -o root -g root /dev/null "${INFLUX_SETUP_FILE}" \
+        && printf '%s\n' \
+            "# Admin credentials of an InfluxDB setup that install.sh has not finished." \
+            "# They may not work. The next --with-observability install goes on with them." \
+            "INFLUXDB_ADMIN_PASSWORD=$1" "INFLUXDB_ADMIN_TOKEN=$2" > "${INFLUX_SETUP_FILE}"
+}
+
+# Set a fresh InfluxDB up. The caller's admin_pw and admin_token are sent when an
+# earlier install saved them, so that one still on its way makes no difference,
+# and filled otherwise. Succeeds once InfluxDB accepts the token.
+_obs_send_setup() {
+    # Both checked before InfluxDB changes, as `influx setup` did.
+    local retention
+    if ! retention=$(_obs_retention_seconds); then
+        log_warn "observability: OBSERVABILITY_RETENTION='${OBSERVABILITY_RETENTION}' is not a duration such as 720h, 30d or 0 (keep everything)"
+        return 1
+    fi
+    if [[ -e "${INFLUX_CLI_CONFIG}" ]]; then
+        log_warn "observability: ${INFLUX_CLI_CONFIG} is left from another InfluxDB instance; move it away and run this again"
+        return 1
+    fi
+
+    if [[ -z "${admin_token}" ]]; then
+        if ! { admin_pw=$(_generate_api_token) && admin_token=$(_generate_api_token) \
+            && _obs_save_setup_credentials "${admin_pw}" "${admin_token}"; }; then
+            log_warn "observability: could not save the admin credentials in ${INFLUX_SETUP_FILE} — influxdb was not set up"
+            return 1
+        fi
+    fi
+
+    # The request `influx setup` makes, sent by curl from stdin: the CLI takes
+    # the admin password only as an argument, where `ps` shows it (#96). Every
+    # value is generated here or checked above, so none needs escaping.
+    # influxd reports /health OK before its KV/onboarding store is ready for
+    # setup on a cold data dir (first boot), so the call can transiently fail
+    # even though the health-gate above passed. Retry with a short backoff;
+    # capture output so a genuine failure is diagnosable rather than masked.
+    # No request is sent after INFLUX_SETUP_TRY_FOR seconds, so this ends after
+    # 187 s at the most: 120, and a last round of 60 + 5 + 2.
+    local i setup_out said_no=0 started=${SECONDS}
+    for i in $(seq 1 10); do
+        setup_out=$(curl -sS --fail-with-body --max-time "${INFLUX_SETUP_LIMIT}" -H 'Content-Type: application/json' --data-binary @- \
+            "${INFLUX_HOST}/api/v2/setup" 2>&1 \
+            <<< "{\"username\":\"admin\",\"password\":\"${admin_pw}\",\"token\":\"${admin_token}\",\"org\":\"anolis\",\"bucket\":\"anolis\",\"retentionPeriodSeconds\":${retention}}") \
+            && return 0
+        # A no after a failed request means that one of them was carried out,
+        # or is under way.
+        curl -fsS --max-time 5 "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -q '"allowed": *false' && { said_no=1; break; }
+        sleep 2
+        [[ $((SECONDS - started)) -lt ${INFLUX_SETUP_TRY_FOR} ]] || break
+    done
+    if [[ ${said_no} -eq 1 ]]; then
+        _obs_admin_token_works "${admin_token}" && return 0
+        log_warn "observability: influxdb says that it is set up, but did not accept the new admin token in time"
+    else
+        # Scrub the generated admin secrets before logging, in case InfluxDB
+        # repeats the request in an error.
+        local safe_err="${setup_out//${admin_pw}/***}"
+        safe_err="${safe_err//${admin_token}/***}"
+        log_warn "observability: influxdb setup failed after retries: ${safe_err}"
+    fi
+    log_info "  The admin credentials are kept in ${INFLUX_SETUP_FILE}. Run this install again with --with-observability in a few minutes: it goes on from there."
+    return 1
+}
+
 # Bootstrap a FRESH InfluxDB instance: non-interactive setup (org/bucket at
 # the pinned retention, generated admin credentials), then two scoped tokens —
 # write-only for the runtime, read-only for Grafana/telemetry-export. An
@@ -2116,56 +2207,47 @@ _obs_setup_influx() {
         fi
         sleep 2
     done
+
+    # What an earlier install saved and did not finish. A file that is not
+    # whole was never sent.
+    local admin_pw admin_token setup_ok=0 works
+    admin_pw=$(_obs_env_value INFLUXDB_ADMIN_PASSWORD "${INFLUX_SETUP_FILE}")
+    admin_token=$(_obs_env_value INFLUXDB_ADMIN_TOKEN "${INFLUX_SETUP_FILE}")
+    if ! [[ "${admin_pw}:${admin_token}" =~ ^[0-9a-f]{64}:[0-9a-f]{64}$ ]]; then
+        admin_pw="" admin_token=""
+    fi
+
     if [[ "${answer}" == '{"allowed":false}' ]]; then
-        log_skip "observability: influxdb already set up — bucket/tokens left alone"
-        _obs_reuse_credentials
-        return
+        if [[ -z "${admin_token}" || "$(_obs_env_value INFLUXDB_ADMIN_TOKEN)" == "${admin_token}" ]]; then
+            # Never sent, or recorded already: of no more use.
+            rm -f "${INFLUX_SETUP_FILE}"
+        else
+            log_info "observability: checking the InfluxDB setup that an earlier install did not finish"
+            # It may still be under way: InfluxDB is not always restarted above.
+            works=0
+            _obs_admin_token_works "${admin_token}" || works=$?
+            if [[ ${works} -eq 2 ]]; then
+                log_warn "observability: influxdb did not say whether it accepts the admin token in ${INFLUX_SETUP_FILE} — Grafana was not provisioned in this run"
+                log_info "  Once influxdb answers, run this install again with --with-observability to finish this step."
+                return 1
+            elif [[ ${works} -eq 1 ]]; then
+                log_warn "observability: influxdb is set up, but does not accept the admin token in ${INFLUX_SETUP_FILE}: that setup stopped halfway, or someone else made another"
+                log_info "  If influxdb works with other credentials, delete that file. If not, its password may still log in as admin."
+            else
+                setup_ok=1
+            fi
+        fi
+        if [[ ${setup_ok} -eq 0 ]]; then
+            log_skip "observability: influxdb already set up — bucket/tokens left alone"
+            _obs_reuse_credentials
+            return
+        fi
     fi
 
-    local admin_pw admin_token
-    admin_pw=$(_generate_api_token)
-    admin_token=$(_generate_api_token)
-
-    # Both checked before InfluxDB changes, as `influx setup` did.
-    local retention
-    if ! retention=$(_obs_retention_seconds); then
-        log_warn "observability: OBSERVABILITY_RETENTION='${OBSERVABILITY_RETENTION}' is not a duration such as 720h, 30d or 0 (keep everything)"
-        return 1
+    if [[ ${setup_ok} -eq 0 ]]; then
+        _obs_send_setup || return 1
     fi
-    if [[ -e "${INFLUX_CLI_CONFIG}" ]]; then
-        log_warn "observability: ${INFLUX_CLI_CONFIG} is left from another InfluxDB instance; move it away and run this again"
-        return 1
-    fi
-
-    # The request `influx setup` makes, sent by curl from stdin: the CLI takes
-    # the admin password only as an argument, where `ps` shows it (#96). Every
-    # value is generated here or checked above, so none needs escaping.
-    # influxd reports /health OK before its KV/onboarding store is ready for
-    # setup on a cold data dir (first boot), so the call can transiently fail
-    # even though the health-gate above passed. Retry with a short backoff;
-    # capture output so a genuine failure is diagnosable rather than masked.
-    # The setup request has no limit: InfluxDB can carry out one that was cut
-    # off, and the admin token, which is only in memory here, would be lost.
-    local setup_out setup_ok=0
-    for i in $(seq 1 10); do
-        setup_out=$(curl -sS --fail-with-body -H 'Content-Type: application/json' --data-binary @- \
-            "${INFLUX_HOST}/api/v2/setup" 2>&1 \
-            <<< "{\"username\":\"admin\",\"password\":\"${admin_pw}\",\"token\":\"${admin_token}\",\"org\":\"anolis\",\"bucket\":\"anolis\",\"retentionPeriodSeconds\":${retention}}") \
-            && { setup_ok=1; break; }
-        # If a prior attempt already onboarded the instance (same admin_token),
-        # the endpoint flips allowed=false — treat that as success, not a retry.
-        curl -fsS --max-time 5 "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -q '"allowed": *false' && { setup_ok=1; break; }
-        sleep 2
-    done
-    if [[ "${setup_ok}" != "1" ]]; then
-        # Scrub the generated admin secrets before logging, in case InfluxDB
-        # repeats the request in an error.
-        local safe_err="${setup_out//${admin_pw}/***}"
-        safe_err="${safe_err//${admin_token}/***}"
-        log_warn "observability: influxdb setup failed after retries: ${safe_err}"
-        return 1
-    fi
-    _obs_write_cli_config "${admin_token}" \
+    [[ -e "${INFLUX_CLI_CONFIG}" ]] || _obs_write_cli_config "${admin_token}" \
         || log_warn "observability: could not write ${INFLUX_CLI_CONFIG}; the admin token is in ${OBSERVABILITY_ENV_FILE}"
 
     # INFLUX_TOKEN rather than --token, for the same reason as above.
@@ -2191,7 +2273,8 @@ _obs_setup_influx() {
         echo "INFLUXDB_WRITE_TOKEN=${write_token}"
         echo "INFLUXDB_READ_TOKEN=${read_token}"
         echo "GRAFANA_ADMIN_PASSWORD=${_OBS_GRAFANA_PW}"
-    } >> "${OBSERVABILITY_ENV_FILE}"
+    } >> "${OBSERVABILITY_ENV_FILE}" \
+        || { log_warn "observability: could not write ${OBSERVABILITY_ENV_FILE}; the admin credentials are kept in ${INFLUX_SETUP_FILE}"; return 1; }
 
     # Grafana connection env (read token + first-boot admin password).
     install -m 600 -o root -g root /dev/null "${GRAFANA_ENV_FILE}"
@@ -2201,6 +2284,7 @@ _obs_setup_influx() {
     # bootstrap, so any pre-existing runtime token belongs to a wiped instance
     # and is guaranteed dead.
     _obs_wire_tokens "${write_token}" "${read_token}" replace
+    rm -f "${INFLUX_SETUP_FILE}"
 
     log_ok "observability: influxdb bootstrapped (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
     return 0
@@ -2229,10 +2313,12 @@ _obs_wire_tokens() {
     fi
 }
 
-# The last value of $1 in observability.env, empty when absent.
+# The last value of $1 in observability.env, or in the file $2, empty when
+# absent.
 _obs_env_value() {
-    [[ -f "${OBSERVABILITY_ENV_FILE}" ]] || return 0
-    sed -n "s/^$1=//p" "${OBSERVABILITY_ENV_FILE}" | tail -n 1
+    local file="${2:-${OBSERVABILITY_ENV_FILE}}"
+    [[ -f "${file}" ]] || return 0
+    sed -n "s/^$1=//p" "${file}" | tail -n 1
 }
 
 # Mint a write and a read token for an instance whose recorded tokens are gone,
@@ -3924,7 +4010,7 @@ do_uninstall() {
     # without them (#469).
     local secrets=("${TELEMETRY_ENV_FILE}" "${RUNTIME_ENV_FILE}" "${WORKBENCH_TOKEN_FILE}")
     local kept_creds=() secret
-    for secret in "${OBSERVABILITY_ENV_FILE}" "${GRAFANA_ENV_FILE}"; do
+    for secret in "${OBSERVABILITY_ENV_FILE}" "${GRAFANA_ENV_FILE}" "${INFLUX_SETUP_FILE}"; do
         if _obs_provisioned; then
             [[ -f "${secret}" ]] && kept_creds+=("${secret}")
         else

@@ -264,6 +264,7 @@ STUB
     source <(sed -n '/^_obs_setup_influx() {/,/^}/p' "${INSTALL_SH}")
     curl() { [[ "$*" != *"@- "* ]] || { cat >/dev/null; return 0; }; [[ "$*" != */api/v2/setup ]] || echo '{"allowed":true}'; }
     INFLUX_CLI_LIMIT=3
+    install() { command install -m 600 /dev/null "${!#}"; }
     local at
     for at in 1 2 3; do
         : >"${PIDS}"

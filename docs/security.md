@@ -259,7 +259,7 @@ Each opens one port:
 
 | Port | Service | Bind | Authentication | Who needs it |
 | --- | --- | --- | --- | --- |
-| 8086 | InfluxDB | `127.0.0.1`, always | API token. The runtime writes with a write-scoped token, and Grafana and anolis-telemetry-export read with a read-scoped one; the admin token is in root's influx CLI config and, as `INFLUXDB_ADMIN_TOKEN`, in `/etc/anolis/observability.env` (mode 0600, root). | The runtime and Grafana, plus anolis-telemetry-export when installed with `--with-telemetry-export`, all on the device. |
+| 8086 | InfluxDB | `127.0.0.1`, always | API token. The runtime writes with a write-scoped token, and Grafana and anolis-telemetry-export read with a read-scoped one; the admin token is in root's influx CLI config and, as `INFLUXDB_ADMIN_TOKEN`, in `/etc/anolis/observability.env` (mode 0600, root). Until a setup is finished it is in `/etc/anolis/influxdb-setup.env` instead (same mode). | The runtime and Grafana, plus anolis-telemetry-export when installed with `--with-telemetry-export`, all on the device. |
 | 3000 | Grafana | `127.0.0.1`; `0.0.0.0` with `--with-grafana-network` | Anonymous **Viewer**: anyone who reaches the port sees the dashboards and the data behind them without logging in. Editing needs the `admin` login, whose first-boot password is in `/etc/anolis/observability.env`. | The operator, from a browser. |
 
 By default reach Grafana over an ssh tunnel, which the install summary prints:

@@ -126,6 +126,19 @@ _fresh_install_files() {
     [[ "${output}" != *"not-a-secret"* ]]
 }
 
+@test "1246: uninstall treats the credentials of an unfinished InfluxDB setup the same way" {
+    _fresh_install_files
+    echo 'INFLUXDB_ADMIN_TOKEN=fake-admin-token-not-a-secret' >"${INFLUX_SETUP_FILE}"
+    run do_uninstall
+    [ "$status" -eq 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [[ "${output}" == *"Kept: the InfluxDB credentials in "*"${INFLUX_SETUP_FILE}"* ]]
+    [[ "${output}" == *"rm -f ${OBSERVABILITY_ENV_FILE} ${GRAFANA_ENV_FILE} ${INFLUX_SETUP_FILE}"* ]]
+    _obs_provisioned() { return 1; }
+    run do_uninstall
+    [ ! -e "${INFLUX_SETUP_FILE}" ]
+}
+
 @test "469: without observability provisioned, uninstall still removes the files" {
     _fresh_install_files
     _obs_provisioned() { return 1; }
