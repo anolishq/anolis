@@ -122,6 +122,12 @@ void count(const char *kind) {
     ++hits()[kind];
 }
 
+long hits(const char *kind) {
+    std::lock_guard<std::mutex> lock(hits_mutex());
+    const auto found = hits().find(kind);
+    return found == hits().end() ? 0 : found->second;
+}
+
 void compare(const char *kind, const std::string &kept, const std::string &fresh) {
     count(kind);
     if (kept == fresh) {

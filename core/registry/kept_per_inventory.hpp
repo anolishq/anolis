@@ -31,6 +31,9 @@ void compare(const char *kind, const std::string &kept, const std::string &fresh
 // how often that happens shows beside how often one was made (#1208).
 void count(const char *kind);
 
+// The hits counted so far of this kind, compared or not; for a test.
+long hits(const char *kind);
+
 // What a difference does. By default: log it, write a marker file under
 // $ANOLIS_CHECK_INVENTORY_DIR when set, and abort. A test replaces it to see
 // a difference without ending the process; it returns the one it replaced.

@@ -21,6 +21,7 @@
 #include "control/mode_manager.hpp"
 #include "mocks/mock_provider_handle.hpp"
 #include "registry/device_registry.hpp"
+#include "registry/kept_per_inventory.hpp"
 #include "registry/provider_registry.hpp"
 #include "state/i_device_loss_latch.hpp"
 #include "state/state_cache.hpp"
@@ -429,9 +430,39 @@ TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedOnceTheCallHasTheTurn) {
     EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);
 
     set_mode(RuntimeMode::AUTO);
-    mock->while_waiting_for_session = nullptr;
+    waited = false;
+    mock->while_waiting_for_session = [&waited] { waited = true; };
     loss.after_the_arrival_gates = [this] { set_mode(RuntimeMode::MANUAL); };
     EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);
+    EXPECT_FALSE(waited) << "AUTO ended before the wait, and the call waited anyway";
+}
+
+// In the check build, a call nothing races is compared at each of the router's
+// three places and skipped at none (#1208): authority reading differently on
+// each read would skip every comparison, and find no difference.
+TEST_F(RefusalOrderTest, TheCheckBuildComparesACallAtEachPlace) {
+    if (!registry::check::enabled()) {
+        GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY compares";
+    }
+    set_mode(RuntimeMode::MANUAL);
+    const auto counts = [] {
+        std::vector<long> out;
+        for (const char *kind : {"admit_mode", "admit_function", "admit_since", "admit_mode skipped",
+                                 "admit_function skipped", "admit_since skipped"}) {
+            out.push_back(registry::check::hits(kind));
+        }
+        return out;
+    };
+    const auto before = counts();
+    ASSERT_TRUE(router.execute_call(with_level(request("sim0/dev1", "free")), providers).success);
+    const auto after = counts();
+    // admit_since is asked ahead of the wait and again once the call has the turn.
+    EXPECT_EQ(after[0] - before[0], 1);
+    EXPECT_EQ(after[1] - before[1], 1);
+    EXPECT_EQ(after[2] - before[2], 2);
+    EXPECT_EQ(after[3] - before[3], 0);
+    EXPECT_EQ(after[4] - before[4], 0);
+    EXPECT_EQ(after[5] - before[5], 0);
 }
 
 TEST_F(RefusalOrderTest, AHooksCallAfterAWait) {
