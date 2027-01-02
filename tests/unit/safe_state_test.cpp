@@ -3261,6 +3261,8 @@ TEST_F(SetAsideTest, AClearThatWaitsForTwoPressesComesBeforeTheDevicesThatAreLef
     auto cleared = clear_that_waits();
     go_on();
     EXPECT_EQ(cleared.get(), std::nullopt);
+    EXPECT_EQ(first.get().called_later.size(), 2u);
+    EXPECT_EQ(second.get().called_later.size(), 2u);
     EXPECT_EQ(calls(), (Calls{motor_call, relay_call, motor_call}));
     EXPECT_EQ(report().state, State::Dropped);
 }
