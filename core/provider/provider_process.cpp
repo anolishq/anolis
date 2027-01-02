@@ -104,7 +104,9 @@ bool ProviderProcess::spawn_windows() {
     HANDLE stdout_write_child = NULL;
 
     // Create stdin pipe
-    if (!CreatePipe(&stdin_read_child, &stdin_write_parent, &sa, 0)) {
+    // The size is what a Linux pipe holds. The default of 4 KiB would fill up with
+    // every large frame, and each wait for room takes a tick of the clock.
+    if (!CreatePipe(&stdin_read_child, &stdin_write_parent, &sa, 64 * 1024)) {
         error_ = "Failed to create stdin pipe: " + std::to_string(GetLastError());
         return false;
     }
@@ -194,7 +196,11 @@ bool ProviderProcess::spawn_windows() {
     impl_->job = job;
 
     // Give to client
-    client_.set_handles(stdin_write_parent, stdout_read_parent);
+    if (!client_.set_handles(stdin_write_parent, stdout_read_parent)) {
+        error_ = client_.last_error();
+        shutdown();
+        return false;
+    }
 
     LOG_INFO("[" << provider_id_ << "] Process spawned successfully (PID=" << pi.dwProcessId << ")");
     return true;
@@ -323,7 +329,11 @@ bool ProviderProcess::spawn_linux() {
     impl_->stdin_write_fd = stdin_pipe[1];
     impl_->stdout_read_fd = stdout_pipe[0];
 
-    client_.set_handles(impl_->stdin_write_fd, impl_->stdout_read_fd);
+    if (!client_.set_handles(impl_->stdin_write_fd, impl_->stdout_read_fd)) {
+        error_ = client_.last_error();
+        shutdown();
+        return false;
+    }
 
     LOG_INFO("[" << provider_id_ << "] Process spawned successfully (PID=" << pid << ")");
     return true;
