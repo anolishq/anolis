@@ -164,6 +164,20 @@ _make_bundle() {
     [ "$status" -ne 0 ]
 }
 
+@test "1244: run-registry probe tells no answer (2) from an answer that is not 200 (1)" {
+    curl() { printf '%s' "${FAKE_HTTP_CODE}"; return "${FAKE_CURL_STATUS}"; }
+    export -f curl
+    FAKE_HTTP_CODE=503 FAKE_CURL_STATUS=0
+    run _run_registry_available "http://localhost:8080"
+    [ "$status" -eq 1 ]
+    # As curl prints it for a refused connection, and for a body cut short.
+    for FAKE_HTTP_CODE in 000 200; do
+        FAKE_CURL_STATUS=28
+        run _run_registry_available "http://localhost:8080"
+        [ "$status" -eq 2 ]
+    done
+}
+
 # ---------------------------------------------------------------------------
 # #344: phase_health reports provider liveness from GET /v0/providers/health
 # ---------------------------------------------------------------------------

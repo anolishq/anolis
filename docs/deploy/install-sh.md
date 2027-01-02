@@ -382,7 +382,8 @@ warning at boot and then serves 503 on every run endpoint for as long as it
 runs, while status stays green. The installed config sets
 `runtime.data_dir: <prefix>/anolis-data`, somewhere the service user can write;
 an install that warns `run registry NOT available` is one where that did not
-hold.
+hold. `run registry not checked` means that `/v0/runs` did not answer, so the
+install does not know.
 
 Where it can vouch for that store, it also writes `<data_dir>/.anolis-store` and
 sets `runtime.data_dir_must_exist: true`, so a runtime whose disk is not mounted
@@ -421,6 +422,13 @@ written `<prefix>/config/runtime.yaml`, and a re-run keeps it, so fix
 `safety.safe_state` there and run the install again; or fix the project's
 config and re-run with `--replace-config` (#616). A runtime before 0.2.0 marks
 no call, so against one every failure stays a warning.
+
+When the request for this report fails, or the answer cannot be read, the
+install asks up to five times, for 33 s at most, and then warns `health: startup
+safe state not checked`. Without `jq` and `python3` it cannot read an answer, so
+it warns at once. The exit status stays 0 in both cases, so it does not say
+whether the safe state can run: read `startup_safe_state` in
+`GET /v0/runtime/status` before you rely on it. The warning says how (#1244).
 
 Every one of these checks is an HTTP request made with `curl`. On a target
 without `curl`, which the offline route allows, the install warns `health: not
