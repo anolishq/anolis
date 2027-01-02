@@ -156,7 +156,7 @@ works directly.
 the target: unpack the tarball and use the copy inside it, as above. This route
 needs no internet and no `python3` on the target. It does not need `curl`
 either, but the install's health check does: without `curl` the install skips
-the check, says so, and does not fail on it (see
+the check, says so, and only watches that the runtime keeps running (see
 [After installing](#after-installing)). `--stage` checks that
 copy against the runtime release's `SHA256SUMS`, as it does each tarball, and
 stops on a mismatch. A release before 0.1.50, whose `SHA256SUMS` has no line for
@@ -306,8 +306,9 @@ as the rollback left them. A runtime whose providers need longer may still be
 starting, so look again before you do more. Another `--rollback` restores the same
 version; if that one does not come up, install a version that works.
 
-Without `curl`, or with `http.enabled: false`, nothing can be checked. The
-rollback then ends with `health NOT checked` and exits 0. It also exits 0 after
+Without `curl`, or with `http.enabled: false`, it only watches whether the runtime
+keeps running for 8 s, and exits 1 when it does not (#1254). When it does, the
+rollback ends with `health NOT checked` and exits 0. It also exits 0 after
 the warning that the startup safe state was not checked, or not achieved (see
 [After installing](#after-installing)) (#1250).
 
@@ -482,11 +483,13 @@ whether the safe state can run: read `startup_safe_state` in
 Every one of these checks is an HTTP request made with `curl`. On a target
 without `curl`, which the offline route allows, the install warns `health: not
 checked: curl not found`, names the four checks it did not run (runtime status,
-run registry, startup safe state, provider liveness), and goes on without
-waiting for the runtime. The skipped checks do not fail the install, so its exit
-status says nothing about whether the runtime came up, or whether its startup
-safe state can run: a safe state the config cannot express, which fails the
-install above, goes undetected. The summary's headline says the health check was
+run registry, startup safe state, provider liveness), and only asks systemd for
+the runtime's process. When that ends within 8 s of the restart, the install
+fails, as for a runtime that does not answer (#1254). When it keeps running, the
+exit status is 0, which does not say that the runtime is ready. One whose
+provider needs longer to fail, up to its `ready_timeout_ms` (60 s by default), can
+still end later. Nor does it say whether the startup safe state can run: one the
+config cannot express, which fails the install above, goes undetected. The summary's headline says the health check was
 not run. Check the runtime by hand with the `systemctl` and `journalctl`
 commands above. The install still fails if `systemctl restart anolis-runtime`
 itself failed, and the summary then says so (#536). It is the same with

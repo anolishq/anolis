@@ -175,6 +175,10 @@ commit messages only.
 - An install or a rollback on a machine with `http.enabled: false` no longer waits 30 s and
   fails because nothing answers (#1250). It says that the health was not checked because
   the API is off, and exits 0 unless the restart itself failed.
+- An install or a rollback that cannot ask the runtime over HTTP, without `curl` or with
+  `http.enabled: false`, fails when the runtime crashes after the restart (#1254). It
+  exited 0. It now watches the runtime's process for 8 s. When that lasts, it ends as
+  before, with "health NOT checked" and exit status 0.
 
 ## [0.21.0] - 2026-12-30
 

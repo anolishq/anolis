@@ -975,6 +975,8 @@ _rollback_to_status() {
     sleep() { echo "$1" >>"${POLLS}"; }
     STATUS="$1"
     _runtime_curl() { [[ -n "${STATUS}" ]] || return 7; printf '%s' "${STATUS}"; }
+    # The unit's main process: PID_0 after the restart, PID_1 once it was watched.
+    _runtime_main_pid() { if [[ -s "${POLLS}" ]]; then echo "${PID_1:-}"; else echo "${PID_0:-}"; fi; }
     _install_version 0.1.43
     mkdir -p "${PREFIX}/config"
     printf '%s\n' "${CONFIG:-automation:}" >"${PREFIX}/config/runtime.yaml"
@@ -1056,5 +1058,25 @@ TRIPPED='{"version":"0.2.0","startup_safe_state":{"on_startup":"safe_state","ran
     _rollback_to_status ''
     [ "${status}" -eq 0 ]
     [ ! -s "${POLLS}" ]
+    [[ "${last}" == *"rolled back — health NOT checked (the API is off)" ]]
+}
+
+# #1254: the same check as an install makes, and the same result.
+@test "1254: a rollback to a runtime that crashes fails, also when HTTP cannot be asked" {
+    CONFIG=$'http:\n  enabled: false'
+    PID_0=200 PID_1=0
+    _rollback_to_status ''
+    [ "${status}" -eq 1 ]
+    [[ "${last}" == *"rollback: the previous version is in place, but the runtime stopped within 8 s of its restart" ]]
+    [[ "${plain}" == *"Another --rollback would restore the same version"* ]]
+    [[ "${plain}" != *"may still be starting"* && "${plain}" != *"got no status"* ]]
+}
+
+@test "1254: a rollback to a runtime that keeps running ends as before when HTTP cannot be asked" {
+    CONFIG=$'http:\n  enabled: false'
+    PID_0=200 PID_1=200
+    _rollback_to_status ''
+    [ "${status}" -eq 0 ]
+    [[ "${plain}" == *"health: the runtime still runs 8 s after its restart"* ]]
     [[ "${last}" == *"rolled back — health NOT checked (the API is off)" ]]
 }
