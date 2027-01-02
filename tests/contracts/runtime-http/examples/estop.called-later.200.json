@@ -16,7 +16,16 @@
     }
   ],
   "safe_state_achieved": false,
-  "failed_actions": [],
+  "failed_actions": [
+    {
+      "device_handle": "sim0/pump0",
+      "function": "stop",
+      "success": false,
+      "error": "not called yet: sim0/pump0 is unreachable. Its calls follow after this reply, see estop.background_calls in GET /v0/runtime/status",
+      "cause": "run",
+      "may_have_run": false
+    }
+  ],
   "fault_engaged": true,
-  "called_later": ["bread0/dcmt0"]
+  "called_later": ["bread0/dcmt0", "sim0/pump0"]
 }

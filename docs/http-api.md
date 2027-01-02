@@ -250,7 +250,8 @@ Notes:
    (#1231), which may have no power then. `called_later`
    lists those devices, and is absent when there are none. Their calls are in `actions` as
    not made, with `may_have_run: false`, so `safe_state_achieved` is `false`. It stays so
-   when they succeed later. Calls that only a `FAULT` hook makes are in neither list.
+   when they succeed later. Calls that only a `FAULT` hook makes are in `failed_actions`, in the
+   same way, and leave `safe_state_achieved` as it is.
    `estop.background_calls` in `GET /v0/runtime/status` has the outcome (note 4), and is
    there when the reply comes. A `POST /v0/estop/clear` cancels those not yet made
    ([safety.md](safety.md#devices-that-may-not-answer)).

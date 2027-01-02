@@ -213,7 +213,7 @@ def test_a_stop_while_a_clients_change_to_fault_hangs(start: Start, site: str) -
         ("rig/pump0", False)
     ], reply
     assert (reply["software_safe_state"], reply["safe_state_achieved"], reply["actions"]) == ("none", False, [])
-    assert "This stop made only the calls of the FAULT hooks" in reply["warning"], reply
+    assert "This stop makes only the calls of the FAULT hooks" in reply["warning"], reply
     held = [entry["device_handle"] for entry in change.done()["failed_actions"] if not entry["may_have_run"]]
     assert held == ["rig2/heater0", "rig2/pump0"], "the latch let the other change's calls through"
     assert machine.received() == BOTH

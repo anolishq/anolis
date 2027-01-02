@@ -5,7 +5,8 @@
  * @brief One provider's turn: who may make the next exchange (kernel RFC, D6; #1117).
  *
  * Held for one exchange. A software stop's own requests go ahead of every other
- * waiter (#986), and a heartbeat ahead of the rest (#987); an exchange in
+ * waiter (#986), and a heartbeat ahead of the rest (#987); so do its calls to devices that may
+ * not answer, but two in a row at most (#1221). An exchange in
  * progress is not interrupted. Otherwise first come, first served: waiters are served in the order they arrived, so
  * polling cannot starve a call.
  *

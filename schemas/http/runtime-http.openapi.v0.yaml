@@ -1269,8 +1269,8 @@ components:
             that the plan makes too is not listed here: its entry is in actions.
             Empty when every call succeeded and when no hook matched. So an
             empty list does not show
-            that the outputs are off. Those to a device in called_later are not
-            here. The runtime always sends it; it is not in
+            that the outputs are off. Those to a device in called_later are here
+            as not called yet, with may_have_run false. The runtime always sends it; it is not in
             `required` so that replies recorded before it existed still validate.
           items:
             $ref: '#/components/schemas/FailedHookCall'
@@ -1289,9 +1289,9 @@ components:
             Present when there are some. The devices, as "provider/device", that
             are called only after this reply, because they may not answer: those
             held as lost, and while the emergency stop is in force those in
-            safety.stop_chain.devices. So their outcome is not here, neither in actions nor in
-            failed_actions: estop.background_calls of GET /v0/runtime/status has
-            it. A device that only a FAULT hook names is listed nowhere else.
+            safety.stop_chain.devices. Their calls are in actions and
+            failed_actions as not called yet. The outcome is in
+            estop.background_calls of GET /v0/runtime/status.
           items:
             type: string
     EstopClearResponse:

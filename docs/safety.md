@@ -574,7 +574,9 @@ The reply lists the calls that did not succeed in `failed_actions` (#1193): an o
 such a call turns off may still be on, so check it on the machine and cut its power if
 it is. `may_have_run` says whether the call may have reached the device. A call that
 ends in an internal error is listed too, with `may_have_run: true`, and the stop goes on
-with the next one and enters `FAULT`. **An empty list does not show that the outputs are
+with the next one and enters `FAULT`. The calls to
+[devices that are called after the reply](#devices-that-may-not-answer) are in it as not
+called yet. **An empty list does not show that the outputs are
 off.** It is empty when the calls worked, and also when no hook matched. The reply is
 the same in both cases, so check the outputs.
 
@@ -630,6 +632,7 @@ the `-> FAULT` hooks. What differs:
   first change, from `in_force` to `unknown` for example, the calls are made as above, also
   with `on_startup: leave`, and also when the latch is still held from before the restart.
 - **A shutdown waits for the calls to the devices outside `devices`** and drops the others.
+  Those to devices held as lost it drops too, but for the one being called, as a clear does.
   It waits about one `timeout_ms` for each provider that does not answer. One that answers
   late for every call is not given up, so its times add up. The runtime has no limit of its
   own for this; systemd ends it after 90 s, unless the unit says otherwise.
@@ -652,7 +655,18 @@ devices once took 33 s to enter `FAULT` (#679). So a stop sets aside:
   as they may well have power.
 
 The stop makes all its other calls, enters `FAULT` and answers. Then it calls the devices that
-it set aside in the background, one after the other, lost ones last.
+it set aside in the background, one after the other, lost ones last. This has a price:
+
+- **An output on a lost device can go off later than in the versions up to 0.21.0**, behind
+  boards that take long. Behind three that answer after 1 s it was after 6 s instead
+  of 3 s.
+- **It does not go off at all when a clear or a shutdown comes before its turn.**
+- **Do not press in a loop.** Wait until `estop.background_calls` in `GET /v0/runtime/status`
+  is no longer `running`. Each press cuts short the device being called. The others come first
+  then, so each gets its turn, but a device with several calls may never get to its last one
+  while the pressing goes on.
+
+How it works:
 
 - **They get the same calls in the same order**: the safe state's, and where a `FAULT` hook
   does something else, the hook's and then the safe state's again.
@@ -666,8 +680,9 @@ it set aside in the background, one after the other, lost ones last.
   follow**, whether or not it answers them, and before anything else of a stop or a clear
   happens. So a hook's value does not stay on any of its outputs.
 - **The outcome is in the status, not in the reply.** The reply names these devices in
-  `called_later`, and `safe_state_achieved` is `false` if the safe state has one of them,
-  also when its calls work a moment later. So **a press while the emergency stop is in force
+  `called_later`, and their calls in `actions` and `failed_actions` as not called yet.
+  `safe_state_achieved` is `false` if the safe state has one of them,
+  also when its calls work a moment later, and says nothing of one that only a hook names. So **a press while the emergency stop is in force
   no longer answers `safe_state_achieved: true`** on a machine whose safe state has a
   device in `safety.stop_chain.devices`. `estop.background_calls` in
   `GET /v0/runtime/status` says how far they are and which calls failed or were not made.
@@ -681,8 +696,9 @@ it set aside in the background, one after the other, lost ones last.
   takes longer does it, and so do several that take longer together, as each holds up a poll
   and the pause comes only between two devices: four calls of 0.45 s did it with a limit of
   1 s. The status reads `unknown` then, and the devices in `safety.stop_chain.devices` get
-  their calls although the stop is in force. Any other slow calls do the same. Put the signal
-  on a provider that has no such devices.
+  their calls although the stop is in force. When the emergency stop is not pressed, a press of
+  the software stop can do it too, and a clear is refused until the signal is read again. Any
+  other slow calls do the same. Put the signal on a provider that has no such devices.
 - **A clear cancels those not yet called, devices in `safety.stop_chain.devices` included.**
   It waits for the one device being called: for the call in progress, and if that is a hook's,
   for all of the safe state's calls to that device. Each of them can take a `timeout_ms`, and
@@ -693,13 +709,15 @@ it set aside in the background, one after the other, lost ones last.
   in force, so for a listed device that takes a release and a clear before its turn. The
   status then says `dropped` and names the calls, and the log names the devices. So look at
   the status before you clear a stop whose reply has `called_later`. A clear that is refused
-  cancels nothing: the device whose calls it cut short starts again from its first call.
-- **A second press starts again.** It waits as long as a clear does. Devices that have not
-  answered since the latch engaged come last.
+  cancels nothing: the device whose calls it cut short starts again from its first call, after
+  the others.
+- **A second press starts again**, with the devices that have not had a turn since the latch
+  engaged, and then with the one whose turn was the longest ago. Those that did not answer
+  come last. It waits as long as a clear does.
 - **A device that comes back before its turn** gets the safe state's calls from its return,
   and here only what a hook does besides. `estop.background_calls` names it in
   `left_to_reassert`. Whether its calls worked is only in the log.
-- **A shutdown cancels them too**, after the call in progress.
+- **A shutdown cancels them too**, and waits for the one being called as a clear does.
 
 ### A safe state and FAULT hooks
 

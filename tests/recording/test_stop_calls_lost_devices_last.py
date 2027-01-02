@@ -98,7 +98,11 @@ def test_boards_without_power_hold_up_neither_the_press_nor_a_clear(start: Start
     reply = press.done()
     assert press.took < ACK_S / 2
     assert (machine.mode(), machine.received()) == ("FAULT", ["pump0/set_speed"])
-    assert (reply["failed_actions"], reply["called_later"]) == ([], list(ZERO)[:boards])
+    later = list(ZERO)[:boards]
+    assert ([entry["device_handle"] for entry in reply["failed_actions"]], reply["called_later"]) == (later, later)
+    assert all(
+        entry["error"].startswith("not called yet: ") and not entry["may_have_run"] for entry in reply["failed_actions"]
+    )
     machine.until("the first call", lambda: machine.received("rig") != [])
     clear = Request(f"{machine.url}/v0/estop/clear", {})
     clear.done()
@@ -136,6 +140,42 @@ def test_boards_that_hang_keep_the_session_of_the_devices_beside_them(start: Sta
         assert len(ended(machine)["failed_actions"]) == 2
     assert machine.log().count("not counted towards the end of the session") == 4
     assert "ending the session" not in machine.log()
+
+
+def test_a_reply_does_not_pass_over_a_device_that_only_a_hook_names(start: Start) -> None:
+    """Nothing else in it would say that the pump may still run."""
+    machine = start({"before_transition": hook(PUMP)}, safe_state={"hooks": [RIG_HEATER]})
+    lose(machine, "rig2/pump0")
+    machine.spoil("rig2/pump0", "set_speed", NO_ACK)
+    reply = machine.press().done()
+    assert (reply["safe_state_achieved"], reply["called_later"]) == (True, ["rig2/pump0"])
+    (entry,) = reply["failed_actions"]
+    assert (entry["device_handle"], entry["function"], entry["success"]) == ("rig2/pump0", "set_speed", False)
+    assert (entry["may_have_run"], entry["cause"]) == (False, "run")
+    assert entry["error"].startswith("not called yet: rig2/pump0 is unreachable. Its calls follow after this reply")
+    (failed,) = ended(machine)["failed_actions"]
+    assert "no ack" in failed["error"]
+
+
+def test_a_device_that_answers_slowly_does_not_keep_others_waiting(start: Start) -> None:
+    """While somebody presses every 0.3 s. The heater takes 0.8 s for its two calls, and answers."""
+    slow = call("rig/heater0", "configure", {"gain": 1.0, "mode": "slow"})
+    machine = start({"before_transition": hook(slow, RIG_HEATER, PUMP)})
+    for name, functions in {"rig/heater0": ("configure", "set_duty"), "rig2/pump0": ()}.items():
+        lose(machine, name)
+        for function in functions:
+            takes(machine, name, function, 0.4)
+    began = time.monotonic()
+    presses = []
+    for _ in range(10):
+        presses.append(machine.press())
+        time.sleep(0.3)
+        if machine.received():
+            break
+    assert machine.received() == ["pump0/set_speed"], "the pump waited for the last press"
+    assert time.monotonic() - began < 2
+    for press in presses:
+        press.done()
 
 
 def test_a_second_press_does_not_wait_for_other_clients(start: Start) -> None:

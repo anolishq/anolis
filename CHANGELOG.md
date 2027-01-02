@@ -29,18 +29,31 @@ commit messages only.
   (#1221). Until now it made no safe-state call to one at all, so an output stayed on when
   only the reads of its device failed. And when a `FAULT` hook does something there that
   the safe state does not, it made both calls before `FAULT`: with boards that
-  answer "no ack" after 1 s a press took 3 s for one board and 9 s for three, and a clear
-  sent meanwhile as long. Now the device is called once the stop has answered, and given up
-  at its first call that is not answered. Such a call does not count towards the end of its
-  provider's session. An observed emergency stop does the same.
-  **What a client has to know:** the outcome of these calls is in `estop.background_calls`
-  of `GET /v0/runtime/status` and not in the reply, which names the devices in the new
-  field `called_later`. `safe_state_achieved` is then `false`, also where it was `true`
-  because the hook's calls to a lost device worked. A device that comes back before its
-  turn is in the status as `left_to_reassert`, also new: its return has sent it the safe
-  state. **A clear cancels the calls not yet made.** [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest. A client
-  that validates replies against an older copy of the OpenAPI file refuses one with
-  `called_later`, and a status with `left_to_reassert`.
+  answer "no ack" after 1 s a press took 3 s for one board and 9 s for three. An observed
+  emergency stop does the same now. What to know:
+  - The reply names these devices in the new field `called_later`, and lists their calls in
+    `actions` and `failed_actions` as not called yet. `safe_state_achieved` is `false` if the
+    safe state names one of them, also where it was `true` because a hook's call and the
+    repeat after it worked.
+  - Whether the calls worked is in `estop.background_calls` of `GET /v0/runtime/status`, not in
+    the reply. A device that came back before its turn is there in `left_to_reassert`, also
+    new: its return has sent it the safe state.
+  - **An output on a lost device can go off later than before.** The devices get their calls
+    one after the other, with a pause after each as long as its calls took. Behind three
+    boards that answer after 1 s a pump went off after 6 s instead of 3 s.
+  - **It does not go off at all when a clear or a shutdown comes before its turn.** Both cancel
+    the calls not yet made.
+  - A device is given up at its first call that is not answered. Until now all of a hook's
+    calls were tried.
+  - A second press and a clear can take longer. With a board that stopped answering at the
+    hook's call, three safe-state calls and a `timeout_ms` of 1500 it was 6.0 s instead of
+    1.5 s.
+  - Do not press in a loop: wait until `estop.background_calls` is no longer `running`. Each
+    press cuts short the device being called.
+  - A client that validates replies against an older copy of the OpenAPI file refuses one with
+    `called_later`, and a status with `left_to_reassert`.
+
+  [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest.
 - **Breaking:** `POST /v0/estop` while the emergency stop is in force calls the devices in
   `safety.stop_chain.devices` only after `FAULT` and the reply (#1231). The emergency stop
   may have cut their power, and the press waited for each: with two boards that answer "no
