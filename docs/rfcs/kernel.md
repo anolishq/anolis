@@ -221,7 +221,9 @@ and until no stop has calls left to make, and asks again. It is refused if a sto
 came in between, and answers once its erase has finished (#910). That wait is
 what keeps a clear from restoring permission halfway through a stop (K3). Devices that
 were set aside and not begun are not waited for: while a clear waits none begins, and
-the clear drops them as it releases the latch, under the same lock (#1221). A call
+the clear drops them as it releases the latch, under the same lock (#1221). Once a
+hook's call may have reached a device, the plan's calls for it follow before that turn
+ends, whoever waits. A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.
 

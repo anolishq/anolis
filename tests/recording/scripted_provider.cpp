@@ -12,7 +12,7 @@
 //             a call with no entry succeeds with no results. {"fault": ...}
 //             spoils the reply to a call the provider has had: "silent" sends
 //             none, "unparsable" and "oversized" send a bad frame, "exit" ends
-//             the provider. "delay_ms" in the entry has the answer come late
+//             the provider. "delay_ms" in the entry has its answer come late
 //   health    GetHealthResponse
 //
 // The log gets one line of JSON per request, without its request id.
@@ -81,7 +81,7 @@ void log_request(const std::string &path, adpp::Request request) {
     std::ofstream(path, std::ios::app) << line << "\n";
 }
 
-// How the script spoils the reply to this request, or empty.
+// What the script says of this call, or an empty object.
 json call_entry(const json &script, const adpp::Request &request) {
     if (!request.has_call()) {
         return json::object();
@@ -130,8 +130,9 @@ void answer(const json &script, const adpp::Request &request, adpp::Response &re
         }
     } else if (request.has_call()) {
         response.mutable_call();
-        const auto key = request.call().device_id() + "/" + request.call().function_name();
-        if (script.at("calls").contains(key) && !give(script.at("calls").at(key), response.mutable_call())) {
+        json entry = call_entry(script, request);
+        entry.erase("delay_ms");
+        if (!give(entry, response.mutable_call())) {
             response.clear_call();
         }
     } else if (request.has_get_health()) {

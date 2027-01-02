@@ -329,7 +329,10 @@ Notes:
    hooks alike. `failed_actions` fills in when the devices outside
    `safety.stop_chain.devices` are done, again at the end, and after each device that is
    called last; `skipped_devices` only at the end. A call to such a device that was not
-   made is in `failed_actions` with the reason in `error` and `may_have_run: false`. An output that nothing in the config
+   made is in `failed_actions` too, with the reason in `error`. Its `may_have_run` is `false`, or
+   `true` when an earlier call to the same function went out in the same stop.
+   `left_to_reassert` is there when a device came back before its turn: its return has sent
+   the safe state's calls, and only the log says whether they worked. An output that nothing in the config
    drives is not a failed call: `uncovered_functions` names it. `taken_over`
    means that a `POST /v0/estop` has come since, during these calls or after
    them: look at its reply. Both lists are empty then. `done` with an empty

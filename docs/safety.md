@@ -612,7 +612,8 @@ the `-> FAULT` hooks. What differs:
   is a device in `devices` whose turn comes while the status changes: it can get its calls
   twice. A press makes all calls again, to the devices in `devices` too, but to those
   [after `FAULT`](#devices-that-may-not-answer) while the stop is in force. When it comes
-  before the others are done, it takes over: they end after the call in progress.
+  before the others are done, it takes over: they end after the
+  call in progress, or after the safe state's calls that follow a hook's.
 - **A call that failed is not tried again.** When the provider is back, press the stop.
 - **Nobody gets a reply.** `estop.background_calls` in `GET /v0/runtime/status` says how
   far they are, which devices were left out and which calls failed. An output that such a
@@ -621,7 +622,8 @@ the `-> FAULT` hooks. What differs:
   reply then.
 - **Devices held as lost come after all others**, as with a press
   ([below](#devices-that-may-not-answer)).
-- **A clear waits for them**, as for those of a press, but not for the devices held as lost.
+- **A clear waits for them**, as for those of a press. Of the devices held as lost it waits
+  only for the one being called, and cancels the others.
 - **A stop that is found at startup makes none until its status changes.** Until then
   [`safety.on_startup`](#outputs-at-startup) has decided about the outputs. After the
   first change, from `in_force` to `unknown` for example, the calls are made as above, also
@@ -655,24 +657,39 @@ it set aside in the background, one after the other, lost ones last.
   does something else, the hook's and then the safe state's again.
 - **A device is given up at its first call that is not answered**, that is, one that fails
   with `UNAVAILABLE` or `DEADLINE_EXCEEDED`. After any other failure its next call is still
-  made. When a hook's call is not answered, the safe state's still follow.
+  made. anolis-provider-bread also answers `UNAVAILABLE` when only the board's acknowledgement,
+  or the reading of it before the call, failed. So a bread board whose reads fail gets one
+  try, which bread does not send when the reading before it failed, and none of the calls for
+  its other outputs.
+- **Once a hook's call may have reached a device, the safe state's calls for it follow**
+  before anything else of a stop or a clear happens, so a hook's value does not stay.
 - **The outcome is in the status, not in the reply.** The reply names these devices in
   `called_later`, and `safe_state_achieved` is `false` if the safe state has one of them,
   also when its calls work a moment later. So **a press while the emergency stop is in force
   no longer answers `safe_state_achieved: true`** on a machine whose safe state has a
   device in `safety.stop_chain.devices`. `estop.background_calls` in
   `GET /v0/runtime/status` says how far they are and which calls failed or were not made.
+- **These calls give way.** They go behind the polls that wait, and between two devices the
+  runtime pauses for as long as the calls to the first took. One that is not answered does not
+  count towards the end of its provider's session, which the polls still notice.
+- **One slow call can make the emergency stop's signal stale** when both are on the same
+  provider and the call takes longer than the limit for the signal: three poll intervals, at
+  least a second. The status reads `unknown` then, and the devices in
+  `safety.stop_chain.devices` get their calls although the stop is in force. Any other slow
+  call does the same. Put the signal on a provider that has no such devices.
 - **A clear cancels those not yet called, devices in `safety.stop_chain.devices` included.**
   It waits for the one device being called, and the others get no calls: an output on them
   stays as it is, also if the device has power. A clear is refused while the emergency stop is
   in force, so for a listed device that takes a release and a clear before its turn. The
   status then says `dropped` and names the calls, and the log names the devices. So look at
   the status before you clear a stop whose reply has `called_later`. A clear that is refused
-  cancels nothing.
-- **A second press starts again.** It waits for one call at most. Devices that have not
-  answered since the latch engaged come last.
+  cancels nothing: the device whose calls it cut short starts again from its first call.
+- **A second press starts again.** It waits for the call in progress. If that is a hook's, it
+  also waits for the safe state's calls to that device, up to the first that is not answered.
+  Devices that have not answered since the latch engaged come last.
 - **A device that comes back before its turn** gets the safe state's calls from its return,
-  and here only what a hook does besides.
+  and here only what a hook does besides. `estop.background_calls` names it in
+  `left_to_reassert`. Whether its calls worked is only in the log.
 - **A shutdown cancels them too**, after the call in progress.
 
 ### A safe state and FAULT hooks

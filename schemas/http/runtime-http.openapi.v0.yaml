@@ -1114,12 +1114,21 @@ components:
             hooks. An output that one turns off may still be on. Filled in when
             the devices outside safety.stop_chain.devices are done, at the
             end, and after each device that may not answer; empty when taken over.
-            A call that was not made is listed too, with the reason in error and
-            may_have_run false: the device did not answer the one before, or a
-            clear or a shutdown came first. An empty list does not show that the
-            outputs are off.
+            A call that was not made is listed too, with the reason in error: the
+            device did not answer the one before, or a clear or a shutdown came
+            first. Its may_have_run is true when an earlier call to the same
+            function went out in the same stop. An empty list does not show that
+            the outputs are off.
           items:
             $ref: '#/components/schemas/EstopAction'
+        left_to_reassert:
+          type: array
+          description: >-
+            Present when there are some. Devices held as lost that came back
+            before they were called. Their return sends the safe state's calls,
+            whose outcome is only in the log.
+          items:
+            type: string
     StartupSafeStateStatus:
       type: object
       additionalProperties: false

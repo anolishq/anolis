@@ -3,11 +3,14 @@ held as lost (#1221), and those that the emergency stop in force cuts off (#1231
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any
 
 import pytest
 
+import tests.recording.machine as recorded
+from tests.recording.machine import reading
 from tests.recording.test_observed_stop_makes_calls import RIG_HEATER, calls, chain, ended, shows, status
 from tests.recording.test_stop_runs_the_fault_hooks import (
     HEATER,
@@ -80,7 +83,7 @@ def test_a_pump_whose_reads_fail_is_turned_off(start: Start, automation: bool) -
 
 @pytest.mark.parametrize("boards", [1, 3])
 def test_boards_without_power_hold_up_neither_the_press_nor_a_clear(start: Start, boards: int) -> None:
-    """Each took the press and the clear three such answers."""
+    """Before, each cost the press and the clear as many such answers as it had calls due."""
     machine = without_power(start, boards)
     press = machine.press()
     reply = press.done()
@@ -103,23 +106,83 @@ def test_each_board_without_power_gets_one_call(start: Start) -> None:
     report = ended(machine)
     assert machine.received("rig") == ["pump0/set_speed", "heater0/set_duty"]
     assert machine.received() == ["pump0/set_speed", "heater0/set_duty"]
-    made = [entry for entry in report["failed_actions"] if entry["may_have_run"]]
+    made = [entry for entry in report["failed_actions"] if not entry["error"].startswith("not called")]
     assert [entry["device_handle"] for entry in made] == list(ZERO)
     assert all("no ack" in entry["error"] for entry in made)
-    hooks = [entry for entry in report["failed_actions"] if not entry["may_have_run"]]
+    hooks = [entry for entry in report["failed_actions"] if entry not in made]
+    assert all(entry["may_have_run"] for entry in hooks), "the safe state's call to the same function went out"
     assert [(entry["device_handle"], entry["error"]) for entry in hooks] == [
         (name, "not called: the call before was not answered") for name in ZERO
     ]
 
 
-def test_a_board_that_hangs_keeps_the_session_of_the_devices_beside_it(start: Start) -> None:
-    machine = start({"before_transition": hook(OTHER["rig/pump0"])}, safe_state={"hooks": [RIG_PUMP]})
-    lose(machine, "rig/pump0")
-    machine.spoil("rig/pump0", "set_speed", SILENT)
-    machine.press().done()
-    assert ended(machine)["failed_actions"] != []
-    assert "1 of 3 in a row that end the session" in machine.log()
+def test_boards_that_hang_keep_the_session_of_the_devices_beside_them(start: Start) -> None:
+    """Three timeouts in a row end it otherwise, and here are four."""
+    machine = start({}, safe_state={"hooks": [RIG_PUMP, RIG_HEATER]})
+    for name in ("rig/pump0", "rig/heater0"):
+        lose(machine, name)
+        machine.spoil(name, str(ZERO[name]["function_name"]), SILENT)
+    for _ in range(2):
+        machine.press().done()
+        assert len(ended(machine)["failed_actions"]) == 2
+    assert machine.log().count("not counted towards the end of the session") == 4
     assert "ending the session" not in machine.log()
+
+
+def test_a_hooks_value_does_not_stay_after_a_second_press_and_a_clear(start: Start) -> None:
+    """The second press comes during the hook's call, and the clear before the pump's next turn."""
+    runs = call("rig2/pump0", "set_speed", {"rpm": 50.0})
+    machine = start({"before_transition": hook(runs)}, safe_state={"hooks": [PUMP]})
+    lose(machine, "rig2/pump0")
+    machine.spoil("rig2/pump0", "set_speed", {"delay_ms": 500})
+    first = machine.press()
+    machine.until("the hook's call", lambda: 50.0 in machine.speeds())
+    second = machine.press()
+    machine.until("the second press", lambda: machine.log().count("E-stop engaged") == 2)
+    Request(f"{machine.url}/v0/estop/clear", {}).done()
+    first.done()
+    second.done()
+    time.sleep(1)
+    assert machine.speeds() == [0.0, 50.0, 0.0]
+    assert status(machine)["estop"]["latched"] is False
+    assert all(entry["may_have_run"] for entry in calls(machine)["failed_actions"])
+
+
+def test_a_device_left_to_its_reassert_is_named(start: Start) -> None:
+    """The outcome of the re-assert is in the log only."""
+    machine = start({}, safe_state={"hooks": [RIG_PUMP, PUMP]})
+    lose(machine, "rig/pump0")
+    lose(machine, "rig2/pump0")
+    machine.spoil("rig/pump0", "set_speed", NO_ACK)
+    machine.spoil("rig2/pump0", "set_speed", {"status": {"code": "CODE_INTERNAL", "message": "jammed"}})
+    machine.press().done()
+    machine.scripts["rig2"].restore_reads("pump0")
+    report = ended(machine)
+    assert report["left_to_reassert"] == ["rig2/pump0"]
+    assert [entry["device_handle"] for entry in report["failed_actions"]] == ["rig/pump0"]
+    assert "safe-state re-issue failed for rig2/pump0/set_speed" in machine.log()
+
+
+def test_boards_beside_the_stops_signal_do_not_make_it_stale(start: Start, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Their calls take longer together than the second after which the signal is stale. It would
+    read `unknown` then, and the devices that the stop cuts off would get calls."""
+    boards = [f"b{i}" for i in range(4)]
+    script = copy.deepcopy(recorded.SCRIPT)
+    for board in boards:
+        device = copy.deepcopy(next(one for one in script["devices"] if one["device"]["deviceId"] == "pump0"))
+        device["device"]["deviceId"] = board
+        script["devices"].append(device)
+        script["reads"][board] = {"deviceId": board, "values": [reading("speed", "double", 0.0)]}
+    monkeypatch.setattr(recorded, "SCRIPT", script)
+    zeros = [call(f"rig2/{board}", "set_speed", {"rpm": 0.0}) for board in boards]
+    machine = start({}, safe_state={"hooks": [*zeros, RIG_HEATER]}, stop_chain=chain("rig2", "rig/heater0"))
+    for board in boards:
+        lose(machine, f"rig2/{board}")
+        machine.spoil(f"rig2/{board}", "set_speed", {**NO_ACK, "delay_ms": 400})
+    in_force(machine)
+    assert machine.received() == [f"{board}/set_speed" for board in boards]
+    assert "Emergency stop unknown" not in machine.log()
+    assert machine.received("rig") == []
 
 
 def in_force(machine: Machine) -> None:

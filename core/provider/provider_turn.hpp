@@ -67,6 +67,23 @@ private:
     std::atomic<int> scopes_{0};
 };
 
+/**
+ * @brief While it lives, a request of this thread that gets no answer does not count
+ *        towards the end of its provider's session (#1221).
+ *
+ * For calls to devices that are not expected to answer, such as a board without
+ * power. A provider that hangs is still noticed by its polls.
+ */
+class TimeoutsNotCounted {
+public:
+    TimeoutsNotCounted();
+    ~TimeoutsNotCounted();
+    TimeoutsNotCounted(const TimeoutsNotCounted &) = delete;
+    TimeoutsNotCounted &operator=(const TimeoutsNotCounted &) = delete;
+
+    static bool on_this_thread();
+};
+
 /** @brief Who goes first among those that wait for a provider's turn, the first named first (#986). */
 enum class Priority {
     Stop,       // a software stop's own calls, and the read after each, which the stop waits for

@@ -38,7 +38,13 @@ constexpr unsigned kTryLock = 0;
 constexpr unsigned kTryLockFailed = 0;
 #endif
 
+thread_local int timeouts_not_counted = 0;
+
 }  // namespace
+
+TimeoutsNotCounted::TimeoutsNotCounted() { ++timeouts_not_counted; }
+TimeoutsNotCounted::~TimeoutsNotCounted() { --timeouts_not_counted; }
+bool TimeoutsNotCounted::on_this_thread() { return timeouts_not_counted > 0; }
 
 ProviderTurn::Held &ProviderTurn::Held::operator=(Held &&other) noexcept {
     if (this != &other) {

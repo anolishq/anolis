@@ -1060,6 +1060,30 @@ TEST_F(ProviderMakingSafeTest, AnExchangeAlreadyInProgressIsIncluded) {
     in_runtime_.stop();
 }
 
+// #1221: for calls to devices without power, which are not expected to answer. Neither the
+// scope of a stop nor how often it happens changes that.
+TEST_F(ProviderMakingSafeTest, ATimeoutThatIsNotCountedLeavesTheSession) {
+    ASSERT_TRUE(started(in_runtime_));
+    {
+        const anolis::provider::TimeoutsNotCounted not_counted;
+        const auto making_safe = turns_.make_safe();
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_TRUE(failed_read(in_runtime_, {}).no_reply);
+        }
+        std::thread([&] {
+            const bool counted = !anolis::provider::TimeoutsNotCounted::on_this_thread();
+            EXPECT_TRUE(counted) << "only on the thread that says so";
+        }).join();
+    }
+    EXPECT_TRUE(in_runtime_.is_available());
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(in_runtime_.is_available()) << "they still count as none";
+        EXPECT_TRUE(failed_read(in_runtime_, {}).no_reply);
+    }
+    EXPECT_FALSE(in_runtime_.is_available()) << "control";
+    in_runtime_.stop();
+}
+
 TEST_F(ProviderTimeoutTest, WithOneAllowedTheFirstEndsTheSession) {
     anolis::provider::ProviderHandle handle("stalled", kStalledReadProviderPath, {}, kTimeoutMs, 1000, 1000, 1000,
                                             nullptr, 1);

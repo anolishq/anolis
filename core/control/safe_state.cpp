@@ -726,11 +726,11 @@ bool SafeStateController::ends_here(Run &run, bool repeat) const {
     }
     if (!run.no_more) {
         std::lock_guard<std::mutex> lock(mutex_);
-        // The plan's calls after a hook's are made even so, or the hook's value would
-        // stay. Only a press, which makes them itself, and the destructor do away with them.
+        // The plan's calls after a hook's are made whoever waits, a press too: it may set
+        // the device aside again, and a clear then leaves the hook's value on it.
         const bool somebody_waits =
             clears_waiting_ > 0 || turns_taken_ != turns_ended_ + 1 || worker_state_ != Worker::Runs;
-        if (presses_ > 0 || worker_state_ == Worker::Ends || (somebody_waits && !repeat)) {
+        if (worker_state_ == Worker::Ends || (somebody_waits && !repeat)) {
             run.interrupted = true;
             run.no_more = "another stop, a clear or a shutdown came first";
         }
@@ -738,7 +738,26 @@ bool SafeStateController::ends_here(Run &run, bool repeat) const {
     return run.no_more.has_value();
 }
 
+std::string SafeStateController::sent_as(const std::string &device, const std::string &function) const {
+    // By name, as one call can name the function by its id and another by its name.
+    std::string name = function;
+    const auto inventory = registry_.inventory();
+    if (const auto *known = inventory->find_device(device)) {
+        const auto &functions = known->capabilities.functions_by_id;
+        const auto by_id = std::find_if(functions.begin(), functions.end(), [&function](const auto &entry) {
+            return std::to_string(entry.second.function_id) == function;
+        });
+        if (by_id != functions.end()) {
+            name = by_id->first;
+        }
+    }
+    return device + "/" + name;
+}
+
 void SafeStateController::note(Run &run, const CallOutcome &outcome) const {
+    if (outcome.success || outcome.may_have_run) {
+        run.went_out.insert(sent_as(outcome.device_handle, outcome.function));
+    }
     if (!run.late) {
         return;
     }
@@ -751,11 +770,14 @@ void SafeStateController::note(Run &run, const CallOutcome &outcome) const {
 CallOutcome SafeStateController::run_step(const PlanStep &step, bool skip_lost, Run *run, bool repeat) {
     const std::string &handle = handle_of(step);
     const std::string function = function_of(step);
-    return made_or_failed(handle, function, [&]() -> CallOutcome {
+    auto outcome = made_or_failed(handle, function, [&]() -> CallOutcome {
         // For a device that was set aside: once it is back, its re-assert makes the
         // plan's calls, and the stop itself has reported what nothing drives.
         const bool seen_to =
             run != nullptr && run->late && !repeat && (run->returned || step.kind == PlanStep::Kind::NotDriven);
+        if (seen_to && step.kind != PlanStep::Kind::NotDriven) {
+            run->left_to_reassert = true;
+        }
         if (seen_to || (run != nullptr && run->leave_out && run->leave_out(handle, repeat))) {
             return {handle, function, false, "left out", FailureCause::Run, false, false, true};
         }
@@ -788,14 +810,15 @@ CallOutcome SafeStateController::run_step(const PlanStep &step, bool skip_lost, 
                     FailureCause::Run,
                     false};
         }
-        const bool stop = run != nullptr;
-        auto outcome =
-            step.kind == PlanStep::Kind::Call ? run_call(*step.call, stop) : run_zero_call(handle, step.spec, stop);
-        if (run != nullptr) {
-            note(*run, outcome);
-        }
-        return outcome;
+        // Nobody waits for a device that was set aside: its calls go behind the polls
+        // that wait, so that a slow one holds up the other devices' readings once.
+        const bool stop = run != nullptr && !run->late;
+        return step.kind == PlanStep::Kind::Call ? run_call(*step.call, stop) : run_zero_call(handle, step.spec, stop);
     });
+    if (run != nullptr && !outcome.left_out && !outcome.later && step.kind != PlanStep::Kind::NotDriven) {
+        note(*run, outcome);
+    }
+    return outcome;
 }
 
 EstopResult SafeStateController::run_ladder(const WorkedPlan &plan, const std::string *only_device,
@@ -884,7 +907,7 @@ std::vector<SafeStateController::HookCall> SafeStateController::fault_hook_calls
     return calls;
 }
 
-CallOutcome SafeStateController::run_hook_call(const HookCall &hook) {
+CallOutcome SafeStateController::run_hook_call(const HookCall &hook, bool stop) {
     const auto &call = *hook.call;
     auto outcome = made_or_failed(call.device_handle, function_of(call), [&] {
         if (!hook.judged_in.empty()) {
@@ -901,7 +924,7 @@ CallOutcome SafeStateController::run_hook_call(const HookCall &hook) {
                     false};
             }
         }
-        return run_call(call, true);
+        return run_call(call, stop);
     });
     if (outcome.success) {
         LOG_INFO("[SafeState] E-stop drove " << outcome.device_handle << "/" << outcome.function << " (-> FAULT hook)");
@@ -914,9 +937,10 @@ CallOutcome SafeStateController::run_hook_call(const HookCall &hook) {
 
 void SafeStateController::repeat_plan(const WorkedPlan &plan, const std::string &device, EstopResult &result,
                                       Run &run) {
-    // Also to a device that did not answer the hook's call, and while a clear waits:
-    // the hook's value may be on the output.
+    // Also to a device that did not answer the hook's call, and whoever waits: the
+    // hook's value may be on the output.
     run.no_more.reset();
+    run.left_to_reassert = false;
     for (std::size_t i = 0; i < plan.steps.size(); ++i) {
         const auto &step = plan.steps[i];
         if (handle_of(step) != device || step.kind == PlanStep::Kind::NotDriven) {
@@ -1017,7 +1041,7 @@ void SafeStateController::run_fault_hooks(const WorkedPlan *plan, EstopResult &r
         }
         bool changed = hook.actuates;
         stop_step("a FAULT hook's call", [&] {
-            auto outcome = run_hook_call(*hook.call);
+            auto outcome = run_hook_call(*hook.call, !run.late);
             note(run, outcome);
             changed = hook.actuates && (outcome.success || outcome.may_have_run);
             // One the safe state makes too has its entry in `actions`.
@@ -1234,6 +1258,16 @@ std::vector<SafeStateController::Late> SafeStateController::late_devices(const R
     return late;
 }
 
+void SafeStateController::remember(const Run &run) { went_out_.insert(run.went_out.begin(), run.went_out.end()); }
+
+void SafeStateController::list(std::vector<CallOutcome> calls) {
+    for (auto &call : calls) {
+        // One not made this time may have been made before, in the same stop or an earlier one.
+        call.may_have_run = call.may_have_run || went_out_.contains(sent_as(call.device_handle, call.function));
+        background_calls_.failed_actions.push_back(std::move(call));
+    }
+}
+
 void SafeStateController::drop_late(const std::string &why) {
     if (late_.empty()) {
         return;
@@ -1244,8 +1278,11 @@ void SafeStateController::drop_late(const std::string &why) {
             if (!call.sent) {
                 call.error = "not called: " + why;
             }
-            background_calls_.failed_actions.push_back(std::move(call));
         }
+        if (late.left_to_reassert) {
+            background_calls_.left_to_reassert.push_back(late.device);
+        }
+        list(std::move(late.missed));
     }
     late_.clear();
     background_calls_.state = BackgroundCalls::State::Dropped;
@@ -1259,8 +1296,9 @@ void SafeStateController::end_turn(bool press, std::vector<Late> late) {
         // A press that waits sees to them itself.
         if (presses_ == 0 && !late.empty()) {
             if (press) {
+                late_not_before_ = {};  // its first device may well have power
                 background_calls_ =
-                    BackgroundCalls{"pressed_stop", BackgroundCalls::State::Running, now_epoch_ms(), {}, {}};
+                    BackgroundCalls{"pressed_stop", BackgroundCalls::State::Running, now_epoch_ms(), {}, {}, {}};
             }
             for (auto &one : late) {
                 one.order = given_up_.contains(one.device) ? 2 : one.was_lost ? 1 : 0;
@@ -1308,11 +1346,19 @@ void SafeStateController::finish_background_calls() {
 void SafeStateController::run_jobs() {
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
-        turn_ended_.wait(lock, [this] {
+        const auto paused = [this] { return !late_.empty() && std::chrono::steady_clock::now() < late_not_before_; };
+        const auto due = [&] {
             return worker_state_ == Worker::Ends || (jobs_.empty() && worker_state_ == Worker::Finishes) ||
                    (!jobs_.empty() && jobs_.front().turn_no == turns_ended_) ||
-                   (!late_.empty() && clears_waiting_ == 0 && turns_ended_ == turns_taken_);
-        });
+                   (!late_.empty() && clears_waiting_ == 0 && turns_ended_ == turns_taken_ && !paused());
+        };
+        while (!due()) {
+            if (paused()) {
+                turn_ended_.wait_until(lock, late_not_before_);
+            } else {
+                turn_ended_.wait(lock);
+            }
+        }
         if (worker_state_ == Worker::Ends || (jobs_.empty() && worker_state_ == Worker::Finishes)) {
             drop_late("the runtime shuts down");
             return;
@@ -1349,6 +1395,7 @@ void SafeStateController::run_late(Late late) {
     run.was_lost = late.was_lost;
     run.returned = late.was_lost && !is_lost(late.device, true);
     run.hooks = late.hooks;
+    const auto begun = std::chrono::steady_clock::now();
     bool cut_off = false;
     run.leave_out = [&](const std::string &device, bool repeat) {
         cut_off = cut_off || (!late.pressed && !repeat && in_scope_(late.device) && in_force_());
@@ -1357,6 +1404,7 @@ void SafeStateController::run_late(Late late) {
     bool planned = false;
     std::vector<CallOutcome> failed;
     stop_step("the calls to a device that was set aside", [&] {
+        const provider::TimeoutsNotCounted not_counted;
         const auto result = make_calls(run);
         planned = !result.no_plan;
         failed = failures_of(result);
@@ -1366,6 +1414,9 @@ void SafeStateController::run_late(Late late) {
         // It ends its turn here, as it may be due again.
         std::lock_guard<std::mutex> lock(mutex_);
         ++turns_ended_;
+        remember(run);
+        const auto now = std::chrono::steady_clock::now();
+        late_not_before_ = now + (now - begun);
         auto &report = background_calls_;
         if (run.no_more && !run.interrupted) {
             given_up_.insert(late.device);
@@ -1374,16 +1425,25 @@ void SafeStateController::run_late(Late late) {
             // A press sees to it, and has said so in the report.
         } else if (run.interrupted) {
             late.missed = std::move(failed);
+            late.left_to_reassert = run.left_to_reassert;
             late_.push_front(std::move(late));
         } else {
             if (cut_off) {
                 report.skipped_devices.push_back(late.device);
                 reached_ = std::min(reached_, Reached::OutsideTheScope);  // due when the status changes again
             }
-            report.failed_actions.insert(report.failed_actions.end(), failed.begin(), failed.end());
+            if (run.left_to_reassert) {
+                report.left_to_reassert.push_back(late.device);
+            }
+            list(std::move(failed));
             late_incomplete_ = late_incomplete_ || !planned;
             if (late_.empty()) {
                 report.state = late_incomplete_ ? BackgroundCalls::State::Dropped : BackgroundCalls::State::Done;
+            }
+            if (cut_off) {
+                // The status may have changed back since it was asked, and that hold() found
+                // no call due.
+                queue_job(mode_manager_ != nullptr ? mode_manager_->current_mode() : automation::RuntimeMode::MANUAL);
             }
         }
     }
@@ -1424,7 +1484,8 @@ std::vector<SafeStateController::Late> SafeStateController::run_job(const Job &j
         }
         background_calls_.state = state;
         background_calls_.skipped_devices.assign(cut_off.begin(), cut_off.end());
-        background_calls_.failed_actions = failed;
+        background_calls_.failed_actions.clear();
+        list(failed);
         return state;
     };
     // The devices outside the scope, and then those in it, whose power may be cut.
@@ -1437,12 +1498,14 @@ std::vector<SafeStateController::Late> SafeStateController::run_job(const Job &j
         run.sets_aside = sets_aside;
         run.leave_out = [&](const std::string &device, bool repeat) {
             bool shutting_down = false;
+            bool ends = false;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
-                taken_over = taken_over || presses_ > 0 || worker_state_ == Worker::Ends;
+                ends = worker_state_ == Worker::Ends;
+                taken_over = taken_over || presses_ > 0 || ends;
                 shutting_down = worker_state_ == Worker::Finishes;
             }
-            if (taken_over || in_scope_(device) != scope) {
+            if ((repeat ? ends : taken_over) || in_scope_(device) != scope) {
                 return true;
             }
             if (!scope || repeat) {
@@ -1456,6 +1519,10 @@ std::vector<SafeStateController::Late> SafeStateController::run_job(const Job &j
             return shutting_down;
         };
         const auto result = make_calls(run);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            remember(run);
+        }
         no_plan = no_plan || result.no_plan;
         const auto failures = failures_of(result);
         failed.insert(failed.end(), failures.begin(), failures.end());
@@ -1499,6 +1566,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         background_calls_.state = BackgroundCalls::State::TakenOver;
         background_calls_.skipped_devices.clear();
         background_calls_.failed_actions.clear();
+        background_calls_.left_to_reassert.clear();
     }
     // In the order they came, so the newest is the last to save the latch.
     const auto turn_no = turns_taken_++;
@@ -1553,6 +1621,7 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
         // Without a plan, a later change of an observed stop's status tries again.
         std::lock_guard<std::mutex> done(mutex_);
         reached_ = result.no_plan ? Reached::Nobody : Reached::All;
+        remember(run);
     }
 
     // On an automation machine, also drive FAULT: any->FAULT is always valid and
@@ -1625,6 +1694,7 @@ std::optional<std::string> SafeStateController::clear(const std::optional<StopMa
     latched_at_ms_.reset();
     reached_ = Reached::Nobody;
     drop_late("the stop was cleared first");
+    went_out_.clear();
     given_up_.clear();
     restored_reason_.reset();
     found_only_ = false;
@@ -1672,6 +1742,27 @@ void SafeStateController::set_unreachable_probe(std::function<bool(const std::st
     unreachable_ = std::move(probe);
 }
 
+void SafeStateController::queue_job(automation::RuntimeMode pressed_in) {
+    // Not again for a device that has had its calls since the latch engaged:
+    // nothing else can have changed it since. A press makes them all itself.
+    // `jobs_.empty()`: no job of an observed stop is waiting. One that is will do,
+    // as it asks for the status only when it runs. Another kind of job would not
+    // (#1221).
+    if (worker_state_ != Worker::Runs || presses_ > 0 || !jobs_.empty() ||
+        reached_ >= (in_force_() ? Reached::OutsideTheScope : Reached::All)) {
+        return;
+    }
+    jobs_.push_back({pressed_in, turns_taken_++});
+    // Said here, so that no status shows the latch with the calls of a stop before it.
+    using State = BackgroundCalls::State;
+    if (reached_ != Reached::Nobody || (!background_calls_.of.empty() && background_calls_.state == State::Running)) {
+        background_calls_.state = State::Running;  // more calls of the same stop
+    } else {
+        background_calls_ = BackgroundCalls{"observed_stop", State::Running, now_epoch_ms(), {}, {}, {}};
+    }
+    turn_ended_.notify_all();
+}
+
 void SafeStateController::hold(const std::string &reason) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -1691,24 +1782,7 @@ void SafeStateController::hold(const std::string &reason) {
             LOG_WARN("[SafeState] E-stop latch held: " << reason);
         }
         ++stops_;
-        // Not again for a device that has had its calls since the latch engaged:
-        // nothing else can have changed it since. A press makes them all itself.
-        // `jobs_.empty()`: no job of an observed stop is waiting. One that is will do,
-        // as it asks for the status only when it runs. Another kind of job would not
-        // (#1221).
-        if (worker_state_ == Worker::Runs && presses_ == 0 && jobs_.empty() &&
-            reached_ < (in_force_() ? Reached::OutsideTheScope : Reached::All)) {
-            jobs_.push_back({mode, turns_taken_++});
-            // Said here, so that no status shows the latch with the calls of a stop before it.
-            using State = BackgroundCalls::State;
-            if (reached_ != Reached::Nobody ||
-                (!background_calls_.of.empty() && background_calls_.state == State::Running)) {
-                background_calls_.state = State::Running;  // more calls of the same stop
-            } else {
-                background_calls_ = BackgroundCalls{"observed_stop", State::Running, now_epoch_ms(), {}, {}};
-            }
-            turn_ended_.notify_all();
-        }
+        queue_job(mode);
         if (latch_store_ != nullptr && (!latched || found)) {
             latch_writer_.submit(
                 [this, at = latched_at_ms_.value_or(now_epoch_ms()), reason, found] { save_hold(at, reason, found); });
