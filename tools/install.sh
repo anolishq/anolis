@@ -2089,7 +2089,8 @@ _obs_write_cli_config() {
 # True when InfluxDB accepts the admin token $1. It says that it is set up as
 # soon as the user exists, before the token does, so a setup that is still
 # under way gets 12 tries 5 s apart, 115 s at the most. 1 when it refuses the
-# token to the end, 2 when the last try got no answer.
+# token to the end (401, or 403 for a user that is inactive or gone), 2 when
+# the last try got no answer to that.
 _obs_admin_token_works() {
     local i code
     for i in $(seq 1 12); do
@@ -2099,17 +2100,43 @@ _obs_admin_token_works() {
         [[ "${code}" != 200 ]] || return 0
         [[ ${i} -eq 12 ]] || sleep 5
     done
-    [[ "${code}" == 401 ]] && return 1
+    [[ "${code}" == 401 || "${code}" == 403 ]] && return 1
     return 2
 }
 
 # Save the admin password $1 and token $2 of a setup that is about to be sent.
+# On the disk, too: a power cut after the request must not leave an InfluxDB
+# that has the user, and an empty file.
 _obs_save_setup_credentials() {
     install -m 600 -o root -g root /dev/null "${INFLUX_SETUP_FILE}" \
         && printf '%s\n' \
             "# Admin credentials of an InfluxDB setup that install.sh has not finished." \
             "# They may not work. The next --with-observability install goes on with them." \
-            "INFLUXDB_ADMIN_PASSWORD=$1" "INFLUXDB_ADMIN_TOKEN=$2" > "${INFLUX_SETUP_FILE}"
+            "INFLUXDB_ADMIN_PASSWORD=$1" "INFLUXDB_ADMIN_TOKEN=$2" > "${INFLUX_SETUP_FILE}" \
+        && sync "${INFLUX_SETUP_FILE}" "${INFLUX_SETUP_FILE%/*}"
+}
+
+# What to do when InfluxDB is set up and refuses the saved admin token. The
+# install cannot tell these cases apart, so it does none of it.
+_obs_unfinished_setup_advice() {
+    log_info "  The admin credentials that it sent are kept in ${INFLUX_SETUP_FILE}."
+    log_info "  If that setup is still under way: wait some minutes, and run this install again with --with-observability."
+    log_info "  If the token stays refused, that setup stopped halfway. If this InfluxDB is new and has no data to keep:"
+    log_info "    sudo systemctl stop influxdb, move /var/lib/influxdb away, and run this install again."
+    log_info "  If influxdb works with other credentials, someone else set it up: delete ${INFLUX_SETUP_FILE}."
+}
+
+# Put the admin token $1 in root's influx CLI config, unless one is there. An
+# empty config, or one without a token, is what a failed write leaves.
+_obs_keep_cli_config() {
+    local tokens
+    tokens=$(sed -n 's/^[[:space:]]*token[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "${INFLUX_CLI_CONFIG}" 2>/dev/null) || tokens=""
+    if [[ -z "${tokens}" ]]; then
+        _obs_write_cli_config "$1" \
+            || log_warn "observability: could not write ${INFLUX_CLI_CONFIG}; the admin token is in ${OBSERVABILITY_ENV_FILE}"
+    elif [[ $'\n'"${tokens}"$'\n' != *$'\n'"$1"$'\n'* ]]; then
+        log_warn "observability: ${INFLUX_CLI_CONFIG} holds the token of another InfluxDB and was left alone; the admin token of this one is in ${OBSERVABILITY_ENV_FILE}"
+    fi
 }
 
 # Set a fresh InfluxDB up. The caller's admin_pw and admin_token are sent when an
@@ -2156,17 +2183,18 @@ _obs_send_setup() {
         sleep 2
         [[ $((SECONDS - started)) -lt ${INFLUX_SETUP_TRY_FOR} ]] || break
     done
+    # Scrub the generated admin secrets before logging, in case InfluxDB
+    # repeats the request in an error.
+    local safe_err="${setup_out//${admin_pw}/***}"
+    safe_err="${safe_err//${admin_token}/***}"
     if [[ ${said_no} -eq 1 ]]; then
         _obs_admin_token_works "${admin_token}" && return 0
-        log_warn "observability: influxdb says that it is set up, but did not accept the new admin token in time"
+        log_warn "observability: influxdb says that it is set up, but did not accept the new admin token. The setup request ended with: ${safe_err}"
+        _obs_unfinished_setup_advice
     else
-        # Scrub the generated admin secrets before logging, in case InfluxDB
-        # repeats the request in an error.
-        local safe_err="${setup_out//${admin_pw}/***}"
-        safe_err="${safe_err//${admin_token}/***}"
         log_warn "observability: influxdb setup failed after retries: ${safe_err}"
+        log_info "  The admin credentials are kept in ${INFLUX_SETUP_FILE}. Run this install again with --with-observability in a few minutes: it goes on from there."
     fi
-    log_info "  The admin credentials are kept in ${INFLUX_SETUP_FILE}. Run this install again with --with-observability in a few minutes: it goes on from there."
     return 1
 }
 
@@ -2208,9 +2236,13 @@ _obs_setup_influx() {
         sleep 2
     done
 
-    # What an earlier install saved and did not finish. A file that is not
-    # whole was never sent.
+    # What an earlier install saved and did not finish.
     local admin_pw admin_token setup_ok=0 works
+    if [[ -f "${INFLUX_SETUP_FILE}" ]] \
+        && ! { chmod 600 "${INFLUX_SETUP_FILE}" && chown root:root "${INFLUX_SETUP_FILE}"; }; then
+        log_warn "observability: could not close ${INFLUX_SETUP_FILE} to all but root"
+        return 1
+    fi
     admin_pw=$(_obs_env_value INFLUXDB_ADMIN_PASSWORD "${INFLUX_SETUP_FILE}")
     admin_token=$(_obs_env_value INFLUXDB_ADMIN_TOKEN "${INFLUX_SETUP_FILE}")
     if ! [[ "${admin_pw}:${admin_token}" =~ ^[0-9a-f]{64}:[0-9a-f]{64}$ ]]; then
@@ -2218,8 +2250,16 @@ _obs_setup_influx() {
     fi
 
     if [[ "${answer}" == '{"allowed":false}' ]]; then
-        if [[ -z "${admin_token}" || "$(_obs_env_value INFLUXDB_ADMIN_TOKEN)" == "${admin_token}" ]]; then
-            # Never sent, or recorded already: of no more use.
+        if [[ -z "${admin_token}" ]]; then
+            if [[ -s "${INFLUX_SETUP_FILE}" ]]; then
+                # Damaged since it was sent: what is left may be the only way in.
+                log_warn "observability: ${INFLUX_SETUP_FILE} is not whole, and was kept. Its password may still log in as admin; delete it if influxdb works with other credentials"
+            elif [[ -e "${INFLUX_SETUP_FILE}" ]]; then
+                rm -f "${INFLUX_SETUP_FILE}"
+                log_info "observability: removed ${INFLUX_SETUP_FILE}, which was empty"
+            fi
+        elif [[ "$(_obs_env_value INFLUXDB_ADMIN_TOKEN)" == "${admin_token}" ]]; then
+            # Recorded already.
             rm -f "${INFLUX_SETUP_FILE}"
         else
             log_info "observability: checking the InfluxDB setup that an earlier install did not finish"
@@ -2231,8 +2271,8 @@ _obs_setup_influx() {
                 log_info "  Once influxdb answers, run this install again with --with-observability to finish this step."
                 return 1
             elif [[ ${works} -eq 1 ]]; then
-                log_warn "observability: influxdb is set up, but does not accept the admin token in ${INFLUX_SETUP_FILE}: that setup stopped halfway, or someone else made another"
-                log_info "  If influxdb works with other credentials, delete that file. If not, its password may still log in as admin."
+                log_warn "observability: influxdb is set up, but does not accept the admin token in ${INFLUX_SETUP_FILE}"
+                _obs_unfinished_setup_advice
             else
                 setup_ok=1
             fi
@@ -2247,8 +2287,7 @@ _obs_setup_influx() {
     if [[ ${setup_ok} -eq 0 ]]; then
         _obs_send_setup || return 1
     fi
-    [[ -e "${INFLUX_CLI_CONFIG}" ]] || _obs_write_cli_config "${admin_token}" \
-        || log_warn "observability: could not write ${INFLUX_CLI_CONFIG}; the admin token is in ${OBSERVABILITY_ENV_FILE}"
+    _obs_keep_cli_config "${admin_token}"
 
     # INFLUX_TOKEN rather than --token, for the same reason as above.
     local bucket_id write_token read_token
@@ -2284,6 +2323,10 @@ _obs_setup_influx() {
     # bootstrap, so any pre-existing runtime token belongs to a wiped instance
     # and is guaranteed dead.
     _obs_wire_tokens "${write_token}" "${read_token}" replace
+    if ! sync "${OBSERVABILITY_ENV_FILE}" "${OBSERVABILITY_ENV_FILE%/*}"; then
+        log_warn "observability: could not put ${OBSERVABILITY_ENV_FILE} on the disk; the admin credentials are kept in ${INFLUX_SETUP_FILE}"
+        return 1
+    fi
     rm -f "${INFLUX_SETUP_FILE}"
 
     log_ok "observability: influxdb bootstrapped (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"

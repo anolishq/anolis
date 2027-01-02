@@ -28,6 +28,11 @@ setup() {
 
     apt-get() { :; }
     systemctl() { :; }
+    # A program too, because timeout(1) would run the real one.
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\n' >"${BATS_TEST_TMPDIR}/bin/systemctl"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/systemctl"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
     curl() { return 0; }
     dpkg() { return 1; }
     _obs_apt_repos() { return 0; }

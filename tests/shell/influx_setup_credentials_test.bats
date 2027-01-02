@@ -14,6 +14,8 @@
 #   half   times out with the user made, and the token never works
 #   hang   times out, and nothing happened
 #   refuse answered with an error
+#   err    answered with an error, with the user made
+# ME is ok, hang, or a status that every check of the token gets.
 # WAITED adds up the seconds of every hang and sleep, and SECONDS follows it.
 
 INSTALL_SH="${BATS_TEST_DIRNAME}/../../tools/install.sh"
@@ -36,7 +38,8 @@ setup() {
     [[ "${INFLUX_CLI_CONFIG}" == "${T}/"* && "${GRAFANA_DB}" == "${T}/"* ]]
 
     export CALLS="${T}/calls.log" ARGV="${T}/argv.log" BODIES="${T}/bodies" POSTS="${T}/posts" WAITED="${T}/waited"
-    export SAVED="${INFLUX_SETUP_FILE}" REFUSALS=3 ME=ok INFLUX_FAILS=0
+    export SAVED="${INFLUX_SETUP_FILE}" REFUSALS=3 ME=ok INFLUX_FAILS=0 CURL_ENV="${T}/curl.env"
+    : >"${CURL_ENV}"
     : >"${CALLS}"
     : >"${ARGV}"
     : >"${BODIES}"
@@ -44,6 +47,7 @@ setup() {
     cat >"${T}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >>"${ARGV}"
+env >>"${CURL_ENV}"
 in=""
 [[ " $* " != *" @- "* ]] || in="$(cat)"
 hang() {
@@ -60,6 +64,7 @@ case "$*" in
     */api/v2/me*)
         echo me >>"${CALLS}"
         [[ "${ME}" != hang ]] || { printf 000; hang "$@"; }
+        [[ "${ME}" == ok ]] || { printf '%s' "${ME}"; exit 0; }
         left="$(cat "${IDB}/refusals" 2>/dev/null || echo 0)"
         [[ "${left}" -le 0 ]] || echo $((left - 1)) >"${IDB}/refusals"
         if [[ "${left}" -le 0 && -s "${IDB}/token" && "${in}" == "Authorization: Token $(cat "${IDB}/token")" ]]; then
@@ -82,6 +87,7 @@ case "$*" in
             late) carry_out "${REFUSALS}"; hang "$@" ;;
             half) touch "${IDB}/user"; hang "$@" ;;
             hang) hang "$@" ;;
+            err) touch "${IDB}/user"; printf '{"message":"could not create bucket: disk full, %s"}\n' "${in}"; exit 22 ;;
             refuse) printf '{"message":"bad request: %s"}\n' "${in}"; exit 22 ;;
         esac ;;
 esac
@@ -106,8 +112,16 @@ STUB
     PATH="${T}/bin:${PATH}"
 
     sleep() { echo "$1" >>"${WAITED}"; SECONDS=$(_waited); }
+    sync() { echo "sync $*" >>"${CALLS}"; }
+    # The mode that the file has while the secrets are written to it.
+    printf() {
+        [[ "$*" != *INFLUXDB_ADMIN_TOKEN=* ]] || echo "writing $(stat -c %a "${INFLUX_SETUP_FILE}")" >>"${CALLS}"
+        builtin printf "$@"
+    }
     # Drops the owner, so it runs unprivileged.
+    chown() { echo "chown $*" >>"${CALLS}"; }
     install() {
+        echo "install $*" >>"${CALLS}"
         local args=()
         while (($#)); do
             case "$1" in
@@ -128,6 +142,7 @@ teardown() {
     local secret
     while read -r secret; do
         if grep -qF -- "${secret}" "${ARGV}"; then echo "a secret is in the arguments"; return 1; fi
+        if grep -qF -- "${secret}" "${CURL_ENV}"; then echo "a secret is in curl's environment"; return 1; fi
     done < <(jq -r '.password, .token' "${BODIES}")
 }
 
@@ -180,7 +195,43 @@ _sent_tokens() { jq -r .token "${BODIES}" | sort -u | wc -l; }
     _install
     _is_finished
     grep -qx 'post saved=600' "${CALLS}"
+    grep -qx 'writing 600' "${CALLS}"
+    if grep '^writing' "${CALLS}" | grep -vx 'writing 600'; then return 1; fi
+    grep -qxF "install -m 600 -o root -g root /dev/null ${INFLUX_SETUP_FILE}" "${CALLS}"
     [ "$(_count me)" -eq 0 ]
+}
+
+# Without it, a power cut can leave an InfluxDB with a user and an empty file.
+@test "1246: the credentials are on the disk before the request is sent, and before their file goes" {
+    _posts ok
+    rm() { echo "rm $*" >>"${CALLS}"; command rm "$@"; }
+    _install
+    _is_finished
+    grep -E '^(sync|post|rm)' "${CALLS}" >"${T}/order"
+    cat "${T}/order"
+    diff "${T}/order" - <<EOF
+sync ${INFLUX_SETUP_FILE} ${ETC}
+post saved=600
+sync ${OBSERVABILITY_ENV_FILE} ${ETC}
+rm -f ${INFLUX_SETUP_FILE}
+EOF
+}
+
+@test "1246: credentials that cannot be put on the disk are not sent" {
+    _posts ok
+    sync() { return 1; }
+    _install
+    [ "$status" -ne 0 ]
+    [ "$(_count post)" -eq 0 ]
+    [[ "${output}" == *"could not save the admin credentials"* ]]
+}
+
+@test "1246: the credentials file stays when the recorded ones cannot be put on the disk" {
+    _posts ok
+    sync() { [[ "$*" != *"${OBSERVABILITY_ENV_FILE}"* ]]; }
+    _install
+    [ "$status" -ne 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
 }
 
 @test "1246: without a place for the credentials no setup request is sent" {
@@ -261,6 +312,35 @@ _sent_tokens() { jq -r .token "${BODIES}" | sort -u | wc -l; }
     _is_kept
     [ "$(_count post)" -eq 0 ]
     [[ "${output}" == *"does not accept the admin token"* ]]
+    _says_what_to_do
+}
+
+# The three cases that look the same from outside, each with what to do.
+_says_what_to_do() {
+    [[ "${output}" == *"still under way"*"run this install again with --with-observability"* ]]
+    [[ "${output}" == *"stopped halfway"*"no data"*"sudo systemctl stop influxdb"*"/var/lib/influxdb"* ]]
+    [[ "${output}" == *"works with other credentials"*"delete ${INFLUX_SETUP_FILE}"* ]]
+}
+
+@test "1246: an error of a setup that made the user is shown, without the secrets" {
+    _posts err
+    _install
+    _is_kept
+    [[ "${output}" == *"could not create bucket: disk full"* ]]
+    [[ "${output}" != *"goes on from there"* ]]
+    _says_what_to_do
+}
+
+# As the advice for one that stopped halfway says: its data moved away.
+@test "1246: after a setup that stopped halfway, an InfluxDB with new data is set up" {
+    _posts half
+    _install
+    _is_kept
+    mv "${IDB}" "${T}/moved-away"
+    mkdir "${IDB}"
+    _posts ok
+    _install
+    _is_finished
 }
 
 @test "1246: saved credentials that do not work give way to the recorded ones" {
@@ -278,22 +358,43 @@ _sent_tokens() { jq -r .token "${BODIES}" | sort -u | wc -l; }
     grep -qx 'INFLUXDB_TOKEN=w' "${RUNTIME_ENV_FILE}"
     # InfluxDB may have been set up halfway with them: only the operator knows.
     [ -s "${INFLUX_SETUP_FILE}" ]
-    [[ "${output}" == *"does not accept the admin token in ${INFLUX_SETUP_FILE}"*"delete that file"* ]]
+    [[ "${output}" == *"does not accept the admin token in ${INFLUX_SETUP_FILE}"* ]]
+    _says_what_to_do
     [ "$(_waited)" -eq 55 ]
+    # A 403, for a user that is inactive or gone, is a refusal too.
+    ME=403
+    _install
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"does not accept the admin token in ${INFLUX_SETUP_FILE}"* ]]
+    cmp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
 }
 
 @test "1246: credentials that could not be checked are kept, and nothing else is done" {
     _posts hang
     _install
     touch "${IDB}/user"
-    ME=hang
-    _install
-    _is_kept
-    [[ "${output}" != *"does not accept"* ]]
-    [ "$(_count influx)" -eq 0 ]
+    for ME in hang 503 500 404; do
+        echo "answer: ${ME}"
+        _install
+        _is_kept
+        [[ "${output}" == *"did not say whether it accepts the admin token"* ]]
+        [[ "${output}" != *"does not accept"* ]]
+        [ "$(_count influx)" -eq 0 ]
+    done
 }
 
-# A file that is not whole was never sent: new credentials take its place.
+@test "1246: a credentials file that others can read is closed before it is used" {
+    _posts hang
+    _install
+    chmod 644 "${INFLUX_SETUP_FILE}"
+    : >"${CALLS}"
+    _install
+    _is_kept
+    if grep 'saved=644' "${CALLS}"; then return 1; fi
+}
+
+# InfluxDB is not set up, so nothing was made with what the file holds: new
+# credentials take its place.
 _damaged() {
     printf '%s\n' "$1" >"${INFLUX_SETUP_FILE}"
     chmod 644 "${INFLUX_SETUP_FILE}"
@@ -315,7 +416,7 @@ _damaged() {
     _damaged "INFLUXDB_ADMIN_PASSWORD=$(printf 'a%.0s' {1..64})"
 }
 
-@test "1246: a damaged credentials file does not stand in the way of an InfluxDB that is set up" {
+@test "1246: an empty credentials file for an InfluxDB that is set up goes, with a word" {
     _posts ok
     _install
     _is_finished
@@ -323,8 +424,73 @@ _damaged() {
     : >"${CALLS}"
     _install
     _is_finished
+    [[ "${output}" == *"removed ${INFLUX_SETUP_FILE}, which was empty"* ]]
     [ "$(_count me)" -eq 0 ]
     [ "$(_count post)" -eq 0 ]
+}
+
+@test "1246: a cut credentials file for an InfluxDB that is set up is kept, and the install says so" {
+    _posts half
+    _install
+    # The password is whole, and may be the only way in.
+    sed -i 's/^\(INFLUXDB_ADMIN_TOKEN=.\{10\}\).*/\1/' "${INFLUX_SETUP_FILE}"
+    cp "${INFLUX_SETUP_FILE}" "${T}/cut"
+    chmod 644 "${INFLUX_SETUP_FILE}"
+    _install
+    [ "$status" -ne 0 ]
+    cmp "${INFLUX_SETUP_FILE}" "${T}/cut"
+    [ "$(stat -c %a "${INFLUX_SETUP_FILE}")" = 600 ]
+    [[ "${output}" == *"${INFLUX_SETUP_FILE} is not whole"*"may still log in as admin"* ]]
+    # Recorded tokens are used all the same.
+    builtin printf 'INFLUXDB_WRITE_TOKEN=w\nINFLUXDB_READ_TOKEN=r\nGRAFANA_ADMIN_PASSWORD=p\n' >"${OBSERVABILITY_ENV_FILE}"
+    _install
+    [ "$status" -eq 0 ]
+    grep -qx 'INFLUXDB_TOKEN=w' "${RUNTIME_ENV_FILE}"
+    cmp "${INFLUX_SETUP_FILE}" "${T}/cut"
+}
+
+# An install that stopped after the setup, and a CLI config ($1) from then.
+_resumes_with_cli_config() {
+    _posts ok
+    INFLUX_FAILS=1
+    _install
+    [ "$status" -ne 0 ]
+    builtin printf '%b' "$1" >"${INFLUX_CLI_CONFIG}"
+    INFLUX_FAILS=0
+    _install
+    [ "$status" -eq 0 ]
+}
+
+@test "1246: a CLI config without a token is written when the setup is finished" {
+    _resumes_with_cli_config ''
+    _is_finished
+    [[ "${output}" != *"another InfluxDB"* ]]
+}
+
+@test "1246: a CLI config with no token in it is written too" {
+    _resumes_with_cli_config '[default]\n  url = "http://127.0.0.1:8086"\n'
+    _is_finished
+}
+
+@test "1246: a CLI config with another token is left alone, and the install says so" {
+    _resumes_with_cli_config '[default]\n  token = "someone-elses"\n'
+    [ "$(cat "${INFLUX_CLI_CONFIG}")" = $'[default]\n  token = "someone-elses"' ]
+    [[ "${output}" == *"${INFLUX_CLI_CONFIG} holds the token of another InfluxDB"* ]]
+    [[ "${output}" != *"someone-elses"* ]]
+    [ ! -e "${INFLUX_SETUP_FILE}" ]
+}
+
+@test "1246: a CLI config that has this token, among others, is left alone without a word" {
+    _posts ok
+    INFLUX_FAILS=1
+    _install
+    { echo '[other]'; echo '  token = "someone-elses"'; cat "${INFLUX_CLI_CONFIG}"; } >"${T}/mine"
+    cp "${T}/mine" "${INFLUX_CLI_CONFIG}"
+    INFLUX_FAILS=0
+    _install
+    [ "$status" -eq 0 ]
+    cmp "${INFLUX_CLI_CONFIG}" "${T}/mine"
+    [[ "${output}" != *"another InfluxDB"* ]]
 }
 
 @test "1246: when only the tokens are missing, the next install makes them and records it all" {

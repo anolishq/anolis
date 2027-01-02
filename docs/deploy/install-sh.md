@@ -243,8 +243,20 @@ apt upgrade of influxdb2 outside the install, restart it yourself.
 Before it sets a new InfluxDB up, it saves the admin credentials in
 `/etc/anolis/influxdb-setup.env` (mode 0600, root). If the setup does not finish,
 re-run with the flag after a few minutes: it goes on with them, and removes the
-file once they are in `observability.env`. When InfluxDB is set up but refuses
-them, the install says so, keeps the file and uses what was recorded before.
+file once they are in `observability.env`.
+
+When InfluxDB is set up but refuses them, the install says so, keeps the file and
+uses what was recorded before. It cannot tell why, so look yourself:
+
+- The setup can still be under way: wait some minutes, and re-run with the flag.
+- If the token stays refused, the setup stopped halfway. If this InfluxDB is new
+  and has no data to keep, run `sudo systemctl stop influxdb`, move
+  `/var/lib/influxdb` away, and re-run with the flag.
+- If InfluxDB works with other credentials, someone else set it up: delete
+  `/etc/anolis/influxdb-setup.env`. Until then each run checks it again.
+
+The password is made of hex digits, so an InfluxDB with `INFLUXD_STRONG_PASSWORDS`
+set refuses the setup.
 
 Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.md`
 ("Data Retention") on the trade-offs first.

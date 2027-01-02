@@ -92,11 +92,12 @@ commit messages only.
   it yourself:** `sudo systemctl restart influxdb`.
 - When InfluxDB carries out a setup request that was cut off, its admin credentials are no
   longer lost (#1246). `install.sh --with-observability` now saves the admin credentials in
-  `/etc/anolis/influxdb-setup.env` (mode 0600, root) before it sends the setup request,
-  and the next install with the flag goes on with them. It removes the file once they are
+  `/etc/anolis/influxdb-setup.env` (mode 0600, root), on the disk, before it sends the
+  setup request, and the next install with the flag goes on with them. It removes the file once they are
   in `observability.env`. The request now has a limit of 60 s, and none is sent after two
   minutes. When InfluxDB says that it is set up after a failed request, the install waits
-  until it accepts the admin token, for 115 s at most.
+  until it accepts the admin token, for 115 s at most. If it does not, the install keeps
+  the file and says what to do.
 - `install.sh` says so when it could not check the startup safe state (#1244). It asked
   the runtime once and said nothing when that failed, so an install that has to fail
   because its safe state cannot run on the machine's devices passed. It now asks up to
