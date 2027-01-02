@@ -152,6 +152,17 @@ commit messages only.
   until then nothing warns that its watchdog can trip between two polls, and a device it
   lacks is reported as unknown, not as missing. Startup asks as before, and waits for
   every report in full.
+- `install.sh --rollback` fails when the version it put back does not work (#1250): when
+  the health check got no status from the runtime within 30 s, or the safe state cannot
+  run on the machine's devices. It ended with "rollback complete" and exit status 0. It
+  now names the reason, says when only the binaries went back, and exits 1, as an install
+  does. The files stay as the rollback left them. A startup safe state that could not be
+  read is still only a warning, and without `curl` the rollback ends with "health NOT
+  checked"; both exit 0. `--no-start` never kept a rollback from restarting the runtime,
+  but it did keep it from checking. It now says that the flag does not apply, and checks.
+- An install or a rollback on a machine with `http.enabled: false` no longer waits 30 s and
+  fails because nothing answers (#1250). It says that the health was not checked because
+  the API is off, and exits 0 unless the restart itself failed.
 
 ## [0.21.0] - 2026-12-30
 

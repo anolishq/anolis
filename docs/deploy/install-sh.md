@@ -247,7 +247,7 @@ Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.m
 
 | flag | effect |
 | --- | --- |
-| `--no-start` | Install without starting the runtime. Does not gate observability. |
+| `--no-start` | Install without starting the runtime. Does not gate observability, and does not apply to `--rollback`, which always restarts the runtime. |
 | `--dry-run` | Print what would happen, change nothing. Ignored by `--stage`, which builds the bundle anyway. |
 | `--allow-unmet-host` | Install even when a provider reports unmet host requirements. See [Host requirements](#host-requirements). |
 | `--allow-downgrade` | Install even when the bundle's runtime is older than the installed one, which `bin/anolis-runtime --version` reports. Without it the install is refused before anything changes; `--rollback` is the way back to the previous install. `--dry-run --local` reports the comparison. |
@@ -273,6 +273,18 @@ directory.
 
 A `runtime.yaml` with its `runtime` block on one line stops the rollback before
 it changes anything, because the installer cannot read `data_dir` from it.
+
+After the restart a rollback makes the same health check as an install, and exits
+1 in the same cases: the runtime gave no status within 30 s, or its safe state
+cannot run on this machine's devices. The last line says which, and the files stay
+as the rollback left them. A runtime whose providers need longer may still be
+starting, so look again before you do more. Another `--rollback` restores the same
+version; if that one does not come up, install a version that works.
+
+Without `curl`, or with `http.enabled: false`, nothing can be checked. The
+rollback then ends with `health NOT checked` and exits 0. It also exits 0 after
+the warning that the startup safe state was not checked, or not achieved (see
+[After installing](#after-installing)) (#1250).
 
 If a rollback is stopped half way, run it again. An install refuses until then.
 
@@ -450,7 +462,9 @@ safe state can run: a safe state the config cannot express, which fails the
 install above, goes undetected. The summary's headline says the health check was
 not run. Check the runtime by hand with the `systemctl` and `journalctl`
 commands above. The install still fails if `systemctl restart anolis-runtime`
-itself failed, and the summary then says so (#536).
+itself failed, and the summary then says so (#536). It is the same with
+`http.enabled: false` in `runtime.yaml`, where nothing can answer: `health: not
+checked: the API is off` (#1250).
 
 > **A provider's stdout is the protocol pipe, not the log.** The runtime `dup2`s
 > each provider's stdout onto the ADPP framing channel; only **stderr** is
