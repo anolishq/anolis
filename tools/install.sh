@@ -58,6 +58,12 @@ readonly INFLUX_HOST="http://127.0.0.1:8086"
 # The influx CLI's config, with the admin token in it, as `influx setup` writes
 # it. An uninstall keeps it with the instance (#514).
 readonly INFLUX_CLI_CONFIG="/root/.influxdbv2/configs"
+# Seconds to wait for InfluxDB to start (#1246). Its unit has no limit of its
+# own, and it is ready only once every shard is loaded: with a large database on
+# a slow card that can take minutes, and a limit it runs into skips the step.
+readonly INFLUX_START_LIMIT=600
+# Seconds for one call of the influx CLI, which has no limit of its own either.
+readonly INFLUX_CLI_LIMIT=30
 # Grafana's database, which keeps the admin password it was first booted
 # with, and its binary by full path: /usr/sbin is not always on PATH (#514).
 readonly GRAFANA_DB="/var/lib/grafana/grafana.db"
@@ -1897,6 +1903,25 @@ _grafana_dropin_is_network() {
     grep -qx 'Environment=GF_SERVER_HTTP_ADDR=0.0.0.0' "$1" 2>/dev/null
 }
 
+# True when timeout(1) ended a command at its limit of $3 seconds: its status $1
+# is 124, or 137 when the command had to be killed. 137 alone is also a kill by
+# the kernel, when memory runs out, so the time since $2 (SECONDS) counts too.
+_limit_was_over() {
+    [[ $1 -eq 124 ]] || [[ $1 -eq 137 && $((SECONDS - $2)) -ge $3 ]]
+}
+
+# The influx CLI with its limit. It says on stderr when it ran into that, naming
+# the command only. --foreground keeps it in the installer's process group, so
+# that Ctrl-C ends it too.
+_obs_influx() {
+    local rc=0 begun=${SECONDS}
+    timeout --foreground -k 5 "${INFLUX_CLI_LIMIT}" influx "$@" || rc=$?
+    if _limit_was_over "${rc}" "${begun}" "${INFLUX_CLI_LIMIT}"; then
+        log_warn "observability: 'influx $1 $2' took longer than ${INFLUX_CLI_LIMIT} s and was ended" >&2
+    fi
+    return "${rc}"
+}
+
 # InfluxDB's default bind is every interface (:8086). Nothing off the device
 # needs it: the runtime and Grafana reach it at ${INFLUX_HOST}.
 emit_influxdb_dropin() {
@@ -1907,6 +1932,33 @@ emit_influxdb_dropin() {
 [Service]
 Environment=INFLUXD_HTTP_BIND_ADDRESS=127.0.0.1:8086
 EOF
+}
+
+# True when the influxdb unit already runs, or is starting, with every setting of
+# the drop-in. Read from the environment of its process, which is the one it got
+# at its start: MainPID once it is active, ControlPID, the package's start
+# script, until then. Not true when that cannot be read.
+_obs_influx_has_dropin() {
+    local property pid setting
+    for property in MainPID ControlPID; do
+        pid=$(systemctl show -p "${property}" --value influxdb 2>/dev/null) || return 1
+        [[ "${pid}" =~ ^[1-9][0-9]*$ ]] || continue
+        while IFS= read -r setting; do
+            grep -qzxF -- "${setting}" "/proc/${pid}/environ" 2>/dev/null || return 1
+        done < <(emit_influxdb_dropin | sed -n 's/^Environment=//p')
+        return 0
+    done
+    return 1
+}
+
+# What an influxdb that did not get ready wrote since this start, without the
+# line that its start script repeats every second.
+_obs_influx_start_log() {
+    local id
+    id=$(systemctl show -p InvocationID --value influxdb 2>/dev/null) || id=""
+    [[ "${id}" =~ ^[0-9a-f]{32}$ ]] || return 0
+    timeout 10 journalctl "_SYSTEMD_INVOCATION_ID=${id}" --no-pager -o cat 2>/dev/null \
+        | grep -v 'unavailable after [0-9]* attempts' | tail -n 15 || true
 }
 
 _obs_write_influx_dropin() {
@@ -2035,7 +2087,12 @@ _obs_setup_influx() {
     local i
     for i in $(seq 1 15); do
         curl -fsS --max-time 5 "${INFLUX_HOST}/health" &>/dev/null && break
-        [[ ${i} -eq 15 ]] && { log_warn "observability: influxdb did not come up on ${INFLUX_HOST}"; return 1; }
+        if [[ ${i} -eq 15 ]]; then
+            log_warn "observability: influxdb did not come up on ${INFLUX_HOST}"
+            log_info "  See why: sudo journalctl -u influxdb --no-pager -n 50"
+            log_info "  To start it over: sudo systemctl restart influxdb. Then run this install again with --with-observability."
+            return 1
+        fi
         sleep 2
     done
 
@@ -2113,12 +2170,12 @@ _obs_setup_influx() {
 
     # INFLUX_TOKEN rather than --token, for the same reason as above.
     local bucket_id write_token read_token
-    bucket_id=$(INFLUX_TOKEN="${admin_token}" influx bucket list --host "${INFLUX_HOST}" --name anolis --hide-headers | awk '{print $1}')
+    bucket_id=$(INFLUX_TOKEN="${admin_token}" _obs_influx bucket list --host "${INFLUX_HOST}" --name anolis --hide-headers | awk '{print $1}')
     [[ -n "${bucket_id}" ]] || { log_warn "observability: could not resolve bucket id"; return 1; }
-    write_token=$(INFLUX_TOKEN="${admin_token}" influx auth create --host "${INFLUX_HOST}" --org anolis \
+    write_token=$(INFLUX_TOKEN="${admin_token}" _obs_influx auth create --host "${INFLUX_HOST}" --org anolis \
         --write-bucket "${bucket_id}" --description "anolis-runtime telemetry write" --json \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
-    read_token=$(INFLUX_TOKEN="${admin_token}" influx auth create --host "${INFLUX_HOST}" --org anolis \
+    read_token=$(INFLUX_TOKEN="${admin_token}" _obs_influx auth create --host "${INFLUX_HOST}" --org anolis \
         --read-bucket "${bucket_id}" --description "anolis grafana/export read" --json \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
     [[ -n "${write_token}" && -n "${read_token}" ]] || { log_warn "observability: token creation failed"; return 1; }
@@ -2191,16 +2248,16 @@ _obs_mint_from_cli_config() {
         return 1
     fi
     log_info "observability: influxdb is set up but its tokens are gone; minting new ones with ${INFLUX_CLI_CONFIG}"
-    bucket_id=$(influx bucket list --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" \
+    bucket_id=$(_obs_influx bucket list --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" \
         --name anolis --hide-headers 2>/dev/null | awk '{print $1}') || bucket_id=""
     if [[ -z "${bucket_id}" ]]; then
         log_err "observability: could not find the anolis bucket with ${INFLUX_CLI_CONFIG} — Grafana not provisioned"
         return 1
     fi
-    write_token=$(influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
+    write_token=$(_obs_influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
         --write-bucket "${bucket_id}" --description "anolis-runtime telemetry write" --json 2>/dev/null \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4) || write_token=""
-    read_token=$(influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
+    read_token=$(_obs_influx auth create --configs-path "${INFLUX_CLI_CONFIG}" --host "${INFLUX_HOST}" --org anolis \
         --read-bucket "${bucket_id}" --description "anolis grafana/export read" --json 2>/dev/null \
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4) || read_token=""
     if [[ -z "${write_token}" || -z "${read_token}" ]]; then
@@ -2360,6 +2417,7 @@ phase_observability() {
 
     _obs_apt_repos || { log_warn "observability: apt repo setup failed — skipped"; return 0; }
 
+    local installed=0
     if ! dpkg -s influxdb2 &>/dev/null || ! dpkg -s influxdb2-cli &>/dev/null || ! dpkg -s grafana &>/dev/null; then
         log_info "observability: installing influxdb2 + grafana (this can take a few minutes)"
         if ! _obs_apt_update; then
@@ -2374,6 +2432,7 @@ phase_observability() {
             return 0
         fi
         printf '%s\n' "${install_out}"
+        installed=1
     else
         log_skip "observability: influxdb2 + grafana already installed"
     fi
@@ -2384,11 +2443,40 @@ phase_observability() {
     # what was offered, not necessarily what the db holds).
     _OBS_GRAFANA_PW=$(_generate_api_token) || { log_warn "observability: secret generation failed — skipped"; return 0; }
 
-    # Restart, not `enable --now`: a running influxd keeps the bind address it
-    # read at start, so a re-run over an older install would leave :8086 open.
+    # A running influxd keeps the bind address it read at start, so one from
+    # before the drop-in is restarted, or a re-run over an older install would
+    # leave :8086 open. One that has it is not: with a large database the start
+    # can take longer than the limit, and every run would begin it again. For
+    # one that is still starting, `start` waits for that start.
     _obs_write_influx_dropin || { log_warn "observability: could not write the influxdb drop-in — skipped"; return 0; }
-    { systemctl enable influxdb && systemctl restart influxdb; } 2>/dev/null \
-        || { log_warn "observability: failed to start influxdb"; return 0; }
+    local how=restart started=0 begun line lines
+    if [[ ${installed} -eq 0 ]] && _obs_influx_has_dropin; then
+        how=start
+    fi
+    log_info "observability: waiting for influxdb to start (up to $((INFLUX_START_LIMIT / 60)) min)"
+    begun=${SECONDS}
+    { systemctl enable influxdb && timeout --foreground -k 5 "${INFLUX_START_LIMIT}" systemctl "${how}" influxdb; } 2>/dev/null || started=$?
+    if _limit_was_over "${started}" "${begun}" "${INFLUX_START_LIMIT}"; then
+        log_warn "observability: influxdb was not ready after $((INFLUX_START_LIMIT / 60)) min — skipped"
+        lines=$(_obs_influx_start_log)
+        if [[ -n "${lines}" ]]; then
+            log_info "  The last it wrote:"
+            while IFS= read -r line; do log_info "    ${line}"; done <<< "${lines}"
+        else
+            log_info "  See what it wrote: sudo journalctl -u influxdb --no-pager | grep -v 'unavailable after'"
+        fi
+        log_info "  If influxd has stopped there, fix that, and then: sudo systemctl restart influxdb"
+        if _obs_influx_has_dropin; then
+            log_info "  If not, it is still starting. This install did not stop it, and the next one will not begin it again."
+        else
+            log_info "  If not, it is still starting, and this install did not stop it. The next install will start it over, unless its process has the settings in ${INFLUX_DROPIN_DIR}/anolis.conf; /etc/default/influxdb2 can override them."
+        fi
+        log_info "  Once 'systemctl is-active influxdb' says active, run this install again with --with-observability to finish this step."
+        return 0
+    elif [[ ${started} -ne 0 ]]; then
+        log_warn "observability: failed to start influxdb"
+        return 0
+    fi
     _obs_setup_influx || return 0
     _OBS_INFLUX_READY=1
     _obs_provision_grafana || { log_warn "observability: grafana provisioning failed — grafana-server NOT enabled/started"; return 0; }
@@ -2402,7 +2490,7 @@ phase_observability() {
 
     local i
     for i in $(seq 1 15); do
-        if curl -fsS http://127.0.0.1:3000/api/health &>/dev/null; then
+        if curl -fsS --max-time 5 http://127.0.0.1:3000/api/health &>/dev/null; then
             log_ok "observability: influxdb (:8086) and grafana (:3000) up"
             return 0
         fi

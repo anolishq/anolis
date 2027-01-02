@@ -151,6 +151,11 @@ _provision() {
     _obs_apt_repos() { :; }
     _obs_write_influx_dropin() { :; }
     _obs_setup_influx() { :; }
+    # timeout(1) runs systemctl as a program.
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\n' >"${BATS_TEST_TMPDIR}/bin/systemctl"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/systemctl"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
     _phase() { phase_observability; echo "CONTINUED rc=$?"; }
     run _phase
     [[ "$output" == *"grafana provisioning failed"* ]]

@@ -80,6 +80,17 @@ commit messages only.
   that hung held up the install for good. So did the check that follows a failed setup
   request, which has the same limit now. The summary has its `InfluxDB:` line, with the
   org and bucket, only when the install got that far.
+- `install.sh --with-observability` no longer waits for good for an InfluxDB that does
+  not start, or for an `influx` CLI call or a request to Grafana's health page that hangs
+  (#1246). It waits up to 10 minutes for InfluxDB to start, then shows what InfluxDB last
+  wrote and goes on without the step. InfluxDB itself goes on starting. Each CLI call now
+  has a limit of 30 s and each request to Grafana one of 5 s. The request that sets
+  InfluxDB up still has none.
+- `install.sh --with-observability` no longer restarts an InfluxDB that already has the
+  installer's loopback bind, unless the run installed packages (#1246). One that needs
+  longer than the limit to start would begin again with every install. **After a change
+  to `/etc/default/influxdb2`, or an apt upgrade of influxdb2 outside the install, restart
+  it yourself:** `sudo systemctl restart influxdb`.
 - `install.sh` says so when it could not check the startup safe state (#1244). It asked
   the runtime once and said nothing when that failed, so an install that has to fail
   because its safe state cannot run on the machine's devices passed. It now asks up to
