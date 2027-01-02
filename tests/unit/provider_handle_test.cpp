@@ -1065,13 +1065,13 @@ TEST_F(ProviderMakingSafeTest, AnExchangeAlreadyInProgressIsIncluded) {
 TEST_F(ProviderMakingSafeTest, ATimeoutThatIsNotCountedLeavesTheSession) {
     ASSERT_TRUE(started(in_runtime_));
     {
-        const anolis::provider::TimeoutsNotCounted not_counted;
+        const anolis::provider::LateCalls not_counted;
         const auto making_safe = turns_.make_safe();
         for (int i = 0; i < 4; ++i) {
             EXPECT_TRUE(failed_read(in_runtime_, {}).no_reply);
         }
         std::thread([&] {
-            const bool counted = !anolis::provider::TimeoutsNotCounted::on_this_thread();
+            const bool counted = !anolis::provider::LateCalls::on_this_thread();
             EXPECT_TRUE(counted) << "only on the thread that says so";
         }).join();
     }

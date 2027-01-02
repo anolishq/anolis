@@ -311,8 +311,9 @@ struct StartupSafeStateReport {
  *   when nobody else has one or waits for one, and no clear waits. When somebody
  *   comes, it ends the turn before its next call, and the device is due again. A
  *   trigger() empties the list as its turn begins: it sees to every device itself.
- * - Once a hook's call may have reached a device, the plan's calls for it follow
- *   before that turn ends, whoever waits. Only the destructor does not wait for them.
+ * - Once a hook's call may have reached a device, all of the plan's calls for it follow
+ *   before that turn ends, whoever waits, and whether or not it answers them: the hook's
+ *   value may be on any of its outputs. Only the destructor does not wait for them.
  * - clear() waits until every turn taken has ended, then decides and releases the
  *   latch under the same lock, so no stop comes between. What is left in `late_` goes
  *   with the latch. So a clear waits for one of those devices at most, and nothing of
@@ -462,6 +463,11 @@ public:
      */
     void hold(const std::string &reason);
 
+    /** @brief The clock that says whether the worker still pauses between two devices. For tests, before the worker. */
+    void set_pause_clock(std::function<std::chrono::steady_clock::time_point()> clock) {
+        pause_clock_ = std::move(clock);
+    }
+
     /** @brief How many clears wait for the stops' calls. For tests. */
     int clears_waiting() const;
 
@@ -588,6 +594,7 @@ private:
         };
         std::vector<Aside> aside;
         std::vector<HookCall> hooks;     // those that count; given for a device that was set aside
+        std::set<std::string> called;    // the devices it has made a call to
         std::set<std::string> went_out;  // "device/function" of each call that may have reached its device
         // The rest is for the calls to a device that was set aside.
         bool late = false;
@@ -632,12 +639,14 @@ private:
     static std::vector<Late> late_devices(const Run &run, const EstopResult &result);
     void run_late(Late late);
     // Leaves the calls of an observed stop as a job, if any are due. Needs mutex_.
-    void queue_job(automation::RuntimeMode pressed_in);
+    bool queue_job(automation::RuntimeMode pressed_in);
     // Notes what the run has sent. Needs mutex_.
     void remember(const Run &run);
     std::string sent_as(const std::string &device, const std::string &function) const;
     // Lists failed calls in the report. Needs mutex_.
     void list(std::vector<CallOutcome> calls);
+    // Takes what the report says of the device out of it: it has had its calls since. Needs mutex_.
+    void forget(const std::string &device);
     // None of the devices in the list gets calls. Needs mutex_.
     void drop_late(const std::string &why);
     // How far the calls got since the latch engaged. A press with a plan gets to All.
@@ -681,7 +690,11 @@ private:
     // The worker leaves the providers alone for as long as the calls to the last of these
     // took, so that their polls come round; the stop chain's signal may be one of them.
     std::chrono::steady_clock::time_point late_not_before_;  // guarded by mutex_
-    bool late_incomplete_ = false;                           // calls of the same stop were dropped; guarded by mutex_
+    std::function<std::chrono::steady_clock::time_point()> pause_clock_ = std::chrono::steady_clock::now;  // set once
+    // The mode of a hold() that found no call due while the worker called one of these:
+    // its status may be the one that makes that device due. Guarded by mutex_.
+    std::optional<automation::RuntimeMode> hold_during_late_;
+    bool late_incomplete_ = false;       // calls of the same stop were dropped; guarded by mutex_
     std::set<std::string> given_up_;     // set aside, and did not answer since the latch engaged; guarded by mutex_
     std::set<std::string> went_out_;     // see Run, since the latch engaged; guarded by mutex_
     int clears_waiting_ = 0;             // for the turns to end; guarded by mutex_

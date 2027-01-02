@@ -744,7 +744,7 @@ void ProviderHandle::reply_overdue(uint64_t request_id, int timeout_ms, const st
         trace->no_reply = true;
     }
     overdue_.insert(request_id);
-    if (TimeoutsNotCounted::on_this_thread()) {
+    if (LateCalls::on_this_thread()) {
         LOG_WARN("[" << process_.provider_id() << "] " << message << ", not counted towards the end of the session");
         return;
     }

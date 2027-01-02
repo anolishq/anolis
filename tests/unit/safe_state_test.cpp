@@ -2492,13 +2492,14 @@ protected:
                     fault_by_then.push_back(mode.current_mode() == automation::RuntimeMode::FAULT);
                     making_safe.push_back(turns.for_id("sim0")->making_safe());
                     made_at.push_back(std::chrono::steady_clock::now());
-                    counted.push_back(!provider::TimeoutsNotCounted::on_this_thread());
+                    counted.push_back(!provider::LateCalls::on_this_thread());
                     if (returns_at == made) {
                         lost.erase("sim0/" + device);
                     }
                     changed.notify_all();
-                    changed.wait_for(lock, std::chrono::seconds(10), [&] { return stops_at != made; });
-                    return !fails.contains(made);
+                    changed.wait_for(lock, std::chrono::seconds(10),
+                                     [&, nth = got.size()] { return stops_at != made && stops_at_call != nth; });
+                    return !fails.contains(made) && !(unanswered_from > 0 && got.size() >= unanswered_from);
                 });
         start();
     }
@@ -2518,10 +2519,16 @@ protected:
             if (lost_throws) {
                 throw std::runtime_error("not known");
             }
+            if (lost_asked) {
+                return lost_asked(handle);
+            }
             std::lock_guard<std::mutex> lock(mutex);
             return lost.contains(handle);
         });
         controller->set_clear_guard([this] { return guard ? guard() : std::nullopt; });
+        if (pause_clock) {
+            controller->set_pause_clock(pause_clock);
+        }
         if (worker) {
             controller->start_background_calls(
                 [this](const std::string& device) { return scope.find(device) != std::string::npos; },
@@ -2546,7 +2553,17 @@ protected:
         changed.notify_all();
     }
 
-    void go_on() { stop_at(""); }
+    void go_on() {
+        std::lock_guard<std::mutex> lock(mutex);
+        stops_at.clear();
+        stops_at_call = 0;
+        changed.notify_all();
+    }
+
+    void await_calls(std::size_t count) {
+        std::unique_lock<std::mutex> lock(mutex);
+        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(10), [&] { return got.size() >= count; }));
+    }
 
     // Returns when `call` has been made `times` times, which then waits if it is the one to stop at.
     void await(const std::string& call, int times = 1) {
@@ -2615,13 +2632,17 @@ protected:
     std::atomic<bool> in_force{false};
     std::atomic<bool> in_force_throws{false};
     std::function<bool()> in_force_asked;  // instead of in_force
+    std::function<std::chrono::steady_clock::time_point()> pause_clock;
     std::atomic<bool> lost_throws{false};
+    std::function<bool(const std::string&)> lost_asked;  // instead of lost
     std::atomic<anolis::deviceprovider::v1::Status_Code> code{anolis::deviceprovider::v1::Status_Code_CODE_UNAVAILABLE};
     std::mutex mutex;  // guards the rest
     std::condition_variable changed;
     std::set<std::string> lost;
     std::string stops_at;
-    std::string returns_at;  // the call after which its device counts as returned
+    std::size_t stops_at_call = 0;    // the same by its number, from 1
+    std::size_t unanswered_from = 0;  // and the first of those that are not answered
+    std::string returns_at;           // the call after which its device counts as returned
     std::set<std::string> fails;
     Calls got;
     std::vector<bool> fault_by_then;
@@ -2980,6 +3001,77 @@ TEST_F(SetAsideTest, AHooksValueDoesNotStayAfterAPressAndAClear) {
     EXPECT_FALSE(report().failed_actions[0].may_have_run);
 }
 
+// From the hook's call on nothing is answered. That says nothing of the calls for the other
+// outputs, and the hook's own output is the last of them here.
+TEST_F(SetAsideTest, AllTheSafeStatesCallsFollowAHooksCallThoughNoneIsAnswered) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch2")};
+    start();
+    lost = {"sim0/relay0"};
+    auto on = relay("set_relay_ch2");
+    on.args["enabled"] = automation::ParameterValue{true};
+    hook({on});
+    enum class Waits { Nobody, APress, AClear };
+    for (const auto waits : {Waits::Nobody, Waits::APress, Waits::AClear}) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            got.clear();
+            stops_at_call = 3;
+            unanswered_from = 3;
+        }
+        controller->trigger("first");
+        await_calls(3);  // the hook's
+        std::future<control::EstopResult> press;
+        std::future<std::optional<std::string>> cleared;
+        if (waits == Waits::APress) {
+            press = press_that_waits();
+        } else if (waits == Waits::AClear) {
+            cleared = clear_that_waits();
+        }
+        go_on();
+        await_calls(5);
+        Calls expected{relay_call, relay_hook, relay_hook, relay_call, relay_hook};
+        if (waits == Waits::APress) {
+            EXPECT_THAT(press.get().called_later, ElementsAre("sim0/relay0"));
+            expected.push_back(relay_call);  // the press's own, which is not answered
+        }
+        if (waits != Waits::AClear) {
+            ends_as(State::Done);
+        }
+        EXPECT_EQ(waits == Waits::AClear ? cleared.get() : controller->clear(), std::nullopt);
+        EXPECT_EQ(calls(), expected);
+    }
+}
+
+// What the status says was sent is that of the whole stop: a job's calls and a press's count.
+TEST_F(SetAsideTest, CallsToADeviceBeforeItWasLostCountAsMadeInTheSameStop) {
+    for (const bool pressed : {false, true}) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            lost.clear();
+        }
+        if (pressed) {
+            controller->trigger("first");
+        } else {
+            controller->hold("unknown");
+            ends_as(State::Done);
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            lost = {"sim0/relay0"};
+            got.clear();
+        }
+        stop_at(temp_call);
+        auto press = press_that_waits();
+        await(temp_call);
+        auto cleared = clear_that_waits();
+        go_on();
+        press.get();
+        EXPECT_EQ(cleared.get(), std::nullopt);
+        ASSERT_EQ(report().failed_actions.size(), 1u);
+        EXPECT_TRUE(report().failed_actions[0].may_have_run) << (pressed ? "a press's" : "a job's");
+    }
+}
+
 // Whether the config names the function by its id or by its name.
 TEST_F(SetAsideTest, TheStatusKnowsAFunctionByItsIdAndByItsName) {
     lost = {"sim0/relay0"};
@@ -3185,6 +3277,158 @@ TEST_F(SetAsideTest, ADeviceThatACallBringsBackGetsTheRestFromItsReassert) {
     EXPECT_THAT(report().left_to_reassert, ElementsAre("sim0/relay0"));
     controller->trigger("again");
     EXPECT_THAT(report().left_to_reassert, IsEmpty()) << "the press has called it";
+}
+
+// A clear comes before the hook's call that is left.
+TEST_F(SetAsideTest, ADeviceLeftToItsReassertIsNamedWhenItsOtherCallsAreDropped) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch1")};
+    start();
+    hook({relay("set_relay_ch2")});
+    lost = {"sim0/relay0"};
+    returns_at = relay_call;
+    stops_at = relay_call;
+    controller->trigger("test");
+    await(relay_call);
+    auto cleared = clear_that_waits();
+    go_on();
+    EXPECT_EQ(cleared.get(), std::nullopt);
+    EXPECT_EQ(calls(), (Calls{relay_call}));
+    EXPECT_EQ(report().state, State::Dropped);
+    EXPECT_THAT(failed(), ElementsAre("sim0/relay0/set_relay_ch2: not called: the stop was cleared first"));
+    EXPECT_THAT(report().left_to_reassert, ElementsAre("sim0/relay0"));
+}
+
+// It did not get the chance to answer, so it does not come last.
+TEST_F(SetAsideTest, ADeviceThatAPressInterruptedKeepsItsPlace) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch2"), motor(0.0)};
+    start();
+    lost = {"sim0/relay0", "sim0/motor0"};
+    stops_at = relay_call;
+    controller->trigger("first");
+    await(relay_call);
+    auto second = press_that_waits();
+    go_on();
+    second.get();
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{relay_call, relay_call, relay_hook, motor_call}));
+}
+
+// The pause is for the polls. What a press sets aside may have power, so it does not wait for
+// the end of the one before.
+TEST_F(SetAsideTest, APressDoesNotWaitOutThePauseOfThePressBefore) {
+    lost = {"sim0/relay0", "sim0/motor0"};
+    stops_at = relay_call;
+    controller->trigger("first");
+    await(relay_call);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    auto second = press_that_waits();
+    go_on();
+    second.get();
+    await(relay_call, 2);
+    EXPECT_LT(made_at.at(3) - made_at.at(2), std::chrono::milliseconds(500)) << "after the press's own last call";
+}
+
+// The pause ends right after the worker has asked whether it has. If it asked again to choose how
+// to wait, it would sleep with nobody to wake it.
+TEST_F(SetAsideTest, NoDeviceIsLeftWhenAPauseEndsAsTheWorkerLooks) {
+    using Clock = std::chrono::steady_clock;
+    controller.reset();
+    std::atomic<int> looks{0};
+    pause_clock = [&] { return ++looks % 2 == 1 ? Clock::time_point::min() : Clock::time_point::max(); };
+    start();
+    lost = all;
+    controller->trigger("test");
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call}));
+    EXPECT_GE(looks, 4) << "control";
+}
+
+// The same by chance: each turn is so short that the pause ends at any point of that.
+TEST_F(SetAsideTest, NoDeviceIsLeftAfterManyShortTurns) {
+    fails = {relay_call, motor_call, temp_call};
+    for (int round = 0; round < 3000; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            lost = all;
+        }
+        controller->trigger("test");
+        ends_as(State::Done);
+        if (HasFatalFailure()) {
+            FAIL() << "the devices that were left got no calls, in round " << round;
+        }
+        EXPECT_EQ(controller->clear(), std::nullopt);
+    }
+}
+
+// It is asked once. A device that is lost between two questions would get no calls and not be
+// set aside either.
+TEST_F(SetAsideTest, ADeviceThatIsLostJustAfterItWasAskedAboutIsCalled) {
+    std::atomic<int> asked{0};
+    lost_asked = [&](const std::string& handle) { return handle == "sim0/relay0" && ++asked > 1; };
+    const auto result = controller->trigger("test");
+    EXPECT_TRUE(result.safe_state_achieved);
+    EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call}));
+}
+
+// The status is lost, comes in force and is lost again: the devices of the scope get their
+// calls again, and the status says how these went.
+TEST_F(SetAsideTest, TheReportOfADeviceIsThatOfItsLastCalls) {
+    scope = "sim0/relay0 sim0/motor0 sim0/temp0";
+    lost = {"sim0/relay0", "sim0/motor0", "sim0/temp0"};
+    fails = {relay_call};
+    stops_at = relay_call;
+    std::atomic<bool> again{false};
+    in_force_asked = [&] {  // from the first call on
+        std::lock_guard<std::mutex> lock(mutex);
+        return !again && !got.empty();
+    };
+    controller->hold("unknown");
+    await(relay_call);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        lost.erase("sim0/motor0");
+    }
+    go_on();
+    ends_as(State::Done);
+    EXPECT_THAT(failed(), ElementsAre(StartsWith("sim0/relay0/set_relay_ch1: Provider call failed")));
+    EXPECT_THAT(report().left_to_reassert, ElementsAre("sim0/motor0"));
+    EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/temp0")) << "the relay has had its calls";
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        fails.clear();
+    }
+    again = true;
+    controller->hold("unknown again");
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call, relay_call}));
+    EXPECT_THAT(failed(), IsEmpty());
+    EXPECT_THAT(report().left_to_reassert, IsEmpty());
+    EXPECT_THAT(report().skipped_devices, IsEmpty());
+}
+
+// The same when it is back by then, and the job of the stop calls it itself.
+TEST_F(SetAsideTest, AFailureGoesWhenALaterJobCallsTheDevice) {
+    scope = "sim0/relay0 sim0/motor0";
+    lost = {"sim0/relay0", "sim0/motor0"};
+    fails = {relay_call};
+    std::atomic<bool> again{false};
+    in_force_asked = [&] {  // so that the motor is left out
+        std::lock_guard<std::mutex> lock(mutex);
+        return !again && std::ranges::count(got, relay_call) > 0;
+    };
+    controller->hold("unknown");
+    ends_as(State::Done);
+    EXPECT_EQ(report().failed_actions.size(), 1u);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        fails.clear();
+        lost.clear();
+    }
+    again = true;
+    controller->hold("unknown again");
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{temp_call, relay_call, relay_call, motor_call}));
+    EXPECT_THAT(failed(), IsEmpty());
 }
 
 TEST_F(SetAsideTest, AnObservedStopCallsALostDeviceLastToo) {

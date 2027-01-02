@@ -129,6 +129,21 @@ def test_boards_that_hang_keep_the_session_of_the_devices_beside_them(start: Sta
     assert "ending the session" not in machine.log()
 
 
+def test_a_second_press_does_not_wait_for_other_clients(start: Start) -> None:
+    """Their calls wait for the provider of the board that is being called."""
+    machine = start({}, safe_state={"hooks": [RIG_PUMP, PUMP]})
+    lose(machine, "rig/pump0")
+    machine.spoil("rig/heater0", "read_id", {"delay_ms": 500})
+    read = {"provider_id": "rig", "device_id": "heater0", "function_id": 3, "args": {}}
+    clients = [Request(f"{machine.url}/v0/call", read) for _ in range(6)]
+    machine.until("the first client's call", lambda: machine.received("rig") != [])
+    machine.press().done()
+    second = machine.press()
+    second.done()
+    assert second.took < 2, "two of them at most, and not all six"
+    assert any(client.is_alive() for client in clients), "control: they still wait"
+
+
 def test_a_hooks_value_does_not_stay_after_a_second_press_and_a_clear(start: Start) -> None:
     """The second press comes during the hook's call, and the clear before the pump's next turn."""
     runs = call("rig2/pump0", "set_speed", {"rpm": 50.0})

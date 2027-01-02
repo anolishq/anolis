@@ -32,14 +32,15 @@ commit messages only.
   answer "no ack" after 1 s a press took 3 s for one board and 9 s for three, and a clear
   sent meanwhile as long. Now the device is called once the stop has answered, and given up
   at its first call that is not answered. Such a call does not count towards the end of its
-  provider's session, and goes behind the polls. An observed emergency stop does the same.
+  provider's session. An observed emergency stop does the same.
   **What a client has to know:** the outcome of these calls is in `estop.background_calls`
   of `GET /v0/runtime/status` and not in the reply, which names the devices in the new
-  field `called_later`. `safe_state_achieved` is then `false`, also where it was `true`
+  field `called_later`. A device that comes back before its turn is in the status as
+  `left_to_reassert`, also new: its return has sent it the safe state. `safe_state_achieved` is then `false`, also where it was `true`
   because the hook's calls to a lost device worked. **A clear cancels the calls not yet
   made.** [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest. A client
   that validates replies against an older copy of the OpenAPI file refuses one with
-  `called_later`.
+  `called_later`, and a status with `left_to_reassert`.
 - **Breaking:** `POST /v0/estop` while the emergency stop is in force calls the devices in
   `safety.stop_chain.devices` only after `FAULT` and the reply (#1231). The emergency stop
   may have cut their power, and the press waited for each: with two boards that answer "no

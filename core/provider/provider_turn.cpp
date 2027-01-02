@@ -38,13 +38,13 @@ constexpr unsigned kTryLock = 0;
 constexpr unsigned kTryLockFailed = 0;
 #endif
 
-thread_local int timeouts_not_counted = 0;
+thread_local int late_calls = 0;
 
 }  // namespace
 
-TimeoutsNotCounted::TimeoutsNotCounted() { ++timeouts_not_counted; }
-TimeoutsNotCounted::~TimeoutsNotCounted() { --timeouts_not_counted; }
-bool TimeoutsNotCounted::on_this_thread() { return timeouts_not_counted > 0; }
+LateCalls::LateCalls() { ++late_calls; }
+LateCalls::~LateCalls() { --late_calls; }
+bool LateCalls::on_this_thread() { return late_calls > 0; }
 
 ProviderTurn::Held &ProviderTurn::Held::operator=(Held &&other) noexcept {
     if (this != &other) {
@@ -70,11 +70,30 @@ ProviderTurn::ProviderTurn(std::shared_ptr<const MakingSafe> making_safe, std::s
 
 ProviderTurn::~ProviderTurn() { annotate_destroy(&tsan_tag_); }
 
-ProviderTurn::Ticket ProviderTurn::join(Priority priority) { return *waiting_.emplace(priority, next_ticket_++).first; }
+ProviderTurn::Ticket ProviderTurn::join(Priority priority) {
+    if (priority == Priority::Rest && LateCalls::on_this_thread()) {
+        priority = Priority::Late;
+    }
+    return *waiting_.emplace(priority, next_ticket_++).first;
+}
+
+bool ProviderTurn::is_next(const Ticket &ticket) const {
+    if (held_) {
+        return false;
+    }
+    auto next = waiting_.begin();
+    if (next->first == Priority::Late && late_in_a_row_ >= 2) {
+        // A call and the read after it, then one of the others, so that they do not hold up every poll.
+        const auto other = waiting_.lower_bound({Priority::Rest, 0});
+        next = other != waiting_.end() ? other : next;
+    }
+    return *next == ticket;
+}
 
 void ProviderTurn::hold(const Ticket &ticket) {
     waiting_.erase(ticket);
     held_ = true;
+    late_in_a_row_ = ticket.first == Priority::Late ? late_in_a_row_ + 1 : 0;
     ++taken_;
 }
 
