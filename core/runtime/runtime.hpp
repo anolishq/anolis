@@ -146,22 +146,15 @@ private:
                                        std::chrono::milliseconds heartbeat_timeout) const;
     bool init_providers(std::chrono::steady_clock::time_point deadline, std::string &error);
 
-    /** @brief What each available provider said of its health, read once for the checks below. */
+    /** @brief What the providers said of their health, by provider id. */
     struct HealthRead {
-        std::shared_ptr<const registry::Inventory> inventory;  // whose sessions were asked
         std::map<std::string, provider::ProviderReport> reports;
         std::map<std::string, std::string> unreadable;  // a provider with no report, and why (#995)
     };
-    /**
-     * @brief Ask each available provider for its health once.
-     *
-     * At startup, in turn, each for up to its timeout. After a restart only
-     * `restarted` is asked so: nothing reads it again for these checks until
-     * the next restart. The others are asked together, through HealthReports
-     * (#1234): one is unreadable when it is busy with something else for
-     * kGetHealthSessionWait, or has not answered after about a second.
-     */
-    HealthRead read_health(const std::string &restarted = "") const;
+    /** @brief Ask one provider, for up to its timeout, and put its answer in place of its last. */
+    static void ask_health(const std::string &provider_id, provider::ProviderSession &provider, HealthRead &read);
+    /** @brief Ask every provider in turn. For startup. */
+    HealthRead read_health() const;
 
     /**
      * @brief Dry-run every config-declared hook / safe-state call against the
@@ -204,10 +197,9 @@ private:
     /**
      * @brief Give StateCache each provider's read-gap limit: three quarters of
      *        the shortest command watchdog timeout its devices report (#831).
-     *        At startup and after a provider restart. One whose health was not
-     *        read keeps the limit it had, unless it is the one restarted (#1234).
+     *        At startup and after a provider restart, from `health_read_`.
      */
-    void refresh_poll_gap_limits(const HealthRead &read);
+    void refresh_poll_gap_limits();
 
     /**
      * @brief Devices a provider reports missing and the registry does not
@@ -217,7 +209,7 @@ private:
      * expected and could not bring up, such as bread's devices on an unpowered
      * bus. Says nothing of a provider in `read.unreadable`.
      */
-    static control::AbsentDevices devices_reported_missing(const HealthRead &read);
+    control::AbsentDevices devices_reported_missing(const HealthRead &read) const;
 #if ANOLIS_ENABLE_AUTOMATION
     /**
      * @brief Log what check_automation_definition() finds and what it could
@@ -284,8 +276,9 @@ private:
     provider::ProviderTurns provider_turns_;
     std::shared_ptr<events::EventEmitter> event_emitter_;  // Shared with StateCache + HTTP
     std::unique_ptr<state::StateCache> state_cache_;
-    // As given to state_cache_: by startup, then by one restart at a time.
-    std::map<std::string, std::chrono::milliseconds> poll_gap_limits_;
+    // What each provider said at its own last start (#1234). Written by startup,
+    // then by one restart at a time, and read by no other thread.
+    HealthRead health_read_;
     std::unique_ptr<control::CallRouter> call_router_;
     std::unique_ptr<control::SafeStateController> safe_state_controller_;
     // Each device's loss, the latch and its due re-asserts (#285, #1165); told
@@ -297,8 +290,7 @@ private:
     // Runs the book's due safe-state re-asserts, on no thread that may hold a
     // provider's turn (#427, kernel RFC D6). Joined by shutdown().
     std::thread reassert_thread_;
-    // For the endpoint and the task below, which it outlives (#454), and for a
-    // restart, which has ended before shutdown() stops it (#1234).
+    // For the endpoint and the task below, which it outlives (#454).
     std::unique_ptr<health::HealthReports> health_reports_ = std::make_unique<health::HealthReports>();
     std::unique_ptr<http::HttpServer> http_server_;
     std::unique_ptr<telemetry::InfluxSink> telemetry_sink_;

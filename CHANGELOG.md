@@ -71,16 +71,17 @@ commit messages only.
   that hung held up the install for good. So did the check that follows a failed setup
   request, which has the same limit now. The summary has its `InfluxDB:` line, with the
   org and bucket, only when the install got that far.
-- A provider that hangs no longer holds up the restart of another for two or three times
-  its `timeout_ms` (#1234). After a restart the runtime asks every provider for its
-  health, to check the config again and to know how long the gaps between polls may be.
-  It asked two or three times, one provider after the other. It now asks once. The
-  restarted provider still has its whole `timeout_ms`, and the others have about a
-  second, as for `GET /v0/providers/health`. One that is down or has not answered by
-  then keeps the longest gap it had, so the warning about its watchdog stays. A shutdown
-  still waits until a health report that has been asked for comes or times out: for a
-  provider that hangs when another restarts, that is now one `timeout_ms` and not two or
-  three. At startup the runtime asks as before, and waits for every report in full.
+- A provider that hangs no longer holds up the restart of another, or a shutdown
+  meanwhile, for two or three times its `timeout_ms` (#1234). After a restart the runtime
+  asked every provider for its health, two or three times and one after the other, to
+  check the config again and to know how long the gaps between polls may be. It now asks
+  only the provider that restarted, and once. For the others it goes by what each said at
+  its own last start. So a software stop pressed just after a restart no longer waits
+  behind such a question to another provider. A provider whose report failed or took
+  longer than `timeout_ms` is not asked again for these checks until it restarts itself:
+  until then nothing warns that its watchdog can trip between two polls, and a device it
+  lacks is reported as unknown, not as missing. Startup asks as before, and waits for
+  every report in full.
 
 ## [0.21.0] - 2026-12-30
 

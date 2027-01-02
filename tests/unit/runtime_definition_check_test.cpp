@@ -21,7 +21,6 @@
 #include <thread>
 #include <vector>
 
-#include "health/health_reports.hpp"
 #include "runtime/config.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/signal_handler.hpp"
@@ -81,7 +80,7 @@ protected:
     // `nodes` in one Sequence. The helper leaves out sensor0 once `no-sensor`
     // exists, and motor0's set_pwm once `no-set-pwm` does, as of its next start.
     void initialize(const std::string &nodes, const std::string &more_args = "",
-                    const std::string &second_provider_args = "") {
+                    const std::string &second_provider_args = "", const std::string &second_provider_keys = "") {
         std::ofstream(dir_ / "tree.xml") << R"(<root BTCPP_format="4"><BehaviorTree ID="Main"><Sequence>)" << nodes
                                          << "</Sequence></BehaviorTree></root>";
         const auto file = [&](const char *name) { return "\"" + (dir_ / name).generic_string() + "\""; };
@@ -101,7 +100,7 @@ providers:
             << more_args << R"(]
     timeout_ms: 15000
     hello_timeout_ms: 5000
-    ready_timeout_ms: 5000
+    ready_timeout_ms: 10000
     restart_policy:
       enabled: true
       max_attempts: 8
@@ -112,7 +111,7 @@ providers:
             << (second_provider_args.empty()
                     ? std::string()
                     : std::string("  - id: other0\n    command: \"") + PROVIDER_EMPTY_INVENTORY_HELPER_PATH +
-                          "\"\n    args: [" + second_provider_args + "]\n")
+                          "\"\n    args: [" + second_provider_args + "]\n" + second_provider_keys)
             << R"(polling:
   interval_ms: 100
 telemetry:
@@ -342,16 +341,38 @@ TEST_F(RuntimeDefinitionCheckTest, AnotherProvidersRestartKeepsWhatADeadOneSaid)
     EXPECT_EQ(both, causes(runtime_->check_automation_definition()));
 }
 
-// A first read that failed is no answer: the next that succeeds is taken.
-TEST_F(RuntimeDefinitionCheckTest, AFailedHealthReadIsReplacedByTheNextGoodOne) {
-    touch("other-fails");
-    ASSERT_NO_FATAL_FAILURE(initialize(kAbsentOnBoth, "", second_with_file("--fail-health-when", "other-fails")));
-    ASSERT_EQ((Causes{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_unverified"}}),
+// A read that failed at startup is no answer. A provider is asked again at its
+// own restart, and not at another's (#1234).
+TEST_F(RuntimeDefinitionCheckTest, AFailedHealthReadIsReplacedAtTheProvidersOwnRestart) {
+    touch("fails");
+    const std::string fails = second_with_file("--fail-health-when", "fails");
+    ASSERT_NO_FATAL_FAILURE(initialize(kAbsentOnBoth, ", " + fails, fails));
+    ASSERT_EQ((Causes{{"bread0/rlht0/go", "device_unverified"}, {"other0/rlht0/go", "device_unverified"}}),
               causes(runtime_->check_automation_definition()));
-    fs::remove(dir_ / "other-fails");
+    fs::remove(dir_ / "fails");
     run();
     restart_and_read_health();
-    EXPECT_EQ((Causes{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_absent"}}),
+    EXPECT_EQ((Causes{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_unverified"}}),
+              causes(runtime_->check_automation_definition()));
+}
+
+// other0 dies and its restart fails, so it is withdrawn. What its old process
+// said of rlht0 is no answer then, whatever else restarts (#1234).
+TEST_F(RuntimeDefinitionCheckTest, AnotherProvidersRestartDoesNotReviveWhatAWithdrawnOneSaid) {
+    ASSERT_NO_FATAL_FAILURE(initialize(
+        kAbsentOnBoth, "",
+        second_with_file("--exit-when", "other-exit") + ", " + second_with_file("--slow-ready-when", "other-slow"),
+        "    ready_timeout_ms: 1000\n"
+        "    restart_policy: {enabled: true, max_attempts: 1, backoff_ms: [50]}\n"));
+    const auto other = [&] { return runtime_->get_registry().inventory()->find_provider("other0")->withdrawn; };
+    ASSERT_FALSE(other());
+    run();
+    touch("other-slow");  // ready too late
+    touch("other-exit");
+    ASSERT_TRUE(wait_for(other));
+    restart_and_read_health();
+    EXPECT_TRUE(other());
+    EXPECT_EQ((Causes{{"bread0/rlht0/go", "device_absent"}, {"other0/rlht0/go", "device_unverified"}}),
               causes(runtime_->check_automation_definition()));
 }
 
@@ -383,16 +404,15 @@ TEST_F(RuntimeDefinitionCheckTest, TheCheckDoesNotWaitForAHealthRead) {
     }));
 }
 
-// #1234: a restart gives the other providers about a second to report their
-// health. The one it restarted has its whole timeout: nothing reads its missing
-// devices again before the next restart.
+// #1234: a restarted provider has its whole timeout for its health report:
+// nothing reads its missing devices again before its next restart.
 TEST_F(RuntimeDefinitionCheckTest, ASlowFirstHealthReportOfARestartedProviderIsWaitedFor) {
     ASSERT_NO_FATAL_FAILURE(initialize(kAllThree));
     run();
     touch("slow-health");
     crash_provider();
     ASSERT_TRUE(wait_for([&] { return fs::exists(dir_ / "slow-health.waiting"); })) << "no health read was held";
-    std::this_thread::sleep_for(2 * anolis::health::kHealthReportWait);
+    std::this_thread::sleep_for(std::chrono::seconds(2));
     fs::remove(dir_ / "slow-health");
     EXPECT_TRUE(wait_for(
         [&] { return causes(runtime_->check_automation_definition()).at("bread0/rlht0/set_power") == "device_absent"; },

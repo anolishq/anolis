@@ -300,11 +300,11 @@ namespace {
 
 using Limits = std::map<std::string, std::chrono::milliseconds>;
 
-// #1234: bread0 restarts beside other0, which is not restarted when it is down.
+// #1234: bread0 restarts beside other0, which a test can have restarted too.
 // Each has sensor0, whose watchdog timeout is what `<id>-watchdog` holds, and the
 // limit on the gap between polls is three quarters of it. Each restart of bread0
 // comes with a new timeout for it, so its limit says when the restart has given
-// the limits, all of them at once.
+// the limits, all of them at once. other0's timeout_ms is 30 s.
 class RestartHealthTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -319,7 +319,7 @@ protected:
         std::filesystem::remove_all(dir_);
     }
 
-    void start(int interval_ms = 200, const std::string &more_polling = "", int other_timeout_ms = 30000) {
+    void start(const std::string &more_polling = "", bool other_restarts = false) {
         const auto args = [&](const std::string &id) {
             return "\"--sensor-unless\", " + quoted(dir_ / (id + "-no-sensor")) + ", \"--watchdog-from\", " +
                    quoted(dir_ / (id + "-watchdog")) + ", \"--exit-when\", " + quoted(dir_ / (id + "-exit")) +
@@ -330,11 +330,14 @@ protected:
         yaml.replace(yaml.find("max_attempts: 1"), 15, "max_attempts: 3");
         yaml.replace(yaml.find("[50]"), 4, "[50, 50, 50]");
         const std::string polling = "polling:\n  interval_ms: 200\n";
-        yaml.replace(yaml.find(polling), polling.size(),
-                     "  - id: other0\n    command: \"" + std::string(kEmptyInventoryProviderPath) +
-                         "\"\n    timeout_ms: " + std::to_string(other_timeout_ms) + "\n    args: [" + args("other0") +
-                         ", \"--pid-dir\", " + quoted(dir_ / "other0-pids") +
-                         "]\npolling:\n  interval_ms: " + std::to_string(interval_ms) + "\n" + more_polling);
+        yaml.replace(
+            yaml.find(polling), polling.size(),
+            "  - id: other0\n    command: \"" + std::string(kEmptyInventoryProviderPath) +
+                "\"\n    timeout_ms: 30000\n    args: [" + args("other0") + ", \"--pid-dir\", " +
+                quoted(dir_ / "other0-pids") + "]\n" +
+                (other_restarts ? "    restart_policy: {enabled: true, max_attempts: 3, backoff_ms: [50, 50, 50]}\n"
+                                : "") +
+                polling + more_polling);
         runtime_ = std::make_unique<anolis::runtime::Runtime>(load(dir_, yaml));
         std::string error;
         ASSERT_TRUE(runtime_->initialize(error)) << error;
@@ -392,16 +395,16 @@ protected:
     std::streambuf *cerr_ = nullptr;
 };
 
-TEST_F(RestartHealthTest, AReportThatComesGivesANewLimitOrNone) {
+TEST_F(RestartHealthTest, ARestartedProviderGetsANewLimitOrNone) {
     ASSERT_NO_FATAL_FAILURE(start());
-    EXPECT_EQ(limits(),
-              (Limits{{"bread0", std::chrono::milliseconds(750)}, {"other0", std::chrono::milliseconds(1500)}}));
-    set_watchdog("other0", "4000");
+    const Limits before{{"bread0", std::chrono::milliseconds(750)}, {"other0", std::chrono::milliseconds(1500)}};
+    EXPECT_EQ(limits(), before);
     ASSERT_TRUE(restarts_with_watchdog(1200));
-    EXPECT_EQ(limits()["other0"], std::chrono::milliseconds(3000));
-    set_watchdog("other0", "");
-    ASSERT_TRUE(restarts_with_watchdog(1400));
-    EXPECT_EQ(limits(), (Limits{{"bread0", std::chrono::milliseconds(1050)}})) << "other0 has no watchdog now";
+    EXPECT_EQ(limits()["other0"], std::chrono::milliseconds(1500));
+    set_watchdog("bread0", "");
+    touch("bread0-exit");
+    EXPECT_TRUE(wait_for([&] { return !limits().contains("bread0"); }));
+    EXPECT_EQ(limits(), (Limits{{"other0", std::chrono::milliseconds(1500)}}));
 }
 
 TEST_F(RestartHealthTest, AProviderThatIsDownKeepsItsLimit) {
@@ -421,69 +424,53 @@ TEST_F(RestartHealthTest, ARestartedProviderWhoseReportFailsHasNoLimit) {
     EXPECT_EQ(limits(), (Limits{{"other0", std::chrono::milliseconds(1500)}}));
 }
 
-// The rate's device is one bread0 reports missing. The read that the other
-// checks use says so too.
-TEST_F(RestartHealthTest, ADeclaredRateForAMissingDeviceCostsNoOtherRead) {
-    ASSERT_NO_FATAL_FAILURE(
-        start(200, "  min_rates:\n    - {device_handle: bread0/dcmt0, signal_id: input, min_hz: 5}\n"));
+// The limit that a restart gives is kept like any other.
+TEST_F(RestartHealthTest, ALimitFromARestartIsKeptWhileAnotherRestarts) {
+    ASSERT_NO_FATAL_FAILURE(start("", true));
+    ASSERT_TRUE(restarts_with_watchdog(1200));
+    set_watchdog("other0", "4000");
+    touch("other0-exit");
+    ASSERT_TRUE(wait_for([&] { return limits()["other0"] == std::chrono::milliseconds(3000); }));
+    EXPECT_EQ(limits()["bread0"], std::chrono::milliseconds(900));
+}
+
+// The rate's device is one bread0 reports missing, which the one question says
+// too. other0 gets no question: one would hold up a stop's calls to it.
+TEST_F(RestartHealthTest, ARestartAsksOnlyTheRestartedProviderAndOnce) {
+    ASSERT_NO_FATAL_FAILURE(start("  min_rates:\n    - {device_handle: bread0/dcmt0, signal_id: input, min_hz: 5}\n"));
     const auto before = health_reads("bread0");
     const auto other_before = health_reads("other0");
     ASSERT_TRUE(restarts_with_watchdog(1200));
-    const std::string log = stop();
+    const std::string log = stop();  // the restart has ended
     EXPECT_EQ(health_reads("bread0"), before + 1);
-    EXPECT_EQ(health_reads("other0"), other_before + 1);
+    EXPECT_EQ(health_reads("other0"), other_before);
     EXPECT_NE(log.find("[WARN]  [Runtime] preflight: polling.min_rates: bread0/dcmt0/input is not sampled"),
               std::string::npos)
         << log;
 }
 
 #ifndef _WIN32
-// A restart asked other0 in turn and waited up to its timeout_ms of 30 s. It keeps
-// the limit of its last report, which came at a restart and not at startup, over
-// every restart that gets none.
-TEST_F(RestartHealthTest, AProviderThatHangsHoldsUpNoRestartAndKeepsItsLimit) {
+// A restart asked other0 twice, and waited up to its timeout_ms each time. The
+// next restart waited for that, and so did a shutdown.
+TEST_F(RestartHealthTest, AProviderThatHangsHoldsUpNeitherARestartNorAShutdown) {
+    touch("other0-no-sensor");  // so that no poll asks it either
     ASSERT_NO_FATAL_FAILURE(start());
-    set_watchdog("other0", "4000");
-    ASSERT_TRUE(restarts_with_watchdog(1200));
-    ASSERT_EQ(limits()["other0"], std::chrono::milliseconds(3000));
-
     const pid_t other = launched(dir_ / "other0-pids").front();
     ::kill(other, SIGSTOP);
-    const bool second = static_cast<bool>(restarts_with_watchdog(1400));
-    const auto after_second = limits()["other0"];
-    const bool third = second && restarts_with_watchdog(1600);
-    const auto after_third = limits()["other0"];
-    ::kill(other, SIGCONT);
-    EXPECT_TRUE(second) << "the restart waited for other0";
-    EXPECT_TRUE(third) << "the next restart waited for other0";
-    EXPECT_EQ(after_second, std::chrono::milliseconds(3000));
-    EXPECT_EQ(after_third, std::chrono::milliseconds(3000));
-}
-
-// A shutdown waits for the question a restart asked a provider that hangs. That
-// is one timeout_ms, where the restart left it two questions to wait for.
-TEST_F(RestartHealthTest, AShutdownDuringARestartWaitsForOneQuestionToAProviderThatHangs) {
-    touch("other0-no-sensor");  // so nothing else is asked of it
-    ASSERT_NO_FATAL_FAILURE(start(200, "", 2000));
-    const auto first = provider("bread0");
-    const pid_t other = launched(dir_ / "other0-pids").front();
-    ::kill(other, SIGSTOP);
-    touch("bread0-exit");
-    const bool restarted = wait_for([&] { return provider("bread0") != first; });
+    const auto second = restarts_with_watchdog(1200);
+    const auto third = second ? restarts_with_watchdog(1400) : second;
+    const auto began = std::chrono::steady_clock::now();
     const std::string log = stop();
-    EXPECT_TRUE(restarted) << log;
+    EXPECT_TRUE(second) << log;
+    EXPECT_TRUE(third) << log;
+    EXPECT_LT(std::chrono::steady_clock::now() - began, std::chrono::seconds(15)) << "its timeout_ms is 30 s";
     EXPECT_TRUE(gone(other)) << log;
-    const std::string timeout = "[other0] Timeout waiting for response";
-    const auto at = log.find(timeout);
-    ASSERT_NE(at, std::string::npos) << "it was not asked\n" << log;
-    EXPECT_EQ(log.find(timeout, at + 1), std::string::npos) << "it was asked again\n" << log;
 }
 #endif
 
 }  // namespace
 
 #ifndef _WIN32
-
 // An explicit timeout_ms smaller than hello_timeout_ms + ready_timeout_ms
 // still bounds the attempt: WaitReady gets what Hello left of the 2 s, so the
 // attempt is refused at about 2 s instead of when the helper answers at 9 s.
