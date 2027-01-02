@@ -5,6 +5,7 @@ find_package(GTest CONFIG REQUIRED)
 set(ANOLIS_UNIT_TEST_SOURCES
     main.cpp
     sanity_test.cpp
+    authority_test.cpp
     state_cache_test.cpp
     call_router_test.cpp
     device_loss_book_test.cpp

@@ -3,41 +3,10 @@
 #include <iostream>
 
 #include "logging/logger.hpp"
+#include "registry/kept_per_inventory.hpp"
 
 namespace anolis {
 namespace automation {
-
-const char *mode_to_string(RuntimeMode mode) {
-    switch (mode) {
-        case RuntimeMode::MANUAL:
-            return "MANUAL";
-        case RuntimeMode::AUTO:
-            return "AUTO";
-        case RuntimeMode::IDLE:
-            return "IDLE";
-        case RuntimeMode::FAULT:
-            return "FAULT";
-        default:
-            return "UNKNOWN";
-    }
-}
-
-std::optional<RuntimeMode> string_to_mode(const std::string &str) {
-    if (str == "MANUAL") {
-        return RuntimeMode::MANUAL;
-    }
-    if (str == "AUTO") {
-        return RuntimeMode::AUTO;
-    }
-    if (str == "IDLE") {
-        return RuntimeMode::IDLE;
-    }
-    if (str == "FAULT") {
-        return RuntimeMode::FAULT;
-    }
-
-    return std::nullopt;  // Strict validation - no silent defaults
-}
 
 bool mode_filter_matches(const std::string &filter, RuntimeMode mode) {
     return filter.empty() || filter == "*" || filter == mode_to_string(mode);
@@ -62,6 +31,29 @@ std::uint64_t ModeManager::auto_entries() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return auto_entries_;
 }
+
+control::ModeReading ModeManager::authority_reading() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return authority_reading_locked();
+}
+
+control::ModeReading ModeManager::authority_reading_locked() const {
+    return {current_mode_,
+            leaving_auto_pending_ > 0,
+            fault_requests_pending_ > 0,
+            leave_auto_after_callbacks_running_ > 0,
+            fault_requests_,
+            changes_};
+}
+
+namespace {
+// In the check build, the authority unit's verdict beside set_mode's own
+// (#1208). Asked with the mode lock held, so both read the same state.
+void compare_with_unit(const char *kind, const control::TransitionVerdict &own,
+                       const control::TransitionVerdict &unit) {
+    registry::check::compare(kind, control::describe(own), control::describe(unit));
+}
+}  // namespace
 
 bool ModeManager::is_idle() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -124,8 +116,10 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
             leaving_auto = from == RuntimeMode::AUTO;
             manager.fault_requests_pending_ += fault ? 1 : 0;
             manager.leaving_auto_pending_ += leaving_auto ? 1 : 0;
+            ++manager.changes_;
         }
         void end_locked() {
+            ++manager.changes_;
             manager.fault_requests_pending_ -= fault ? 1 : 0;
             manager.leaving_auto_pending_ -= leaving_auto ? 1 : 0;
             fault = false;
@@ -146,6 +140,7 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
         void begin_locked(RuntimeMode from, RuntimeMode to) {
             leaving_auto = from == RuntimeMode::AUTO;
             manager.leave_auto_after_callbacks_running_ += leaving_auto ? 1 : 0;
+            ++manager.changes_;
             if (to == RuntimeMode::FAULT) {
                 ++manager.fault_entries_.committed.at(FaultEntries::index(from));
                 entering_fault = &manager.fault_entries_.in_after_callbacks.at(FaultEntries::index(from));
@@ -156,6 +151,7 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
             if (leaving_auto || entering_fault != nullptr) {
                 std::lock_guard<std::mutex> lock(manager.mutex_);
                 manager.leave_auto_after_callbacks_running_ -= leaving_auto ? 1 : 0;
+                ++manager.changes_;
                 if (entering_fault != nullptr) {
                     --*entering_fault;
                 }
@@ -177,35 +173,46 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
         }
         fault_requests_at_request = fault_requests_;
 
-        // No-op if already in requested mode
-        if (current_mode_ == new_mode) {
+        const control::TransitionVerdict verdict = [&]() -> control::TransitionVerdict {
+            using Kind = control::TransitionVerdict::Kind;
+            // No-op if already in requested mode
+            if (current_mode_ == new_mode) {
+                return {Kind::Done, current_mode_, {}};
+            }
+
+            // An ordinary request made after a FAULT started must not run its
+            // before-callbacks: they could actuate after its safe-state hooks (#763).
+            // One already running when the FAULT starts is refused at its commit.
+            if (new_mode != RuntimeMode::FAULT && fault_requests_pending_ > 0) {
+                return {Kind::Refused, current_mode_, "Refused: a transition to FAULT is in progress"};
+            }
+
+            // Validate transition
+            if (!is_valid_transition(current_mode_, new_mode)) {
+                return {Kind::Refused, current_mode_,
+                        std::string("Invalid mode transition: ") + mode_to_string(current_mode_) + " -> " +
+                            mode_to_string(new_mode)};
+            }
+
+            // A transition out of AUTO is not over until its after-callbacks, its
+            // after-hooks among them, have returned. Entering IDLE first would put
+            // the hooks' calls under the IDLE gate, which refuses those of a change
+            // to MANUAL (#776, #1207). Checked after the validity check, so only a valid MANUAL -> IDLE
+            // meets it.
+            if (new_mode == RuntimeMode::IDLE && leave_auto_after_callbacks_running_ > 0) {
+                return {Kind::Refused, current_mode_,
+                        "Refused: a transition out of AUTO is still running its after-hooks"};
+            }
+            return {Kind::Proceed, current_mode_, {}};
+        }();
+        if (registry::check::enabled()) {
+            compare_with_unit("mode_request", verdict, control::judge_request(authority_reading_locked(), new_mode));
+        }
+        if (verdict.kind == control::TransitionVerdict::Kind::Done) {
             return true;
         }
-
-        // An ordinary request made after a FAULT started must not run its
-        // before-callbacks: they could actuate after its safe-state hooks (#763).
-        // One already running when the FAULT starts is refused at its commit.
-        if (new_mode != RuntimeMode::FAULT && fault_requests_pending_ > 0) {
-            error = "Refused: a transition to FAULT is in progress";
-            LOG_ERROR("[ModeManager] " << error);
-            return false;
-        }
-
-        // Validate transition
-        if (!is_valid_transition(current_mode_, new_mode)) {
-            error = std::string("Invalid mode transition: ") + mode_to_string(current_mode_) + " -> " +
-                    mode_to_string(new_mode);
-            LOG_ERROR("[ModeManager] " << error);
-            return false;
-        }
-
-        // A transition out of AUTO is not over until its after-callbacks, its
-        // after-hooks among them, have returned. Entering IDLE first would put
-        // the hooks' calls under the IDLE gate, which refuses those of a change
-        // to MANUAL (#776, #1207). Checked after the validity check, so only a valid MANUAL -> IDLE
-        // meets it.
-        if (new_mode == RuntimeMode::IDLE && leave_auto_after_callbacks_running_ > 0) {
-            error = "Refused: a transition out of AUTO is still running its after-hooks";
+        if (verdict.kind == control::TransitionVerdict::Kind::Refused) {
+            error = verdict.error;
             LOG_ERROR("[ModeManager] " << error);
             return false;
         }
@@ -274,63 +281,77 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
-        // Also checked here: this request may have started before the FAULT did.
-        // A FAULT in progress chose its before-callbacks for the current mode,
-        // and committing under it would move FAULT to a mode those callbacks
-        // never covered (#763).
-        if (new_mode != RuntimeMode::FAULT && fault_requests_pending_ > 0) {
-            error = "Refused: a transition to FAULT is in progress";
-            LOG_ERROR("[ModeManager] " << error);
-            return false;
-        }
-
-        // Also checked here: the mode can leave this request's mode and return
-        // to it while its before-callbacks run, MANUAL -> AUTO -> MANUAL, and
-        // the AUTO -> MANUAL after-hooks may not have run yet (#776).
-        if (new_mode == RuntimeMode::IDLE && leave_auto_after_callbacks_running_ > 0) {
-            error = "Refused: a transition out of AUTO is still running its after-hooks";
-            LOG_ERROR("[ModeManager] " << error);
-            return false;
-        }
-
-        // A FAULT requested since this transition toward actuation was
-        // requested. For a recovery, a FAULT made in FAULT returned at once,
-        // and committing now would leave the runtime in MANUAL after it was
-        // told FAULT (#774). For any of them, a FAULT that came and went
-        // during its before-callbacks had its hooks refused (#775), and it
-        // must not commit without them.
-        if (moves_toward_actuation(previous_mode, new_mode) && fault_requests_ != fault_requests_at_request) {
-            error = previous_mode == RuntimeMode::FAULT ? "Refused: a FAULT was requested during this recovery"
-                                                        : "Refused: a FAULT was requested during this transition";
-            LOG_ERROR("[ModeManager] " << error);
-            return false;
-        }
-
-        // Transition may have changed while callbacks were running.
-        if (current_mode_ != previous_mode) {
-            // While a FAULT is pending only another FAULT can commit (#763), so
-            // the reassignment below is defensive: if that ever stops being true,
-            // FAULT still commits (#528).
-            if (new_mode == RuntimeMode::FAULT) {
-                if (current_mode_ == RuntimeMode::FAULT) {
-                    return true;  // a concurrent FAULT entry already committed
-                }
-                LOG_WARN("[ModeManager] Entering FAULT from "
-                         << mode_to_string(current_mode_) << ", which committed while FAULT's before-callbacks ran");
-                previous_mode = current_mode_;
-            } else {
-                error = "Concurrent mode change detected while processing transition callbacks";
-                LOG_ERROR("[ModeManager] " << error);
-                return false;
+        const control::TransitionVerdict verdict = [&]() -> control::TransitionVerdict {
+            using Kind = control::TransitionVerdict::Kind;
+            // Also checked here: this request may have started before the FAULT did.
+            // A FAULT in progress chose its before-callbacks for the current mode,
+            // and committing under it would move FAULT to a mode those callbacks
+            // never covered (#763).
+            if (new_mode != RuntimeMode::FAULT && fault_requests_pending_ > 0) {
+                return {Kind::Refused, previous_mode, "Refused: a transition to FAULT is in progress"};
             }
-        }
 
-        if (!is_valid_transition(current_mode_, new_mode)) {
-            error = std::string("Invalid mode transition: ") + mode_to_string(current_mode_) + " -> " +
-                    mode_to_string(new_mode);
+            // Also checked here: the mode can leave this request's mode and return
+            // to it while its before-callbacks run, MANUAL -> AUTO -> MANUAL, and
+            // the AUTO -> MANUAL after-hooks may not have run yet (#776).
+            if (new_mode == RuntimeMode::IDLE && leave_auto_after_callbacks_running_ > 0) {
+                return {Kind::Refused, previous_mode,
+                        "Refused: a transition out of AUTO is still running its after-hooks"};
+            }
+
+            // A FAULT requested since this transition toward actuation was
+            // requested. For a recovery, a FAULT made in FAULT returned at once,
+            // and committing now would leave the runtime in MANUAL after it was
+            // told FAULT (#774). For any of them, a FAULT that came and went
+            // during its before-callbacks had its hooks refused (#775), and it
+            // must not commit without them.
+            if (moves_toward_actuation(previous_mode, new_mode) && fault_requests_ != fault_requests_at_request) {
+                return {Kind::Refused, previous_mode,
+                        previous_mode == RuntimeMode::FAULT ? "Refused: a FAULT was requested during this recovery"
+                                                            : "Refused: a FAULT was requested during this transition"};
+            }
+
+            // Transition may have changed while callbacks were running.
+            RuntimeMode from = previous_mode;
+            if (current_mode_ != previous_mode) {
+                // While a FAULT is pending only another FAULT can commit (#763), so
+                // the reassignment below is defensive: if that ever stops being true,
+                // FAULT still commits (#528).
+                if (new_mode == RuntimeMode::FAULT) {
+                    if (current_mode_ == RuntimeMode::FAULT) {
+                        return {Kind::Done, current_mode_, {}};  // a concurrent FAULT entry already committed
+                    }
+                    LOG_WARN("[ModeManager] Entering FAULT from "
+                             << mode_to_string(current_mode_)
+                             << ", which committed while FAULT's before-callbacks ran");
+                    from = current_mode_;
+                } else {
+                    return {Kind::Refused, previous_mode,
+                            "Concurrent mode change detected while processing transition callbacks"};
+                }
+            }
+
+            if (!is_valid_transition(current_mode_, new_mode)) {
+                return {Kind::Refused, previous_mode,
+                        std::string("Invalid mode transition: ") + mode_to_string(current_mode_) + " -> " +
+                            mode_to_string(new_mode)};
+            }
+            return {Kind::Proceed, from, {}};
+        }();
+        if (registry::check::enabled()) {
+            compare_with_unit("mode_commit", verdict,
+                              control::judge_commit(authority_reading_locked(),
+                                                    {previous_mode, new_mode, fault_requests_at_request}));
+        }
+        if (verdict.kind == control::TransitionVerdict::Kind::Done) {
+            return true;
+        }
+        if (verdict.kind == control::TransitionVerdict::Kind::Refused) {
+            error = verdict.error;
             LOG_ERROR("[ModeManager] " << error);
             return false;
         }
+        previous_mode = verdict.from;
 
         // Re-judge the transition against the state it commits into (#239).
         // A before-callback's verdict can be stale by now: it ran unlocked,
@@ -353,6 +374,7 @@ bool ModeManager::set_mode(RuntimeMode new_mode, std::string &error, std::vector
         }
 
         current_mode_ = new_mode;
+        ++changes_;
         auto_entries_ += new_mode == RuntimeMode::AUTO ? 1 : 0;
         pending.end_locked();
         after_callbacks.begin_locked(previous_mode, new_mode);

@@ -92,7 +92,8 @@ STUB
         command install "${args[@]}"
     }
     # What phase_observability does to the host around the InfluxDB setup.
-    systemctl() { echo "systemctl $*" >>"${CALLS}"; }
+    printf '#!/bin/sh\necho "systemctl $*" >>"${CALLS}"\n' >"${T}/bin/systemctl"
+    chmod +x "${T}/bin/systemctl"
     apt-get() { return 1; }
     dpkg() { return 0; }
     _obs_apt_repos() { return 0; }
@@ -105,7 +106,7 @@ STUB
 }
 
 teardown() {
-    unset -f sleep install systemctl apt-get dpkg
+    unset -f sleep install apt-get dpkg
 }
 
 _answers() { printf '%s\n' "$@" >"${ANSWERS}"; }
@@ -214,7 +215,8 @@ _is_untouched() {
     HEALTH=hang
     run _obs_setup_influx
     [ "$status" -eq 1 ]
-    [[ "${output}" == *"did not come up"* ]]
+    # An install does not restart a running InfluxDB, so it says how to.
+    [[ "${output}" == *"did not come up"*"journalctl -u influxdb"*"sudo systemctl restart influxdb"*"run this install again with --with-observability"* ]]
     if grep forever "${WAITED}"; then return 1; fi
     [ "$(awk '{ s += $1 } END { print s }' "${WAITED}")" -eq 103 ]
 

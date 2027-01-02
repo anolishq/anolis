@@ -133,6 +133,23 @@ TEST_F(ModeManagerTest, TransitionIdleToManual) {
     EXPECT_TRUE(error.empty());
 }
 
+// IDLE -> MANUAL moves toward actuation: a FAULT requested while its
+// before-callbacks run refuses its commit (#775).
+TEST_F(ModeManagerTest, IdleToManualIsRefusedOnceAFaultIsRequestedDuringIt) {
+    std::string error;
+    ASSERT_TRUE(mode_manager_->set_mode(RuntimeMode::IDLE, error));
+    mode_manager_->on_before_mode_change([this](RuntimeMode prev, RuntimeMode next, std::string &) {
+        if (prev == RuntimeMode::IDLE && next == RuntimeMode::MANUAL) {
+            std::string fault_error;
+            EXPECT_TRUE(mode_manager_->set_mode(RuntimeMode::FAULT, fault_error));
+        }
+        return true;
+    });
+    EXPECT_FALSE(mode_manager_->set_mode(RuntimeMode::MANUAL, error));
+    EXPECT_EQ(error, "Refused: a FAULT was requested during this transition");
+    EXPECT_EQ(mode_manager_->current_mode(), RuntimeMode::FAULT);
+}
+
 TEST_F(ModeManagerTest, TransitionToFaultFromAnyMode) {
     std::string error;
 

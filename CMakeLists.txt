@@ -94,7 +94,7 @@ option(ANOLIS_ENABLE_AUTOMATION "Enable automation subsystem (BehaviorTree runti
 option(ANOLIS_BUILD_BENCHMARKS "Build the controller benchmark and check its allocation counts" OFF)
 option(ANOLIS_ENABLE_PYTHON_CTEST "Register selected Python integration tests with CTest" OFF)
 option(ANOLIS_CHECK_INVENTORY
-       "Check each answer kept per inventory against one worked out again, and abort on a difference (#1131); tests only"
+       "Check each answer kept per inventory against one worked out again (#1131), and the authority unit's answers against the router's and the mode manager's (#1208), and abort on a difference; tests only"
        OFF)
 set(ANOLIS_PROVIDER_SIM_EXE "" CACHE FILEPATH "Path to anolis-provider-sim executable for compatibility integration tests")
 

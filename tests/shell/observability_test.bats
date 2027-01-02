@@ -100,6 +100,12 @@ _stub_obs_host() {
     for name in systemctl apt-get curl dpkg sleep _obs_apt_repos _obs_write_influx_dropin _obs_setup_influx _obs_provision_grafana; do
         eval "${name}() { printf '%s\n' \"${name} \$*\" >>\"\${CALLS}\"; }"
     done
+    # timeout(1) runs systemctl as a program.
+    export CALLS
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\necho "systemctl $*" >>"${CALLS}"\n' >"${BATS_TEST_TMPDIR}/bin/systemctl"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/systemctl"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
     WITH_OBSERVABILITY=1
 }
 
