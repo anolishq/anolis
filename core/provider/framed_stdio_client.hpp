@@ -5,7 +5,9 @@
  * @brief Length-prefixed stdio transport used for runtime-to-provider ADPP traffic.
  */
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,10 +42,21 @@ public:
     FramedStdioClient(const FramedStdioClient &) = delete;
     FramedStdioClient &operator=(const FramedStdioClient &) = delete;
 
-    /** @brief Bind the client to already-created parent-side pipe handles. */
-    void set_handles(PipeHandle stdin_write, PipeHandle stdout_read);
+    /**
+     * @brief Bind the client to already-created parent-side pipe handles.
+     *
+     * Makes the write handle non-blocking, so that a write can time out (#1232).
+     * Returns false if it cannot; the handles are bound all the same.
+     */
+    bool set_handles(PipeHandle stdin_write, PipeHandle stdout_read);
 
-    /** @brief Write one complete length-prefixed frame to the provider. */
+    /**
+     * @brief Write one complete length-prefixed frame to the provider.
+     *
+     * `timeout_ms` bounds the whole frame; a negative one waits without end.
+     * After a failure part of the frame may be in the pipe, so nothing more may
+     * be written to it.
+     */
     bool write_frame(const uint8_t *data, size_t len, int timeout_ms = -1);
 
     /** @brief Read one complete length-prefixed frame from the provider. */
@@ -78,8 +91,10 @@ private:
     /** @brief Read exactly `n` bytes or fail with EOF/error/timeout. */
     bool read_exact(uint8_t *buf, size_t n, int timeout_ms = -1);
 
-    /** @brief Write exactly `n` bytes, handling partial writes and interruptions. */
-    bool write_exact(const uint8_t *buf, size_t n, int timeout_ms = -1);
+    using Deadline = std::optional<std::chrono::steady_clock::time_point>;
+
+    /** @brief Write exactly `n` bytes, waiting for room in the pipe until the deadline. */
+    bool write_exact(const uint8_t *buf, size_t n, const Deadline &deadline);
 };
 
 }  // namespace provider

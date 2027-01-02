@@ -48,9 +48,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++ jq
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++ jq
 
       - name: Extract version
         id: version
@@ -154,9 +153,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++ jq
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++ jq
 
       - name: Extract version
         id: version
@@ -244,7 +242,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq
+        timeout-minutes: 8
+        run: .ci/apt-install.sh jq
 
       - name: Extract version
         id: version
@@ -669,7 +668,8 @@ jobs:
           sparse-checkout: .ci
 
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y jq
+        timeout-minutes: 8
+        run: .ci/apt-install.sh jq
 
       - name: Download release artifact and checksums
         env:
