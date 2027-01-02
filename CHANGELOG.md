@@ -70,6 +70,16 @@ commit messages only.
   large call.** Before, such a call could still succeed. And a software stop pressed
   meanwhile reached that provider, where now its calls to it fail. If you send calls that
   large, set `timeout_ms` with room for them.
+- `install.sh --with-observability` no longer takes a fresh InfluxDB for one that is
+  already set up when its question about that fails (#1241). It then created no bucket
+  and no tokens, so no telemetry was stored and Grafana was not provisioned. It now asks
+  up to ten times, for at most 68 s, and only a clear yes or no counts. Without one it
+  says so and changes nothing in InfluxDB. The install still goes on and exits 0, and
+  running it again with the flag once InfluxDB answers finishes the step. Each request
+  of the `/health` check after InfluxDB's start now has a limit of 5 s, 103 s in all. One
+  that hung held up the install for good. So did the check that follows a failed setup
+  request, which has the same limit now. The summary has its `InfluxDB:` line, with the
+  org and bucket, only when the install got that far.
 
 ## [0.21.0] - 2026-12-30
 

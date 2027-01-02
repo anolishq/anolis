@@ -40,9 +40,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++
 
       - name: Setup vcpkg
         uses: anolishq/.github/.github/actions/setup-vcpkg@940f42859d1c3b4ad485cf620f63e197a18d5228 # v3.8
