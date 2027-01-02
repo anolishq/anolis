@@ -46,7 +46,9 @@ Practical consequences:
 4. A restart runs beside the runtime's main loop, so the stop chain, the
    other providers and a shutdown signal are still handled while a provider
    comes back up. Restarts run one at a time: a second provider that is down
-   waits for the first restart to finish.
+   waits for the first restart to finish. At its end a restart asks the
+   provider it restarted for its health, once, and waits up to its
+   `timeout_ms`. It asks no other provider.
 5. Each provider runs in its own process group (a job object on Windows).
    Stopping a provider ends anything it started too, such as a wrapper
    script's worker, and a restart does not start the replacement while any

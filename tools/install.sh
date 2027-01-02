@@ -3096,11 +3096,12 @@ _runtime_curl() {
 # logs one WARN at boot and GET /v0/runs answers 503 for the life of the
 # process, while /v0/runtime/status stays green. An install that only checks
 # status reports success over a registry that is not recording (#302). Pure:
-# stdout only, exit status is the answer.
+# exit status is the answer: 1 when it answers anything but 200, 2 when it does
+# not answer (#1244).
 _run_registry_available() {
     local base_url="$1"
     local code
-    code=$(_runtime_curl -sS -o /dev/null -w '%{http_code}' "${base_url}/v0/runs" 2>/dev/null || echo 000)
+    code=$(_runtime_curl -sS -o /dev/null -w '%{http_code}' "${base_url}/v0/runs" 2>/dev/null) || return 2
     [[ "${code}" == "200" ]]
 }
 
@@ -3230,12 +3231,41 @@ else:
 # warning, not a failed install: a board that comes up tripped after downtime
 # is an expected state the operator clears. One the config cannot plan on
 # these devices is not: it fails the same way on every restart and every
-# e-stop, so the install fails (#616). Without a JSON parser this says
-# nothing; the provider check below already names the missing parser.
+# e-stop, so the install fails (#616).
+# A failed request or an unreadable body is asked for again (#1244): five
+# tries 2 s apart, each bounded by RUNTIME_CURL_MAX_TIME, 33 s in all. With no
+# answer that can be read, or no JSON parser to read one, it warns.
 _report_startup_safe_state() {
-    local url="$1" body lines first
-    body=$(_runtime_curl -fsS "${url}" 2>/dev/null) || return 0
-    lines=$(_startup_safe_state_lines "${body}") || return 0
+    local url="$1" body lines first i why rc
+    if ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+        why="no JSON parser: install jq or python3"
+    else
+        for i in 1 2 3 4 5; do
+            rc=0
+            body=$(_runtime_curl -fsS "${url}" 2>/dev/null) || rc=$?
+            if [[ ${rc} -eq 22 ]]; then
+                why="GET /v0/runtime/status answered with an error"
+            elif [[ ${rc} -ne 0 ]]; then
+                why="GET /v0/runtime/status did not answer"
+            elif [[ "${body}" =~ ^[[:space:]]*\{ ]] && lines=$(_startup_safe_state_lines "${body}"); then
+                why=""
+                break
+            else
+                why="GET /v0/runtime/status answered, but the body was unreadable"
+            fi
+            [[ ${i} -eq 5 ]] || sleep 2
+        done
+    fi
+    if [[ -n "${why}" ]]; then
+        log_warn "health: startup safe state not checked (${why})"
+        log_info "  The outputs may not be in their safe state. Read startup_safe_state in the answer to:"
+        if _config_sets_api_token; then
+            log_info "  GET ${url}, with the http.auth_token in ${PREFIX}/config/runtime.yaml as 'Authorization: Bearer <token>'"
+        else
+            log_info "  sudo sed -n 's/^ANOLIS_API_TOKEN=/Authorization: Bearer /p' ${RUNTIME_ENV_FILE} | curl -sS -H @- ${url}"
+        fi
+        return 0
+    fi
     [[ -n "${lines}" ]] || return 0
     first=$(head -n 1 <<< "${lines}")
     case "${first}" in
@@ -3323,8 +3353,12 @@ phase_health() {
                 return
             fi
             log_ok "health: runtime responding (v${version})"
-            if _run_registry_available "${base}"; then
+            local registry=0
+            _run_registry_available "${base}" || registry=$?
+            if [[ ${registry} -eq 0 ]]; then
                 log_ok "health: run registry available"
+            elif [[ ${registry} -eq 2 ]]; then
+                log_warn "health: run registry not checked (GET /v0/runs did not answer)"
             else
                 log_warn "health: run registry NOT available (GET /v0/runs did not answer 200) -- runs are not being recorded"
                 log_info "  sudo journalctl -u anolis-runtime --no-pager | grep 'Run registry'"

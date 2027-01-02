@@ -426,27 +426,18 @@ std::vector<std::string> watchdog_timeouts_under_poll_margin(registry::ProviderR
     return out;
 }
 
-std::map<std::string, int64_t> shortest_watchdog_timeouts(registry::ProviderRegistry &provider_registry) {
+std::map<std::string, int64_t> shortest_watchdog_timeouts(
+    const registry::Inventory &inventory, const std::map<std::string, provider::ProviderReport> &reports) {
     std::map<std::string, int64_t> out;
-    // Sessions and devices from one inventory (#1131).
-    const auto inventory = provider_registry.inventory();
-    for (const auto &[provider_id, published] : inventory->providers()) {
-        const auto &provider = published.session;
-        if (provider == nullptr || !provider->is_available()) {
-            continue;
-        }
-        const auto reported = provider->health(std::nullopt);
-        if (!reported) {
-            continue;
-        }
-        for (const auto &dh : reported.value().devices) {
+    for (const auto &[provider_id, report] : reports) {
+        for (const auto &dh : report.devices) {
             const auto found = dh.metrics.find("watchdog_timeout_ms");
             int64_t timeout_ms = 0;
             if (found == dh.metrics.end() || !telemetry::parse_metric_int(found->second, timeout_ms) ||
                 timeout_ms <= 0) {
                 continue;
             }
-            if (inventory->find_device(provider_id, dh.device_id) == nullptr) {
+            if (inventory.find_device(provider_id, dh.device_id) == nullptr) {
                 continue;
             }
             auto [it, inserted] = out.try_emplace(provider_id, timeout_ms);

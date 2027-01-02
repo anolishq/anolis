@@ -12,8 +12,10 @@
 //             a call with no entry succeeds with no results. {"fault": ...}
 //             spoils the reply to a call the provider has had: "silent" sends
 //             none, "unparsable" and "oversized" send a bad frame, "exit" ends
-//             the provider. "delay_ms" in the entry has its answer come late
+//             the provider
 //   health    GetHealthResponse
+//   waits     by "device/function" or "health": how many ms the provider takes
+//             before it answers that; may be left out
 //
 // The log gets one line of JSON per request, without its request id.
 
@@ -81,12 +83,21 @@ void log_request(const std::string &path, adpp::Request request) {
     std::ofstream(path, std::ios::app) << line << "\n";
 }
 
-// What the script says of this call, or an empty object.
-json call_entry(const json &script, const adpp::Request &request) {
+// How the script spoils the reply to this request, or empty.
+std::string fault(const json &script, const adpp::Request &request) {
     if (!request.has_call()) {
-        return json::object();
+        return "";
     }
-    return script.at("calls").value(request.call().device_id() + "/" + request.call().function_name(), json::object());
+    const auto key = request.call().device_id() + "/" + request.call().function_name();
+    return script.at("calls").value(key, json::object()).value("fault", "");
+}
+
+// How long the provider takes before it answers this request.
+std::chrono::milliseconds wait_before(const json &script, const adpp::Request &request) {
+    const std::string key = request.has_call() ? request.call().device_id() + "/" + request.call().function_name()
+                            : request.has_get_health() ? "health"
+                                                       : "";
+    return std::chrono::milliseconds(script.value("waits", json::object()).value(key, 0));
 }
 
 void answer(const json &script, const adpp::Request &request, adpp::Response &response) {
@@ -130,9 +141,8 @@ void answer(const json &script, const adpp::Request &request, adpp::Response &re
         }
     } else if (request.has_call()) {
         response.mutable_call();
-        json entry = call_entry(script, request);
-        entry.erase("delay_ms");
-        if (!give(entry, response.mutable_call())) {
+        const auto key = request.call().device_id() + "/" + request.call().function_name();
+        if (script.at("calls").contains(key) && !give(script.at("calls").at(key), response.mutable_call())) {
             response.clear_call();
         }
     } else if (request.has_get_health()) {
@@ -161,9 +171,8 @@ int main(int argc, char **argv) {
             log_request(args[3], request);
             std::ifstream file(args[1]);
             const json script = json::parse(file);
-            const json entry = call_entry(script, request);
-            std::this_thread::sleep_for(std::chrono::milliseconds(entry.value("delay_ms", 0)));
-            const std::string spoiled = entry.value("fault", "");
+            std::this_thread::sleep_for(wait_before(script, request));
+            const std::string spoiled = fault(script, request);
             if (spoiled == "exit") {
                 return 0;
             }

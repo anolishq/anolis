@@ -145,6 +145,17 @@ private:
     std::optional<std::string> stalled(std::chrono::milliseconds progress_timeout,
                                        std::chrono::milliseconds heartbeat_timeout) const;
     bool init_providers(std::chrono::steady_clock::time_point deadline, std::string &error);
+
+    /** @brief What the providers said of their health, by provider id. */
+    struct HealthRead {
+        std::map<std::string, provider::ProviderReport> reports;
+        std::map<std::string, std::string> unreadable;  // a provider with no report, and why (#995)
+    };
+    /** @brief Ask one provider, for up to its timeout, and put its answer in place of its last. */
+    static void ask_health(const std::string &provider_id, provider::ProviderSession &provider, HealthRead &read);
+    /** @brief Ask every provider in turn. For startup. */
+    HealthRead read_health() const;
+
     /**
      * @brief Dry-run every config-declared hook / safe-state call against the
      *        live registry, once providers have reported their capabilities.
@@ -162,7 +173,7 @@ private:
      * Keeps what each provider's health said of its missing devices for
      * check_automation_definition().
      */
-    std::vector<std::string> preflight_declared_calls();
+    std::vector<std::string> preflight_declared_calls(const HealthRead &read);
 
     /**
      * @brief Check that every `polling.min_rates` signal is one the runtime
@@ -177,13 +188,16 @@ private:
      * @param provider_id Check only this provider's entries; empty checks all.
      *        A restart names its own provider, since another that is down cannot
      *        report its devices missing.
+     * @param given The health to judge a device that is not registered by. Without
+     *        it the providers are asked, and only when there is such a device.
      */
-    std::vector<std::string> preflight_min_rates(const std::string &provider_id = "") const;
+    std::vector<std::string> preflight_min_rates(const std::string &provider_id = "",
+                                                 const HealthRead *given = nullptr) const;
 
     /**
      * @brief Give StateCache each provider's read-gap limit: three quarters of
      *        the shortest command watchdog timeout its devices report (#831).
-     *        At startup and after a provider restart.
+     *        At startup and after a provider restart, from `health_read_`.
      */
     void refresh_poll_gap_limits();
 
@@ -191,14 +205,11 @@ private:
      * @brief Devices a provider reports missing and the registry does not
      *        hold, with the provider's reason (anolishq/anolis#461).
      *
-     * Asks each available provider for its health once: a device it reports
-     * UNREACHABLE that is not registered is one it expected and could not
-     * bring up, such as bread's devices on an unpowered bus.
+     * A device reported UNREACHABLE that is not registered is one its provider
+     * expected and could not bring up, such as bread's devices on an unpowered
+     * bus. Says nothing of a provider in `read.unreadable`.
      */
-    control::AbsentDevices devices_reported_missing(std::map<std::string, std::string> *unreadable = nullptr) const;
-    // The same against one inventory and its sessions.
-    static control::AbsentDevices devices_reported_missing(const registry::Inventory &inventory,
-                                                           std::map<std::string, std::string> *unreadable);
+    control::AbsentDevices devices_reported_missing(const HealthRead &read) const;
 #if ANOLIS_ENABLE_AUTOMATION
     /**
      * @brief Log what check_automation_definition() finds and what it could
@@ -265,6 +276,9 @@ private:
     provider::ProviderTurns provider_turns_;
     std::shared_ptr<events::EventEmitter> event_emitter_;  // Shared with StateCache + HTTP
     std::unique_ptr<state::StateCache> state_cache_;
+    // What each provider said at its own last start (#1234). Written by startup,
+    // then by one restart at a time, and read by no other thread.
+    HealthRead health_read_;
     std::unique_ptr<control::CallRouter> call_router_;
     std::unique_ptr<control::SafeStateController> safe_state_controller_;
     // Each device's loss, the latch and its due re-asserts (#285, #1165); told

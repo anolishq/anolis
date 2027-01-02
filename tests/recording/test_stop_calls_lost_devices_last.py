@@ -28,7 +28,7 @@ from tests.recording.test_stop_runs_the_fault_hooks import (
 __all__ = ["start"]  # the fixture
 
 ACK_S = 1.0
-NO_ACK = {"delay_ms": int(ACK_S * 1000), "status": {"code": "CODE_UNAVAILABLE", "message": "no ack"}}
+NO_ACK = {"status": {"code": "CODE_UNAVAILABLE", "message": "no ack"}}
 ZERO = {"rig/pump0": RIG_PUMP, "rig/heater0": RIG_HEATER, "rig2/heater0": HEATER}
 # What a hook does to them besides, so that it needs calls of its own.
 OTHER = {
@@ -43,6 +43,14 @@ TURN_ON = {
     "function_id": 1,
     "args": {"rpm": {"type": "double", "double": 100.0}},
 }
+
+
+def takes(machine: Machine, handle: str, function: str, seconds: float) -> None:
+    """From now on that call is answered only after so long."""
+    provider, _, device = handle.partition("/")
+    script = machine.scripts[provider]
+    script.content.setdefault("waits", {})[f"{device}/{function}"] = int(seconds * 1000)
+    script.write()
 
 
 def lose(machine: Machine, handle: str) -> None:
@@ -61,6 +69,7 @@ def without_power(start: Start, boards: int, *, is_lost: bool = True, **more: An
     )
     for name in names:
         machine.spoil(name, str(ZERO[name]["function_name"]), NO_ACK)
+        takes(machine, name, str(ZERO[name]["function_name"]), ACK_S)
         if is_lost:
             lose(machine, name)
     return machine
@@ -133,7 +142,7 @@ def test_a_second_press_does_not_wait_for_other_clients(start: Start) -> None:
     """Their calls wait for the provider of the board that is being called."""
     machine = start({}, safe_state={"hooks": [RIG_PUMP, PUMP]})
     lose(machine, "rig/pump0")
-    machine.spoil("rig/heater0", "read_id", {"delay_ms": 500})
+    takes(machine, "rig/heater0", "read_id", 0.5)
     read = {"provider_id": "rig", "device_id": "heater0", "function_id": 3, "args": {}}
     clients = [Request(f"{machine.url}/v0/call", read) for _ in range(6)]
     machine.until("the first client's call", lambda: machine.received("rig") != [])
@@ -149,7 +158,7 @@ def test_a_hooks_value_does_not_stay_after_a_second_press_and_a_clear(start: Sta
     runs = call("rig2/pump0", "set_speed", {"rpm": 50.0})
     machine = start({"before_transition": hook(runs)}, safe_state={"hooks": [PUMP]})
     lose(machine, "rig2/pump0")
-    machine.spoil("rig2/pump0", "set_speed", {"delay_ms": 500})
+    takes(machine, "rig2/pump0", "set_speed", 0.5)
     first = machine.press()
     machine.until("the hook's call", lambda: 50.0 in machine.speeds())
     second = machine.press()
@@ -169,6 +178,7 @@ def test_a_device_left_to_its_reassert_is_named(start: Start) -> None:
     lose(machine, "rig/pump0")
     lose(machine, "rig2/pump0")
     machine.spoil("rig/pump0", "set_speed", NO_ACK)
+    takes(machine, "rig/pump0", "set_speed", ACK_S)
     machine.spoil("rig2/pump0", "set_speed", {"status": {"code": "CODE_INTERNAL", "message": "jammed"}})
     machine.press().done()
     machine.scripts["rig2"].restore_reads("pump0")
@@ -193,7 +203,8 @@ def test_boards_beside_the_stops_signal_do_not_make_it_stale(start: Start, monke
     machine = start({}, safe_state={"hooks": [*zeros, RIG_HEATER]}, stop_chain=chain("rig2", "rig/heater0"))
     for board in boards:
         lose(machine, f"rig2/{board}")
-        machine.spoil(f"rig2/{board}", "set_speed", {**NO_ACK, "delay_ms": 400})
+        machine.spoil(f"rig2/{board}", "set_speed", NO_ACK)
+        takes(machine, f"rig2/{board}", "set_speed", 0.4)
     in_force(machine)
     assert machine.received() == [f"{board}/set_speed" for board in boards]
     assert "Emergency stop unknown" not in machine.log()
