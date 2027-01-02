@@ -246,6 +246,18 @@ target_link_libraries(anolis_health PUBLIC
 )
 anolis_apply_warnings(anolis_health)
 
+# Authority: what can withdraw permission, who is asking, and the pure
+# functions that judge a call and a mode change (#1208). Links nothing, so it
+# builds without protobuf or vcpkg.
+add_library(anolis_authority STATIC
+    control/authority.cpp
+    control/runtime_mode.cpp
+)
+target_include_directories(anolis_authority PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+anolis_apply_warnings(anolis_authority)
+
 # Call router library
 add_library(anolis_control STATIC
     control/call_router.cpp
@@ -262,6 +274,7 @@ target_include_directories(anolis_control PUBLIC
 )
 
 target_link_libraries(anolis_control PUBLIC
+    anolis_authority
     anolis_proto
     anolis_provider
     anolis_registry

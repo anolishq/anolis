@@ -335,13 +335,16 @@ the changelog. The ones I know of:
 | When several things change during a wait, which true reason a caller is given | 10 |
 | The tree is refused from the moment an uncovered inventory is published | 10 |
 | Status no longer waits while a stop's commands go out | 10 |
-| #784, #739, #748 | after 10 and 11 |
 | Ages no longer follow clock steps or repeated deliveries, except as D8 says | 13 |
 
 Step 7 found no change to when `device_availability` comes up across a
 restart, which this table listed: the first poll after the new session is
 published already reported a device available before the restart's checks
 ended, and still does.
+
+Issues #784, #739 and #748, which this table and steps 10 and 11 listed for
+after steps 10 and 11, are done: #1209, #1211 and #1216 did them. So is #1077,
+which step 11 waited for: #1083 and #1084 did it.
 
 The time an exchange may take does not change: `ProviderHandle` still allows
 `timeout_ms` for the write and again for the read, until a PR of its own changes
@@ -363,8 +366,8 @@ Every step is at least one PR that leaves `main` working. No long-lived branch.
 | 7 | Machine snapshot; publish and withdraw | its plan equals today's for every safe-state test; calls waiting across a replacement | enables #844 |
 | 8 | One loss record per device, and re-asserts run by the host in place of the worker thread, after a model of both | the model; compared with today's classes over random sequences, across threads; a failing test first for AUTO requested, and committed, during a re-assert | #794 first |
 | 9 | Authority and transitions as values, behind today's `ModeManager`; the model takes the code's rules; exploration in CI | D5; mode tests unchanged | #772 |
-| 10 | One admission; the stop, hooks and latches use it | dispatch and stop tests; recordings | enables #988; then #784, #739 |
-| 11 | `StopStore`; a store that is not there is held | latch tests unchanged, with #1077's | #1077 first; then #748 |
+| 10 | One admission; the stop, hooks and latches use it | dispatch and stop tests; recordings | enables #988 |
+| 11 | `StopStore`; a store that is not there is held | latch tests unchanged, with #1077's | |
 | 12 | Polling threads move to the host; `EventSink` is given every read | suites; the longest gap between reads of a device; the event stream unchanged | #840 |
 | 13 | Steady ages | tests that step the clock, repeat deliveries and fail reads between them | #793, #796 |
 | 14 | `anolis_kernel` as its own library | built alone in CI, without vcpkg | |

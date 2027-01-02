@@ -19,13 +19,21 @@ namespace registry {
 
 namespace check {
 
-// Whether this build checks each kept answer against a fresh one
-// (ANOLIS_CHECK_INVENTORY).
+// Whether this build (ANOLIS_CHECK_INVENTORY) checks each kept answer against
+// a fresh one, and the authority unit's answers against the router's and the
+// mode manager's (#1208).
 bool enabled();
 
 // Counts a hit of this kind, compares the two descriptions, and on a
 // difference calls the difference handler.
 void compare(const char *kind, const std::string &kept, const std::string &fresh);
+
+// Counts a hit of this kind and compares nothing: a comparison skipped, so
+// how often that happens shows beside how often one was made (#1208).
+void count(const char *kind);
+
+// The hits counted so far of this kind, compared or not; for a test.
+long hits(const char *kind);
 
 // What a difference does. By default: log it, write a marker file under
 // $ANOLIS_CHECK_INVENTORY_DIR when set, and abort. A test replaces it to see

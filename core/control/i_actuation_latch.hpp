@@ -32,6 +32,7 @@ namespace control {
 struct StopMark {
     std::uint64_t stops = 0;  ///< Stops counted so far.
     bool latched = false;     ///< Whether the latch held.
+    bool operator==(const StopMark &) const = default;
 };
 
 class IActuationLatch {
