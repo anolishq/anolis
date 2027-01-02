@@ -527,3 +527,45 @@ answers() {
     phase_health >/dev/null
     ! _install_failed
 }
+
+# #1250: with http.enabled: false nothing can answer, and every install on such
+# a machine waited out the 30 s and failed.
+@test "1250: with the API off the health check is skipped at once, and the install does not fail" {
+    health_with '{"version":"0.21.0"}'
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    mkdir -p "${PREFIX}/config"
+    _runtime_curl() { echo asked >>"${BATS_TEST_TMPDIR}/asked"; return 7; }
+    sleep() { echo waited >>"${BATS_TEST_TMPDIR}/asked"; }
+    local off
+    for off in false False no off; do
+        printf 'http:\n  enabled: %s\n' "${off}" >"${PREFIX}/config/runtime.yaml"
+        phase_health >"${BATS_TEST_TMPDIR}/out"
+        plain=$(sed 's/\x1b\[[0-9;]*m//g' "${BATS_TEST_TMPDIR}/out")
+        [[ "${plain}" == *"⚠ health: not checked: the API is off"* ]]
+        [[ "${plain}" == *"runtime status, run registry, startup safe state and provider liveness"* ]]
+        [[ "${plain}" == *"http.enabled"*"systemctl status anolis-runtime"* ]]
+        [[ "${plain}" != *"Install curl"* ]]
+        [ ! -e "${BATS_TEST_TMPDIR}/asked" ]
+        if _install_failed; then return 1; fi
+    done
+    run phase_summary
+    summary=$(summary_text "${output}")
+    [[ "${summary}" == *"Anolis installed — health NOT checked (the API is off)"* ]]
+    [[ "${summary}" != *"Anolis installation complete"* && "${summary}" != *"did NOT succeed"* ]]
+    # A failed restart still fails it.
+    RUNTIME_RESTART_FAILED=1
+    phase_health >/dev/null
+    _install_failed
+}
+
+@test "1250: control: with the API on, or not mentioned, the health check asks" {
+    health_with '{"version":"0.21.0"}'
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    mkdir -p "${PREFIX}/config"
+    local config
+    for config in $'http:\n  enabled: true' $'http:\n  port: 8080' $'automation:\n  enabled: false' $'# http:\n#   enabled: false'; do
+        printf '%s\n' "${config}" >"${PREFIX}/config/runtime.yaml"
+        run phase_health
+        [[ "${output}" == *"health: runtime responding (v0.21.0)"* ]]
+    done
+}

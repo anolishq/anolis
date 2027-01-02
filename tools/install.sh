@@ -109,8 +109,10 @@ _ASCII_ALNUM=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 # The runtime's systemd main pid before phase_start restarted it, so a failed
 # restart can tell the runtime it left running from one started since.
 PRE_RESTART_PID=""
-# phase_health ran none of its checks: curl is not on this host (#536).
+# phase_health ran none of its checks, and why: curl is not on this host
+# (#536), or the API is off (#1250).
 HEALTH_NOT_CHECKED=0
+HEALTH_NOT_CHECKED_WHY=""
 # The startup safe state cannot be planned from the config on this machine's
 # devices (#616): the install fails, naming the first refused action.
 SAFE_STATE_UNPLANNABLE=0
@@ -194,7 +196,8 @@ Common:
                          (default: manual). Must be inert (automation off, no
                          mode-transition hooks); a non-inert variant is refused.
                          Activate automation from Operate after install.
-  --no-start             Install but don't start services
+  --no-start             Install but don't start services. Does not apply to
+                         --rollback, which always restarts the runtime
   --allow-unmet-host     Install even when a provider reports unmet host
                          requirements (e.g. before the host-prep reboot). The
                          provider then starts up not ready; once the host is
@@ -3406,10 +3409,18 @@ phase_health() {
     # status is the one signal left, and a weak one: the unit is Type=simple,
     # so a restart fails on a start job systemd cannot run (no such unit, for
     # one), never on a runtime that crashes after it starts.
-    if ! command -v curl >/dev/null 2>&1; then
-        log_warn "health: not checked: curl not found"
+    # With http.enabled: false nothing answers either (#1250).
+    local hint="Install curl (sudo apt install curl) for these checks to run."
+    if [[ "$(_yaml_bool "$(_http_value "${PREFIX}/config/runtime.yaml" enabled)")" == false ]]; then
+        HEALTH_NOT_CHECKED_WHY="the API is off"
+        hint="http.enabled is false in ${PREFIX}/config/runtime.yaml. Look yourself: sudo systemctl status anolis-runtime"
+    elif ! command -v curl >/dev/null 2>&1; then
+        HEALTH_NOT_CHECKED_WHY="curl not found"
+    fi
+    if [[ -n "${HEALTH_NOT_CHECKED_WHY}" ]]; then
+        log_warn "health: not checked: ${HEALTH_NOT_CHECKED_WHY}"
         log_info "  Not verified: runtime status, run registry, startup safe state and provider liveness."
-        log_info "  Install curl (sudo apt install curl) for these checks to run."
+        log_info "  ${hint}"
         HEALTH_NOT_CHECKED=1
         [[ ${RUNTIME_RESTART_FAILED} -eq 0 ]] || HEALTH_FAILED=1
         return
@@ -3483,7 +3494,7 @@ phase_summary() {
     if _install_failed; then
         echo " Anolis installed, but NOT ready — see the end of this summary"
     elif [[ ${HEALTH_NOT_CHECKED} -eq 1 ]]; then
-        echo " Anolis installed — health NOT checked (curl not found)"
+        echo " Anolis installed — health NOT checked (${HEALTH_NOT_CHECKED_WHY})"
     else
         echo " Anolis installation complete"
     fi
@@ -4083,6 +4094,11 @@ _keep_data_dir() {
 
 do_rollback() {
     log_info "Rolling back the install in ${PREFIX}..."
+    if [[ ${NO_START} -eq 1 ]]; then
+        # A flag for an install. A rollback always restarts, so it also checks.
+        log_warn "rollback: --no-start does not apply to --rollback, which restarts the runtime"
+        NO_START=0
+    fi
 
     [[ -f "${PREFIX}/.prev/anolis-runtime" ]] \
         || die "nothing to roll back: ${PREFIX}/.prev/anolis-runtime not found (no previous install was backed up)"
@@ -4168,15 +4184,20 @@ do_rollback() {
 
     # As for an install (#1250): the files are back, and nothing more is undone.
     if _install_failed; then
-        local why="the runtime does not answer"
+        local why
         if [[ ${SAFE_STATE_UNPLANNABLE} -eq 1 ]]; then
             why="safety.safe_state cannot run on this machine's devices (${SAFE_STATE_REFUSED})"
             log_info "Fix safety.safe_state in ${PREFIX}/config/runtime.yaml, then: sudo systemctl restart anolis-runtime"
+        else
+            why="the health check got no status from the runtime within ${HEALTH_TIMEOUT} s"
+            log_info "It may still be starting. Look again in a few minutes: sudo systemctl status anolis-runtime"
+            log_info "Another --rollback would restore the same version. If this one does not come up, install a version that works."
         fi
-        die "rollback: the previous version is in place, but it does not work: ${why}"
+        [[ ${with_state} -eq 1 ]] || die "rollback: only the binaries are the previous version's, and ${why}. projects/ and config/runtime.yaml are the newer install's, which may be the cause"
+        die "rollback: the previous version is in place, but ${why}"
     fi
     if [[ ${HEALTH_NOT_CHECKED} -eq 1 ]]; then
-        log_warn "rolled back — health NOT checked (curl not found)"
+        log_warn "rolled back — health NOT checked (${HEALTH_NOT_CHECKED_WHY})"
         return
     fi
     log_ok "rollback complete"
