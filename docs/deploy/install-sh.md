@@ -274,6 +274,12 @@ directory.
 A `runtime.yaml` with its `runtime` block on one line stops the rollback before
 it changes anything, because the installer cannot read `data_dir` from it.
 
+After the restart a rollback makes the same health check as an install. When the
+runtime does not answer, or its safe state cannot run on this machine's devices,
+it says that the previous version is in place but does not work, and exits 1. The
+files stay as the rollback left them. Without `curl` it ends with `health NOT
+checked` and exits 0, as an install does (#1250).
+
 If a rollback is stopped half way, run it again. An install refuses until then.
 
 The backup is taken on each install that changes a binary, the project, or

@@ -109,6 +109,11 @@ commit messages only.
   until then nothing warns that its watchdog can trip between two polls, and a device it
   lacks is reported as unknown, not as missing. Startup asks as before, and waits for
   every report in full.
+- `install.sh --rollback` fails when the version it put back does not work (#1250): when
+  the runtime does not answer, or its safe state cannot run on the machine's devices. It
+  ended with "rollback complete" and exit status 0. It now names the reason and exits 1,
+  as an install does. The files stay as the rollback left them. Without `curl` nothing
+  can be checked: it then ends with "health NOT checked", and still exits 0.
 
 ## [0.21.0] - 2026-12-30
 

@@ -4166,6 +4166,19 @@ do_rollback() {
         log_warn "systemd unit not found — binaries restored, restart the runtime manually"
     fi
 
+    # As for an install (#1250): the files are back, and nothing more is undone.
+    if _install_failed; then
+        local why="the runtime does not answer"
+        if [[ ${SAFE_STATE_UNPLANNABLE} -eq 1 ]]; then
+            why="safety.safe_state cannot run on this machine's devices (${SAFE_STATE_REFUSED})"
+            log_info "Fix safety.safe_state in ${PREFIX}/config/runtime.yaml, then: sudo systemctl restart anolis-runtime"
+        fi
+        die "rollback: the previous version is in place, but it does not work: ${why}"
+    fi
+    if [[ ${HEALTH_NOT_CHECKED} -eq 1 ]]; then
+        log_warn "rolled back — health NOT checked (curl not found)"
+        return
+    fi
     log_ok "rollback complete"
 }
 

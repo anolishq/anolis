@@ -960,3 +960,57 @@ _setup_install_cycle_with_unit() {
     grep -qxF "systemctl restart anolis-runtime.service" "${STUB_LOG}"
     [[ "${output}" == *"could not restore manifest.json"*"[stub] systemctl restart anolis-runtime.service"*"rollback complete"* ]]
 }
+
+# #1250: phase_health notes a runtime that does not answer and a safe state
+# that cannot run, an install then fails, and a rollback said "rollback
+# complete". Here phase_health is the real one, and STATUS is the body of
+# GET /v0/runtime/status, or empty when nothing answers.
+_rollback_to_status() {
+    _setup_install_cycle_with_unit
+    source <(sed -n '/^phase_health() {/,/^}/p' "${INSTALL_SH}")
+    _run_registry_available() { return 0; }
+    _check_provider_liveness() { :; }
+    sleep() { :; }
+    STATUS="$1"
+    _runtime_curl() { [[ -n "${STATUS}" ]] || return 7; printf '%s' "${STATUS}"; }
+    _install_version 0.1.43
+    _install_version 0.1.44
+    run do_rollback
+    plain=$(sed 's/\x1b\[[0-9;]*m//g' <<< "${output}")
+    echo "${plain}"
+    # The files are those of the previous version either way.
+    [ "$("${PREFIX}/bin/anolis-runtime")" = "anolis-runtime 0.1.43" ]
+    grep -q '"version": "0.1.43"' "${PREFIX}/manifest.json"
+    [ "$(grep -c '^systemctl restart' "${STUB_LOG}")" -eq 1 ]
+}
+
+@test "1250: a rollback to a runtime that does not answer fails, and says so last" {
+    _rollback_to_status ''
+    [ "${status}" -eq 1 ]
+    [[ "${plain}" != *"rollback complete"* ]]
+    [[ "$(tail -n 1 <<< "${plain}")" == *"the previous version is in place, but it does not work: the runtime does not answer"* ]]
+}
+
+@test "1250: a rollback to a safe state that cannot run fails, and names the first refused call last" {
+    _rollback_to_status '{"version":"0.2.0","startup_safe_state":{"on_startup":"safe_state","ran":true,"software_safe_state":"zero","safe_state_achieved":false,"failed_actions":[{"device_handle":"rig/pump0","function":"stop","success":false,"error":"unknown function","cause":"config"}],"skipped_actions":[]}}'
+    [ "${status}" -eq 1 ]
+    [[ "${plain}" != *"rollback complete"* ]]
+    [[ "${plain}" == *"Fix safety.safe_state in ${PREFIX}/config/runtime.yaml"* ]]
+    [[ "$(tail -n 1 <<< "${plain}")" == *"the previous version is in place, but it does not work: safety.safe_state cannot run on this machine's devices (rig/pump0 stop: unknown function)"* ]]
+}
+
+@test "1250: a rollback to a version that works ends as before, also with a board that is tripped" {
+    _rollback_to_status '{"version":"0.2.0","startup_safe_state":{"on_startup":"safe_state","ran":true,"software_safe_state":"zero","safe_state_achieved":false,"failed_actions":[{"device_handle":"rig/pump0","function":"stop","success":false,"error":"refused","cause":"run"}],"skipped_actions":[]}}'
+    [ "${status}" -eq 0 ]
+    [[ "$(tail -n 1 <<< "${plain}")" == *"rollback complete" ]]
+    [[ "${plain}" != *"does not work"* ]]
+}
+
+@test "1250: without curl a rollback does not say that it is complete, and does not fail" {
+    command() { [[ "$1 $2" != "-v curl" ]] || return 1; builtin command "$@"; }
+    _rollback_to_status ''
+    unset -f command
+    [ "${status}" -eq 0 ]
+    [[ "${plain}" != *"rollback complete"* ]]
+    [[ "$(tail -n 1 <<< "${plain}")" == *"rolled back — health NOT checked (curl not found)" ]]
+}
