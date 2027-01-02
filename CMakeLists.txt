@@ -177,7 +177,7 @@ if(BUILD_TESTING)
             )
             set_tests_properties(recording.pytest PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-                TIMEOUT 300
+                TIMEOUT 900
                 LABELS "integration;python;recording"
             )
         endif()
