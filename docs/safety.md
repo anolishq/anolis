@@ -699,9 +699,17 @@ How it works:
   through, a poll or a client's. Each of the three can take a `timeout_ms`. The calls are the
   safe state's, and where a hook adds something, the hook's and the safe state's again.
 - **After each press one of these devices has its turn before the next press**, also when
-  presses overlap. So each gets its calls, however fast somebody presses. A press then waits
-  for the presses before it, and for one device after each of them. So does a clear. Once no
-  press waits, a clear that does comes before the devices that are left.
+  presses overlap. So each gets its calls, however fast somebody presses. Once all of them
+  have failed to answer, that stops: they get their next turn when no press waits any more. A
+  press waits for the presses before it, and for one device after each of them. So does a
+  clear. Once no press waits, a clear that does comes before the devices that are left. Of ten
+  presses 0.05 s apart, with two such devices, the last took:
+
+  | The two devices | The last press |
+  | --- | --- |
+  | do not answer, and fail after 1 s | 2.6 s |
+  | answer, with three calls of 0.3 s each | 8.7 s |
+
 - **The outcome is in the status, not in the reply.** The reply names these devices in
   `called_later`, and their calls in `actions` and `failed_actions` as not called yet.
   `safe_state_achieved` is `false` if the safe state has one of them, also when its calls

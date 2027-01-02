@@ -310,8 +310,9 @@ struct StartupSafeStateReport {
  *   worker calls them one by one (`late_turn_`), and the next turn waits for that. It
  *   begins with one only when nobody has a turn or waits for one, and no clear waits.
  *   After a trigger one goes before the next trigger in any case: when one always
- *   waits, none would have its calls otherwise. A trigger() empties the list as its
- *   turn begins: it sees to every device itself.
+ *   waits, none would have its calls otherwise. Not so once all were given up: those
+ *   wait until no trigger does. A trigger() empties the list as its turn begins: it
+ *   sees to every device itself.
  * - Such a turn ends when the device has had all its calls, or has not answered one.
  *   Whoever comes meanwhile waits. Only a shutdown cuts it short, and for an observed
  *   stop's calls the emergency stop, when it comes in force and cuts the device off.

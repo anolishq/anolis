@@ -1355,6 +1355,11 @@ void SafeStateController::end_turn(bool press, std::vector<Late> late) {
             };
             std::stable_sort(late_.begin(), late_.end(),
                              [&](const Late &a, const Late &b) { return place(a) < place(b); });
+            if (presses_ > 0 && std::get<0>(place(late_.front()))) {
+                // None is left that may answer. Not again for each press: each would wait a timeout for it.
+                late_turn_ = false;
+                late_.clear();
+            }
             if (worker_state_ != Worker::Runs) {
                 drop_late("the runtime shuts down");
             }

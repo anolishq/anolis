@@ -47,7 +47,7 @@ commit messages only.
   - **A second press and a clear wait until the device being called has had all its calls.** The
     press calls no other device before that, also none with power: behind nine calls of 0.4 s
     a pump went off after 3.5 s instead of at once. Devices that answer slowly can make it
-    much longer.
+    much longer, and so can several presses in quick succession.
   - Do not press until `safe_state_achieved` is `true`: with such a device in the safe state it
     is not, until the device is back or the emergency stop is released. Look at
     `estop.background_calls`.
