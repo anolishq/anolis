@@ -170,11 +170,20 @@ commit messages only.
   now names the reason, says when only the binaries went back, and exits 1, as an install
   does. The files stay as the rollback left them. A startup safe state that could not be
   read is still only a warning, and without `curl` the rollback ends with "health NOT
-  checked"; both exit 0. `--no-start` never kept a rollback from restarting the runtime,
-  but it did keep it from checking. It now says that the flag does not apply, and checks.
+  checked"; both exit 0, unless the runtime crashes after the restart, as below.
+  `--no-start` never kept a rollback from restarting the runtime, but it did keep it from
+  checking. It now says that the flag does not apply, and checks.
 - An install or a rollback on a machine with `http.enabled: false` no longer waits 30 s and
   fails because nothing answers (#1250). It says that the health was not checked because
-  the API is off, and exits 0 unless the restart itself failed.
+  the API is off, and exits 0 unless the restart itself failed or the runtime crashes
+  after it, as below.
+- An install or a rollback that cannot ask the runtime over HTTP, without `curl` or with
+  `http.enabled: false`, fails when the runtime crashes after the restart (#1254). It
+  exited 0. It now watches the runtime's process for 15 s, so it takes that much longer.
+  When the process lasts, it ends as before, with "health NOT checked" and exit status 0.
+  Providers start one after another: one that does not answer ends the runtime after the
+  start of all before it, its `hello_timeout_ms` and up to 3 s to stop it. With slow ones
+  before it that can still come after the 15 s.
 
 ## [0.21.0] - 2026-12-30
 

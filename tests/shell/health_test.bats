@@ -16,6 +16,8 @@ setup() {
     source "${INSTALL_SH}"
     set +u
     STATUS_URL="http://localhost:8080/v0/runtime/status"
+    # Never the host's. Like one that gives no answer, unless a test says more.
+    systemctl() { :; }
 }
 
 # The canned body for the next _runtime_curl call.
@@ -272,7 +274,7 @@ health_without_curl() {
     mkdir -p "${PREFIX}/.prev" && : > "${PREFIX}/.prev/anolis-runtime"  # an upgrade
     systemctl() { return 1; }
     phase_start >/dev/null
-    unset -f systemctl
+    systemctl() { :; }
     PATH="${NO_CURL_PATH}" phase_health >/dev/null
     [ "${HEALTH_FAILED}" -eq 1 ]
     _install_failed
@@ -297,7 +299,7 @@ health_without_curl() {
     mkdir -p "${PREFIX}/.prev" && : > "${PREFIX}/.prev/anolis-runtime"
     systemctl() { return 1; }
     phase_start >/dev/null
-    unset -f systemctl
+    systemctl() { :; }
     [ "${RUNTIME_RESTART_FAILED}" -eq 1 ]
     phase_health >/dev/null
     _install_failed
@@ -568,4 +570,163 @@ answers() {
         run phase_health
         [[ "${output}" == *"health: runtime responding (v0.21.0)"* ]]
     done
+}
+
+# #1254: without curl, or with the API off, a runtime that crashed after the
+# restart passed. systemctl is a stub for a unit with Restart=on-failure and
+# RestartSec=5, on a clock that only sleep moves. The runtime ends DIES_AT
+# seconds after each start, or never when that is empty. With STAYS_DOWN it is
+# not started again, as after an exit with status 0.
+_unit() {
+    DIES_AT="$1" STAYS_DOWN="${2:-}"
+    CLOCK="${BATS_TEST_TMPDIR}/clock"
+    STARTED="${BATS_TEST_TMPDIR}/started"
+    echo 0 >"${CLOCK}"
+    sleep() { echo $(($(cat "${CLOCK}") + $1)) >"${CLOCK}"; }
+    systemctl() {
+        case "$*" in
+            "restart anolis-runtime") cat "${CLOCK}" >"${STARTED}" ;;
+            "show -p MainPID --value anolis-runtime")
+                # Before the install restarts it: the unit as it was.
+                [[ -e "${STARTED}" ]] || { echo "${PID_BEFORE:-100}"; return; }
+                local up=$(($(cat "${CLOCK}") - $(cat "${STARTED}")))
+                if [[ -z "${DIES_AT}" ]]; then
+                    echo 200
+                elif [[ -n "${STAYS_DOWN}" ]]; then
+                    if [[ ${up} -lt ${DIES_AT} ]]; then echo 200; else echo 0; fi
+                elif [[ $((up % (DIES_AT + 5))) -lt ${DIES_AT} ]]; then
+                    echo $((200 + up / (DIES_AT + 5)))
+                else
+                    echo 0
+                fi
+                ;;
+            *) echo "unexpected: systemctl $*" >&2; return 1 ;;
+        esac
+    }
+}
+
+# An install from the restart on, for a runtime that HTTP cannot ask: $1 is
+# no-curl or api-off. Sets plain and, as main() decides it, failed.
+_install_without_http() {
+    health_with ''
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    mkdir -p "${PREFIX}/config"
+    _runtime_curl() { echo "asked over HTTP"; return 7; }
+    HEALTH_NOT_CHECKED_WHY=""
+    if [[ "$1" == api-off ]]; then
+        printf 'http:\n  enabled: false\n' >"${PREFIX}/config/runtime.yaml"
+    else
+        : >"${PREFIX}/config/runtime.yaml"
+        command() { [[ "$1 $2" != "-v curl" ]] || return 1; builtin command "$@"; }
+    fi
+    { phase_start; phase_health; phase_summary; } >"${BATS_TEST_TMPDIR}/out"
+    failed=0
+    _install_failed && failed=1
+    unset -f command
+    plain=$(sed 's/\x1b\[[0-9;]*m//g' "${BATS_TEST_TMPDIR}/out")
+    echo "$1: ${plain}"
+    [[ "${plain}" != *"asked over HTTP"* ]]
+}
+
+@test "1254: a runtime that crashes after the restart fails the install, also when HTTP cannot be asked" {
+    local how at
+    for how in no-curl api-off; do
+        # After 2, systemd has started it again by the second look.
+        for at in 0 1 2 4 7 14; do
+            echo "${how}, dies ${at} s after each start"
+            rm -f "${BATS_TEST_TMPDIR}/started"
+            _unit "${at}"
+            _install_without_http "${how}"
+            [ "${failed}" -eq 1 ]
+            [[ "${plain}" == *"health: the runtime stopped within 15 s of its restart"* ]]
+            [[ "${plain}" == *"journalctl -u anolis-runtime"* ]]
+            [[ "${plain}" == *"Anolis installed, but NOT ready"* ]]
+            [[ "$(tail -n 1 <<< "$(summary_text "${plain}")")" == *"Runtime did not come up — the install did NOT succeed."* ]]
+            [ "$(cat "${CLOCK}")" -le 15 ]
+        done
+    done
+}
+
+@test "1254: so does one that ends and is not started again" {
+    _unit 2 stays-down
+    _install_without_http api-off
+    [ "${failed}" -eq 1 ]
+}
+
+@test "1254: a runtime that keeps running passes after 15 s, and the install says what it saw" {
+    local how
+    for how in no-curl api-off; do
+        rm -f "${BATS_TEST_TMPDIR}/started"
+        _unit ''
+        _install_without_http "${how}"
+        [ "${failed}" -eq 0 ]
+        [[ "${plain}" == *"health: the runtime still runs 15 s after its restart"* ]]
+        [[ "${plain}" == *"Anolis installed — health NOT checked"* ]]
+        [ "$(cat "${CLOCK}")" -eq 15 ]
+    done
+    # One that ends after that is not seen: the docs say so.
+    rm -f "${BATS_TEST_TMPDIR}/started"
+    _unit 16
+    _install_without_http api-off
+    [ "${failed}" -eq 0 ]
+}
+
+@test "1254: control: when HTTP answers, systemd is neither asked nor waited for" {
+    health_with '{"version":"0.21.0"}'
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    local does
+    for does in systemctl sleep; do
+        eval "${does}() { echo \"${does} \$*\" >>\"${BATS_TEST_TMPDIR}/asked\"; }"
+    done
+    run phase_health
+    [[ "${output}" == *"health: runtime responding (v0.21.0)"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/asked" ]
+}
+
+@test "1254: what the unit did before the install does not count" {
+    local before
+    # It was stopped, or between two crashes, or ran as another process.
+    for before in 0 4242; do
+        rm -f "${BATS_TEST_TMPDIR}/started"
+        PID_BEFORE="${before}"
+        _unit ''
+        _install_without_http api-off
+        [ "${failed}" -eq 0 ]
+    done
+}
+
+@test "1254: with --no-start the unit is neither asked nor waited for" {
+    _unit 0
+    health_with ''
+    NO_START=1
+    systemctl() { echo "systemctl $*" >>"${BATS_TEST_TMPDIR}/asked"; }
+    phase_start >/dev/null
+    phase_health >/dev/null
+    if _install_failed; then return 1; fi
+    [ ! -e "${BATS_TEST_TMPDIR}/asked" ]
+    [ "$(cat "${CLOCK}")" -eq 0 ]
+}
+
+@test "1254: a systemctl that does not answer is no crash, and is not waited for" {
+    _unit ''
+    systemctl() { [[ "$1" != show ]]; }
+    _install_without_http api-off
+    [ "${failed}" -eq 0 ]
+    [[ "${plain}" != *"still runs"* && "${plain}" != *"stopped within"* ]]
+    [ "$(cat "${CLOCK}")" -eq 0 ]
+    # Nor when it stops answering while it is watched.
+    _unit ''
+    systemctl() { case "$1" in show) if [[ "$(cat "${CLOCK}")" -eq 0 ]]; then echo 200; fi ;; esac; }
+    _install_without_http api-off
+    [ "${failed}" -eq 0 ]
+    [[ "${plain}" != *"still runs"* && "${plain}" != *"stopped within"* ]]
+}
+
+@test "1254: after a restart that failed the unit is not watched" {
+    _unit ''
+    systemctl() { [[ "$1" == show ]] && echo 100; }
+    _install_without_http api-off
+    [ "${failed}" -eq 1 ]
+    [[ "${plain}" != *"still runs"* ]]
+    [ "$(cat "${CLOCK}")" -eq 0 ]
 }

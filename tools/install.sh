@@ -28,6 +28,11 @@ readonly HEALTH_INTERVAL=2
 # accepts a connection and never answers cannot hang the install (#745).
 readonly RUNTIME_CURL_CONNECT_TIMEOUT=2
 readonly RUNTIME_CURL_MAX_TIME=5
+# Seconds to watch a runtime that cannot be asked over HTTP (#1254). Providers
+# start one after another. One that does not answer ends the runtime after the
+# start of all before it, its own hello_timeout_ms (5 s unless set) and up to
+# 3 s to stop it. So 15 s leave 7 s for the ones before.
+readonly RUNTIME_WATCH_TIME=15
 readonly ANOLIS_USER="anolis"
 readonly SYSTEMD_DIR="/etc/systemd/system"
 # Telemetry-export secrets live here — OUTSIDE ${PREFIX}, so phase_directories'
@@ -105,6 +110,8 @@ PREFIX_EXPLICIT=0
 # inert default `manual`. install.sh only ever installs an inert variant.
 RUNTIME_VARIANT=""
 HEALTH_FAILED=0
+# What phase_health saw, when that is not a runtime that gave no status (#1254).
+HEALTH_FAILED_WHY=""
 RUNTIME_CONFIG_NEW=0     # 1 when phase_config_runtime installed runtime.yaml from the project
 # `systemctl restart anolis-runtime` failed in phase_start.
 RUNTIME_RESTART_FAILED=0
@@ -3594,6 +3601,31 @@ _install_failed() {
     [[ ${HEALTH_FAILED} -eq 1 || ${RUNTIME_RESTART_FAILED} -eq 1 || ${SAFE_STATE_UNPLANNABLE} -eq 1 ]]
 }
 
+# After a restart, for a runtime that cannot be asked over HTTP: fail when its
+# process does not last RUNTIME_WATCH_TIME seconds (#1254). The unit's main pid
+# is enough for that. It is 0 while the runtime is down, and another one once
+# systemd has started it again. Whether it is ready the pid does not say, so a
+# slow start passes. NRestarts can still count crashes from before the restart.
+_watch_runtime_process() {
+    local pid now
+    pid=$(_runtime_main_pid)
+    [[ "${pid}" =~ ^[0-9]+$ ]] || return 0
+    now="${pid}"
+    if [[ "${pid}" != 0 ]]; then
+        sleep "${RUNTIME_WATCH_TIME}"
+        now=$(_runtime_main_pid)
+        [[ "${now}" =~ ^[0-9]+$ ]] || return 0
+    fi
+    if [[ "${pid}" != 0 && "${now}" == "${pid}" ]]; then
+        log_info "health: the runtime still runs ${RUNTIME_WATCH_TIME} s after its restart (pid ${pid}); whether it is ready is not known"
+        return 0
+    fi
+    HEALTH_FAILED=1
+    HEALTH_FAILED_WHY="the runtime stopped within ${RUNTIME_WATCH_TIME} s of its restart"
+    log_warn "health: ${HEALTH_FAILED_WHY}"
+    log_info "  sudo journalctl -u anolis-runtime --no-pager -n 20"
+}
+
 phase_health() {
     if [[ ${NO_START} -eq 1 ]]; then
         log_skip "health: skipped (services not started)"
@@ -3604,9 +3636,9 @@ phase_health() {
     # check below is a curl call. Without it each poll fails as if the runtime
     # were down: the install would wait out the timeout and fail a runtime
     # that is up (#536). Say what was not checked, at once. The restart's exit
-    # status is the one signal left, and a weak one: the unit is Type=simple,
-    # so a restart fails on a start job systemd cannot run (no such unit, for
-    # one), never on a runtime that crashes after it starts.
+    # status is a weak signal: the unit is Type=simple, so a restart fails on a
+    # start job systemd cannot run (no such unit, for one), never on a runtime
+    # that crashes after it starts. For that one its process is watched.
     # With http.enabled: false nothing answers either (#1250).
     local hint="Install curl (sudo apt install curl) for these checks to run."
     if [[ "$(_yaml_bool "$(_http_value "${PREFIX}/config/runtime.yaml" enabled)")" == false ]]; then
@@ -3620,7 +3652,11 @@ phase_health() {
         log_info "  Not verified: runtime status, run registry, startup safe state and provider liveness."
         log_info "  ${hint}"
         HEALTH_NOT_CHECKED=1
-        [[ ${RUNTIME_RESTART_FAILED} -eq 0 ]] || HEALTH_FAILED=1
+        if [[ ${RUNTIME_RESTART_FAILED} -eq 0 ]]; then
+            _watch_runtime_process
+        else
+            HEALTH_FAILED=1
+        fi
         return
     fi
 
@@ -4388,8 +4424,8 @@ do_rollback() {
             why="safety.safe_state cannot run on this machine's devices (${SAFE_STATE_REFUSED})"
             log_info "Fix safety.safe_state in ${PREFIX}/config/runtime.yaml, then: sudo systemctl restart anolis-runtime"
         else
-            why="the health check got no status from the runtime within ${HEALTH_TIMEOUT} s"
-            log_info "It may still be starting. Look again in a few minutes: sudo systemctl status anolis-runtime"
+            why="${HEALTH_FAILED_WHY:-the health check got no status from the runtime within ${HEALTH_TIMEOUT} s}"
+            [[ -n "${HEALTH_FAILED_WHY}" ]] || log_info "It may still be starting. Look again in a few minutes: sudo systemctl status anolis-runtime"
             log_info "Another --rollback would restore the same version. If this one does not come up, install a version that works."
         fi
         [[ ${with_state} -eq 1 ]] || die "rollback: only the binaries are the previous version's, and ${why}. projects/ and config/runtime.yaml are the newer install's, which may be the cause"
