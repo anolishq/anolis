@@ -37,8 +37,9 @@ struct ModeReading {
     bool fault_pending = false;               // a FAULT request between its request and its commit (#763)
     bool leave_auto_after_callbacks = false;  // a transition out of AUTO committed, its after-callbacks running (#776)
     std::uint64_t fault_requests = 0;         // FAULT requests so far, a no-op one in FAULT included (#774)
-    // Goes up each time the mode or one of the three above changes. Two readings
-    // with the same count saw the same mode manager in between.
+    // Goes up at least once whenever the mode or one of the three above
+    // changes, and at times when neither does. Two readings with the same
+    // count saw the same mode manager in between.
     std::uint64_t changes = 0;
     bool operator==(const ModeReading &) const = default;
 };

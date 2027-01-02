@@ -114,8 +114,8 @@ TransitionVerdict refuse(std::string error) {
 }
 
 std::string invalid(RuntimeMode from, RuntimeMode to) {
-    return std::string("Invalid mode transition: ") + automation::mode_to_string(from) + " -> " +
-           automation::mode_to_string(to);
+    return std::format("Invalid mode transition: {} -> {}", automation::mode_to_string(from),
+                       automation::mode_to_string(to));
 }
 
 constexpr const char *kFaultInProgress = "Refused: a transition to FAULT is in progress";
