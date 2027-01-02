@@ -679,8 +679,9 @@ How it works:
   follow**, whether or not it answers them. So a hook's value does not stay on any of its
   outputs.
 - **A device that is being called gets all its calls**, unless it is given up or the runtime
-  shuts down. A press, a clear and the calls of an observed stop wait for that, and for no
-  other device. Each call can take a `timeout_ms`, and after each one request of another
+  shuts down, or the emergency stop comes in force and the calls are an observed stop's to a
+  device in `safety.stop_chain.devices`. A press, a clear and the calls of an observed stop
+  wait for that, and for no other device. Each call can take a `timeout_ms`, and after each one request of another
   client can come, with its own time. With a `timeout_ms` of 1500 the wait was:
 
   | The device being called | Press or clear |
@@ -694,10 +695,10 @@ How it works:
   state's again, if each is answered just in time.
 - **The outcome is in the status, not in the reply.** The reply names these devices in
   `called_later`, and their calls in `actions` and `failed_actions` as not called yet.
-  `safe_state_achieved` is `false` if the safe state has one of them,
-  also when its calls work a moment later, and says nothing of one that only a hook names. So **a press while the emergency stop is in force
-  no longer answers `safe_state_achieved: true`** on a machine whose safe state has a
-  device in `safety.stop_chain.devices`. `estop.background_calls` in
+  `safe_state_achieved` is `false` if the safe state has one of them, also when its calls
+  work a moment later, and says nothing of one that only a hook names. So **a press while the
+  emergency stop is in force no longer answers `safe_state_achieved: true`** on a machine
+  whose safe state has a device in `safety.stop_chain.devices`. `estop.background_calls` in
   `GET /v0/runtime/status` says how far they are and which calls failed or were not made.
 - **These calls give way to the polls.** They go ahead of the other requests that wait, but
   let one of those through after a call and the reading that follows it, and between two

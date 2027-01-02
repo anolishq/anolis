@@ -308,12 +308,14 @@ struct StartupSafeStateReport {
  * - Both set aside the devices that may not answer, and do not call them (#1221).
  *   end_turn() leaves these in `late_`, under the lock that ends the turn. The
  *   worker calls them one by one, each in a turn of its own. It takes that turn only
- *   when nobody else has one or waits for one, and no clear waits. A
- *   trigger() empties the list as its turn begins: it sees to every device itself.
+ *   when nobody else has one or waits for one, and no clear waits. A trigger() empties
+ *   the list as its turn begins: it sees to every device itself.
  * - Such a turn ends when the device has had all its calls, or has not answered one.
- *   Nobody cuts it short but a shutdown. Once a hook's call may have reached the device,
- *   all of the plan's calls for it follow, whether or not it answers them: the hook's
- *   value may be on any of its outputs. Only the destructor does not wait for them.
+ *   Whoever comes meanwhile waits. Only a shutdown cuts it short, and for an observed
+ *   stop's calls the emergency stop, when it comes in force and cuts the device off.
+ *   Once a hook's call may have reached the device, all of the plan's calls for it
+ *   follow, whether or not it answers them: the hook's value may be on any of its
+ *   outputs. Only the destructor does not wait for them.
  * - clear() waits until every turn taken has ended, then decides and releases the
  *   latch under the same lock, so no stop comes between. What is left in `late_` goes
  *   with the latch. So a clear waits for one of those devices at most, and nothing of
