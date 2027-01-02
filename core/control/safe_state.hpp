@@ -307,9 +307,11 @@ struct StartupSafeStateReport {
  *   the rest, before its next call.
  * - Both set aside the devices that may not answer, and do not call them (#1221).
  *   end_turn() leaves these in `late_`, under the lock that ends the turn. The
- *   worker calls them one by one, each in a turn of its own. It takes that turn only
- *   when nobody else has one or waits for one, and no clear waits. A trigger() empties
- *   the list as its turn begins: it sees to every device itself.
+ *   worker calls them one by one (`late_turn_`), and the next turn waits for that. It
+ *   begins with one only when nobody has a turn or waits for one, and no clear waits.
+ *   After a trigger one goes before the next trigger in any case: when one always
+ *   waits, none would have its calls otherwise. A trigger() empties the list as its
+ *   turn begins: it sees to every device itself.
  * - Such a turn ends when the device has had all its calls, or has not answered one.
  *   Whoever comes meanwhile waits. Only a shutdown cuts it short, and for an observed
  *   stop's calls the emergency stop, when it comes in force and cuts the device off.
@@ -318,8 +320,9 @@ struct StartupSafeStateReport {
  *   outputs. Only the destructor does not wait for them.
  * - clear() waits until every turn taken has ended, then decides and releases the
  *   latch under the same lock, so no stop comes between. What is left in `late_` goes
- *   with the latch. So a clear waits for one of those devices at most, and nothing of
- *   a stop is sent after it. One that is refused drops nothing.
+ *   with the latch, and nothing of a stop is sent after it. So of the devices set aside
+ *   a clear waits for the one being called, and for one between two triggers that it
+ *   has to wait for. One that is refused drops nothing.
  * - reassert_for() and drive_safe_state() take neither, but for the report.
  *
  * Lock order: `mutex_` before the LatchWriter's two, the stop chain's (in the
@@ -648,6 +651,8 @@ private:
     void list(std::vector<CallOutcome> calls);
     // Takes what the report says of the device out of it: it has had its calls since. Needs mutex_.
     void forget(const std::string &device);
+    // What the report says once the calls at hand have ended: more may wait. Needs mutex_.
+    BackgroundCalls::State state_by_now() const;
     // None of the devices in the list gets calls. Needs mutex_.
     void drop_late(const std::string &why);
     // How far the calls got since the latch engaged. A press with a plan gets to All.
@@ -685,6 +690,7 @@ private:
     std::condition_variable turn_ended_;  // with mutex_, also for the worker's changes
     std::uint64_t turns_taken_ = 0;       // one for each trigger() and job; guarded by mutex_
     std::uint64_t turns_ended_ = 0;       // also the number of the turn now; guarded by mutex_
+    bool late_turn_ = false;              // the worker calls one of `late_` before the next turn; guarded by mutex_
     int presses_ = 0;                     // the trigger()s not yet done; guarded by mutex_
     std::deque<Job> jobs_;                // not yet begun; guarded by mutex_
     std::deque<Late> late_;               // not yet begun; guarded by mutex_
@@ -696,12 +702,13 @@ private:
     // its status may be the one that makes that device due. Guarded by mutex_.
     std::optional<automation::RuntimeMode> hold_during_late_;
     bool late_incomplete_ = false;  // calls of the same stop were dropped; guarded by mutex_
-    // The devices set aside that have had a turn since the latch engaged: whether they were given up in
-    // the last one, and its number. Guarded by mutex_.
+    // The devices set aside that have had a turn since the latch engaged, and were not left out of it:
+    // whether they were given up in the last one, and its number. Guarded by mutex_.
     struct Tried {
         bool given_up = false;
-        std::uint64_t turn_no = 0;
+        std::uint64_t late_turn = 0;
     };
+    std::uint64_t late_turns_ = 0;  // those ended, over all stops; guarded by mutex_
     std::map<std::string, Tried> tried_;
     std::set<std::string> went_out_;     // see Run, since the latch engaged; guarded by mutex_
     int clears_waiting_ = 0;             // for the turns to end; guarded by mutex_

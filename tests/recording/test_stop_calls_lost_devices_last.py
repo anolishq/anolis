@@ -179,6 +179,22 @@ def test_pressing_again_and_again_turns_every_device_off(start: Start) -> None:
         press.done()
 
 
+def test_presses_that_overlap_turn_a_lost_device_off(start: Start) -> None:
+    """The healthy pump takes longer than the time between two presses, so one always waits."""
+    machine = start({}, safe_state={"hooks": [RIG_PUMP, PUMP]})
+    lose(machine, "rig/pump0")
+    takes(machine, "rig2/pump0", "set_speed", 0.4)
+    presses = []
+    for _ in range(8):
+        presses.append(machine.press())
+        time.sleep(0.2)
+    assert any(press.is_alive() for press in presses), "control: they overlap"
+    assert machine.received("rig")[:1] == ["pump0/set_speed"], "it waited for the last press"
+    for press in presses:
+        press.done()
+    assert len(machine.received()) == 8
+
+
 def test_a_second_press_does_not_wait_for_other_clients(start: Start) -> None:
     """Their calls wait for the provider of the board that is being called."""
     machine = start({}, safe_state={"hooks": [RIG_PUMP, PUMP]})

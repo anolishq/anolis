@@ -38,19 +38,21 @@ commit messages only.
   - Whether the calls worked is in `estop.background_calls` of `GET /v0/runtime/status`, not in
     the reply. A device that came back before its turn is there in `left_to_reassert`, also
     new: its return has sent it the safe state.
-  - **An output on a lost device can go off later than before.** The devices get their calls
-    one after the other, with a pause after each as long as its calls took. Behind three
-    boards that answer after 1 s a pump went off after 6 s instead of 3 s.
-  - **It does not go off at all when a clear or a shutdown comes before its turn.** Both cancel
-    the calls not yet made.
-  - A device is given up at its first call that is not answered. Until now all of a hook's
-    calls were tried.
-  - A second press and a clear wait for all calls to the one device being called. With a
-    `timeout_ms` of 1500 that was 1.5 s for a board that does not answer, and 6.0 s for one
-    that stopped answering at the hook's call, with three safe-state calls after it. The
-    latter took 1.5 s before.
-  - Do not press until `safe_state_achieved` is `true`: with such a device in the safe state
-    it never is. Look at `estop.background_calls`.
+  - **An output on a lost device can go off later than before**, as the devices get their calls
+    one after the other: behind three boards that answer after 1 s after 6 s instead of 3 s.
+  - **It does not go off at all when a clear or a shutdown comes before its turn.**
+  - A device is given up at its first call that is not answered, so its other outputs can stay
+    on. Until now all of a hook's calls were tried. While somebody goes on pressing, it may
+    get no further try, also when it works again.
+  - **A second press and a clear wait until the device being called has had all its calls.** The
+    press calls no other device before that, also none with power: behind nine calls of 0.4 s
+    a pump went off after 3.5 s instead of at once. Devices that answer slowly can make it
+    much longer.
+  - Do not press until `safe_state_achieved` is `true`: with such a device in the safe state it
+    is not, until the device is back or the emergency stop is released. Look at
+    `estop.background_calls`.
+  - Slow calls on the provider that reads the emergency stop's signal can make its status
+    `unknown`, also after a press alone.
   - A client that validates replies against an older copy of the OpenAPI file refuses one with
     `called_later`, and a status with `left_to_reassert`.
 

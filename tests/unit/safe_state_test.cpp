@@ -3193,7 +3193,7 @@ TEST_F(SetAsideTest, AHooksValueDoesNotStayWhenTheStopComesInForce) {
     EXPECT_EQ(calls(), (Calls{motor_call, temp_call, relay_call, relay_hook, relay_call}));
 }
 
-TEST_F(SetAsideTest, OnlyTheLastOfSeveralPressesLeavesCalls) {
+TEST_F(SetAsideTest, ADeviceSetAsideGetsItsCallsBetweenTwoPresses) {
     lost = {"sim0/relay0"};
     stops_at = motor_call;
     auto first = press_that_waits();
@@ -3203,7 +3203,191 @@ TEST_F(SetAsideTest, OnlyTheLastOfSeveralPressesLeavesCalls) {
     first.get();
     second.get();
     ends_as(State::Done);
-    EXPECT_EQ(calls(), (Calls{motor_call, temp_call, motor_call, temp_call, relay_call}));
+    EXPECT_EQ(calls(), (Calls{motor_call, temp_call, relay_call, motor_call, temp_call, relay_call}));
+}
+
+// Presses that overlap: one waits whenever another is done. One device goes between two of them, each
+// time the next.
+TEST_F(SetAsideTest, PressesThatOverlapLetEachDeviceHaveItsTurn) {
+    lost = {"sim0/relay0", "sim0/temp0"};
+    stops_at = motor_call;
+    auto first = press_that_waits();
+    await(motor_call);
+    auto second = press_that_waits();
+    auto third = press_that_waits();
+    go_on();
+    first.get();
+    second.get();
+    third.get();
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{motor_call, relay_call, motor_call, temp_call, motor_call, relay_call, temp_call}));
+}
+
+// Or the next comes just after the reply, before the worker has looked.
+TEST_F(SetAsideTest, PressesRightAfterEachOtherLetEachDeviceHaveItsTurn) {
+    lost = {"sim0/relay0", "sim0/temp0"};
+    for (int press = 0; press < 3; ++press) {
+        controller->trigger("test");
+    }
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{motor_call, relay_call, motor_call, temp_call, motor_call, relay_call, temp_call}));
+}
+
+// The device's turn is due, and the worker ends before it has looked. The press would wait for ever.
+TEST_F(SetAsideTest, AShutdownAtAnyMomentBetweenPressesHoldsNoneUp) {
+    lost = {"sim0/relay0", "sim0/temp0"};
+    for (unsigned round = 0; round < 500; ++round) {
+        start();
+        auto presses = std::async(std::launch::async, [this] {
+            for (int press = 0; press < 4; ++press) {
+                controller->trigger("test");
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::microseconds(round % 100));
+        controller->finish_background_calls();
+        ASSERT_EQ(presses.wait_for(std::chrono::seconds(20)), std::future_status::ready) << "in round " << round;
+        EXPECT_TRUE(report().of.empty() || report().state != State::Running) << "in round " << round;
+    }
+}
+
+// The clear waits for the presses before it, and so for the device between them. After the last one it
+// comes first.
+TEST_F(SetAsideTest, AClearThatWaitsForTwoPressesComesBeforeTheDevicesThatAreLeft) {
+    lost = {"sim0/relay0", "sim0/temp0"};
+    stops_at = motor_call;
+    auto first = press_that_waits();
+    await(motor_call);
+    auto second = press_that_waits();
+    auto cleared = clear_that_waits();
+    go_on();
+    EXPECT_EQ(cleared.get(), std::nullopt);
+    EXPECT_EQ(calls(), (Calls{motor_call, relay_call, motor_call}));
+    EXPECT_EQ(report().state, State::Dropped);
+}
+
+// It makes no call then, and the press goes on.
+TEST_F(SetAsideTest, AShutdownBetweenTwoPressesHoldsNeitherUp) {
+    lost = {"sim0/relay0", "sim0/temp0"};
+    controller->trigger("before");  // so that there is a report
+    ends_as(State::Done);
+    got.clear();
+    stop_at(motor_call);
+    auto first = press_that_waits();
+    await(motor_call);
+    auto second = press_that_waits();
+    stop_at(relay_call);
+    await(relay_call);
+    auto finished = std::async(std::launch::async, [this] { controller->finish_background_calls(); });
+    EXPECT_EQ(finished.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    go_on();
+    finished.get();
+    first.get();
+    EXPECT_THAT(second.get().called_later, IsEmpty());
+    EXPECT_EQ(calls(), (Calls{motor_call, relay_call, motor_call}));
+    EXPECT_THAT(failed(), IsEmpty()) << "the second press replies with what it did not call";
+}
+
+// It had a turn before the lost one, and that counts first.
+TEST_F(SetAsideTest, ALostDeviceNotYetCalledComesBeforeOneThatHadItsTurn) {
+    lost = {"sim0/motor0"};
+    scope = "sim0/relay0";
+    in_force = true;
+    stops_at = relay_call;
+    controller->trigger("first");
+    await(relay_call);
+    auto second = press_that_waits();
+    go_on();
+    second.get();
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{temp_call, relay_call, temp_call, motor_call, relay_call}));
+}
+
+// The press that waits has emptied the report, and calls the device itself.
+TEST_F(SetAsideTest, AFailureIsNotReportedOnceAPressHasTakenOver) {
+    lost = {"sim0/relay0"};
+    fails = {relay_call};
+    stops_at = relay_call;
+    controller->trigger("first");
+    await(relay_call);
+    auto second = press_that_waits();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        lost.clear();
+        fails.clear();
+    }
+    go_on();
+    EXPECT_TRUE(second.get().safe_state_achieved);
+    EXPECT_EQ(report().state, State::TakenOver);
+    EXPECT_THAT(failed(), IsEmpty());
+}
+
+// The stop comes in force before its first call. That was no turn.
+TEST_F(SetAsideTest, ADeviceThatWasLeftOutKeepsItsPlace) {
+    lost = all;
+    scope = "sim0/relay0 sim0/motor0 sim0/temp0";
+    std::atomic<int> asked{0};  // the job whether it is lost, and then the worker as its turn begins
+    std::atomic<bool> cut_off{false};
+    lost_asked = [&](const std::string& device) {
+        cut_off = device == "sim0/relay0" && ++asked == 2;
+        return true;
+    };
+    in_force_asked = [&] { return cut_off.load(); };
+    stops_at = motor_call;
+    controller->hold("unknown");
+    await(motor_call);
+    auto press = press_that_waits();
+    go_on();
+    press.get();
+    ends_as(State::Done);
+    EXPECT_EQ(calls(), (Calls{motor_call, relay_call, temp_call, motor_call}));
+    controller.reset();  // it asks the locals
+}
+
+// Whoever waits for the end of the calls must not take the calls before the last change of the status
+// for all. `later`: the change comes while the worker calls a device set aside, else during a job.
+TEST_F(SetAsideTest, TheStatusIsNotDoneWhileAJobWaits) {
+    scope = "sim0/temp0";
+    for (int round = 0; round < 400; ++round) {
+        const bool later = round % 2 == 0;
+        std::atomic<bool> reads_in_force{true};
+        in_force_asked = [&, here = std::this_thread::get_id()] {
+            if (std::this_thread::get_id() == here) {
+                return !later || reads_in_force;
+            }
+            return later ? reads_in_force.load() : reads_in_force.exchange(false);
+        };
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            got.clear();
+            lost = later ? std::set<std::string>{"sim0/motor0"} : std::set<std::string>{};
+        }
+        stop_at(motor_call);
+        controller->hold("in force");
+        await(motor_call);
+        if (later) {
+            reads_in_force = false;
+        }
+        controller->hold("unknown");
+        go_on();
+        ends_as(State::Done);
+        ASSERT_EQ(calls(), (Calls{relay_call, motor_call, temp_call})) << "in round " << round;
+        EXPECT_EQ(controller->clear(), std::nullopt);
+    }
+    controller.reset();  // it asks the locals
+}
+
+// Two calls to one function are two entries, as in the reply.
+TEST_F(SetAsideTest, TheStatusNamesEachCallThatAClearCancels) {
+    lost = {"sim0/relay0"};
+    hook({relay("set_relay_ch2"), relay("set_relay_ch2")});
+    stops_at = temp_call;
+    auto press = press_that_waits();
+    await(temp_call);
+    auto cleared = clear_that_waits();
+    go_on();
+    EXPECT_EQ(press.get().failed_hook_calls.size(), 2u);
+    EXPECT_EQ(cleared.get(), std::nullopt);
+    EXPECT_EQ(report().failed_actions.size(), 3u);
 }
 
 // What the press before had set aside is not called, nor shown as due, when this one has

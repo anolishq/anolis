@@ -1265,11 +1265,8 @@ std::vector<SafeStateController::Late> SafeStateController::late_devices(const R
         one.device = device;
         one.was_lost = aside.lost;
         one.pressed = run.pressed;
-        std::set<std::string> functions;
         const auto misses = [&](const std::string &function) {
-            if (functions.insert(function).second) {
-                one.missed.push_back({device, function, false, {}, FailureCause::Run, false});
-            }
+            one.missed.push_back({device, function, false, {}, FailureCause::Run, false});
         };
         for (const auto &action : result.actions) {
             if (action.device_handle == device && action.later) {
@@ -1308,6 +1305,11 @@ void SafeStateController::list(std::vector<CallOutcome> calls) {
     }
 }
 
+BackgroundCalls::State SafeStateController::state_by_now() const {
+    using State = BackgroundCalls::State;
+    return !late_.empty() || !jobs_.empty() ? State::Running : late_incomplete_ ? State::Dropped : State::Done;
+}
+
 void SafeStateController::drop_late(const std::string &why) {
     if (late_.empty()) {
         return;
@@ -1328,10 +1330,15 @@ void SafeStateController::end_turn(bool press, std::vector<Late> late) {
         std::lock_guard<std::mutex> lock(mutex_);
         ++turns_ended_;
         presses_ -= press ? 1 : 0;
-        // A press that waits sees to them itself.
-        if (presses_ == 0 && !late.empty()) {
+        // A press that waits sees to them itself, but after another press one of them goes first.
+        // With presses that overlap none would be called otherwise. If no press waits, a clear
+        // that does goes before it.
+        late_turn_ = press && !late.empty() && worker_state_ == Worker::Runs && (presses_ > 0 || clears_waiting_ == 0);
+        if ((presses_ == 0 || late_turn_) && !late.empty()) {
             if (press) {
                 late_not_before_ = {};  // its first device may well have power
+            }
+            if (press && presses_ == 0) {
                 background_calls_ =
                     BackgroundCalls{"pressed_stop", BackgroundCalls::State::Running, now_epoch_ms(), {}, {}, {}};
             }
@@ -1344,7 +1351,7 @@ void SafeStateController::end_turn(bool press, std::vector<Late> late) {
             const auto place = [this](const Late &one) {
                 const auto tried = tried_.find(one.device);
                 const Tried known = tried != tried_.end() ? tried->second : Tried{};
-                return std::tuple(known.given_up, known.turn_no, one.was_lost);
+                return std::tuple(known.given_up, known.late_turn, one.was_lost);
             };
             std::stable_sort(late_.begin(), late_.end(),
                              [&](const Late &a, const Late &b) { return place(a) < place(b); });
@@ -1392,7 +1399,7 @@ void SafeStateController::run_jobs() {
             // end between them, and the plain wait would have nobody to end it.
             const auto until = late_not_before_;
             const bool paused = pause_clock_() < until;
-            if (worker_state_ == Worker::Ends || (jobs_.empty() && worker_state_ == Worker::Finishes) ||
+            if (late_turn_ || worker_state_ == Worker::Ends || (jobs_.empty() && worker_state_ == Worker::Finishes) ||
                 (!jobs_.empty() && jobs_.front().turn_no == turns_ended_) ||
                 (!late_.empty() && clears_waiting_ == 0 && turns_ended_ == turns_taken_ && !paused)) {
                 break;
@@ -1403,12 +1410,12 @@ void SafeStateController::run_jobs() {
                 turn_ended_.wait(lock);
             }
         }
-        if (worker_state_ == Worker::Ends || (jobs_.empty() && worker_state_ == Worker::Finishes)) {
+        if (!late_turn_ && (worker_state_ == Worker::Ends || (jobs_.empty() && worker_state_ == Worker::Finishes))) {
             drop_late("the runtime shuts down");
             return;
         }
-        if (jobs_.empty() || jobs_.front().turn_no != turns_ended_) {
-            ++turns_taken_;
+        if (late_turn_ || jobs_.empty() || jobs_.front().turn_no != turns_ended_) {
+            late_turn_ = true;
             hold_during_late_.reset();
             Late late = std::move(late_.front());
             late_.pop_front();
@@ -1425,7 +1432,7 @@ void SafeStateController::run_jobs() {
             std::lock_guard<std::mutex> report(mutex_);
             late_incomplete_ = true;
             if (presses_ == 0) {
-                background_calls_.state = BackgroundCalls::State::Dropped;
+                background_calls_.state = state_by_now();
             }
         }
         end_turn(false, std::move(late));
@@ -1461,13 +1468,17 @@ void SafeStateController::run_late(Late late) {
     {
         // It ends its turn here, with what the report says of it.
         std::lock_guard<std::mutex> lock(mutex_);
-        ++turns_ended_;
+        late_turn_ = false;
         remember(run);
         const auto now = std::chrono::steady_clock::now();
         late_not_before_ = now + (now - begun);
         auto &report = background_calls_;
-        tried_[late.device] = {run.no_more.has_value(), turns_ended_};
-        if (presses_ == 0) {  // else the press calls it again, and has said so in the report
+        if (!cut_off || !run.called.empty()) {
+            tried_[late.device] = {run.no_more.has_value(), ++late_turns_};
+        }
+        if (presses_ > 0) {
+            late_.clear();  // the press sees to them all, and has said so in the report
+        } else {
             if (!run.called.empty() || run.left_to_reassert) {
                 forget(late.device);
             }
@@ -1481,9 +1492,7 @@ void SafeStateController::run_late(Late late) {
             }
             list(std::move(failed));
             late_incomplete_ = late_incomplete_ || !planned || run.interrupted;
-            if (late_.empty()) {
-                report.state = late_incomplete_ ? BackgroundCalls::State::Dropped : BackgroundCalls::State::Done;
-            }
+            report.state = state_by_now();
             if (cut_off && hold_during_late_) {
                 // The status may have changed back since it was asked, and that hold() found no call due.
                 queue_job(*hold_during_late_);
@@ -1505,13 +1514,13 @@ std::vector<SafeStateController::Late> SafeStateController::run_job(const Job &j
             return late;  // a press has taken over
         }
         sets_aside = worker_state_ == Worker::Runs;
-        late_incomplete_ = late_incomplete_ && !late_.empty();
         rest_only = reached_ == Reached::OutsideTheScope;
         if (reached_ == Reached::All || (rest_only && in_force_())) {
             // The status changed again since the hold.
-            background_calls_.state = late_.empty() ? State::Done : State::Running;
+            background_calls_.state = state_by_now();
             return late;
         }
+        late_incomplete_ = late_incomplete_ && !late_.empty();
         background_calls_.state = State::Running;
         failed = background_calls_.failed_actions;  // of the same stop, and still so
     }
@@ -1521,11 +1530,13 @@ std::vector<SafeStateController::Late> SafeStateController::run_job(const Job &j
     bool no_plan = false;
     std::set<std::string> cut_off;
     std::set<std::string> called;  // the devices that this job has called itself
-    const auto report = [&](State state) {
+    const auto report = [&](bool ends) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (presses_ > 0) {
             return State::TakenOver;  // trigger() has said so
         }
+        // The calls end with those to the devices set aside.
+        const auto state = ends && late.empty() ? state_by_now() : State::Running;
         background_calls_.state = state;
         background_calls_.skipped_devices.assign(cut_off.begin(), cut_off.end());
         background_calls_.failed_actions.clear();
@@ -1581,21 +1592,18 @@ std::vector<SafeStateController::Late> SafeStateController::run_job(const Job &j
         called.insert(now_known.begin(), now_known.end());
         auto aside = late_devices(run, result);
         std::move(aside.begin(), aside.end(), std::back_inserter(late));
-        report(State::Running);
+        report(false);
     }
     // Without a plan the next change of the status tries again.
     if (!taken_over && !no_plan) {
         std::lock_guard<std::mutex> lock(mutex_);
         reached_ = std::max(reached_, cut_off.empty() && !dropped ? Reached::All : Reached::OutsideTheScope);
     }
-    const bool incomplete = dropped || no_plan;
-    bool more = false;  // the calls end with those to the devices set aside
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        more = !late.empty() || !late_.empty();
-        late_incomplete_ = late_incomplete_ || incomplete;
+        late_incomplete_ = late_incomplete_ || dropped || no_plan;
     }
-    const auto end = report(more ? State::Running : incomplete ? State::Dropped : State::Done);
+    const auto end = report(true);
     LOG_WARN("[SafeState] The calls of the observed stop: "
              << background_state_to_string(end) << ", " << failed.size() << " failed, " << cut_off.size()
              << " device(s) without power left out, " << late.size() << " set aside");
@@ -1623,8 +1631,8 @@ EstopResult SafeStateController::trigger(const std::string &reason) {
     }
     // In the order they came, so the newest is the last to save the latch.
     const auto turn_no = turns_taken_++;
-    if (turns_ended_ != turn_no) {
-        turn_ended_.wait(lock, [&] { return turns_ended_ == turn_no; });
+    if (turns_ended_ != turn_no || late_turn_) {
+        turn_ended_.wait(lock, [&] { return turns_ended_ == turn_no && !late_turn_; });
         if (mode_manager_ != nullptr) {
             pressed_in = mode_manager_->current_mode();  // the hooks that count are those for the mode by now
         }
@@ -1728,7 +1736,7 @@ std::optional<std::string> SafeStateController::clear(const std::optional<StopMa
     // Nor before every stop that has come has made its calls: a clear between
     // two of them would let others in (kernel RFC, K3).
     ++clears_waiting_;
-    turn_ended_.wait(lock, [this] { return turns_ended_ == turns_taken_; });
+    turn_ended_.wait(lock, [this] { return turns_ended_ == turns_taken_ && !late_turn_; });
     --clears_waiting_;
     turn_ended_.notify_all();  // the devices set aside get their calls if it is refused below
     if (clear_guard_) {
