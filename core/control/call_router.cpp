@@ -125,10 +125,14 @@ bool CallRouter::is_stale(const StopMark& mark) const {
 
 void CallRouter::set_device_loss_latch(const state::IDeviceLossLatch* latch) { device_loss_latch_ = latch; }
 
-Authority CallRouter::read_authority() const {
+std::optional<Authority> CallRouter::read_authority() const {
     Authority authority;
     if (actuation_latch_ != nullptr) {
+        const auto counted = actuation_latch_->stops();
         authority.stop = read_stop(*actuation_latch_);
+        if (authority.stop->stops != counted) {
+            return std::nullopt;
+        }
     }
     if (mode_manager_ != nullptr) {
         authority.mode = mode_manager_->authority_reading();
@@ -139,18 +143,23 @@ Authority CallRouter::read_authority() const {
     return authority;
 }
 
-void CallRouter::compare_with_unit(const char* kind, const Authority& before, const std::optional<Refusal>& unit,
-                                   bool refused, const CallResult& result) const {
-    // Only a device re-armed and lost again between the two readings reads the
-    // same: a change into AUTO, its re-arm and a loss within one check.
-    if (read_authority() != before) {
+void CallRouter::compare_with_unit(const char* kind, const std::optional<Authority>& before,
+                                   const std::function<std::optional<Refusal>(const Authority&)>& unit, bool refused,
+                                   const CallResult& result) const {
+    // A stop that engages between the latch and the count of one reading, and
+    // is cleared before the other, would leave both readings the same while
+    // the router saw it; the count read on either side of the latch shows it.
+    // Only a device re-armed and lost again between the two readings can still
+    // read the same: a change into AUTO, its re-arm and a loss within one check.
+    const auto after = before ? read_authority() : std::nullopt;
+    if (!before || !after || *after != *before) {
         registry::check::count(std::format("{} skipped", kind).c_str());
         return;
     }
     const std::optional<Refusal> own =
         refused ? std::optional<Refusal>(Refusal{result.error_message, result.status_code, result.automation_stopped})
                 : std::nullopt;
-    registry::check::compare(kind, describe(own), describe(unit));
+    registry::check::compare(kind, describe(own), describe(unit(*before)));
 }
 
 bool CallRouter::automation_stopped_refuses(const CallRequest& request, CallResult& result) const {
@@ -220,8 +229,7 @@ bool CallRouter::allowed_modes_refuse(const CallRequest& request, const registry
 bool CallRouter::refused_since_admitted(const CallRequest& request, const registry::FunctionSpec& spec,
                                         const std::string& resolved_function_name, const StopMark& asked,
                                         CallResult& result) const {
-    const std::optional<Authority> before =
-        registry::check::enabled() ? std::optional<Authority>(read_authority()) : std::nullopt;
+    const std::optional<Authority> before = registry::check::enabled() ? read_authority() : std::nullopt;
     const bool refused = [&] {
         // An e-stop could have engaged (and its ladder run to completion for this
         // provider) while this call waited; without this check an actuating call
@@ -268,11 +276,14 @@ bool CallRouter::refused_since_admitted(const CallRequest& request, const regist
         }
         return false;
     }();
-    if (before) {
-        compare_with_unit("admit_since", *before,
-                          admit_since(*before, caller_of(request), spec, resolved_function_name, request.device_handle,
-                                      asked, manual_gating_policy_ == "BLOCK"),
-                          refused, result);
+    if (registry::check::enabled()) {
+        compare_with_unit(
+            "admit_since", before,
+            [&](const Authority& authority) {
+                return admit_since(authority, caller_of(request), spec, resolved_function_name, request.device_handle,
+                                   asked, manual_gating_policy_ == "BLOCK");
+            },
+            refused, result);
     }
     return refused;
 }
@@ -288,13 +299,15 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // validation-only path useful for static checks while reserving runtime
     // mode/provider availability enforcement for real execution. Asked first, so
     // a tree call refused because AUTO ended is always classified as that (#762).
-    const std::optional<Authority> before_mode =
-        registry::check::enabled() ? std::optional<Authority>(read_authority()) : std::nullopt;
+    const std::optional<Authority> before_mode = registry::check::enabled() ? read_authority() : std::nullopt;
     const bool refused_by_mode = automation_stopped_refuses(request, result) || mode_gates_refuse(request, result);
-    if (before_mode) {
-        compare_with_unit("admit_mode", *before_mode,
-                          admit_mode(*before_mode, caller_of(request), manual_gating_policy_ == "BLOCK"),
-                          refused_by_mode, result);
+    if (registry::check::enabled()) {
+        compare_with_unit(
+            "admit_mode", before_mode,
+            [&](const Authority& authority) {
+                return admit_mode(authority, caller_of(request), manual_gating_policy_ == "BLOCK");
+            },
+            refused_by_mode, result);
     }
     if (refused_by_mode) {
         return result;
@@ -365,8 +378,7 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
     // mode manager and the runtime is under manual control, so the call is judged
     // as MANUAL. AUTO may have ended since the first gate; that is not a refusal
     // of this function (#762).
-    const std::optional<Authority> before_function =
-        registry::check::enabled() ? std::optional<Authority>(read_authority()) : std::nullopt;
+    const std::optional<Authority> before_function = registry::check::enabled() ? read_authority() : std::nullopt;
     const bool refused_by_function = [&] {
         if (automation_stopped_refuses(request, result) ||
             allowed_modes_refuse(request, *func_spec, resolved_function_name, result)) {
@@ -405,11 +417,14 @@ CallResult CallRouter::execute_call(const CallRequest& request, registry::Provid
         }
         return false;
     }();
-    if (before_function) {
-        compare_with_unit("admit_function", *before_function,
-                          admit_function(*before_function, caller_of(request), *func_spec, resolved_function_name,
-                                         request.device_handle),
-                          refused_by_function, result);
+    if (registry::check::enabled()) {
+        compare_with_unit(
+            "admit_function", before_function,
+            [&](const Authority& authority) {
+                return admit_function(authority, caller_of(request), *func_spec, resolved_function_name,
+                                      request.device_handle);
+            },
+            refused_by_function, result);
     }
     if (refused_by_function) {
         return result;

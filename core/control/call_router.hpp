@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -298,14 +299,18 @@ private:
                          const std::map<std::string, values::Value> &args, const std::string &result);
 
     // Authority as it stands, read in D6's order: the stop, the mode manager,
-    // then the loss book (#1208).
-    Authority read_authority() const;
+    // then the loss book (#1208). None when the stop's count moved while it was
+    // read, so that the latch and the count may be from different moments.
+    std::optional<Authority> read_authority() const;
 
-    // In the check build: the authority unit's answer, worked out from `before`,
-    // beside the router's own, which refused if `refused` and then filled
-    // `result`. Compared only when authority reads the same after the router's
-    // checks as before them; else the two may have read different moments.
-    void compare_with_unit(const char *kind, const Authority &before, const std::optional<Refusal> &unit, bool refused,
+    // In the check build, the authority unit's answer beside the router's own
+    // (#1208). `before` is authority read before the router's checks, or none
+    // outside the check build; the router refused if `refused`, and filled
+    // `result`. Compared only when authority was read steadily, and reads the
+    // same after the checks as before them; else the two may have read
+    // different moments, and the skip is counted.
+    void compare_with_unit(const char *kind, const std::optional<Authority> &before,
+                           const std::function<std::optional<Refusal>(const Authority &)> &unit, bool refused,
                            const CallResult &result) const;
 
     // The e-stop latch check execute_call makes, on a resolved function.

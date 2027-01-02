@@ -58,8 +58,12 @@ constexpr const char *kTooSoon = "may be called once every";
 struct StopLatch : control::IActuationLatch {
     std::atomic<bool> engaged{false};
     std::atomic<std::uint64_t> count{0};
+    // When set, answers the n-th question to the latch, counted from 1, in
+    // place of `engaged`.
+    std::function<bool(int)> script;
+    mutable int questions = 0;
 
-    bool is_engaged() const override { return engaged.load(); }
+    bool is_engaged() const override { return script ? script(++questions) : engaged.load(); }
     std::uint64_t stops() const override { return count.load(); }
     void come_and_be_cleared() {
         engaged = true;
@@ -438,31 +442,95 @@ TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedOnceTheCallHasTheTurn) {
 }
 
 // In the check build, a call nothing races is compared at each of the router's
-// three places and skipped at none (#1208): authority reading differently on
-// each read would skip every comparison, and find no difference.
+// three places and skipped at none, a refused one included, and a mode change
+// at its request and its commit (#1208). Authority reading differently on each
+// read would skip every comparison, and find no difference.
 TEST_F(RefusalOrderTest, TheCheckBuildComparesACallAtEachPlace) {
     if (!registry::check::enabled()) {
         GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY compares";
     }
-    set_mode(RuntimeMode::MANUAL);
-    const auto counts = [] {
+    const std::vector<const char *> kinds = {
+        "admit_mode",          "admit_function", "admit_since", "admit_mode skipped", "admit_function skipped",
+        "admit_since skipped", "mode_request",   "mode_commit"};
+    const auto counts = [&kinds] {
         std::vector<long> out;
-        for (const char *kind : {"admit_mode", "admit_function", "admit_since", "admit_mode skipped",
-                                 "admit_function skipped", "admit_since skipped"}) {
+        for (const char *kind : kinds) {
             out.push_back(registry::check::hits(kind));
         }
         return out;
     };
-    const auto before = counts();
-    ASSERT_TRUE(router.execute_call(with_level(request("sim0/dev1", "free")), providers).success);
-    const auto after = counts();
+    const auto delta = [](const std::vector<long> &before, const std::vector<long> &after) {
+        std::vector<long> out;
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            out.push_back(after[i] - before[i]);
+        }
+        return out;
+    };
+
+    auto before = counts();
+    set_mode(RuntimeMode::MANUAL);
+    EXPECT_EQ(delta(before, counts()), (std::vector<long>{0, 0, 0, 0, 0, 0, 1, 1}));
+
     // admit_since is asked ahead of the wait and again once the call has the turn.
-    EXPECT_EQ(after[0] - before[0], 1);
-    EXPECT_EQ(after[1] - before[1], 1);
-    EXPECT_EQ(after[2] - before[2], 2);
-    EXPECT_EQ(after[3] - before[3], 0);
-    EXPECT_EQ(after[4] - before[4], 0);
-    EXPECT_EQ(after[5] - before[5], 0);
+    before = counts();
+    ASSERT_TRUE(router.execute_call(with_level(request("sim0/dev1", "free")), providers).success);
+    EXPECT_EQ(delta(before, counts()), (std::vector<long>{1, 1, 2, 0, 0, 0, 0, 0}));
+
+    // A call refused on arrival is compared too.
+    set_mode(RuntimeMode::IDLE);
+    before = counts();
+    expect_refused(with_level(request("sim0/dev1", "free")), kPrecondition, kIdle);
+    EXPECT_EQ(delta(before, counts()), (std::vector<long>{1, 0, 0, 0, 0, 0, 0, 0}));
+}
+
+// A stop that engages between the latch and the count of the check build's
+// reading, and is cleared once the router has seen it, leaves that reading and
+// the next the same. The count read on either side of the latch shows it, and
+// the comparison is skipped: compared, the unit would admit what the router
+// refused. The latch's questions in a client's call, in the check build: 1 the
+// call's stop mark, 2 and 3 the readings around the mode gates, 4 the reading
+// before the function's checks, 5 the router's own, 6 the reading after them.
+TEST_F(RefusalOrderTest, TheCheckBuildSkipsAReadingAStopCameThrough) {
+    if (!registry::check::enabled()) {
+        GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY compares";
+    }
+    set_mode(RuntimeMode::MANUAL);
+    std::vector<std::string> differences;
+    const auto previous = registry::check::set_difference_handler(
+        [&differences](const char *kind, const std::string &, const std::string &) { differences.emplace_back(kind); });
+    const long skipped = registry::check::hits("admit_function skipped");
+    stop.script = [this](int question) {
+        if (question == 4) {
+            ++stop.count;  // the stop engages after its latch was read free
+            return false;
+        }
+        return question == 5;  // the router sees it, and it is cleared
+    };
+    expect_refused(with_level(request("sim0/dev1", "free")), kPrecondition, kLatched);
+    stop.script = nullptr;
+    registry::check::set_difference_handler(previous);
+    EXPECT_TRUE(differences.empty()) << differences.front();
+    EXPECT_EQ(registry::check::hits("admit_function skipped") - skipped, 1);
+}
+
+// The comparison is of the whole refusal, not only whether a call was refused.
+// A hook that makes outputs safe and carries a FAULT-request mark is a
+// combination the runtime never builds: the router refuses it for the FAULT,
+// the unit (which drops the mark) for IDLE. Both refuse, with other messages.
+TEST_F(RefusalOrderTest, TheCheckBuildComparesTheMessageOfARefusal) {
+    if (!registry::check::enabled()) {
+        GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY compares";
+    }
+    std::vector<std::string> differences;
+    const auto previous = registry::check::set_difference_handler(
+        [&differences](const char *kind, const std::string &, const std::string &) { differences.emplace_back(kind); });
+    auto odd = with_level(request("sim0/dev1", "free"));
+    odd.is_automated = true;
+    odd.makes_safe = true;
+    odd.fault_requests_at_transition = mode.authority_reading().fault_requests + 1;
+    expect_refused(odd, kPrecondition, kFaultDuring);
+    registry::check::set_difference_handler(previous);
+    EXPECT_EQ(differences, std::vector<std::string>{"admit_mode"});
 }
 
 TEST_F(RefusalOrderTest, AHooksCallAfterAWait) {
