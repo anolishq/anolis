@@ -3739,6 +3739,25 @@ TEST_F(SetAsideTest, AShutdownDropsThemAfterTheCallInProgress) {
     EXPECT_EQ(controller->clear(), std::nullopt);
 }
 
+// No more of the hook's, but the safe state's, as the hook's value may be on any of its outputs.
+TEST_F(SetAsideTest, AShutdownWaitsForTheSafeStateThatFollowsAHooksCall) {
+    safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch1"), temp(20.0)};
+    start();
+    hook({relay("set_relay_ch2"), relay("set_relay_ch2")});
+    lost = all;
+    stops_at = relay_hook;
+    controller->trigger("test");
+    await(relay_hook);
+    auto finished = std::async(std::launch::async, [this] { controller->finish_background_calls(); });
+    EXPECT_EQ(finished.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    go_on();
+    finished.get();
+    EXPECT_EQ(calls(), (Calls{relay_call, relay_call, relay_hook, relay_call, relay_call}));
+    EXPECT_EQ(report().state, State::Dropped);
+    EXPECT_THAT(failed(), ElementsAre("sim0/relay0/set_relay_ch2: not called: the runtime shuts down",
+                                      "sim0/temp0/set_setpoint: not called: the runtime shuts down"));
+}
+
 TEST_F(SetAsideTest, TheDestructorWaitsForOneCallAtMost) {
     safety.safe_state.hooks = {relay("set_relay_ch1"), relay("set_relay_ch2"), temp(20.0)};
     start();
