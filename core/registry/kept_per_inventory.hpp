@@ -19,9 +19,9 @@ namespace registry {
 
 namespace check {
 
-// Whether this build checks each kept answer against a fresh one, and the
-// authority unit's answers against the router's and the mode manager's (#1208)
-// (ANOLIS_CHECK_INVENTORY).
+// Whether this build (ANOLIS_CHECK_INVENTORY) checks each kept answer against
+// a fresh one, and the authority unit's answers against the router's and the
+// mode manager's (#1208).
 bool enabled();
 
 // Counts a hit of this kind, compares the two descriptions, and on a

@@ -476,7 +476,22 @@ TEST_F(RefusalOrderTest, TheCheckBuildComparesACallAtEachPlace) {
     ASSERT_TRUE(router.execute_call(with_level(request("sim0/dev1", "free")), providers).success);
     EXPECT_EQ(delta(before, counts()), (std::vector<long>{1, 1, 2, 0, 0, 0, 0, 0}));
 
-    // A call refused on arrival is compared too.
+    // A refused call is compared at each place it reaches: once the function
+    // is known, for the latch, and before the wait, for a stale mark.
+    stop.engaged = true;
+    before = counts();
+    expect_refused(with_level(request("sim0/dev1", "free")), kPrecondition, kLatched);
+    EXPECT_EQ(delta(before, counts()), (std::vector<long>{1, 1, 0, 0, 0, 0, 0, 0}));
+    stop.engaged = false;
+
+    auto stale = with_level(request("sim0/dev1", "free"));
+    stale.asked = control::StopMark{stop.count.load(), false};
+    stop.come_and_be_cleared();
+    before = counts();
+    expect_refused(stale, kPrecondition, kStopSince);
+    EXPECT_EQ(delta(before, counts()), (std::vector<long>{1, 1, 1, 0, 0, 0, 0, 0}));
+
+    // And on arrival.
     set_mode(RuntimeMode::IDLE);
     before = counts();
     expect_refused(with_level(request("sim0/dev1", "free")), kPrecondition, kIdle);
@@ -489,7 +504,8 @@ TEST_F(RefusalOrderTest, TheCheckBuildComparesACallAtEachPlace) {
 // the comparison is skipped: compared, the unit would admit what the router
 // refused. The latch's questions in a client's call, in the check build: 1 the
 // call's stop mark, 2 and 3 the readings around the mode gates, 4 the reading
-// before the function's checks, 5 the router's own, 6 the reading after them.
+// before the function's checks, 5 the router's own. With that reading
+// unsteady, no reading follows the function's checks.
 TEST_F(RefusalOrderTest, TheCheckBuildSkipsAReadingAStopCameThrough) {
     if (!registry::check::enabled()) {
         GTEST_SKIP() << "only a build with ANOLIS_CHECK_INVENTORY compares";

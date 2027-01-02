@@ -149,8 +149,9 @@ void CallRouter::compare_with_unit(const char* kind, const std::optional<Authori
     // A stop that engages between the latch and the count of one reading, and
     // is cleared before the other, would leave both readings the same while
     // the router saw it; the count read on either side of the latch shows it.
-    // Only a device re-armed and lost again between the two readings can still
-    // read the same: a change into AUTO, its re-arm and a loss within one check.
+    // A device's loss latch that changes and changes back between the two
+    // readings can still read the same: lost and re-armed, or re-armed and
+    // lost, within one check. Re-arming follows a change into AUTO.
     const auto after = before ? read_authority() : std::nullopt;
     if (!before || !after || *after != *before) {
         registry::check::count(std::format("{} skipped", kind).c_str());
