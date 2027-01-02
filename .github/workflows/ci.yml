@@ -687,7 +687,9 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    # The model check took 20m19s on its first run with the stop's own FAULT
+    # request (#1222), against about 9 minutes before it.
+    timeout-minutes: 35
     env:
       MODEL: ${{ needs.changes.outputs.tla == 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     steps:

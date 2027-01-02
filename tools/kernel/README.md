@@ -46,7 +46,7 @@ directly. It is in the history at `868f0b9`.
 Whether the authority the RFC proposes (D4) can be checked as the C++ that ships
 (D5). `authority.hpp` is a prototype of it, and `explore.cpp` takes it through
 every state it can reach by the actions of `tla/ModeDispatch.tla`, checking that
-model's invariants. It takes about two minutes, and exits 1 if a count or a result below
+model's invariants. It takes about five minutes, and exits 1 if a count or a result below
 is no longer what it finds.
 
 ```bash
@@ -56,17 +56,20 @@ g++ -std=c++20 -O2 explore.cpp -o explore && ./explore
 
 | Rules | Hook before the commit | Hook after it | Invariants |
 | --- | --- | --- | --- |
-| The code's | 6,341,806 states | 6,444,606 states | hold |
+| The code's | 13,318,879 states | 13,505,847 states | hold |
 
 These are what TLC finds for the model, as pinned in `tla/check.py`: since kernel
 step 9 (#1208) the model has the code's rules, the invariant about a settled
-machine waits for the stop to finish as well, and both judge the stop mark (#1196). Until then the model's rules were
+machine waits for the stop to finish as well, and both judge the stop mark (#1196). Since #1222 both have the stop's
+own request for FAULT, and keep a state and the one with the two ordinary callers swapped as one, as TLC's
+`SYMMETRY` does. Until then the model's rules were
 looser, and the program also explored those, reaching TLC's counts of the time
 (1,113,765 and 1,187,868). Equal counts are strong evidence that the two agree, not
 a proof.
 
-The program then drops twelve rules one at a time: nine break an invariant, and
+The program then drops thirteen rules one at a time: ten break an invariant, and
 three do not. Dropping the stop mark's rule breaks `NothingFromBeforeAStopActs`;
+a stop's FAULT request that marks nothing (#1222) breaks `FaultAlwaysCommits`;
 a ladder that turns the output off only from AUTO (#1195) breaks
 `SafeWhileStopHolds`; letting the IDLE gate refuse a FAULT hook's call (#1207)
 breaks nothing.

@@ -53,8 +53,13 @@ DEVICE_LOSS_ANY_RETURN = tuple(name for name in DEVICE_LOSS_INVARIANTS if name !
 DEVICE_LOSS_ANY_AUTO = tuple(name for name in DEVICE_LOSS_ANY_RETURN if name != "ReassertAfterLastReturn")
 
 
+# The ordinary callers are alike (ModeDispatch.tla, Symmetry). A file from before
+# it, an unreached rule's among them, is checked with it all the same.
+SYMMETRY = "SYMMETRY Symmetry"
+
+
 def expected_lines(hook: str) -> list[str]:
-    fixed = ["INIT Init", "NEXT Next", "CONSTANT Ops = {o1, o2}", f'CONSTANT HookAt = "{hook}"']
+    fixed = ["INIT Init", "NEXT Next", SYMMETRY, "CONSTANT Ops = {o1, o2}", f'CONSTANT HookAt = "{hook}"']
     return fixed + [f"INVARIANT {name}" for name in INVARIANTS]
 
 
@@ -72,8 +77,8 @@ def device_loss_lines(delivery: str, release: str, invariants: tuple[str, ...]) 
 # Exact text and state counts. A narrowed guard or a shrunken model shows up as a
 # changed number in the diff, which a reviewer has to explain.
 PASSING = {
-    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 6341806),
-    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 6444606),
+    "before-hook.cfg": (MODE_DISPATCH, expected_lines("before"), 13318879),
+    "after-hook.cfg": (MODE_DISPATCH, expected_lines("after"), 13505847),
     "device-loss-inorder-auto.cfg": (DEVICE_LOSS, device_loss_lines("inorder", "auto", DEVICE_LOSS_INVARIANTS), 3384),
     "device-loss-inorder-return.cfg": (
         DEVICE_LOSS,
@@ -101,7 +106,11 @@ MUST_FAIL = {
     "regressions/settled-ignores-stop.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-763-without-the-mark.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-1196-stale-mark-ignored.cfg": (MODE_DISPATCH, "NothingFromBeforeAStopActs"),
-    "regressions/issue-1195-ladder-hooks-on-entry.cfg": (MODE_DISPATCH, "SafeWhileStopHolds"),
+    # Since #1222 an observed stop enters FAULT before its ladder, which this old
+    # ladder then leaves driven: five steps in, a state that breaks this and
+    # SafeWhileStopHolds, and TLC names the first in the configuration's order.
+    "regressions/issue-1195-ladder-hooks-on-entry.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
+    "regressions/issue-1222-stop-fault-not-counted.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),
     "regressions/device-loss-issue-1164.cfg": (DEVICE_LOSS, "ReassertAfterReturn"),
     "regressions/device-loss-issue-285.cfg": (DEVICE_LOSS, "NoTreeCallToLatched"),
     "regressions/device-loss-issue-403.cfg": (DEVICE_LOSS, "LatchAgreesAtRest"),
@@ -119,6 +128,8 @@ MUST_FAIL = {
     "witnesses/hookless.cfg": (MODE_DISPATCH, "NeverHookless"),
     "witnesses/output-driven.cfg": (MODE_DISPATCH, "NeverDriven"),
     "witnesses/stop-holds.cfg": (MODE_DISPATCH, "NeverStopHolds"),
+    "witnesses/fault-finds-fault.cfg": (MODE_DISPATCH, "NeverFaultFindsFault"),
+    "witnesses/fault-before-ladder.cfg": (MODE_DISPATCH, "NeverFaultBeforeLadder"),
     "witnesses/device-loss-dropped.cfg": (DEVICE_LOSS, "NeverDropped"),
     "witnesses/device-loss-latched.cfg": (DEVICE_LOSS, "NeverLatched"),
     "witnesses/device-loss-reasserted.cfg": (DEVICE_LOSS, "NeverReasserted"),
@@ -251,7 +262,7 @@ def check_unreached(tmp: Path, config: str, spec: str, hook: str, rule: str) -> 
     one = re.fullmatch(r"CONSTANT (\w+) <- (\w+)", substitutions[0]) if len(substitutions) == 1 else None
     rest = [line for line in lines if "<-" not in line]
     today = expected_lines(hook)
-    fixed = [line for line in today if not line.startswith("INVARIANT ")]
+    fixed = [line for line in today if not line.startswith("INVARIANT ") and line != SYMMETRY]
     invariants = [line for line in rest if line.startswith("INVARIANT ")]
     if (
         not set(rest) <= set(today)
