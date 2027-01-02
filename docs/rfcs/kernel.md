@@ -344,7 +344,7 @@ published already reported a device available before the restart's checks
 ended, and still does.
 
 Issues #784 and #739, which this table and step 10 listed for after steps 10
-and 11, are done: #1209 and #1211 did them, in 0.21.0.
+and 11, are done: #1209 and #1211 did them.
 
 The time an exchange may take does not change: `ProviderHandle` still allows
 `timeout_ms` for the write and again for the read, until a PR of its own changes
