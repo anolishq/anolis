@@ -109,7 +109,15 @@ case "$1 $2" in
         printf '{\n\t"token": "%s"\n}\n' "${t}" ;;
 esac
 STUB
-    chmod +x "${T}/bin/curl" "${T}/bin/influx"
+    # telemetry-export's unit: RESTART_FAILS=1 refuses, and the token that its
+    # file has at a restart is noted.
+    export RESTART_FAILS=0 EXPORT_ENV="${TELEMETRY_ENV_FILE}"
+    cat >"${T}/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "systemctl $* with $(sed -n 's/^ANOLIS_EXPORT_INFLUX_TOKEN=//p' "${EXPORT_ENV}")" >>"${CALLS}"
+[[ "${RESTART_FAILS}" -eq 0 ]]
+STUB
+    chmod +x "${T}/bin/curl" "${T}/bin/influx" "${T}/bin/systemctl"
     export CLI_CONFIG="${INFLUX_CLI_CONFIG}"
     PATH="${T}/bin:${PATH}"
 
@@ -215,7 +223,7 @@ _sent_tokens() { jq -r .token "${BODIES}" | sort -u | wc -l; }
 sync ${INFLUX_SETUP_FILE} ${ETC}
 post saved=600
 sync ${OBSERVABILITY_ENV_FILE}.new
-sync ${OBSERVABILITY_ENV_FILE} ${ETC} ${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE}
+sync ${OBSERVABILITY_ENV_FILE} ${ETC} ${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE} ${TELEMETRY_ENV_FILE}
 rm -f ${INFLUX_SETUP_FILE}
 EOF
 }
@@ -719,7 +727,7 @@ _stamps() {
     _is_finished
     [ "$(_count influx)" -eq 0 ]
     cmp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
-    grep -qxF "sync ${OBSERVABILITY_ENV_FILE} ${ETC} ${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE}" "${CALLS}"
+    grep -qxF "sync ${OBSERVABILITY_ENV_FILE} ${ETC} ${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE} ${TELEMETRY_ENV_FILE}" "${CALLS}"
     # While that is not on the disk, the file stays.
     grep -E '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=' "${OBSERVABILITY_ENV_FILE}" >"${INFLUX_SETUP_FILE}"
     sync() { return 1; }
@@ -870,4 +878,135 @@ _recorded_with() {
     _install
     _is_kept
     [ "$(_waited)" -eq 175 ]
+}
+
+# #1255: telemetry-export kept the read token of an InfluxDB that is gone. The
+# one that an install recorded for it before is in a copy of observability.env.
+DEAD=fake-read-token-of-an-earlier-influxdb
+RESTARTED='systemctl try-restart anolis-telemetry-export.service with fake-minted-read'
+
+_export_had() {
+    builtin printf 'INFLUXDB_READ_TOKEN=%s\nGRAFANA_ADMIN_PASSWORD=p\n' "${DEAD}" >"${OBSERVABILITY_ENV_FILE}"
+    builtin printf '# mine\nANOLIS_EXPORT_AUTH_TOKEN=a\nANOLIS_EXPORT_INFLUX_TOKEN=%s\nOTHER=b\n' "$1" >"${TELEMETRY_ENV_FILE}"
+    cp "${TELEMETRY_ENV_FILE}" "${T}/export.before"
+}
+
+_export_was_replaced() {
+    _is_finished
+    diff "${TELEMETRY_ENV_FILE}" <(command sed "s/${DEAD}/fake-minted-read/" "${T}/export.before")
+    [ "$(grep '^systemctl' "${CALLS}")" = "${RESTARTED}" ]
+    [[ "${output}" != *"${DEAD}"* && "${output}" != *"fake-minted-read"* ]]
+    if grep -F "${DEAD}" "${ARGV}"; then return 1; fi
+}
+
+@test "1255: the export's token of an earlier InfluxDB is replaced, and the service restarted" {
+    _export_had "${DEAD}"
+    _posts ok
+    _install
+    _export_was_replaced
+}
+
+@test "1255: so is one from before the last InfluxDB" {
+    _export_had "${DEAD}"
+    mv "${OBSERVABILITY_ENV_FILE}" "${OBSERVABILITY_ENV_FILE}.replaced-20260101T000000Z"
+    echo 'INFLUXDB_READ_TOKEN=a-later-one' >"${OBSERVABILITY_ENV_FILE}"
+    _posts ok
+    _install
+    _export_was_replaced
+}
+
+@test "1255: an install that goes on after one that stopped replaces it too" {
+    _export_had "${DEAD}"
+    _posts ok
+    eval "_real_$(declare -f install)"
+    install() { [[ "${!#}" != "${GRAFANA_ENV_FILE}" ]] || exit 137; _real_install "$@"; }
+    _install
+    [ "$status" -eq 137 ]
+    cmp "${TELEMETRY_ENV_FILE}" "${T}/export.before"
+    install() { _real_install "$@"; }
+    _install
+    _export_was_replaced
+}
+
+# The file has the new token, and the service still runs with the old one.
+@test "1255: one that stopped before the restart makes up for it" {
+    _export_had "${DEAD}"
+    _posts ok
+    sync() { [[ "$*" != *"${TELEMETRY_ENV_FILE}"* ]] || exit 137; }
+    _install
+    [ "$status" -eq 137 ]
+    [ "$(_count systemctl)" -eq 0 ]
+    sync() { :; }
+    # Nor does the setup count as finished while the restart is under way.
+    systemctl() { exit 137; }
+    _install
+    [ "$status" -eq 137 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    unset -f systemctl
+    _install
+    _export_was_replaced
+    [[ "${output}" != *"does not know"* ]]
+}
+
+@test "1255: a token that no install recorded is left alone, with a warning" {
+    _export_had set-by-hand
+    _posts ok
+    _install
+    [ "$status" -eq 0 ]
+    [ ! -e "${INFLUX_SETUP_FILE}" ]
+    cmp "${TELEMETRY_ENV_FILE}" "${T}/export.before"
+    [[ "${output}" == *"the token in ${TELEMETRY_ENV_FILE} was left alone"*"does not know it"* ]]
+    [[ "${output}" != *"set-by-hand"* && "${output}" != *"fake-minted-read"* ]]
+    [ "$(_count systemctl)" -eq 0 ]
+}
+
+@test "1255: a service that cannot be restarted is a warning, and the setup is done" {
+    _export_had "${DEAD}"
+    RESTART_FAILS=1
+    _posts ok
+    _install
+    _export_was_replaced
+    [[ "${output}" == *"could not restart anolis-telemetry-export"* ]]
+}
+
+@test "1255: without telemetry-export there is nothing to replace or restart" {
+    _export_had "${DEAD}"
+    command rm "${TELEMETRY_ENV_FILE}"
+    _posts ok
+    _install
+    [ "$status" -eq 0 ]
+    [ ! -e "${TELEMETRY_ENV_FILE}" ]
+    [ "$(_count systemctl)" -eq 0 ]
+}
+
+@test "1255: a blank token is not filled from credentials that InfluxDB refuses" {
+    _posts hang
+    _install
+    _is_kept
+    touch "${IDB}/user"
+    echo other >"${IDB}/token"
+    builtin printf 'INFLUXDB_WRITE_TOKEN=w\nINFLUXDB_READ_TOKEN=r\nGRAFANA_ADMIN_PASSWORD=p\n' >"${OBSERVABILITY_ENV_FILE}"
+    _install
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"does not accept the admin token"* ]]
+    [ "$(cat "${TELEMETRY_ENV_FILE}")" = 'ANOLIS_EXPORT_INFLUX_TOKEN=' ]
+    [ "$(_count systemctl)" -eq 0 ]
+}
+
+@test "1255: control: without a refusal a blank one is still filled from the recorded credentials" {
+    touch "${IDB}/user"
+    builtin printf 'INFLUXDB_WRITE_TOKEN=w\nINFLUXDB_READ_TOKEN=r\nGRAFANA_ADMIN_PASSWORD=p\n' >"${OBSERVABILITY_ENV_FILE}"
+    _install
+    [ "$status" -eq 0 ]
+    [ "$(cat "${TELEMETRY_ENV_FILE}")" = 'ANOLIS_EXPORT_INFLUX_TOKEN=r' ]
+}
+
+@test "1255: control: an InfluxDB that was set up before keeps the export's own token, without a word" {
+    touch "${IDB}/user"
+    _export_had set-by-hand
+    _install
+    [ "$status" -eq 0 ]
+    cmp "${TELEMETRY_ENV_FILE}" "${T}/export.before"
+    [[ "${output}" != *"left alone"*"does not know"* ]]
+    [ "$(_count systemctl)" -eq 0 ]
 }

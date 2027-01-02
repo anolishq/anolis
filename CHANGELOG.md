@@ -184,6 +184,11 @@ commit messages only.
   Providers start one after another: one that does not answer ends the runtime after the
   start of all before it, its `hello_timeout_ms` and up to 3 s to stop it. With slow ones
   before it that can still come after the 15 s.
+- When `install.sh --with-observability` sets a new InfluxDB up, `anolis-telemetry-export`
+  no longer keeps the read token of an earlier one (#1255). The install replaces a token
+  that an install recorded before, and restarts the service if it runs. One set by hand is
+  left alone, with a warning. When InfluxDB refuses the recorded credentials, a blank
+  token is no longer filled from them.
 
 ## [0.21.0] - 2026-12-30
 

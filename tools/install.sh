@@ -2206,8 +2206,7 @@ _obs_record_credentials() {
 }
 
 # The last steps of a setup, from what observability.env has: Grafana's file,
-# the runtime's token, telemetry-export's when it has none, and then the saved
-# credentials go. An install that stopped before the end starts here again.
+# the runtime's token and telemetry-export's, and then the saved credentials go. An install that stopped before the end starts here again.
 # `replace`, because this is a fresh InfluxDB: any token that the runtime has
 # belongs to a wiped instance and is guaranteed dead.
 _obs_finish_setup() {
@@ -2222,12 +2221,17 @@ _obs_finish_setup() {
         log_warn "observability: the admin credentials are kept in ${INFLUX_SETUP_FILE}"
         return 1
     fi
-    for file in "${GRAFANA_ENV_FILE}" "${RUNTIME_ENV_FILE}"; do
+    for file in "${GRAFANA_ENV_FILE}" "${RUNTIME_ENV_FILE}" "${TELEMETRY_ENV_FILE}"; do
         [[ ! -f "${file}" ]] || files+=("${file}")
     done
     if ! sync "${files[@]}"; then
         log_warn "observability: could not put ${OBSERVABILITY_ENV_FILE} and the files with its tokens on the disk; the admin credentials are kept in ${INFLUX_SETUP_FILE}"
         return 1
+    fi
+    # Only when it runs. Also for a token that an install set before it stopped.
+    if [[ "$(_obs_env_value ANOLIS_EXPORT_INFLUX_TOKEN "${TELEMETRY_ENV_FILE}")" == "${read_token}" ]] \
+        && ! systemctl try-restart anolis-telemetry-export.service 2>/dev/null; then
+        log_warn "observability: could not restart anolis-telemetry-export, which needs its new token: sudo systemctl restart anolis-telemetry-export"
     fi
     rm -f "${INFLUX_SETUP_FILE}"
     log_ok "observability: influxdb bootstrapped (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
@@ -2331,7 +2335,7 @@ _obs_setup_influx() {
     done
 
     # What an earlier install saved and did not finish.
-    local admin_pw admin_token setup_ok=0 works
+    local admin_pw admin_token setup_ok=0 works=0
     if [[ -f "${INFLUX_SETUP_FILE}" ]] \
         && ! { chmod 600 "${INFLUX_SETUP_FILE}" && chown root:root "${INFLUX_SETUP_FILE}"; }; then
         log_warn "observability: could not close ${INFLUX_SETUP_FILE} to all but root"
@@ -2376,7 +2380,7 @@ _obs_setup_influx() {
         fi
         if [[ ${setup_ok} -eq 0 ]]; then
             log_skip "observability: influxdb already set up — bucket/tokens left alone"
-            _obs_reuse_credentials
+            _obs_reuse_credentials "${works}"
             return
         fi
     fi
@@ -2407,10 +2411,11 @@ _obs_setup_influx() {
 
 # Hand the scoped tokens to their consumers. $3 = replace overwrites the
 # runtime's INFLUXDB_TOKEN; anything else sets it only when it is missing or
-# blank, so a reinstall does not undo a token the operator rotated. Fails, with
-# a warning, when a file cannot be written.
+# blank, so a reinstall does not undo a token the operator rotated. It is the
+# same for telemetry-export's read token, but replace leaves one alone that no
+# install recorded (#1255). Fails, with a warning, when a file cannot be written.
 _obs_wire_tokens() {
-    local write_token="$1" read_token="$2" mode="${3:-}"
+    local write_token="$1" read_token="$2" mode="${3:-}" export_token copy
 
     # config.cpp reads INFLUXDB_TOKEN from the environment when the yaml
     # carries no token.
@@ -2425,9 +2430,21 @@ _obs_wire_tokens() {
     fi
 
     # Fill the telemetry-export read token if the service is installed inert.
-    if [[ -f "${TELEMETRY_ENV_FILE}" && -n "${read_token}" ]] && grep -qE '^ANOLIS_EXPORT_INFLUX_TOKEN=$' "${TELEMETRY_ENV_FILE}"; then
+    [[ -f "${TELEMETRY_ENV_FILE}" && -n "${read_token}" ]] || return 0
+    export_token=$(_obs_env_value ANOLIS_EXPORT_INFLUX_TOKEN "${TELEMETRY_ENV_FILE}")
+    if [[ "${mode}" == replace && -n "${export_token}" && "${export_token}" != "${read_token}" ]]; then
+        # _obs_keep_recorded_credentials copied what an install recorded before.
+        for copy in "${OBSERVABILITY_ENV_FILE}".replaced-*; do
+            [[ "$(_obs_env_value INFLUXDB_READ_TOKEN "${copy}")" != "${export_token}" ]] || export_token=""
+        done
+        if [[ -n "${export_token}" ]]; then
+            log_warn "observability: the token in ${TELEMETRY_ENV_FILE} was left alone, because no install recorded it. This InfluxDB is new and does not know it"
+            log_info "  Unless telemetry-export reads another InfluxDB, set ANOLIS_EXPORT_INFLUX_TOKEN there to INFLUXDB_READ_TOKEN from ${OBSERVABILITY_ENV_FILE}, then: sudo systemctl restart anolis-telemetry-export"
+        fi
+    fi
+    if [[ -z "${export_token}" ]] && grep -q '^ANOLIS_EXPORT_INFLUX_TOKEN=' "${TELEMETRY_ENV_FILE}"; then
         # The script goes to sed on stdin: its arguments show in `ps` (#96).
-        if ! sed -i -f - "${TELEMETRY_ENV_FILE}" <<< "s|^ANOLIS_EXPORT_INFLUX_TOKEN=$|ANOLIS_EXPORT_INFLUX_TOKEN=${read_token}|"; then
+        if ! sed -i -f - "${TELEMETRY_ENV_FILE}" <<< "s|^ANOLIS_EXPORT_INFLUX_TOKEN=.*|ANOLIS_EXPORT_INFLUX_TOKEN=${read_token}|"; then
             log_warn "observability: could not write ${TELEMETRY_ENV_FILE}"
             return 1
         fi
@@ -2522,6 +2539,9 @@ _obs_reuse_credentials() {
         fi
         log_ok "observability: ${GRAFANA_ENV_FILE} restored from ${OBSERVABILITY_ENV_FILE}"
     fi
+    # InfluxDB refused the admin token ($1 is 1), so this one may not work
+    # either: a blank one in telemetry-export's file stays blank (#1255).
+    [[ "${1:-0}" -eq 0 ]] || read_token=""
     _obs_wire_tokens "${write_token}" "${read_token}"
     return 0
 }

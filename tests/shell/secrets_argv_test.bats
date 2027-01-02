@@ -65,6 +65,7 @@ STUB
 printf 'sed %s\n' "$*" >>"${ARGV}"
 exec "${REAL_SED}" "$@"
 STUB
+    printf '#!/bin/sh\n' >"${T}/bin/systemctl"
     chmod +x "${T}/bin/"*
     PATH="${T}/bin:${PATH}"
 

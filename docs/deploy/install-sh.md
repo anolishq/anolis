@@ -262,6 +262,11 @@ credentials, they are kept beside it in `observability.env.replaced-<UTC time>`,
 with the same mode. The recorded Grafana password stays in use as long as
 Grafana's database exists. An uninstall treats the copies like the file itself.
 
+telemetry-export gets the new read token when its own is blank, or is one that an
+install recorded before, and is restarted if it runs. Any other token was set by
+hand: it is left alone, with a warning, because the new InfluxDB does not know it
+(#1255).
+
 The admin password that it sends is hex digits, so an InfluxDB with
 `INFLUXD_STRONG_PASSWORDS` set refuses the setup.
 
