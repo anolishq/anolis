@@ -61,6 +61,43 @@ commit messages only.
   second can therefore have none on the first request, on the first after one it did not answer,
   and when it answers much slower than before. When a provider is given up does not
   change.
+- A large call to a provider that hangs no longer blocks for good (#1232). One with more
+  than about 64 KB of arguments waited without end for the provider to read it. From then
+  on a software stop did not answer, the providers after that one did not get its calls,
+  and the runtime did not shut down. Such a call now fails with a `503` after the
+  provider's `timeout_ms`, with `may_have_run: false`, and the provider is given up at
+  once. **So is a provider that works but needs longer than its `timeout_ms` to take in a
+  large call.** Before, such a call could still succeed. And a software stop pressed
+  meanwhile reached that provider, where now its calls to it fail. If you send calls that
+  large, set `timeout_ms` with room for them.
+- `install.sh --with-observability` no longer takes a fresh InfluxDB for one that is
+  already set up when its question about that fails (#1241). It then created no bucket
+  and no tokens, so no telemetry was stored and Grafana was not provisioned. It now asks
+  up to ten times, for at most 68 s, and only a clear yes or no counts. Without one it
+  says so and changes nothing in InfluxDB. The install still goes on and exits 0, and
+  running it again with the flag once InfluxDB answers finishes the step. Each request
+  of the `/health` check after InfluxDB's start now has a limit of 5 s, 103 s in all. One
+  that hung held up the install for good. So did the check that follows a failed setup
+  request, which has the same limit now. The summary has its `InfluxDB:` line, with the
+  org and bucket, only when the install got that far.
+- `install.sh` says so when it could not check the startup safe state (#1244). It asked
+  the runtime once and said nothing when that failed, so an install that has to fail
+  because its safe state cannot run on the machine's devices passed. It now asks up to
+  five times, for 33 s at most, and then warns and says how to read it. Without `jq` and
+  `python3`, which the offline route does not need, it warns at once. The exit status
+  stays 0 in both cases. A run registry that did not answer is no longer
+  reported as one that does not record runs.
+- A provider that hangs no longer holds up the restart of another, or a shutdown
+  meanwhile, for two or three times its `timeout_ms` (#1234). After a restart the runtime
+  asked every provider for its health, two or three times and one after the other, to
+  check the config again and to know how long the gaps between polls may be. It now asks
+  only the provider that restarted, and once. For the others it goes by what each said at
+  its own last start. So a software stop pressed just after a restart no longer waits
+  behind such a question to another provider. A provider whose report failed or took
+  longer than `timeout_ms` is not asked again for these checks until it restarts itself:
+  until then nothing warns that its watchdog can trip between two polls, and a device it
+  lacks is reported as unknown, not as missing. Startup asks as before, and waits for
+  every report in full.
 
 ## [0.21.0] - 2026-12-30
 

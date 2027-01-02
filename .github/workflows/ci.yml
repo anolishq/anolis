@@ -264,7 +264,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -278,14 +278,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y shellcheck bats
+        timeout-minutes: 8
+        run: .ci/apt-install.sh shellcheck bats
 
       - name: ShellCheck
         # shellcheck is static analysis (arch-independent) — run it once, on x64.
         if: matrix.os == 'ubuntu-24.04'
-        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh .ci/check-minimum-os.sh .ci/check-hardening.sh .github/scripts/require-changelog-entry.sh
+        run: shellcheck tools/install.sh tools/release-sha256sums.sh .ci/fetch-provider-sim.sh .ci/check-minimum-os.sh .ci/check-hardening.sh .ci/apt-install.sh .github/scripts/require-changelog-entry.sh
 
       - name: BATS smoke tests
         run: bats tests/shell/
@@ -412,9 +411,8 @@ jobs:
 
       - name: Install system dependencies (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -522,9 +520,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++
 
       - name: Setup vcpkg
         uses: anolishq/.github/.github/actions/setup-vcpkg@940f42859d1c3b4ad485cf620f63e197a18d5228 # v3.8
@@ -584,9 +581,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -681,17 +677,19 @@ jobs:
       # one) configure alone takes about 29 minutes here, past the default 30.
       timeout-minutes: 60
 
-  # The model check runs when what it reads changes, and on every run that is
-  # not a pull request. A pull request that changes only Markdown gets the
-  # wording check alone, which scans every tracked *.md and needs no Java.
+  # On a pull request and in the merge queue the model check runs when what it
+  # reads changes (#1228); every other run, a push to main included, has it, so a
+  # Java update is still seen. A change to other Markdown alone gets the wording
+  # check alone, which scans every tracked *.md and needs no Java. A merge group's
+  # changes are those since its base_sha, as in the changes job.
   tla:
     name: TLA+ model
     needs: [changes]
-    if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || github.event_name != 'pull_request'
+    if: needs.changes.outputs.tla == 'true' || needs.changes.outputs.markdown == 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group')
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
-      MODEL: ${{ needs.changes.outputs.tla == 'true' || github.event_name != 'pull_request' }}
+      MODEL: ${{ needs.changes.outputs.tla == 'true' || (github.event_name != 'pull_request' && github.event_name != 'merge_group') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

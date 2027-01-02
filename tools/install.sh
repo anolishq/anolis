@@ -77,6 +77,7 @@ WITH_OBSERVABILITY=0
 GRAFANA_NETWORK=0
 _OBS_GRAFANA_WAS_NETWORK=0
 _OBS_GRAFANA_BIND_APPLIED=0
+_OBS_INFLUX_READY=0
 _OBS_GRAFANA_PW_UNKNOWN=0
 NO_START=0
 UNINSTALL=0
@@ -2033,14 +2034,32 @@ _obs_write_cli_config() {
 _obs_setup_influx() {
     local i
     for i in $(seq 1 15); do
-        curl -fsS "${INFLUX_HOST}/health" &>/dev/null && break
+        curl -fsS --max-time 5 "${INFLUX_HOST}/health" &>/dev/null && break
         [[ ${i} -eq 15 ]] && { log_warn "observability: influxdb did not come up on ${INFLUX_HOST}"; return 1; }
         sleep 2
     done
 
-    local setup_allowed
-    setup_allowed=$(curl -fsS "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -o '"allowed": *[a-z]*' | grep -o 'true\|false' || true)
-    if [[ "${setup_allowed}" != "true" ]]; then
+    # Only a clear yes or no counts (#1241): influxd 2.10 answers /health and
+    # /ready before its API, which gives a 503 until then. Ten tries of at most
+    # 5 s, 2 s apart: 68 s at the most, after at most 103 s in the loop above.
+    local answer last
+    for i in $(seq 1 10); do
+        if answer=$(curl -fsS --max-time 5 "${INFLUX_HOST}/api/v2/setup" 2>/dev/null); then
+            answer="${answer//[[:space:]]/}"
+            [[ "${answer}" == '{"allowed":true}' || "${answer}" == '{"allowed":false}' ]] && break
+            last="an answer that is neither yes nor no"
+        else
+            last="curl exit status $?"
+        fi
+        if [[ ${i} -eq 10 ]]; then
+            log_warn "observability: influxdb did not say whether it is already set up (last try: ${last}) — nothing was changed in it, and Grafana was not provisioned in this run"
+            log_info "  See why: sudo systemctl status influxdb; sudo journalctl -u influxdb --no-pager -n 50"
+            log_info "  Once influxdb answers, run this install again with --with-observability to finish this step."
+            return 1
+        fi
+        sleep 2
+    done
+    if [[ "${answer}" == '{"allowed":false}' ]]; then
         log_skip "observability: influxdb already set up — bucket/tokens left alone"
         _obs_reuse_credentials
         return
@@ -2068,6 +2087,8 @@ _obs_setup_influx() {
     # setup on a cold data dir (first boot), so the call can transiently fail
     # even though the health-gate above passed. Retry with a short backoff;
     # capture output so a genuine failure is diagnosable rather than masked.
+    # The setup request has no limit: InfluxDB can carry out one that was cut
+    # off, and the admin token, which is only in memory here, would be lost.
     local setup_out setup_ok=0
     for i in $(seq 1 10); do
         setup_out=$(curl -sS --fail-with-body -H 'Content-Type: application/json' --data-binary @- \
@@ -2076,7 +2097,7 @@ _obs_setup_influx() {
             && { setup_ok=1; break; }
         # If a prior attempt already onboarded the instance (same admin_token),
         # the endpoint flips allowed=false — treat that as success, not a retry.
-        curl -fsS "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -q '"allowed": *false' && { setup_ok=1; break; }
+        curl -fsS --max-time 5 "${INFLUX_HOST}/api/v2/setup" 2>/dev/null | grep -q '"allowed": *false' && { setup_ok=1; break; }
         sleep 2
     done
     if [[ "${setup_ok}" != "1" ]]; then
@@ -2369,6 +2390,7 @@ phase_observability() {
     { systemctl enable influxdb && systemctl restart influxdb; } 2>/dev/null \
         || { log_warn "observability: failed to start influxdb"; return 0; }
     _obs_setup_influx || return 0
+    _OBS_INFLUX_READY=1
     _obs_provision_grafana || { log_warn "observability: grafana provisioning failed — grafana-server NOT enabled/started"; return 0; }
     # Restart, not `enable --now`: a running grafana-server keeps the drop-in,
     # env file and datasource it read at start, and starting it is a no-op.
@@ -3074,11 +3096,12 @@ _runtime_curl() {
 # logs one WARN at boot and GET /v0/runs answers 503 for the life of the
 # process, while /v0/runtime/status stays green. An install that only checks
 # status reports success over a registry that is not recording (#302). Pure:
-# stdout only, exit status is the answer.
+# exit status is the answer: 1 when it answers anything but 200, 2 when it does
+# not answer (#1244).
 _run_registry_available() {
     local base_url="$1"
     local code
-    code=$(_runtime_curl -sS -o /dev/null -w '%{http_code}' "${base_url}/v0/runs" 2>/dev/null || echo 000)
+    code=$(_runtime_curl -sS -o /dev/null -w '%{http_code}' "${base_url}/v0/runs" 2>/dev/null) || return 2
     [[ "${code}" == "200" ]]
 }
 
@@ -3208,12 +3231,41 @@ else:
 # warning, not a failed install: a board that comes up tripped after downtime
 # is an expected state the operator clears. One the config cannot plan on
 # these devices is not: it fails the same way on every restart and every
-# e-stop, so the install fails (#616). Without a JSON parser this says
-# nothing; the provider check below already names the missing parser.
+# e-stop, so the install fails (#616).
+# A failed request or an unreadable body is asked for again (#1244): five
+# tries 2 s apart, each bounded by RUNTIME_CURL_MAX_TIME, 33 s in all. With no
+# answer that can be read, or no JSON parser to read one, it warns.
 _report_startup_safe_state() {
-    local url="$1" body lines first
-    body=$(_runtime_curl -fsS "${url}" 2>/dev/null) || return 0
-    lines=$(_startup_safe_state_lines "${body}") || return 0
+    local url="$1" body lines first i why rc
+    if ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+        why="no JSON parser: install jq or python3"
+    else
+        for i in 1 2 3 4 5; do
+            rc=0
+            body=$(_runtime_curl -fsS "${url}" 2>/dev/null) || rc=$?
+            if [[ ${rc} -eq 22 ]]; then
+                why="GET /v0/runtime/status answered with an error"
+            elif [[ ${rc} -ne 0 ]]; then
+                why="GET /v0/runtime/status did not answer"
+            elif [[ "${body}" =~ ^[[:space:]]*\{ ]] && lines=$(_startup_safe_state_lines "${body}"); then
+                why=""
+                break
+            else
+                why="GET /v0/runtime/status answered, but the body was unreadable"
+            fi
+            [[ ${i} -eq 5 ]] || sleep 2
+        done
+    fi
+    if [[ -n "${why}" ]]; then
+        log_warn "health: startup safe state not checked (${why})"
+        log_info "  The outputs may not be in their safe state. Read startup_safe_state in the answer to:"
+        if _config_sets_api_token; then
+            log_info "  GET ${url}, with the http.auth_token in ${PREFIX}/config/runtime.yaml as 'Authorization: Bearer <token>'"
+        else
+            log_info "  sudo sed -n 's/^ANOLIS_API_TOKEN=/Authorization: Bearer /p' ${RUNTIME_ENV_FILE} | curl -sS -H @- ${url}"
+        fi
+        return 0
+    fi
     [[ -n "${lines}" ]] || return 0
     first=$(head -n 1 <<< "${lines}")
     case "${first}" in
@@ -3301,8 +3353,12 @@ phase_health() {
                 return
             fi
             log_ok "health: runtime responding (v${version})"
-            if _run_registry_available "${base}"; then
+            local registry=0
+            _run_registry_available "${base}" || registry=$?
+            if [[ ${registry} -eq 0 ]]; then
                 log_ok "health: run registry available"
+            elif [[ ${registry} -eq 2 ]]; then
+                log_warn "health: run registry not checked (GET /v0/runs did not answer)"
             else
                 log_warn "health: run registry NOT available (GET /v0/runs did not answer 200) -- runs are not being recorded"
                 log_info "  sudo journalctl -u anolis-runtime --no-pager | grep 'Run registry'"
@@ -3401,7 +3457,9 @@ phase_summary() {
             [[ "${tunnel_host}" == "localhost" ]] && tunnel_host="<host>"
             log_info "  from another machine: ssh -L 3000:127.0.0.1:3000 ${SUDO_USER:-<user>}@${tunnel_host}, then http://localhost:3000"
         fi
-        log_info "InfluxDB:  ${INFLUX_HOST} (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
+        if [[ ${_OBS_INFLUX_READY} -eq 1 ]]; then
+            log_info "InfluxDB:  ${INFLUX_HOST} (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
+        fi
     fi
 
     if [[ "${ARCH}" != "x86_64" ]]; then

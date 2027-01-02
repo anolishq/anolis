@@ -18,6 +18,7 @@ set(ANOLIS_UNIT_TEST_SOURCES
     config_schema_defaults_test.cpp
     runtime_ownership_validation_test.cpp
     poll_hint_check_test.cpp
+    framed_stdio_client_test.cpp
     http_handlers_test.cpp
     http_auth_test.cpp
     client_slots_test.cpp

@@ -329,6 +329,11 @@ void StateCache::set_poll_gap_limits(std::map<std::string, std::chrono::millisec
     poll_gap_limits_ = std::move(limits);
 }
 
+std::map<std::string, std::chrono::milliseconds> StateCache::poll_gap_limits() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return poll_gap_limits_;
+}
+
 void StateCache::poll_once(registry::ProviderRegistry &provider_registry) {
     if (!initialized_.load(std::memory_order_acquire)) {
         if (!preinit_poll_warning_emitted_.exchange(true, std::memory_order_relaxed)) {

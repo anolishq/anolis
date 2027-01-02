@@ -12,6 +12,7 @@ import copy
 import json
 import os
 import random
+import signal
 import sys
 import threading
 import time
@@ -156,13 +157,14 @@ def start(runtime_exe: Path, unique_port: int, tmp_path: Path) -> Iterator[Start
         stop_chain: dict[str, Any] | None = None,
         automation: bool = True,
         estop: dict[str, Any] | None = None,
+        timeout_s: float = TIMEOUT_S,
     ) -> Machine:
         scripts = {name: Script(tmp_path / f"{name}.json") for name in ("rig", "rig2")}
         if estop is not None:
             scripts["rig2"].read_as("estop0", estop)
         settings = config(provider, scripts["rig"].path, tmp_path / "rig.jsonl", unique_port, tmp_path / "data")
         first = settings["providers"][0]
-        first["timeout_ms"] = int(TIMEOUT_S * 1000)
+        first["timeout_ms"] = int(timeout_s * 1000)
         first["restart_policy"]["backoff_ms"] = [restart_after_ms] * 3
         second = copy.deepcopy(first)
         second["id"] = "rig2"
@@ -625,3 +627,30 @@ def test_the_log_does_not_say_that_the_stops_own_calls_were_not_made(start: Star
     machine.until("the end", lambda: "E-stop ladder=none" in machine.log())
     assert "not made" not in machine.log()
     assert "E-stop drove rig2/heater0/set_duty (-> FAULT hook)" in machine.log()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ends the runtime with SIGTERM")
+def test_a_signal_during_a_health_report_costs_a_stop_none_of_its_calls(start: Start) -> None:
+    """rig2 answers its health in 2 s and the stop's first call in 2 s, each within its timeout
+    of 3 s. That holds only while the call is not sent before the health is answered (#1234)."""
+    machine = start({}, safe_state={"hooks": [PUMP, HEATER]}, timeout_s=3.0)
+    machine.scripts["rig2"].content["waits"] = {"health": 2000, "pump0/set_speed": 2000}
+    machine.scripts["rig2"].write()
+
+    def health_asked() -> int:
+        return (machine.directory / "rig2.jsonl").read_bytes().count(b'"getHealth"')
+
+    before = health_asked()
+    page = threading.Thread(target=requests.get, args=(f"{machine.url}/v0/providers/health",), daemon=True)
+    page.start()
+    machine.until("the question for its health", lambda: health_asked() > before)
+    stop = machine.press()
+    time.sleep(0.2)  # for the stop to wait behind it
+    assert machine.fixture.process_info is not None
+    runtime = machine.fixture.process_info.process
+    runtime.send_signal(signal.SIGTERM)
+    reply = stop.done()
+    runtime.wait(30)
+    assert machine.received() == ["pump0/set_speed", "heater0/set_duty"], machine.log()[-3000:]
+    assert [entry["success"] for entry in reply["actions"]] == [True, True], reply
+    assert reply["safe_state_achieved"] is True, reply

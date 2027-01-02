@@ -59,9 +59,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++
 
       - name: Setup vcpkg
         uses: anolishq/.github/.github/actions/setup-vcpkg@940f42859d1c3b4ad485cf620f63e197a18d5228 # v3.8
@@ -121,9 +120,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install coverage tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build g++ lcov
+        timeout-minutes: 8
+        run: .ci/apt-install.sh ninja-build g++ lcov
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:

@@ -46,7 +46,9 @@ Practical consequences:
 4. A restart runs beside the runtime's main loop, so the stop chain, the
    other providers and a shutdown signal are still handled while a provider
    comes back up. Restarts run one at a time: a second provider that is down
-   waits for the first restart to finish.
+   waits for the first restart to finish. At its end a restart asks the
+   provider it restarted for its health, once, and waits up to its
+   `timeout_ms`. It asks no other provider.
 5. Each provider runs in its own process group (a job object on Windows).
    Stopping a provider ends anything it started too, such as a wrapper
    script's worker, and a restart does not start the replacement while any
@@ -81,7 +83,10 @@ Behavior:
    calls (#986). While a software stop, a re-assert of the safe state or a mode
    change's hooks send their calls, and until startup has run its safe state,
    one is enough: the other providers' calls wait for it. One is also enough in
-   discovery. A device whose reading got no answer is unavailable until the next
+   discovery, and when the provider has not taken in the whole request within
+   `timeout_ms`, whether it hangs or reads slowly (#1232). That takes a request
+   larger than the room left in the pipe to it, which holds 64 KiB. The provider
+   has not acted on that one. A device whose reading got no answer is unavailable until the next
    good one. That is not a device loss, but a device that carries
    `safety.stop_chain.status` makes the stop chain `unknown`. A reply that comes
    late is discarded, and does not start the count again. A call that timed out

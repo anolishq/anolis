@@ -236,6 +236,9 @@ public:
      */
     void set_poll_gap_limits(std::map<std::string, std::chrono::milliseconds> limits);
 
+    /** @brief The limits in force, by provider. For tests. */
+    std::map<std::string, std::chrono::milliseconds> poll_gap_limits() const;
+
     /**
      * @brief Execute one best-effort poll pass immediately.
      *
