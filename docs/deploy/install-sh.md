@@ -488,16 +488,16 @@ the runtime's process. When that ends within 15 s of the restart, the install
 fails, as for a runtime that does not answer (#1254). When it keeps running, the
 exit status is 0, which does not say that the runtime is ready. Providers start
 one after another: one that does not answer ends the runtime after the start of
-all before it, its `hello_timeout_ms` (5 s by default) and up to 3 s to stop it.
+all before it, its `hello_timeout_ms` (5 s by default) and up to 3 s to stop it, by default too.
 With slow ones before it, or with one that runs into its `ready_timeout_ms` (60 s
 by default), that can still come after the 15 s. Nor does the exit status say
 whether the startup safe state can run: one the config cannot express, which
 fails the install above, goes undetected. The summary's headline says the health
 check was not run. Check the runtime by hand with the `systemctl` and
-`journalctl` commands above. The install still fails if `systemctl restart anolis-runtime`
-itself failed, and the summary then says so (#536). It is the same with
-`http.enabled: false` in `runtime.yaml`, where nothing can answer: `health: not
-checked: the API is off` (#1250).
+`journalctl` commands above. The install still fails if
+`systemctl restart anolis-runtime` itself failed, and the summary then says so
+(#536). It is the same with `http.enabled: false` in `runtime.yaml`, where
+nothing can answer: `health: not checked: the API is off` (#1250).
 
 > **A provider's stdout is the protocol pipe, not the log.** The runtime `dup2`s
 > each provider's stdout onto the ADPP framing channel; only **stderr** is
