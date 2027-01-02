@@ -112,16 +112,18 @@ bool enabled() {
 #endif
 }
 
+void count(const char *kind) {
+    std::lock_guard<std::mutex> lock(hits_mutex());
+    static const bool registered = [] {
+        std::atexit(write_hits);
+        return true;
+    }();
+    (void)registered;
+    ++hits()[kind];
+}
+
 void compare(const char *kind, const std::string &kept, const std::string &fresh) {
-    {
-        std::lock_guard<std::mutex> lock(hits_mutex());
-        static const bool registered = [] {
-            std::atexit(write_hits);
-            return true;
-        }();
-        (void)registered;
-        ++hits()[kind];
-    }
+    count(kind);
     if (kept == fresh) {
         return;
     }

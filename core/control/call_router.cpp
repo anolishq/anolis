@@ -144,6 +144,7 @@ void CallRouter::compare_with_unit(const char* kind, const Authority& before, co
     // Only a device re-armed and lost again between the two readings reads the
     // same: a change into AUTO, its re-arm and a loss within one check.
     if (read_authority() != before) {
+        registry::check::count((std::string(kind) + " skipped").c_str());
         return;
     }
     const std::optional<Refusal> own =
