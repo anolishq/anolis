@@ -317,9 +317,8 @@ EOF
 
 # The three cases that look the same from outside, each with what to do.
 _says_what_to_do() {
-    [[ "${output}" == *"still under way"*"run this install again with --with-observability"* ]]
-    [[ "${output}" == *"stopped halfway"*"no data"*"sudo systemctl stop influxdb"*"/var/lib/influxdb"* ]]
-    [[ "${output}" == *"works with other credentials"*"delete ${INFLUX_SETUP_FILE}"* ]]
+    # The harmless case first, the one that moves data last.
+    [[ "${output}" == *"works with other credentials"*"Delete ${INFLUX_SETUP_FILE}"*"still be under way"*"run this install again with --with-observability"*"probably stopped halfway"*"no data"*"sudo systemctl stop influxdb"*"/var/lib/influxdb"*"InfluxDB 1.x"* ]]
 }
 
 @test "1246: an error of a setup that made the user is shown, without the secrets" {
@@ -391,6 +390,24 @@ _says_what_to_do() {
     _install
     _is_kept
     if grep 'saved=644' "${CALLS}"; then return 1; fi
+    grep -qxF "chown root:root ${INFLUX_SETUP_FILE}" "${CALLS}"
+}
+
+@test "1246: a credentials file that cannot be closed is not used" {
+    _posts hang
+    _install
+    _is_kept
+    local how
+    for how in chmod chown; do
+        : >"${CALLS}"
+        eval "${how}() { return 1; }"
+        _install
+        unset -f "${how}"
+        [ "$status" -ne 0 ]
+        [[ "${output}" == *"could not close ${INFLUX_SETUP_FILE}"* ]]
+        [ "$(_count post)" -eq 0 ]
+    done
+    [ -s "${INFLUX_SETUP_FILE}" ]
 }
 
 # InfluxDB is not set up, so nothing was made with what the file holds: new
@@ -461,36 +478,146 @@ _resumes_with_cli_config() {
     [ "$status" -eq 0 ]
 }
 
-@test "1246: a CLI config without a token is written when the setup is finished" {
-    _resumes_with_cli_config ''
+@test "1246: a CLI config with nothing in it is written when the setup is finished" {
+    _resumes_with_cli_config ' \n\t\n'
     _is_finished
-    [[ "${output}" != *"another InfluxDB"* ]]
+    [[ "${output}" != *"was left alone"* ]]
 }
 
-@test "1246: a CLI config with no token in it is written too" {
-    _resumes_with_cli_config '[default]\n  url = "http://127.0.0.1:8086"\n'
-    _is_finished
-}
-
-@test "1246: a CLI config with another token is left alone, and the install says so" {
-    _resumes_with_cli_config '[default]\n  token = "someone-elses"\n'
-    [ "$(cat "${INFLUX_CLI_CONFIG}")" = $'[default]\n  token = "someone-elses"' ]
-    [[ "${output}" == *"${INFLUX_CLI_CONFIG} holds the token of another InfluxDB"* ]]
-    [[ "${output}" != *"someone-elses"* ]]
+# Anything in it may be the operator's: influx writes token = "" and a cookie
+# for a login with a password, and commented examples into each config.
+_keeps_cli_config() {
+    _resumes_with_cli_config "$1"
+    cmp "${INFLUX_CLI_CONFIG}" <(builtin printf '%b' "$1")
+    [[ "${output}" == *"${INFLUX_CLI_CONFIG} does not have the admin token of this InfluxDB and was left alone"* ]]
+    [[ "${output}" != *"KEEPME"* ]]
     [ ! -e "${INFLUX_SETUP_FILE}" ]
 }
 
-@test "1246: a CLI config that has this token, among others, is left alone without a word" {
+@test "1246: a CLI config with a cookie and an empty token is left alone" {
+    _keeps_cli_config '[mine]\n  url = "https://central:8086"\n  token = ""\n  org = "x"\n  active = true\n  cookie = "KEEPME"\n# \n# [eu-central]\n#   token = "XXX"\n'
+}
+
+@test "1246: a CLI config with another token is left alone, however it is written" {
+    _keeps_cli_config '[mine]\n  token = "KEEPME"\n'
+}
+
+@test "1246: a CLI config with another token in single quotes is left alone" {
+    _keeps_cli_config "[mine]\n  token = 'KEEPME'\n"
+}
+
+@test "1246: a CLI config with another token and a comment after it is left alone" {
+    _keeps_cli_config '[mine]\n  token = "KEEPME" # central\n'
+}
+
+@test "1246: a CLI config with no token in it is left alone" {
+    _keeps_cli_config '[mine]\n  url = "http://127.0.0.1:8086"\n'
+}
+
+# $1 is a line of the config, with TOKEN for the admin token.
+_cli_config_line() {
     _posts ok
     INFLUX_FAILS=1
     _install
-    { echo '[other]'; echo '  token = "someone-elses"'; cat "${INFLUX_CLI_CONFIG}"; } >"${T}/mine"
-    cp "${T}/mine" "${INFLUX_CLI_CONFIG}"
+    builtin printf '[other]\n  token = "someone-elses"\n[default]\n%s\n' "${1/TOKEN/$(cat "${IDB}/token")}" >"${INFLUX_CLI_CONFIG}"
+    cp "${INFLUX_CLI_CONFIG}" "${T}/mine"
     INFLUX_FAILS=0
     _install
     [ "$status" -eq 0 ]
     cmp "${INFLUX_CLI_CONFIG}" "${T}/mine"
-    [[ "${output}" != *"another InfluxDB"* ]]
+}
+
+@test "1246: a CLI config that has this token, among others, is left alone without a word" {
+    _cli_config_line '  token = "TOKEN"'
+    [[ "${output}" != *"was left alone"* ]]
+}
+
+@test "1246: this token in single quotes with a comment counts too" {
+    _cli_config_line "token='TOKEN' # mine"
+    [[ "${output}" != *"was left alone"* ]]
+}
+
+@test "1246: this token in a comment does not count" {
+    _cli_config_line '#  token = "TOKEN"'
+    [[ "${output}" == *"was left alone"* ]]
+}
+
+@test "1246: this token with more after it does not count" {
+    _cli_config_line '  token = "TOKEN0"'
+    [[ "${output}" == *"was left alone"* ]]
+}
+
+# What an earlier InfluxDB was set up with, and the operator's own lines.
+_earlier_credentials() {
+    builtin printf '# mine\nINFLUXDB_ADMIN_TOKEN=old\nINFLUXDB_READ_TOKEN=r\nGRAFANA_ADMIN_PASSWORD=booted-with-this\n' >"${OBSERVABILITY_ENV_FILE}"
+    chmod 644 "${OBSERVABILITY_ENV_FILE}"
+    cp "${OBSERVABILITY_ENV_FILE}" "${T}/earlier"
+}
+
+@test "1246: recorded credentials of an earlier InfluxDB are kept in a copy" {
+    _earlier_credentials
+    _posts ok
+    _install
+    _is_finished
+    local copies=("${OBSERVABILITY_ENV_FILE}".replaced-*)
+    [ "${#copies[@]}" -eq 1 ]
+    [[ "${copies[0]##*replaced-}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]
+    cmp "${copies[0]}" "${T}/earlier"
+    [ "$(stat -c %a "${copies[0]}")" = 600 ]
+    [[ "${output}" == *"${copies[0]}"* ]]
+    [[ "${output}" != *"booted-with-this"* ]]
+    # Made for root only from the start, and on the disk before the original goes.
+    grep -qxF "install -m 600 -o root -g root /dev/null ${copies[0]}" "${CALLS}"
+    grep -nE "^(sync ${copies[0]} |install .* ${OBSERVABILITY_ENV_FILE}$)" "${CALLS}" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ' >"${T}/order"
+    [ "$(cat "${T}/order")" = "sync install " ]
+}
+
+@test "1246: without anything recorded there is no copy" {
+    : >"${OBSERVABILITY_ENV_FILE}"
+    _posts ok
+    _install
+    _is_finished
+    if compgen -G "${OBSERVABILITY_ENV_FILE}.replaced-*"; then return 1; fi
+}
+
+@test "1246: recorded credentials that cannot be copied are not replaced" {
+    _earlier_credentials
+    _posts ok
+    sync() { [[ "$*" != *replaced-* ]]; }
+    _install
+    [ "$status" -ne 0 ]
+    cmp "${OBSERVABILITY_ENV_FILE}" "${T}/earlier"
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [[ "${output}" == *"could not copy ${OBSERVABILITY_ENV_FILE}"* ]]
+}
+
+@test "1246: the recorded Grafana password goes along when Grafana's database has it" {
+    _earlier_credentials
+    : >"${GRAFANA_DB}"
+    _posts ok
+    _install
+    _is_finished
+    grep -qx 'GRAFANA_ADMIN_PASSWORD=booted-with-this' "${OBSERVABILITY_ENV_FILE}"
+    grep -qx 'GF_SECURITY_ADMIN_PASSWORD=booted-with-this' "${GRAFANA_ENV_FILE}"
+    [[ "${output}" != *"booted-with-this"* ]]
+}
+
+@test "1246: without Grafana's database the new password is recorded" {
+    _earlier_credentials
+    _posts ok
+    _install
+    _is_finished
+    grep -qx "GRAFANA_ADMIN_PASSWORD=${_OBS_GRAFANA_PW}" "${OBSERVABILITY_ENV_FILE}"
+    grep -qx "GF_SECURITY_ADMIN_PASSWORD=${_OBS_GRAFANA_PW}" "${GRAFANA_ENV_FILE}"
+}
+
+@test "1246: with Grafana's database and no recorded password the new one is recorded" {
+    builtin printf 'INFLUXDB_READ_TOKEN=r\n' >"${OBSERVABILITY_ENV_FILE}"
+    : >"${GRAFANA_DB}"
+    _posts ok
+    _install
+    _is_finished
+    grep -qx "GRAFANA_ADMIN_PASSWORD=${_OBS_GRAFANA_PW}" "${OBSERVABILITY_ENV_FILE}"
 }
 
 @test "1246: when only the tokens are missing, the next install makes them and records it all" {
@@ -516,6 +643,12 @@ _resumes_with_cli_config() {
     _is_finished
     [ "$(_count influx)" -eq 0 ]
     cmp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
+    grep -qxF "sync ${OBSERVABILITY_ENV_FILE} ${ETC}" "${CALLS}"
+    # While that is not on the disk, the file stays.
+    grep -E '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=' "${OBSERVABILITY_ENV_FILE}" >"${INFLUX_SETUP_FILE}"
+    sync() { return 1; }
+    _install
+    [ -s "${INFLUX_SETUP_FILE}" ]
 }
 
 @test "1246: the credentials file stays until they are recorded" {

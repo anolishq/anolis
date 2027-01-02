@@ -92,7 +92,10 @@ _hung_and_ended() {
 @test "1246: every test file that runs phase_observability has a program for systemctl" {
     local file missing=""
     for file in "${BATS_TEST_DIRNAME}"/*.bats; do
-        grep -qE '^ *(run )?phase_observability( |$)|; phase_observability' "${file}" || continue
+        # Not in a comment, the name of a test, or a list of phases to stub.
+        sed -E 's/(^|[[:space:]])#.*//; /^@test/d; /phase_observability/{/phase_[a-z]+.* phase_observability|phase_observability phase_/d}' "${file}" \
+            | grep -q 'phase_observability' || continue
+        echo "${file##*/} runs it"
         grep -q 'bin/systemctl"' "${file}" || missing+=" ${file##*/}"
     done
     echo "without one:${missing}"

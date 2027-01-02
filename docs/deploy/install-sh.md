@@ -248,15 +248,22 @@ file once they are in `observability.env`.
 When InfluxDB is set up but refuses them, the install says so, keeps the file and
 uses what was recorded before. It cannot tell why, so look yourself:
 
-- The setup can still be under way: wait some minutes, and re-run with the flag.
-- If the token stays refused, the setup stopped halfway. If this InfluxDB is new
-  and has no data to keep, run `sudo systemctl stop influxdb`, move
-  `/var/lib/influxdb` away, and re-run with the flag.
 - If InfluxDB works with other credentials, someone else set it up: delete
   `/etc/anolis/influxdb-setup.env`. Until then each run checks it again.
+- If it was set up just now, the setup can still be under way: wait some minutes,
+  and re-run with the flag.
+- If the token stays refused, the setup has probably stopped halfway. Only if this
+  InfluxDB is new and has no data to keep, run `sudo systemctl stop influxdb`, move
+  `/var/lib/influxdb` away, and re-run with the flag. The data of an InfluxDB 1.x
+  is in that directory too.
 
-The password is made of hex digits, so an InfluxDB with `INFLUXD_STRONG_PASSWORDS`
-set refuses the setup.
+When a new InfluxDB is set up and `observability.env` still has earlier
+credentials, they are kept beside it in `observability.env.replaced-<UTC time>`,
+with the same mode. The recorded Grafana password stays in use as long as
+Grafana's database exists. An uninstall treats the copies like the file itself.
+
+The admin password that it sends is hex digits, so an InfluxDB with
+`INFLUXD_STRONG_PASSWORDS` set refuses the setup.
 
 Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.md`
 ("Data Retention") on the trade-offs first.

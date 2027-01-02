@@ -2119,24 +2119,59 @@ _obs_save_setup_credentials() {
 # What to do when InfluxDB is set up and refuses the saved admin token. The
 # install cannot tell these cases apart, so it does none of it.
 _obs_unfinished_setup_advice() {
-    log_info "  The admin credentials that it sent are kept in ${INFLUX_SETUP_FILE}."
-    log_info "  If that setup is still under way: wait some minutes, and run this install again with --with-observability."
-    log_info "  If the token stays refused, that setup stopped halfway. If this InfluxDB is new and has no data to keep:"
-    log_info "    sudo systemctl stop influxdb, move /var/lib/influxdb away, and run this install again."
-    log_info "  If influxdb works with other credentials, someone else set it up: delete ${INFLUX_SETUP_FILE}."
+    log_info "  The admin credentials that it sent are kept in ${INFLUX_SETUP_FILE}. What to do:"
+    log_info "  - If influxdb works with other credentials, someone else set it up. Delete ${INFLUX_SETUP_FILE}."
+    log_info "  - If it was set up just now, that setup can still be under way. Wait some minutes, and run this install again with --with-observability."
+    log_info "  - If the token stays refused, that setup has probably stopped halfway. Only if this InfluxDB is new and has no data to keep:"
+    log_info "    sudo systemctl stop influxdb, move /var/lib/influxdb away, and run this install again. The data of an InfluxDB 1.x is in that directory too."
 }
 
-# Put the admin token $1 in root's influx CLI config, unless one is there. An
-# empty config, or one without a token, is what a failed write leaves.
+# Put the admin token $1 in root's influx CLI config when that is missing, or
+# has nothing in it, as after a failed write. Anything else may be the
+# operator's, such as a login with a cookie.
 _obs_keep_cli_config() {
-    local tokens
-    tokens=$(sed -n 's/^[[:space:]]*token[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "${INFLUX_CLI_CONFIG}" 2>/dev/null) || tokens=""
-    if [[ -z "${tokens}" ]]; then
+    local text="" line
+    local has_it="^[[:space:]]*token[[:space:]]*=[[:space:]]*[\"']$1[\"'][[:space:]]*(#.*)?\$"
+    if [[ -e "${INFLUX_CLI_CONFIG}" ]]; then
+        text=$(cat "${INFLUX_CLI_CONFIG}" 2>/dev/null) || text="unreadable"
+    fi
+    if [[ -z "${text//[[:space:]]/}" ]]; then
         _obs_write_cli_config "$1" \
             || log_warn "observability: could not write ${INFLUX_CLI_CONFIG}; the admin token is in ${OBSERVABILITY_ENV_FILE}"
-    elif [[ $'\n'"${tokens}"$'\n' != *$'\n'"$1"$'\n'* ]]; then
-        log_warn "observability: ${INFLUX_CLI_CONFIG} holds the token of another InfluxDB and was left alone; the admin token of this one is in ${OBSERVABILITY_ENV_FILE}"
+        return 0
     fi
+    while IFS= read -r line; do
+        [[ ! "${line}" =~ ${has_it} ]] || return 0
+    done <<< "${text}"
+    log_warn "observability: ${INFLUX_CLI_CONFIG} does not have the admin token of this InfluxDB and was left alone; the token is in ${OBSERVABILITY_ENV_FILE}"
+}
+
+# Before a new InfluxDB's credentials replace what observability.env has: keep
+# that in a copy, and carry the Grafana password over when Grafana's database
+# exists, because Grafana takes a new one on its first boot only.
+_obs_keep_recorded_credentials() {
+    local copy recorded
+    [[ -f "${OBSERVABILITY_ENV_FILE}" && -s "${OBSERVABILITY_ENV_FILE}" ]] || return 0
+    copy="${OBSERVABILITY_ENV_FILE}.replaced-$(date -u +%Y%m%dT%H%M%SZ)"
+    if ! { install -m 600 -o root -g root /dev/null "${copy}" && cat "${OBSERVABILITY_ENV_FILE}" > "${copy}" \
+        && sync "${copy}" "${copy%/*}"; }; then
+        log_warn "observability: could not copy ${OBSERVABILITY_ENV_FILE}, which a new InfluxDB's credentials would replace; they are kept in ${INFLUX_SETUP_FILE}"
+        return 1
+    fi
+    log_info "observability: the credentials recorded before are now in ${copy}"
+    recorded=$(_obs_env_value GRAFANA_ADMIN_PASSWORD)
+    if [[ -f "${GRAFANA_DB}" && -n "${recorded}" ]]; then
+        _OBS_GRAFANA_PW="${recorded}"
+    fi
+}
+
+# Remove the saved credentials, once the recorded ones are on the disk.
+_obs_drop_setup_file() {
+    if ! sync "${OBSERVABILITY_ENV_FILE}" "${OBSERVABILITY_ENV_FILE%/*}"; then
+        log_warn "observability: could not put ${OBSERVABILITY_ENV_FILE} on the disk; the admin credentials are kept in ${INFLUX_SETUP_FILE}"
+        return 1
+    fi
+    rm -f "${INFLUX_SETUP_FILE}"
 }
 
 # Set a fresh InfluxDB up. The caller's admin_pw and admin_token are sent when an
@@ -2260,7 +2295,7 @@ _obs_setup_influx() {
             fi
         elif [[ "$(_obs_env_value INFLUXDB_ADMIN_TOKEN)" == "${admin_token}" ]]; then
             # Recorded already.
-            rm -f "${INFLUX_SETUP_FILE}"
+            _obs_drop_setup_file || true
         else
             log_info "observability: checking the InfluxDB setup that an earlier install did not finish"
             # It may still be under way: InfluxDB is not always restarted above.
@@ -2301,6 +2336,8 @@ _obs_setup_influx() {
         | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
     [[ -n "${write_token}" && -n "${read_token}" ]] || { log_warn "observability: token creation failed"; return 1; }
 
+    _obs_keep_recorded_credentials || return 1
+
     # Operator reference file (0600 root:root, created before the secrets land).
     install -m 600 -o root -g root /dev/null "${OBSERVABILITY_ENV_FILE}"
     {
@@ -2323,11 +2360,7 @@ _obs_setup_influx() {
     # bootstrap, so any pre-existing runtime token belongs to a wiped instance
     # and is guaranteed dead.
     _obs_wire_tokens "${write_token}" "${read_token}" replace
-    if ! sync "${OBSERVABILITY_ENV_FILE}" "${OBSERVABILITY_ENV_FILE%/*}"; then
-        log_warn "observability: could not put ${OBSERVABILITY_ENV_FILE} on the disk; the admin credentials are kept in ${INFLUX_SETUP_FILE}"
-        return 1
-    fi
-    rm -f "${INFLUX_SETUP_FILE}"
+    _obs_drop_setup_file || return 1
 
     log_ok "observability: influxdb bootstrapped (org anolis, bucket anolis, retention ${OBSERVABILITY_RETENTION})"
     return 0
@@ -4053,7 +4086,8 @@ do_uninstall() {
     # without them (#469).
     local secrets=("${TELEMETRY_ENV_FILE}" "${RUNTIME_ENV_FILE}" "${WORKBENCH_TOKEN_FILE}")
     local kept_creds=() secret
-    for secret in "${OBSERVABILITY_ENV_FILE}" "${GRAFANA_ENV_FILE}" "${INFLUX_SETUP_FILE}"; do
+    for secret in "${OBSERVABILITY_ENV_FILE}" "${GRAFANA_ENV_FILE}" "${INFLUX_SETUP_FILE}" \
+        "${OBSERVABILITY_ENV_FILE}".replaced-*; do
         if _obs_provisioned; then
             [[ -f "${secret}" ]] && kept_creds+=("${secret}")
         else
