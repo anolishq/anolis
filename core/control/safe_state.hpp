@@ -308,12 +308,11 @@ struct StartupSafeStateReport {
  * - Both set aside the devices that may not answer, and do not call them (#1221).
  *   end_turn() leaves these in `late_`, under the lock that ends the turn. The
  *   worker calls them one by one, each in a turn of its own. It takes that turn only
- *   when nobody else has one or waits for one, and no clear waits. When somebody
- *   comes, it ends the turn before its next call, and the device is due again, behind
- *   those not yet tried. A
+ *   when nobody else has one or waits for one, and no clear waits. A
  *   trigger() empties the list as its turn begins: it sees to every device itself.
- * - Once a hook's call may have reached a device, all of the plan's calls for it follow
- *   before that turn ends, whoever waits, and whether or not it answers them: the hook's
+ * - Such a turn ends when the device has had all its calls, or has not answered one.
+ *   Nobody cuts it short but a shutdown. Once a hook's call may have reached the device,
+ *   all of the plan's calls for it follow, whether or not it answers them: the hook's
  *   value may be on any of its outputs. Only the destructor does not wait for them.
  * - clear() waits until every turn taken has ended, then decides and releases the
  *   latch under the same lock, so no stop comes between. What is left in `late_` goes
@@ -594,15 +593,16 @@ private:
             bool lost;  // else it is set aside for the emergency stop in force
         };
         std::vector<Aside> aside;
-        std::vector<HookCall> hooks;     // those that count; given for a device that was set aside
-        std::set<std::string> called;    // the devices it has made a call to
-        std::set<std::string> went_out;  // "device/function" of each call that may have reached its device
+        std::vector<HookCall> hooks;           // those that count; given for a device that was set aside
+        std::set<std::string> called;          // the devices it has made a call to
+        std::set<std::string> went_out;        // "device/function" of each call that may have reached its device
+        std::vector<CallOutcome> hooks_later;  // the hooks' calls to those set aside, as the reply lists them
         // The rest is for the calls to a device that was set aside.
         bool late = false;
         bool was_lost = false;
         bool returned = false;                // its re-assert makes the plan's calls
         bool left_to_reassert = false;        // and some were left to it
-        bool interrupted = false;             // somebody came, so it is due again
+        bool interrupted = false;             // by a shutdown
         std::optional<std::string> no_more;   // why it gets no more calls
         std::vector<CallOutcome> not_called;  // the hooks' calls not made for that reason
     };
@@ -633,7 +633,6 @@ private:
         bool was_lost = false;            // so that its return re-asserts the plan's calls
         std::vector<HookCall> hooks;      // that count in that stop: by the device's turn the mode may be another
         std::vector<CallOutcome> missed;  // what the report lists if it gets no more calls
-        bool left_to_reassert = false;    // the plan's calls
     };
     static std::vector<CallOutcome> failures_of(const EstopResult &result);
     static std::vector<Late> late_devices(const Run &run, const EstopResult &result);
@@ -647,9 +646,6 @@ private:
     void list(std::vector<CallOutcome> calls);
     // Takes what the report says of the device out of it: it has had its calls since. Needs mutex_.
     void forget(const std::string &device);
-    // Those not yet tried first, then the one whose turn was the longest ago, so that somebody who
-    // presses again and again keeps none of them waiting; and those given up last. Needs mutex_.
-    void sort_late();
     // None of the devices in the list gets calls. Needs mutex_.
     void drop_late(const std::string &why);
     // How far the calls got since the latch engaged. A press with a plan gets to All.
@@ -698,8 +694,8 @@ private:
     // its status may be the one that makes that device due. Guarded by mutex_.
     std::optional<automation::RuntimeMode> hold_during_late_;
     bool late_incomplete_ = false;  // calls of the same stop were dropped; guarded by mutex_
-    // The devices set aside that have had a turn since the latch engaged, but for one interrupted
-    // before its first call: whether they were given up in the last one, and its number. Guarded by mutex_.
+    // The devices set aside that have had a turn since the latch engaged: whether they were given up in
+    // the last one, and its number. Guarded by mutex_.
     struct Tried {
         bool given_up = false;
         std::uint64_t turn_no = 0;

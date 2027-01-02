@@ -632,7 +632,7 @@ the `-> FAULT` hooks. What differs:
   first change, from `in_force` to `unknown` for example, the calls are made as above, also
   with `on_startup: leave`, and also when the latch is still held from before the restart.
 - **A shutdown waits for the calls to the devices outside `devices`** and drops the others.
-  Those to devices held as lost it drops too, but for the one being called, as a clear does.
+  Those to devices held as lost it [drops too](#devices-that-may-not-answer).
   It waits about one `timeout_ms` for each provider that does not answer. One that answers
   late for every call is not given up, so its times add up. The runtime has no limit of its
   own for this; systemd ends it after 90 s, unless the unit says otherwise.
@@ -661,10 +661,9 @@ it set aside in the background, one after the other, lost ones last. This has a 
   boards that take long. Behind three that answer after 1 s it was after 6 s instead
   of 3 s.
 - **It does not go off at all when a clear or a shutdown comes before its turn.**
-- **Do not press in a loop.** Wait until `estop.background_calls` in `GET /v0/runtime/status`
-  is no longer `running`. Each press cuts short the device being called. The others come first
-  then, so each gets its turn, but a device with several calls may never get to its last one
-  while the pressing goes on.
+- **Do not press in a loop until `safe_state_achieved` is `true`.** While the safe state has
+  such a device, it never is. Wait until `estop.background_calls` in `GET /v0/runtime/status`
+  is no longer `running`, and look at its `failed_actions`.
 
 How it works:
 
@@ -677,8 +676,22 @@ How it works:
   try, which bread does not send when the reading before it failed, and none of the calls for
   its other outputs.
 - **Once a hook's call may have reached a device, all of the safe state's calls for it
-  follow**, whether or not it answers them, and before anything else of a stop or a clear
-  happens. So a hook's value does not stay on any of its outputs.
+  follow**, whether or not it answers them. So a hook's value does not stay on any of its
+  outputs.
+- **A device that is being called gets all its calls**, unless it is given up or the runtime
+  shuts down. A press, a clear and the calls of an observed stop wait for that, and for no
+  other device. Each call can take a `timeout_ms`, and after each one request of another
+  client can come, with its own time. With a `timeout_ms` of 1500 the wait was:
+
+  | The device being called | Press or clear |
+  | --- | --- |
+  | does not answer | 1.5 s |
+  | answers each of four calls after 0.4 s | 1.6 s |
+  | stops answering at a hook's call, three safe-state calls follow | 6.0 s |
+  | the same, with ten other clients waiting | 8.0 s |
+
+  The longest is a `timeout_ms` for each of the safe state's calls, the hook's, and the safe
+  state's again, if each is answered just in time.
 - **The outcome is in the status, not in the reply.** The reply names these devices in
   `called_later`, and their calls in `actions` and `failed_actions` as not called yet.
   `safe_state_achieved` is `false` if the safe state has one of them,
@@ -699,25 +712,20 @@ How it works:
   their calls although the stop is in force. When the emergency stop is not pressed, a press of
   the software stop can do it too, and a clear is refused until the signal is read again. Any
   other slow calls do the same. Put the signal on a provider that has no such devices.
-- **A clear cancels those not yet called, devices in `safety.stop_chain.devices` included.**
-  It waits for the one device being called: for the call in progress, and if that is a hook's,
-  for all of the safe state's calls to that device. Each of them can take a `timeout_ms`, and
-  between two of them one request of another client can come, with its own time. With four
-  calls that hang and a `timeout_ms` of 1500 the wait was 6.4 s, and 9.2 s with ten clients
-  waiting. The others get no calls: an output on them stays as it is, also if the device has
-  power. A clear is refused while the emergency stop is
-  in force, so for a listed device that takes a release and a clear before its turn. The
-  status then says `dropped` and names the calls, and the log names the devices. So look at
-  the status before you clear a stop whose reply has `called_later`. A clear that is refused
-  cancels nothing: the device whose calls it cut short starts again from its first call, after
-  the others.
+- **A clear cancels the calls to the devices whose turn has not come, those in
+  `safety.stop_chain.devices` included.** An output on them stays as it is, also if the device
+  has power. A clear is refused while the emergency stop is in force, so for a listed device
+  that takes a release and a clear before its turn. The status then says `dropped` and names
+  the calls, and the log names the devices. So look at the status before you clear a stop whose
+  reply has `called_later`. A clear that is refused cancels nothing.
 - **A second press starts again**, with the devices that have not had a turn since the latch
   engaged, and then with the one whose turn was the longest ago. Those that did not answer
-  come last. It waits as long as a clear does.
+  come last. So pressing again and again keeps no device that answers waiting.
 - **A device that comes back before its turn** gets the safe state's calls from its return,
   and here only what a hook does besides. `estop.background_calls` names it in
   `left_to_reassert`. Whether its calls worked is only in the log.
-- **A shutdown cancels them too**, and waits for the one being called as a clear does.
+- **A shutdown cancels them too**, and the rest of the calls to the device being called. It
+  waits for the call in progress, and if a hook's went out, for the safe state's after it.
 
 ### A safe state and FAULT hooks
 

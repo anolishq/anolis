@@ -157,8 +157,8 @@ def test_a_reply_does_not_pass_over_a_device_that_only_a_hook_names(start: Start
     assert "no ack" in failed["error"]
 
 
-def test_a_device_that_answers_slowly_does_not_keep_others_waiting(start: Start) -> None:
-    """While somebody presses every 0.3 s. The heater takes 0.8 s for its two calls, and answers."""
+def test_pressing_again_and_again_turns_every_device_off(start: Start) -> None:
+    """Every 0.3 s. The second of the heater's two calls of 0.4 s turns it off."""
     slow = call("rig/heater0", "configure", {"gain": 1.0, "mode": "slow"})
     machine = start({"before_transition": hook(slow, RIG_HEATER, PUMP)})
     for name, functions in {"rig/heater0": ("configure", "set_duty"), "rig2/pump0": ()}.items():
@@ -172,8 +172,9 @@ def test_a_device_that_answers_slowly_does_not_keep_others_waiting(start: Start)
         time.sleep(0.3)
         if machine.received():
             break
-    assert machine.received() == ["pump0/set_speed"], "the pump waited for the last press"
-    assert time.monotonic() - began < 2
+    assert time.monotonic() - began < 2, "one of them waited for the last press"
+    assert machine.received()[0] == "pump0/set_speed"
+    assert machine.received("rig")[:2] == ["heater0/configure", "heater0/set_duty"]
     for press in presses:
         press.done()
 

@@ -45,11 +45,12 @@ commit messages only.
     the calls not yet made.
   - A device is given up at its first call that is not answered. Until now all of a hook's
     calls were tried.
-  - A second press and a clear can take longer. With a board that stopped answering at the
-    hook's call, three safe-state calls and a `timeout_ms` of 1500 it was 6.0 s instead of
-    1.5 s.
-  - Do not press in a loop: wait until `estop.background_calls` is no longer `running`. Each
-    press cuts short the device being called.
+  - A second press and a clear wait for all calls to the one device being called. With a
+    `timeout_ms` of 1500 that was 1.5 s for a board that does not answer, and 6.0 s for one
+    that stopped answering at the hook's call, with three safe-state calls after it. The
+    latter took 1.5 s before.
+  - Do not press until `safe_state_achieved` is `true`: with such a device in the safe state
+    it never is. Look at `estop.background_calls`.
   - A client that validates replies against an older copy of the OpenAPI file refuses one with
     `called_later`, and a status with `left_to_reassert`.
 

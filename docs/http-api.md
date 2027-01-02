@@ -253,7 +253,9 @@ Notes:
    when they succeed later. Calls that only a `FAULT` hook makes are in `failed_actions`, in the
    same way, and leave `safe_state_achieved` as it is.
    `estop.background_calls` in `GET /v0/runtime/status` has the outcome (note 4), and is
-   there when the reply comes. A `POST /v0/estop/clear` cancels those not yet made
+   there when the reply comes. So do not press until `safe_state_achieved` is `true`. Another
+   press and a `POST /v0/estop/clear` wait for all calls to the device being called, and the
+   clear cancels those to the others
    ([safety.md](safety.md#devices-that-may-not-answer)).
 2. While latched, actuating `POST /v0/call` requests are refused with `409`
    (fail-closed: a function without an explicit read-only category counts as
