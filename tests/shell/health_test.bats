@@ -388,7 +388,8 @@ SH
 # #1244: the request for the startup safe state was made once, and nothing was
 # said when it failed, so an install that had to fail passed. Here each request
 # for /v0/runtime/status takes the next line of ANSWERS, and the last line
-# repeats: a body, or "fail" for a request that fails.
+# repeats: a body, "fail" for a request that fails, or "500:<body>" for an HTTP
+# error, which is a failure to curl only with -f.
 ACHIEVED='{"version":"0.21.0","startup_safe_state":{"on_startup":"safe_state","ran":true,"software_safe_state":"hooks","safe_state_achieved":true,"failed_actions":[],"skipped_actions":[]}}'
 
 answers() {
@@ -405,13 +406,17 @@ answers() {
         answer=$(head -n 1 "${ANSWERS}")
         [[ $(wc -l <"${ANSWERS}") -le 1 ]] || { tail -n +2 "${ANSWERS}" >"${ANSWERS}.new" && mv "${ANSWERS}.new" "${ANSWERS}"; }
         [[ "${answer}" != fail ]] || return 28
+        if [[ "${answer}" == 500:* ]]; then
+            [[ "$1" != -*f* ]] || return 22
+            answer="${answer#500:}"
+        fi
         printf '%s' "${answer}"
     }
 }
 
 @test "1244: a request for the startup safe state that fails first gives the same report in the end" {
     local first
-    for first in fail '' '<html>' '{"version":' 'null' '[]'; do
+    for first in fail '500:{"error":"x"}' '' '<html>' '{"version":' 'null' '[]'; do
         echo "first answer: '${first}'"
         answers "${first}" "${ACHIEVED}"
         run report
@@ -451,7 +456,7 @@ answers() {
     plain=$(sed 's/\x1b\[[0-9;]*m//g' "${BATS_TEST_TMPDIR}/out")
     echo "${plain}"
     [[ "${plain}" == *"⚠ health: startup safe state not checked (GET /v0/runtime/status did not answer)"* ]]
-    [[ "${plain}" == *"startup_safe_state"*"curl -s -H @- http://"*"/v0/runtime/status"* ]]
+    [[ "${plain}" == *"startup_safe_state"*"sudo sed -n 's/^ANOLIS_API_TOKEN=/Authorization: Bearer /p' ${RUNTIME_ENV_FILE} | curl -sS -H @- http://"*"/v0/runtime/status"* ]]
     [ "$(wc -l <"${ASKED}")" -eq 7 ]
     [ "$(awk '{ s += $1 } END { print s }' "${SLEPT}")" -eq 8 ]
     [ "${SAFE_STATE_UNPLANNABLE}" -eq 0 ]
@@ -466,24 +471,59 @@ answers() {
     [[ "${output}" != *"did not answer"* ]]
 }
 
-@test "1244: without a JSON parser it stays silent, and does not ask" {
-    answers fail
-    command() { [[ "$1" == -v && ( "$2" == jq || "$2" == python3 ) ]] && return 1; builtin command "$@"; }
-    run report
-    unset -f command
+@test "1244: an HTTP error is not called no answer, nor is its body read as a status" {
+    answers '500:{"error":"x"}'
+    run_both_parsers
     [ "${status}" -eq 0 ]
-    [ -z "${output}" ]
-    [ ! -s "${ASKED}" ]
+    [[ "${output}" == *"⚠ health: startup safe state not checked (GET /v0/runtime/status answered with an error)"* ]]
+    [[ "${output}" != *"did not answer"* ]]
+}
+
+@test "1244: with the token in runtime.yaml the warning names that file, and prints no token" {
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    mkdir -p "${PREFIX}/config"
+    printf 'http:\n  port: 8080\n  auth_enabled: true\n  auth_token: "fake-yaml-token"\n' >"${PREFIX}/config/runtime.yaml"
+    answers fail
+    run report
+    [[ "${output}" == *"not checked"*"${STATUS_URL}"*"http.auth_token in ${PREFIX}/config/runtime.yaml"* ]]
+    [[ "${output}" != *"fake-yaml-token"* && "${output}" != *"ANOLIS_API_TOKEN"* ]]
+}
+
+@test "1244: each request for the startup safe state has the limit that the 33 s count on" {
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    ARGS="${BATS_TEST_TMPDIR}/args"
+    curl() { echo "$*" >>"${ARGS}"; return 28; }
+    sleep() { :; }
+    run report
+    [ "$(wc -l <"${ARGS}")" -eq 5 ]
+    [ "$(grep -c -- '--max-time 5 ' "${ARGS}")" -eq 5 ]
+}
+
+@test "1244: without a JSON parser the install warns, does not ask, and does not fail" {
+    health_with '{}'
+    answers '{"version":"0.21.0"}' '{"version":"0.21.0"}' "${UNPLANNABLE}"
+    command() { [[ "$1" == -v && ( "$2" == jq || "$2" == python3 ) ]] && return 1; builtin command "$@"; }
+    phase_health >"${BATS_TEST_TMPDIR}/out"
+    unset -f command
+    plain=$(sed 's/\x1b\[[0-9;]*m//g' "${BATS_TEST_TMPDIR}/out")
+    [[ "${plain}" == *"⚠ health: startup safe state not checked (no JSON parser: install jq or python3)"* ]]
+    [[ "${plain}" == *"startup_safe_state"*"/v0/runtime/status"* ]]
+    [ "$(wc -l <"${ASKED}")" -eq 2 ]
+    ! _install_failed
 }
 
 @test "1244: a run registry that did not answer is not reported as one that does not record" {
     health_with '{"version":"0.21.0"}'
     _run_registry_available() { return 2; }
     run phase_health
-    [[ "${output}" == *"health: run registry not checked (GET /v0/runs did not answer)"* ]]
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"⚠ health: run registry not checked (GET /v0/runs did not answer)"* ]]
     [[ "${output}" != *"NOT available"* && "${output}" != *"not being recorded"* ]]
     _run_registry_available() { return 1; }
     run phase_health
     [[ "${output}" == *"run registry NOT available"*"runs are not being recorded"* ]]
     [[ "${output}" != *"run registry not checked"* ]]
+    _run_registry_available() { return 2; }
+    phase_health >/dev/null
+    ! _install_failed
 }

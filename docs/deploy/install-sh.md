@@ -425,9 +425,10 @@ no call, so against one every failure stays a warning.
 
 When the request for this report fails, or the answer cannot be read, the
 install asks up to five times, for 33 s at most, and then warns `health: startup
-safe state not checked`. The exit status stays 0 then, so it does not say whether
-the safe state can run: read `startup_safe_state` in `GET /v0/runtime/status` before you rely on
-it. The warning prints the command (#1244).
+safe state not checked`. Without `jq` and `python3` it cannot read an answer, so
+it warns at once. The exit status stays 0 in both cases, so it does not say
+whether the safe state can run: read `startup_safe_state` in
+`GET /v0/runtime/status` before you rely on it. The warning says how (#1244).
 
 Every one of these checks is an HTTP request made with `curl`. On a target
 without `curl`, which the offline route allows, the install warns `health: not

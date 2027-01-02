@@ -74,8 +74,9 @@ commit messages only.
 - `install.sh` says so when it could not check the startup safe state (#1244). It asked
   the runtime once and said nothing when that failed, so an install that has to fail
   because its safe state cannot run on the machine's devices passed. It now asks up to
-  five times, for 33 s at most, and then warns and prints the command that reads it. The
-  exit status stays 0 in that case. A run registry that did not answer is no longer
+  five times, for 33 s at most, and then warns and says how to read it. Without `jq` and
+  `python3`, which the offline route does not need, it warns at once. The exit status
+  stays 0 in both cases. A run registry that did not answer is no longer
   reported as one that does not record runs.
 
 ## [0.21.0] - 2026-12-30
