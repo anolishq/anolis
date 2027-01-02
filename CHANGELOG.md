@@ -87,6 +87,17 @@ commit messages only.
   `python3`, which the offline route does not need, it warns at once. The exit status
   stays 0 in both cases. A run registry that did not answer is no longer
   reported as one that does not record runs.
+- A provider that hangs no longer holds up the restart of another, or a shutdown
+  meanwhile, for two or three times its `timeout_ms` (#1234). After a restart the runtime
+  asked every provider for its health, two or three times and one after the other, to
+  check the config again and to know how long the gaps between polls may be. It now asks
+  only the provider that restarted, and once. For the others it goes by what each said at
+  its own last start. So a software stop pressed just after a restart no longer waits
+  behind such a question to another provider. A provider whose report failed or took
+  longer than `timeout_ms` is not asked again for these checks until it restarts itself:
+  until then nothing warns that its watchdog can trip between two polls, and a device it
+  lacks is reported as unknown, not as missing. Startup asks as before, and waits for
+  every report in full.
 
 ## [0.21.0] - 2026-12-30
 
