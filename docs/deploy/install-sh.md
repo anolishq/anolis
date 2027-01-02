@@ -338,7 +338,8 @@ does not ship, such as a dropped provider, so that you can delete them.
 > `/etc/anolis/observability.env` and
 > `/etc/anolis/observability-grafana.env` are kept with the instance they
 > unlock, and a later `--with-observability` install reuses them. It also
-> keeps `/etc/anolis/influxdb-setup.env`, if a setup did not finish. On a host an
+> keeps `/etc/anolis/influxdb-setup.env`, if a setup did not finish, and the copies
+> of earlier credentials, `/etc/anolis/observability.env.replaced-<UTC time>`. On a host an
 > uninstall before 0.1.54 stripped of them, that install mints new tokens with
 > the admin token in root's influx CLI config (`/root/.influxdbv2/configs`,
 > also kept) and records them; with no CLI config it stops and names it. A

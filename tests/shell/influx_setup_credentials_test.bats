@@ -21,6 +21,8 @@
 INSTALL_SH="${BATS_TEST_DIRNAME}/../../tools/install.sh"
 
 setup() {
+    # Some tests stand /dev/full in for a full disk: nothing may copy it without end.
+    ulimit -f 10240
     export ANOLIS_INSTALL_SH_NO_MAIN=1
     T="${BATS_TEST_TMPDIR}"
     ETC="${T}/etc/anolis"
@@ -212,7 +214,8 @@ _sent_tokens() { jq -r .token "${BODIES}" | sort -u | wc -l; }
     diff "${T}/order" - <<EOF
 sync ${INFLUX_SETUP_FILE} ${ETC}
 post saved=600
-sync ${OBSERVABILITY_ENV_FILE} ${ETC}
+sync ${OBSERVABILITY_ENV_FILE}.new
+sync ${OBSERVABILITY_ENV_FILE} ${ETC} ${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE}
 rm -f ${INFLUX_SETUP_FILE}
 EOF
 }
@@ -229,6 +232,12 @@ EOF
 @test "1246: the credentials file stays when the recorded ones cannot be put on the disk" {
     _posts ok
     sync() { [[ "$*" != *"${OBSERVABILITY_ENV_FILE}"* ]]; }
+    _install
+    [ "$status" -ne 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [ ! -e "${OBSERVABILITY_ENV_FILE}" ]
+    # Nor when only the last sync fails, with Grafana's or the runtime's file.
+    sync() { [[ "$*" != *"${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE}"* ]]; }
     _install
     [ "$status" -ne 0 ]
     [ -s "${INFLUX_SETUP_FILE}" ]
@@ -514,6 +523,19 @@ _keeps_cli_config() {
     _keeps_cli_config '[mine]\n  url = "http://127.0.0.1:8086"\n'
 }
 
+@test "1246: a CLI config that is a directory is left alone" {
+    _posts ok
+    INFLUX_FAILS=1
+    _install
+    command rm "${INFLUX_CLI_CONFIG}"
+    mkdir "${INFLUX_CLI_CONFIG}"
+    INFLUX_FAILS=0
+    _install
+    [ "$status" -eq 0 ]
+    [ -d "${INFLUX_CLI_CONFIG}" ]
+    [[ "${output}" == *"${INFLUX_CLI_CONFIG} does not have the admin token of this InfluxDB and was left alone"* ]]
+}
+
 # $1 is a line of the config, with TOKEN for the admin token.
 _cli_config_line() {
     _posts ok
@@ -566,10 +588,50 @@ _earlier_credentials() {
     [ "$(stat -c %a "${copies[0]}")" = 600 ]
     [[ "${output}" == *"${copies[0]}"* ]]
     [[ "${output}" != *"booted-with-this"* ]]
-    # Made for root only from the start, and on the disk before the original goes.
+    # Made for root only from the start, and on the disk before tokens are made.
     grep -qxF "install -m 600 -o root -g root /dev/null ${copies[0]}" "${CALLS}"
-    grep -nE "^(sync ${copies[0]} |install .* ${OBSERVABILITY_ENV_FILE}$)" "${CALLS}" | cut -d: -f2 | cut -d' ' -f1 | tr '\n' ' ' >"${T}/order"
-    [ "$(cat "${T}/order")" = "sync install " ]
+    grep -E "^(sync ${copies[0]} |influx )" "${CALLS}" | cut -d' ' -f1 | uniq | tr '\n' ' ' >"${T}/order"
+    [ "$(cat "${T}/order")" = "sync influx " ]
+}
+
+@test "1246: an install that is repeated makes no second copy of the same credentials" {
+    _earlier_credentials
+    _posts ok
+    INFLUX_FAILS=1
+    _stamps 20270101T000001Z 20270101T000002Z
+    _install
+    [ "$status" -ne 0 ]
+    INFLUX_FAILS=0
+    _install
+    _is_finished
+    compgen -G "${OBSERVABILITY_ENV_FILE}.replaced-*" >"${T}/copies"
+    [ "$(cat "${T}/copies")" = "${OBSERVABILITY_ENV_FILE}.replaced-20270101T000001Z" ]
+    cmp "$(cat "${T}/copies")" "${T}/earlier"
+}
+
+@test "1246: a second InfluxDB gets a copy of its own, and the first copy stays" {
+    _earlier_credentials
+    _posts ok
+    _stamps 20270101T000001Z 20270101T000002Z
+    _install
+    _is_finished
+    cp "${OBSERVABILITY_ENV_FILE}" "${T}/second"
+    mv "${IDB}" "${T}/moved-away"
+    mkdir "${IDB}"
+    command rm "${INFLUX_CLI_CONFIG}"
+    _install
+    _is_finished
+    cmp "${OBSERVABILITY_ENV_FILE}.replaced-20270101T000001Z" "${T}/earlier"
+    cmp "${OBSERVABILITY_ENV_FILE}.replaced-20270101T000002Z" "${T}/second"
+}
+
+# What date says, one line for each call.
+_stamps() {
+    builtin printf '%s\n' "$@" >"${T}/stamps"
+    date() {
+        head -n 1 "${T}/stamps"
+        sed -i 1d "${T}/stamps"
+    }
 }
 
 @test "1246: without anything recorded there is no copy" {
@@ -589,6 +651,9 @@ _earlier_credentials() {
     cmp "${OBSERVABILITY_ENV_FILE}" "${T}/earlier"
     [ -s "${INFLUX_SETUP_FILE}" ]
     [[ "${output}" == *"could not copy ${OBSERVABILITY_ENV_FILE}"* ]]
+    # No half copy is left, and no token that nobody would use.
+    if compgen -G "${OBSERVABILITY_ENV_FILE}.replaced-*"; then return 1; fi
+    [ "$(_count influx)" -eq 0 ]
 }
 
 @test "1246: the recorded Grafana password goes along when Grafana's database has it" {
@@ -600,6 +665,17 @@ _earlier_credentials() {
     grep -qx 'GRAFANA_ADMIN_PASSWORD=booted-with-this' "${OBSERVABILITY_ENV_FILE}"
     grep -qx 'GF_SECURITY_ADMIN_PASSWORD=booted-with-this' "${GRAFANA_ENV_FILE}"
     [[ "${output}" != *"booted-with-this"* ]]
+}
+
+@test "1246: of several recorded Grafana passwords the last one goes along" {
+    _earlier_credentials
+    echo 'GRAFANA_ADMIN_PASSWORD=the-last-one' >>"${OBSERVABILITY_ENV_FILE}"
+    : >"${GRAFANA_DB}"
+    _posts ok
+    _install
+    _is_finished
+    grep -qx 'GRAFANA_ADMIN_PASSWORD=the-last-one' "${OBSERVABILITY_ENV_FILE}"
+    grep -qx 'GF_SECURITY_ADMIN_PASSWORD=the-last-one' "${GRAFANA_ENV_FILE}"
 }
 
 @test "1246: without Grafana's database the new password is recorded" {
@@ -643,7 +719,7 @@ _earlier_credentials() {
     _is_finished
     [ "$(_count influx)" -eq 0 ]
     cmp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
-    grep -qxF "sync ${OBSERVABILITY_ENV_FILE} ${ETC}" "${CALLS}"
+    grep -qxF "sync ${OBSERVABILITY_ENV_FILE} ${ETC} ${GRAFANA_ENV_FILE} ${RUNTIME_ENV_FILE}" "${CALLS}"
     # While that is not on the disk, the file stays.
     grep -E '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=' "${OBSERVABILITY_ENV_FILE}" >"${INFLUX_SETUP_FILE}"
     sync() { return 1; }
@@ -651,13 +727,74 @@ _earlier_credentials() {
     [ -s "${INFLUX_SETUP_FILE}" ]
 }
 
-@test "1246: the credentials file stays until they are recorded" {
+# observability.env is written beside the old one and moved into place.
+@test "1246: a failed write leaves the earlier credentials in place" {
+    _earlier_credentials
+    : >"${GRAFANA_DB}"
     _posts ok
-    ln -s /dev/full "${OBSERVABILITY_ENV_FILE}"
-    install() { [[ "${!#}" == "${OBSERVABILITY_ENV_FILE}" ]] || command install -m 600 /dev/null "${!#}"; }
+    ln -s /dev/full "${OBSERVABILITY_ENV_FILE}.new"
+    eval "_real_$(declare -f install)"
+    install() { [[ "${!#}" == "${OBSERVABILITY_ENV_FILE}.new" ]] || _real_install "$@"; }
     _install
     [ "$status" -ne 0 ]
     [ -s "${INFLUX_SETUP_FILE}" ]
+    cmp "${OBSERVABILITY_ENV_FILE}" "${T}/earlier"
+    [ ! -L "${OBSERVABILITY_ENV_FILE}.new" ]
+    # The next one still has Grafana's password.
+    install() { _real_install "$@"; }
+    _install
+    _is_finished
+    grep -qx 'GRAFANA_ADMIN_PASSWORD=booted-with-this' "${OBSERVABILITY_ENV_FILE}"
+    [ "$(stat -c %a "${OBSERVABILITY_ENV_FILE}")" = 600 ]
+    [ ! -e "${OBSERVABILITY_ENV_FILE}.new" ]
+    grep -qxF "install -m 600 -o root -g root /dev/null ${OBSERVABILITY_ENV_FILE}.new" "${CALLS}"
+}
+
+# Killed after observability.env is in place, while the files of Grafana and
+# the runtime have the tokens of an InfluxDB that is gone.
+@test "1246: an install that stopped before the wiring is finished with the recorded tokens" {
+    _earlier_credentials
+    : >"${GRAFANA_DB}"
+    echo 'INFLUX_TOKEN=dead' >"${GRAFANA_ENV_FILE}"
+    echo 'INFLUXDB_TOKEN=dead' >>"${RUNTIME_ENV_FILE}"
+    _posts ok
+    eval "_real_$(declare -f install)"
+    install() { [[ "${!#}" != "${GRAFANA_ENV_FILE}" ]] || exit 137; _real_install "$@"; }
+    _install
+    [ "$status" -eq 137 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    cp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
+    install() { _real_install "$@"; }
+    : >"${CALLS}"
+    _install
+    _is_finished
+    cmp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
+    [ "$(_count influx)" -eq 0 ]
+    if grep dead "${GRAFANA_ENV_FILE}" "${RUNTIME_ENV_FILE}"; then return 1; fi
+    [ "$(grep -c '^INFLUXDB_TOKEN=' "${RUNTIME_ENV_FILE}")" -eq 1 ]
+    grep -qx 'GF_SECURITY_ADMIN_PASSWORD=booted-with-this' "${GRAFANA_ENV_FILE}"
+}
+
+@test "1246: a Grafana file that cannot be written keeps the credentials file" {
+    _posts ok
+    eval "_real_$(declare -f install)"
+    ln -s /dev/full "${GRAFANA_ENV_FILE}"
+    install() { [[ "${!#}" == "${GRAFANA_ENV_FILE}" ]] || _real_install "$@"; }
+    _install
+    [ "$status" -ne 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [[ "${output}" == *"could not write ${GRAFANA_ENV_FILE}"* ]]
+}
+
+# As an install.sh before the file was moved into place could leave it.
+@test "1246: recorded credentials that are not whole are not taken for finished" {
+    _posts ok
+    INFLUX_FAILS=1
+    _install
+    grep -E '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=' "${INFLUX_SETUP_FILE}" >"${OBSERVABILITY_ENV_FILE}"
+    INFLUX_FAILS=0
+    _install
+    _is_finished
 }
 
 @test "1246: the setup ends, also when every request hangs" {

@@ -141,7 +141,8 @@ _fresh_install_files() {
 
 @test "1246: uninstall treats the copies of earlier InfluxDB credentials the same way" {
     _fresh_install_files
-    local copies=("${OBSERVABILITY_ENV_FILE}.replaced-20270101T000000Z" "${OBSERVABILITY_ENV_FILE}.replaced-20270102T000000Z") copy
+    # The .new one is from an install that was killed while it wrote it.
+    local copies=("${OBSERVABILITY_ENV_FILE}.new" "${OBSERVABILITY_ENV_FILE}.replaced-20270101T000000Z" "${OBSERVABILITY_ENV_FILE}.replaced-20270102T000000Z") copy
     for copy in "${copies[@]}"; do echo 'INFLUXDB_ADMIN_TOKEN=fake-admin-token-not-a-secret' >"${copy}"; done
     run do_uninstall
     [ "$status" -eq 0 ]

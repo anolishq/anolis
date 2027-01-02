@@ -100,7 +100,9 @@ commit messages only.
   the file and says what to do.
 - Setting a new InfluxDB up no longer loses what `observability.env` held (#1246). It is
   kept in `observability.env.replaced-<UTC time>`, and the recorded Grafana password stays
-  in use as long as Grafana's database exists, which would not take a new one.
+  in use as long as Grafana's database exists, which would not take a new one. An install
+  that is stopped before the runtime and Grafana have the new tokens is finished by the
+  next one.
 - `install.sh` says so when it could not check the startup safe state (#1244). It asked
   the runtime once and said nothing when that failed, so an install that has to fail
   because its safe state cannot run on the machine's devices passed. It now asks up to

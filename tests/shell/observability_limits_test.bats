@@ -90,11 +90,12 @@ _hung_and_ended() {
 
 # A function does not stop timeout(1) from running the real systemctl.
 @test "1246: every test file that runs phase_observability has a program for systemctl" {
-    local file missing=""
+    local file lines missing=""
     for file in "${BATS_TEST_DIRNAME}"/*.bats; do
         # Not in a comment, the name of a test, or a list of phases to stub.
-        sed -E 's/(^|[[:space:]])#.*//; /^@test/d; /phase_observability/{/phase_[a-z]+.* phase_observability|phase_observability phase_/d}' "${file}" \
-            | grep -q 'phase_observability' || continue
+        # Not in a pipe to grep -q: that ends sed early, which fails the pipe.
+        lines=$(sed -E 's/(^|[[:space:]])#.*//; /^@test/d; /phase_observability/{/phase_[a-z]+.* phase_observability|phase_observability phase_/d}' "${file}")
+        [[ "${lines}" == *phase_observability* ]] || continue
         echo "${file##*/} runs it"
         grep -q 'bin/systemctl"' "${file}" || missing+=" ${file##*/}"
     done
@@ -336,7 +337,7 @@ STUB
     [ "${out}" = "token=fake-token args=bucket list" ]
     INFLUX_TOKEN=fake-token _obs_influx bucket list >/dev/null || true
     [ -z "${INFLUX_TOKEN:-}" ]
-    if env | grep -q fake-token; then return 1; fi
+    if env | grep fake-token; then return 1; fi
 }
 
 # Runs $3 as an installer of its own, sends it signal $1 once the command
