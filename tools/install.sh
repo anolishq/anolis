@@ -1903,13 +1903,20 @@ _grafana_dropin_is_network() {
     grep -qx 'Environment=GF_SERVER_HTTP_ADDR=0.0.0.0' "$1" 2>/dev/null
 }
 
+# True when timeout(1) ended a command at its limit of $3 seconds: its status $1
+# is 124, or 137 when the command had to be killed. 137 alone is also a kill by
+# the kernel, when memory runs out, so the time since $2 (SECONDS) counts too.
+_limit_was_over() {
+    [[ $1 -eq 124 ]] || [[ $1 -eq 137 && $((SECONDS - $2)) -ge $3 ]]
+}
+
 # The influx CLI with its limit. It says on stderr when it ran into that, naming
 # the command only. --foreground keeps it in the installer's process group, so
 # that Ctrl-C ends it too.
 _obs_influx() {
-    local rc=0
+    local rc=0 begun=${SECONDS}
     timeout --foreground -k 5 "${INFLUX_CLI_LIMIT}" influx "$@" || rc=$?
-    if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
+    if _limit_was_over "${rc}" "${begun}" "${INFLUX_CLI_LIMIT}"; then
         log_warn "observability: 'influx $1 $2' took longer than ${INFLUX_CLI_LIMIT} s and was ended" >&2
     fi
     return "${rc}"
@@ -2080,7 +2087,12 @@ _obs_setup_influx() {
     local i
     for i in $(seq 1 15); do
         curl -fsS --max-time 5 "${INFLUX_HOST}/health" &>/dev/null && break
-        [[ ${i} -eq 15 ]] && { log_warn "observability: influxdb did not come up on ${INFLUX_HOST}"; return 1; }
+        if [[ ${i} -eq 15 ]]; then
+            log_warn "observability: influxdb did not come up on ${INFLUX_HOST}"
+            log_info "  See why: sudo journalctl -u influxdb --no-pager -n 50"
+            log_info "  To start it over: sudo systemctl restart influxdb. Then run this install again with --with-observability."
+            return 1
+        fi
         sleep 2
     done
 
@@ -2437,13 +2449,14 @@ phase_observability() {
     # can take longer than the limit, and every run would begin it again. For
     # one that is still starting, `start` waits for that start.
     _obs_write_influx_dropin || { log_warn "observability: could not write the influxdb drop-in — skipped"; return 0; }
-    local how=restart started=0 line lines
+    local how=restart started=0 begun line lines
     if [[ ${installed} -eq 0 ]] && _obs_influx_has_dropin; then
         how=start
     fi
     log_info "observability: waiting for influxdb to start (up to $((INFLUX_START_LIMIT / 60)) min)"
+    begun=${SECONDS}
     { systemctl enable influxdb && timeout --foreground -k 5 "${INFLUX_START_LIMIT}" systemctl "${how}" influxdb; } 2>/dev/null || started=$?
-    if [[ ${started} -eq 124 || ${started} -eq 137 ]]; then
+    if _limit_was_over "${started}" "${begun}" "${INFLUX_START_LIMIT}"; then
         log_warn "observability: influxdb was not ready after $((INFLUX_START_LIMIT / 60)) min — skipped"
         lines=$(_obs_influx_start_log)
         if [[ -n "${lines}" ]]; then
@@ -2453,7 +2466,11 @@ phase_observability() {
             log_info "  See what it wrote: sudo journalctl -u influxdb --no-pager | grep -v 'unavailable after'"
         fi
         log_info "  If influxd has stopped there, fix that, and then: sudo systemctl restart influxdb"
-        log_info "  If not, it is still starting. This install did not stop it, and the next one will not begin it again."
+        if _obs_influx_has_dropin; then
+            log_info "  If not, it is still starting. This install did not stop it, and the next one will not begin it again."
+        else
+            log_info "  If not, it is still starting, and this install did not stop it. The next install will start it over, unless its process has the settings in ${INFLUX_DROPIN_DIR}/anolis.conf; /etc/default/influxdb2 can override them."
+        fi
         log_info "  Once 'systemctl is-active influxdb' says active, run this install again with --with-observability to finish this step."
         return 0
     elif [[ ${started} -ne 0 ]]; then

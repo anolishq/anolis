@@ -215,7 +215,8 @@ _is_untouched() {
     HEALTH=hang
     run _obs_setup_influx
     [ "$status" -eq 1 ]
-    [[ "${output}" == *"did not come up"* ]]
+    # An install does not restart a running InfluxDB, so it says how to.
+    [[ "${output}" == *"did not come up"*"journalctl -u influxdb"*"sudo systemctl restart influxdb"*"run this install again with --with-observability"* ]]
     if grep forever "${WAITED}"; then return 1; fi
     [ "$(awk '{ s += $1 } END { print s }' "${WAITED}")" -eq 103 ]
 

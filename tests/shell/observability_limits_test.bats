@@ -150,7 +150,7 @@ _started_with() { grep -oE '^systemctl (re)?start influxdb' "${CALLS}"; }
     export MAIN_PID=0 CONTROL_PID="${PID}" START=hang
     run phase_observability
     [ "$(_started_with)" = "systemctl start influxdb" ]
-    [[ "${output}" == *"influxdb was not ready after"* ]]
+    [[ "${output}" == *"influxdb was not ready after"*"the next one will not begin it again"* ]]
     kill -0 "${PID}"
     # And the next install finds it ready.
     : >"${CALLS}"
@@ -173,6 +173,10 @@ _started_with() { grep -oE '^systemctl (re)?start influxdb' "${CALLS}"; }
         export MAIN_PID=0 CONTROL_PID="${PID}"
         run phase_observability
         [ "$(_started_with)" = "systemctl restart influxdb" ]
+        # Nor does a slow one hear that the next install leaves it alone.
+        START=hang run phase_observability
+        [[ "${output}" == *"was not ready after"*"The next install will start it over"*"/etc/default/influxdb2"* ]]
+        [[ "${output}" != *"will not begin it again"* ]]
         CONTROL_PID=0
     done
 }
@@ -254,6 +258,30 @@ STUB
         [ ! -e "${OBSERVABILITY_ENV_FILE}" ]
         _hung_and_ended
     done
+}
+
+@test "1246: a CLI call that ignores the end of its limit is killed" {
+    printf '%s\n' '#!/usr/bin/env bash' "trap '' TERM" 'exec hang' >"${T}/bin/influx"
+    chmod +x "${T}/bin/influx"
+    SECONDS=0
+    run _obs_influx bucket list
+    [ "$status" -eq 137 ]
+    [ "${SECONDS}" -lt 15 ]
+    [[ "${output}" == *"took longer than 1 s and was ended"* ]]
+    _hung_and_ended
+}
+
+@test "1246: a command that the kernel killed is not said to have taken too long" {
+    printf '%s\n' '#!/usr/bin/env bash' 'kill -KILL $$' >"${T}/bin/influx"
+    cp "${T}/bin/influx" "${T}/bin/killed"
+    chmod +x "${T}/bin/influx" "${T}/bin/killed"
+    run _obs_influx bucket list
+    [ "$status" -eq 137 ]
+    [[ "${output}" != *"took longer"* ]]
+    export START=killed
+    run phase_observability
+    [[ "${output}" == *"failed to start influxdb"* ]]
+    [[ "${output}" != *"was not ready after"* ]]
 }
 
 @test "1246: a CLI call gets the token in its environment, and nothing else does" {

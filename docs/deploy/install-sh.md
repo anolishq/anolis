@@ -237,7 +237,8 @@ and shows what InfluxDB last wrote. If it stopped there, fix that, and then run
 InfluxDB has ended. If not, it goes on starting. Once
 `systemctl is-active influxdb` says `active`, re-run with the flag. A re-run does
 not restart an InfluxDB that already has the installer's loopback bind, unless the
-run installed packages (#1246).
+run installed packages (#1246). After a change to `/etc/default/influxdb2`, or an
+apt upgrade of influxdb2 outside the install, restart it yourself.
 
 Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.md`
 ("Data Retention") on the trade-offs first.
