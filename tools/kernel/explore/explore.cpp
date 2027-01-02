@@ -159,7 +159,7 @@ static std::pair<size_t, const char*> run(bool hook_before, const Rules& r) {
             w = s;
             w.a.stop_latched = true;
             stale_marks_in_use(w);  // the stop is counted
-            push(w);                // pressed: it requests FAULT with its ladder
+            push(w);                // pressed: it requests FAULT once its calls are made
             stop_fault(w, r);       // observed: it enters FAULT at once (#1197)
             push(w);
         }

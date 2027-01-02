@@ -330,8 +330,9 @@ RestartDropsHook ==
 
 \* The stop's own set_mode(FAULT), in one step: counted, marking every
 \* transition in progress, and committed, or a no-op in FAULT. Its hooks make no
-\* calls (the latch refuses them, and the stop makes them itself), so it has no
-\* before- or after-phase here. A FAULT of the tree's in flight then finds FAULT
+\* calls: the runtime's hook callbacks return at once for a FAULT the stop enters
+\* (entering_fault_on_this_thread), since the stop makes those calls itself. So
+\* it has no before- or after-phase here. A FAULT of the tree's in flight then finds FAULT
 \* committed at its own commit.
 StopFault ==
     /\ mode' = "FAULT"
@@ -370,7 +371,7 @@ StopEntersFault ==
 
 \* A clear waits for a press's turn, which it keeps until its FAULT entry is done
 \* (SafeStateController::clear). An observed stop enters FAULT as it latches here;
-\* in the code its entry holds no turn, so a clear can come first (README.md).
+\* in the runtime no clear comes first, as the clear guard holds it (README.md).
 ClearStop ==
     /\ latched /\ laddered /\ stopFaulted
     /\ latched' = FALSE

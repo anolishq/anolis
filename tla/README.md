@@ -57,27 +57,34 @@ IDLE back only for MANUAL's after-hooks, which now has FAULT's pass the gate.
 
 The stop requests FAULT itself (#1222). A pressed stop does so after its calls, so
 the mode can still read AUTO once its ladder has run, and only the latch keeps the
-tree's calls out; an observed one does so as it latches, before its calls (#1197).
-Its `set_mode(FAULT)` is one step here: counted, marking every transition in
-progress, then committed, or a no-op in FAULT. Its hooks make no calls (the latch
-refuses them, and the stop makes them itself), and a clear waits for a press's. The
+tree's calls out; an observed one enters FAULT as it latches here (#1197). In the
+code its worker can make its calls before that entry or while it runs; a variant
+with the stop's FAULT anywhere between its latch and its clear passes too, at
+16,088,031 and 16,211,187 states. Its `set_mode(FAULT)` is one step here: counted,
+marking every transition in progress, then committed, or a no-op in FAULT. Its
+hooks make no calls, since the runtime's hook callbacks return at once for a FAULT
+the stop enters, whose calls it makes itself; and a clear waits for a press's. The
 tree's FAULT, finding FAULT committed at its own commit, returns without its
 after-callbacks, as the code does. `regressions/issue-1222-stop-fault-not-counted.cfg`
 has a stop request that marks nothing, and a recovery in flight commits after it;
 `witnesses/fault-finds-fault.cfg` and `witnesses/fault-before-ladder.cfg` show that
 both paths are reached. With an observed stop, the old ladder of
 `regressions/issue-1195-ladder-hooks-on-entry.cfg` fails sooner: the stop enters
-FAULT, and the ladder, finding FAULT, turns nothing off.
+FAULT, and the ladder, finding FAULT, turns nothing off. That state breaks
+`SafeWhenSettledOutsideAuto` and `SafeWhileStopHolds`, and TLC names the first;
+`tools/kernel/explore`, searching in another order, names the second.
 
 With these rules it reaches 13,318,879 and 13,505,847 states. The two ordinary
 callers are alike, so the passing configurations ask for `SYMMETRY` over them, and
-TLC keeps one state of each pair that differs only by which is which. These are the
+TLC keeps one state of each pair that differs only by which is which; without it,
+the hook before the commit gives 26,511,974. These are the
 counts `tools/kernel/explore` reaches for its prototype of the kernel's authority
 under the same rules and the same symmetry (kernel RFC D5): equal counts are strong
 evidence that the two agree, not a proof.
 
 The code paths it stands for are `core/control/mode_manager.cpp`,
 `core/control/call_router.cpp` (from the wait for the provider's turn onwards),
+`core/control/safe_state.cpp` (the stop's press, hold and clear),
 `core/automation/bt_runtime.cpp` (the tick loop) and
 `core/runtime/actuation_gate.cpp`.
 
@@ -126,10 +133,14 @@ pending, the tree drives, and FAULT commits after the leave-AUTO hook was chosen
 for MANUAL. Refusing only a move toward actuation as overtaken, and the latch
 refusing a hook's call, refuse more and change no output. The stop's
 `set_mode(FAULT)` has no before-callbacks of its own here, so nothing is requested
-or committed while they run. An observed stop enters FAULT as it latches here, but
+or committed while they run. An observed stop enters FAULT as it latches here.
 `SafeStateController::hold` enters it after releasing its lock and holds no turn for
-it, so in the code a clear can land first and FAULT follow the clear; a FAULT that
-comes late only stops more, and is not modelled. A restart that faults a machine in AUTO and a transition vetoed by
+it, so the controller alone would let a clear land first, and FAULT would then
+follow the clear with hooks that make no calls: a variant that allows it fails
+`SafeWhenSettledOutsideAuto`, the tree driving after the clear and FAULT committing
+over it. In the runtime no clear lands there: the clear guard refuses while the
+stop chain is in force or unknown, every `hold()` follows such a status, and only
+the main loop changes it, which is inside `hold()` until its FAULT entry returns. A restart that faults a machine in AUTO and a transition vetoed by
 a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
 only says a FAULT request is not refused at its commit and not overtaken by a
 recovery.
