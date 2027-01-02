@@ -1067,7 +1067,7 @@ TRIPPED='{"version":"0.2.0","startup_safe_state":{"on_startup":"safe_state","ran
     PID_0=200 PID_1=0
     _rollback_to_status ''
     [ "${status}" -eq 1 ]
-    [[ "${last}" == *"rollback: the previous version is in place, but the runtime stopped within 8 s of its restart" ]]
+    [[ "${last}" == *"rollback: the previous version is in place, but the runtime stopped within 15 s of its restart" ]]
     [[ "${plain}" == *"Another --rollback would restore the same version"* ]]
     [[ "${plain}" != *"may still be starting"* && "${plain}" != *"got no status"* ]]
 }
@@ -1077,6 +1077,6 @@ TRIPPED='{"version":"0.2.0","startup_safe_state":{"on_startup":"safe_state","ran
     PID_0=200 PID_1=200
     _rollback_to_status ''
     [ "${status}" -eq 0 ]
-    [[ "${plain}" == *"health: the runtime still runs 8 s after its restart"* ]]
+    [[ "${plain}" == *"health: the runtime still runs 15 s after its restart"* ]]
     [[ "${last}" == *"rolled back — health NOT checked (the API is off)" ]]
 }

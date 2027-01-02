@@ -28,10 +28,11 @@ readonly HEALTH_INTERVAL=2
 # accepts a connection and never answers cannot hang the install (#745).
 readonly RUNTIME_CURL_CONNECT_TIMEOUT=2
 readonly RUNTIME_CURL_MAX_TIME=5
-# Seconds to watch a runtime that cannot be asked over HTTP (#1254). One whose
-# provider does not answer ends after that one's hello_timeout_ms (5 s unless
-# set) and up to 2.5 s to stop it.
-readonly RUNTIME_WATCH_TIME=8
+# Seconds to watch a runtime that cannot be asked over HTTP (#1254). Providers
+# start one after another. One that does not answer ends the runtime after the
+# start of all before it, its own hello_timeout_ms (5 s unless set) and up to
+# 3 s to stop it. So 15 s leave 7 s for the ones before.
+readonly RUNTIME_WATCH_TIME=15
 readonly ANOLIS_USER="anolis"
 readonly SYSTEMD_DIR="/etc/systemd/system"
 # Telemetry-export secrets live here — OUTSIDE ${PREFIX}, so phase_directories'

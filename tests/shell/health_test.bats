@@ -632,17 +632,17 @@ _install_without_http() {
     local how at
     for how in no-curl api-off; do
         # After 2, systemd has started it again by the second look.
-        for at in 0 1 2 4 7; do
+        for at in 0 1 2 4 7 14; do
             echo "${how}, dies ${at} s after each start"
             rm -f "${BATS_TEST_TMPDIR}/started"
             _unit "${at}"
             _install_without_http "${how}"
             [ "${failed}" -eq 1 ]
-            [[ "${plain}" == *"health: the runtime stopped within 8 s of its restart"* ]]
+            [[ "${plain}" == *"health: the runtime stopped within 15 s of its restart"* ]]
             [[ "${plain}" == *"journalctl -u anolis-runtime"* ]]
             [[ "${plain}" == *"Anolis installed, but NOT ready"* ]]
             [[ "$(tail -n 1 <<< "$(summary_text "${plain}")")" == *"Runtime did not come up — the install did NOT succeed."* ]]
-            [ "$(cat "${CLOCK}")" -le 8 ]
+            [ "$(cat "${CLOCK}")" -le 15 ]
         done
     done
 }
@@ -653,17 +653,34 @@ _install_without_http() {
     [ "${failed}" -eq 1 ]
 }
 
-@test "1254: a runtime that keeps running passes after 8 s, and the install says what it saw" {
+@test "1254: a runtime that keeps running passes after 15 s, and the install says what it saw" {
     local how
     for how in no-curl api-off; do
         rm -f "${BATS_TEST_TMPDIR}/started"
         _unit ''
         _install_without_http "${how}"
         [ "${failed}" -eq 0 ]
-        [[ "${plain}" == *"health: the runtime still runs 8 s after its restart"* ]]
+        [[ "${plain}" == *"health: the runtime still runs 15 s after its restart"* ]]
         [[ "${plain}" == *"Anolis installed — health NOT checked"* ]]
-        [ "$(cat "${CLOCK}")" -eq 8 ]
+        [ "$(cat "${CLOCK}")" -eq 15 ]
     done
+    # One that ends after that is not seen: the docs say so.
+    rm -f "${BATS_TEST_TMPDIR}/started"
+    _unit 16
+    _install_without_http api-off
+    [ "${failed}" -eq 0 ]
+}
+
+@test "1254: control: when HTTP answers, systemd is neither asked nor waited for" {
+    health_with '{"version":"0.21.0"}'
+    PREFIX="${BATS_TEST_TMPDIR}/prefix"
+    local does
+    for does in systemctl sleep; do
+        eval "${does}() { echo \"${does} \$*\" >>\"${BATS_TEST_TMPDIR}/asked\"; }"
+    done
+    run phase_health
+    [[ "${output}" == *"health: runtime responding (v0.21.0)"* ]]
+    [ ! -e "${BATS_TEST_TMPDIR}/asked" ]
 }
 
 @test "1254: what the unit did before the install does not count" {

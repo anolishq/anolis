@@ -307,7 +307,7 @@ starting, so look again before you do more. Another `--rollback` restores the sa
 version; if that one does not come up, install a version that works.
 
 Without `curl`, or with `http.enabled: false`, it only watches whether the runtime
-keeps running for 8 s, and exits 1 when it does not (#1254). When it does, the
+keeps running for 15 s, and exits 1 when it does not (#1254). When it does, the
 rollback ends with `health NOT checked` and exits 0. It also exits 0 after
 the warning that the startup safe state was not checked, or not achieved (see
 [After installing](#after-installing)) (#1250).
@@ -484,14 +484,17 @@ Every one of these checks is an HTTP request made with `curl`. On a target
 without `curl`, which the offline route allows, the install warns `health: not
 checked: curl not found`, names the four checks it did not run (runtime status,
 run registry, startup safe state, provider liveness), and only asks systemd for
-the runtime's process. When that ends within 8 s of the restart, the install
+the runtime's process. When that ends within 15 s of the restart, the install
 fails, as for a runtime that does not answer (#1254). When it keeps running, the
-exit status is 0, which does not say that the runtime is ready. One whose
-provider needs longer to fail, up to its `ready_timeout_ms` (60 s by default), can
-still end later. Nor does it say whether the startup safe state can run: one the
-config cannot express, which fails the install above, goes undetected. The summary's headline says the health check was
-not run. Check the runtime by hand with the `systemctl` and `journalctl`
-commands above. The install still fails if `systemctl restart anolis-runtime`
+exit status is 0, which does not say that the runtime is ready. Providers start
+one after another: one that does not answer ends the runtime after the start of
+all before it, its `hello_timeout_ms` (5 s by default) and up to 3 s to stop it.
+With slow ones before it, or with one that runs into its `ready_timeout_ms` (60 s
+by default), that can still come after the 15 s. Nor does the exit status say
+whether the startup safe state can run: one the config cannot express, which
+fails the install above, goes undetected. The summary's headline says the health
+check was not run. Check the runtime by hand with the `systemctl` and
+`journalctl` commands above. The install still fails if `systemctl restart anolis-runtime`
 itself failed, and the summary then says so (#536). It is the same with
 `http.enabled: false` in `runtime.yaml`, where nothing can answer: `health: not
 checked: the API is off` (#1250).
