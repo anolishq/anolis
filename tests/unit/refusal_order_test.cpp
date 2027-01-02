@@ -57,17 +57,8 @@ constexpr const char *kTooSoon = "may be called once every";
 struct StopLatch : control::IActuationLatch {
     std::atomic<bool> engaged{false};
     std::atomic<std::uint64_t> count{0};
-    // Run when the router asks for the second time: its question just before
-    // the call waits for its provider's turn.
-    std::function<void()> just_before_the_wait;
-    mutable int asked = 0;
 
-    bool is_engaged() const override {
-        if (++asked == 2 && just_before_the_wait) {
-            just_before_the_wait();
-        }
-        return engaged.load();
-    }
+    bool is_engaged() const override { return engaged.load(); }
     std::uint64_t stops() const override { return count.load(); }
     void come_and_be_cleared() {
         engaged = true;
@@ -78,7 +69,20 @@ struct StopLatch : control::IActuationLatch {
 
 struct LossLatch : state::IDeviceLossLatch {
     std::set<std::string> handles;
-    bool is_latched(const std::string &handle) const override { return handles.count(handle) != 0; }
+    // Run when the router first asks about a tree call's device: the last
+    // check on arrival, after the mode gates and before the checks again
+    // ahead of the wait for the provider's turn. The check build's comparison
+    // (#1208) reads latched(), not this.
+    std::function<void()> after_the_arrival_gates;
+    mutable bool asked = false;
+
+    bool is_latched(const std::string &handle) const override {
+        if (!asked && after_the_arrival_gates) {
+            asked = true;
+            after_the_arrival_gates();
+        }
+        return handles.count(handle) != 0;
+    }
     std::vector<std::string> latched() const override { return {handles.begin(), handles.end()}; }
 };
 
@@ -426,8 +430,7 @@ TEST_F(RefusalOrderTest, TheMinimumIntervalIsAskedOnceTheCallHasTheTurn) {
 
     set_mode(RuntimeMode::AUTO);
     mock->while_waiting_for_session = nullptr;
-    stop.asked = 0;
-    stop.just_before_the_wait = [this] { set_mode(RuntimeMode::MANUAL); };
+    loss.after_the_arrival_gates = [this] { set_mode(RuntimeMode::MANUAL); };
     EXPECT_TRUE(expect_refused(req, kPrecondition, kAutoEnded).automation_stopped);
 }
 

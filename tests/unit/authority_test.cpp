@@ -157,6 +157,17 @@ TEST(AuthorityTest, SinceAdmittedTheLatchComesFirstThenTheStaleRule) {
               "Automation has stopped: the runtime is leaving or has left AUTO");
 }
 
+// The router cannot reach this: device loss judges only the tree, and the tree
+// meets allowed_modes only once the mode has left AUTO, where automation has
+// stopped first. The unit still keeps the router's order.
+TEST(AuthorityTest, SinceAdmittedAllowedModesComesBeforeDeviceLoss) {
+    auto authority = in(RuntimeMode::AUTO);
+    authority.lost_devices = {kDevice};
+    EXPECT_EQ(
+        message(admit_since(authority, caller(Kind::Tree), actuating({"MANUAL"}), "set", kDevice, StopMark{}, true)),
+        "set is allowed only in MANUAL; the runtime is in AUTO");
+}
+
 TEST(AuthorityTest, AStaleMarkRefusesAllButWhatMakesOutputsSafe) {
     auto authority = in(RuntimeMode::MANUAL);
     authority.stop = StopMark{1, false};
@@ -251,6 +262,14 @@ TEST(AuthorityTest, AFaultThatFindsTheModeMovedCommitsFromWhereItIs) {
               Verdict::Done);
     EXPECT_EQ(judge_commit(reading(RuntimeMode::IDLE), Transition{RuntimeMode::MANUAL, RuntimeMode::AUTO, 0}).error,
               "Concurrent mode change detected while processing transition callbacks");
+}
+
+TEST(AuthorityTest, ACommitHearsOfAFaultInProgressBeforeIdleWaiting) {
+    auto mode = reading(RuntimeMode::MANUAL);
+    mode.fault_pending = true;
+    mode.leave_auto_after_callbacks = true;
+    EXPECT_EQ(judge_commit(mode, Transition{RuntimeMode::MANUAL, RuntimeMode::IDLE, 0}).error,
+              "Refused: a transition to FAULT is in progress");
 }
 
 TEST(AuthorityTest, ACommitWaitsForAFaultInProgressUnlessItIsAFault) {
