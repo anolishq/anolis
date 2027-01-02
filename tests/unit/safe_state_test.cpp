@@ -3369,6 +3369,7 @@ TEST_F(SetAsideTest, ATurnThatHasBegunMakesItsCallsBeforeAPress) {
     second.get();
     ends_as(State::Done);
     EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call, relay_call}));
+    controller.reset();  // it asks the locals
 }
 
 // Somebody presses again during every device's turn. Each gets all its calls, and has its turn
@@ -3437,6 +3438,7 @@ TEST_F(SetAsideTest, NoDeviceIsLeftWhenAPauseEndsAsTheWorkerLooks) {
     ends_as(State::Done);
     EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call}));
     EXPECT_GE(looks, 4) << "control";
+    controller.reset();  // it asks the locals
 }
 
 // The same by chance: each turn is so short that the pause ends at any point of that.
@@ -3464,6 +3466,7 @@ TEST_F(SetAsideTest, ADeviceThatIsLostJustAfterItWasAskedAboutIsCalled) {
     const auto result = controller->trigger("test");
     EXPECT_TRUE(result.safe_state_achieved);
     EXPECT_EQ(calls(), (Calls{relay_call, motor_call, temp_call}));
+    controller.reset();  // it asks the locals
 }
 
 // Its hooks are one sequence, with the safe state's calls after the last. Without the worker,
@@ -3476,6 +3479,7 @@ TEST_F(SetAsideTest, ADeviceThatIsLostBetweenTwoOfItsHooksKeepsItsSequence) {
     controller->trigger("test");
     EXPECT_EQ(calls(),
               (Calls{relay_call, motor_call, temp_call, relay_hook, relay_hook, relay_call, motor_call, motor_call}));
+    controller.reset();  // it asks the locals
 }
 
 // The status is lost, comes in force and is lost again: the devices of the scope get their
@@ -3512,6 +3516,7 @@ TEST_F(SetAsideTest, TheReportOfADeviceIsThatOfItsLastCalls) {
     EXPECT_THAT(failed(), IsEmpty());
     EXPECT_THAT(report().left_to_reassert, IsEmpty());
     EXPECT_THAT(report().skipped_devices, IsEmpty());
+    controller.reset();  // it asks the locals
 }
 
 // The same when it is back by then, and the job of the stop calls it itself.
@@ -3537,6 +3542,7 @@ TEST_F(SetAsideTest, AFailureGoesWhenALaterJobCallsTheDevice) {
     ends_as(State::Done);
     EXPECT_EQ(calls(), (Calls{temp_call, relay_call, relay_call, motor_call}));
     EXPECT_THAT(failed(), IsEmpty());
+    controller.reset();  // it asks the locals
 }
 
 // It got none this time, so what was said of its calls before is still so.
@@ -3558,6 +3564,7 @@ TEST_F(SetAsideTest, AFailureStaysWhenTheDeviceIsLeftOutTheNextTime) {
     EXPECT_EQ(calls(), (Calls{temp_call, relay_call, motor_call}));
     EXPECT_THAT(failed(), ElementsAre(StartsWith("sim0/relay0/set_relay_ch1: Provider call failed")));
     EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/relay0"));
+    controller.reset();  // it asks the locals
 }
 
 TEST_F(SetAsideTest, AnObservedStopCallsALostDeviceLastToo) {
@@ -3639,6 +3646,7 @@ TEST_F(SetAsideTest, AReleaseAsADeviceIsLeftOutMakesNoCallsDue) {
     EXPECT_TRUE(released) << "control: the motor was asked about";
     EXPECT_EQ(calls(), (Calls{temp_call, relay_call}));
     EXPECT_THAT(report().skipped_devices, ElementsAre("sim0/motor0"));
+    controller.reset();  // it asks the locals
 }
 
 // A job that has nothing to do says nothing of the devices that are left.
