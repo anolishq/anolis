@@ -107,7 +107,7 @@ MUST_FAIL = {
     "regressions/issue-763-without-the-mark.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-1196-stale-mark-ignored.cfg": (MODE_DISPATCH, "NothingFromBeforeAStopActs"),
     # Since #1222 an observed stop enters FAULT before its ladder, which this old
-    # ladder then leaves driven: six steps in, a state that breaks this and
+    # ladder then leaves driven: five steps in, a state that breaks this and
     # SafeWhileStopHolds, and TLC names the first in the configuration's order.
     "regressions/issue-1195-ladder-hooks-on-entry.cfg": (MODE_DISPATCH, "SafeWhenSettledOutsideAuto"),
     "regressions/issue-1222-stop-fault-not-counted.cfg": (MODE_DISPATCH, "FaultAlwaysCommits"),

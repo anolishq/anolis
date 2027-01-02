@@ -70,9 +70,10 @@ has a stop request that marks nothing, and a recovery in flight commits after it
 `witnesses/fault-finds-fault.cfg` and `witnesses/fault-before-ladder.cfg` show that
 both paths are reached. With an observed stop, the old ladder of
 `regressions/issue-1195-ladder-hooks-on-entry.cfg` fails sooner: the stop enters
-FAULT, and the ladder, finding FAULT, turns nothing off. That state breaks
-`SafeWhenSettledOutsideAuto` and `SafeWhileStopHolds`, and TLC names the first;
-`tools/kernel/explore`, searching in another order, names the second.
+FAULT, and the ladder, finding FAULT, turns nothing off. Five steps in, that
+state breaks `SafeWhenSettledOutsideAuto` and `SafeWhileStopHolds`, and TLC names
+the first. `tools/kernel/explore`, searching in another order, first reaches a
+state with the tree mid-tick, not settled, which breaks only `SafeWhileStopHolds`.
 
 With these rules it reaches 13,318,879 and 13,505,847 states. The two ordinary
 callers are alike, so the passing configurations ask for `SYMMETRY` over them, and
@@ -140,7 +141,9 @@ follow the clear with hooks that make no calls: a variant that allows it fails
 `SafeWhenSettledOutsideAuto`, the tree driving after the clear and FAULT committing
 over it. In the runtime no clear lands there: the clear guard refuses while the
 stop chain is in force or unknown, every `hold()` follows such a status, and only
-the main loop changes it, which is inside `hold()` until its FAULT entry returns. A restart that faults a machine in AUTO and a transition vetoed by
+the main thread changes it. At startup that is before the HTTP server, the one way
+to ask for a clear, opens; after that it is the main loop, which is inside `hold()`
+until its FAULT entry returns. A restart that faults a machine in AUTO and a transition vetoed by
 a callback are not modelled. There is no liveness property: `FaultAlwaysCommits`
 only says a FAULT request is not refused at its commit and not overtaken by a
 recovery.
