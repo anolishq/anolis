@@ -11,6 +11,7 @@ import pytest
 
 from tests.integration import (
     authoring_guide_suite,
+    blocked_write_suite,
     http_auth_suite,
     hung_provider_health_suite,
     process_cleanup_suite,
@@ -484,6 +485,16 @@ def test_http_auth_suite(runtime_exe: Path, provider_exe: Path, unique_port: int
 )
 def test_process_cleanup_suite(runtime_exe: Path, provider_exe: Path, unique_port: int, check) -> None:
     check(runtime_exe, provider_exe, unique_port)
+
+
+@pytest.mark.integration
+@pytest.mark.timeout(120)
+@pytest.mark.skipif(not hasattr(signal, "SIGSTOP"), reason="freezes a provider with SIGSTOP")
+@pytest.mark.parametrize("during", [False, True], ids=["stop_after_the_write", "stop_during_the_write"])
+def test_a_large_call_to_a_frozen_provider(
+    runtime_exe: Path, provider_exe: Path, unique_port: int, during: bool
+) -> None:
+    blocked_write_suite.check(runtime_exe, provider_exe, unique_port, stop_during_the_write=during)
 
 
 @pytest.mark.integration

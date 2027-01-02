@@ -61,6 +61,15 @@ commit messages only.
   second can therefore have none on the first request, on the first after one it did not answer,
   and when it answers much slower than before. When a provider is given up does not
   change.
+- A large call to a provider that hangs no longer blocks for good (#1232). One with more
+  than about 64 KB of arguments waited without end for the provider to read it. From then
+  on a software stop did not answer, the providers after that one did not get its calls,
+  and the runtime did not shut down. Such a call now fails with a `503` after the
+  provider's `timeout_ms`, with `may_have_run: false`, and the provider is given up at
+  once. **So is a provider that works but needs longer than its `timeout_ms` to take in a
+  large call.** Before, such a call could still succeed. And a software stop pressed
+  meanwhile reached that provider, where now its calls to it fail. If you send calls that
+  large, set `timeout_ms` with room for them.
 - `install.sh --with-observability` no longer takes a fresh InfluxDB for one that is
   already set up when its question about that fails (#1241). It then created no bucket
   and no tokens, so no telemetry was stored and Grafana was not provisioned. It now asks
