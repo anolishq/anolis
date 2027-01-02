@@ -2196,7 +2196,7 @@ _obs_record_credentials() {
 }
 
 # The last steps of a setup, from what observability.env has: Grafana's file,
-# the tokens of the runtime and telemetry-export, and then the saved
+# the runtime's token, telemetry-export's when it has none, and then the saved
 # credentials go. An install that stopped before the end starts here again.
 # `replace`, because this is a fresh InfluxDB: any token that the runtime has
 # belongs to a wiped instance and is guaranteed dead.
@@ -2208,7 +2208,10 @@ _obs_finish_setup() {
         log_warn "observability: could not write ${GRAFANA_ENV_FILE}; the admin credentials are kept in ${INFLUX_SETUP_FILE}"
         return 1
     fi
-    _obs_wire_tokens "$(_obs_env_value INFLUXDB_WRITE_TOKEN)" "${read_token}" replace
+    if ! _obs_wire_tokens "$(_obs_env_value INFLUXDB_WRITE_TOKEN)" "${read_token}" replace; then
+        log_warn "observability: the admin credentials are kept in ${INFLUX_SETUP_FILE}"
+        return 1
+    fi
     for file in "${GRAFANA_ENV_FILE}" "${RUNTIME_ENV_FILE}"; do
         [[ ! -f "${file}" ]] || files+=("${file}")
     done
@@ -2339,12 +2342,6 @@ _obs_setup_influx() {
                 rm -f "${INFLUX_SETUP_FILE}"
                 log_info "observability: removed ${INFLUX_SETUP_FILE}, which was empty"
             fi
-        elif [[ "$(_obs_env_value INFLUXDB_ADMIN_TOKEN)" == "${admin_token}" \
-            && -n "$(_obs_env_value INFLUXDB_WRITE_TOKEN)" && -n "$(_obs_env_value INFLUXDB_READ_TOKEN)" ]]; then
-            # Recorded, but not known to have gone any further.
-            log_info "observability: finishing the InfluxDB setup that an earlier install recorded"
-            _obs_finish_setup
-            return
         else
             log_info "observability: checking the InfluxDB setup that an earlier install did not finish"
             # It may still be under way: InfluxDB is not always restarted above.
@@ -2357,6 +2354,12 @@ _obs_setup_influx() {
             elif [[ ${works} -eq 1 ]]; then
                 log_warn "observability: influxdb is set up, but does not accept the admin token in ${INFLUX_SETUP_FILE}"
                 _obs_unfinished_setup_advice
+            elif [[ "$(_obs_env_value INFLUXDB_ADMIN_TOKEN)" == "${admin_token}" \
+                && -n "$(_obs_env_value INFLUXDB_WRITE_TOKEN)" && -n "$(_obs_env_value INFLUXDB_READ_TOKEN)" ]]; then
+                # Recorded, but not known to have gone any further.
+                _obs_keep_cli_config "${admin_token}"
+                _obs_finish_setup
+                return
             else
                 setup_ok=1
             fi
@@ -2394,7 +2397,8 @@ _obs_setup_influx() {
 
 # Hand the scoped tokens to their consumers. $3 = replace overwrites the
 # runtime's INFLUXDB_TOKEN; anything else sets it only when it is missing or
-# blank, so a reinstall does not undo a token the operator rotated.
+# blank, so a reinstall does not undo a token the operator rotated. Fails, with
+# a warning, when a file cannot be written.
 _obs_wire_tokens() {
     local write_token="$1" read_token="$2" mode="${3:-}"
 
@@ -2402,15 +2406,21 @@ _obs_wire_tokens() {
     # carries no token.
     if [[ -f "${RUNTIME_ENV_FILE}" && -n "${write_token}" ]] \
         && { [[ "${mode}" == replace ]] || ! grep -q '^INFLUXDB_TOKEN=.' "${RUNTIME_ENV_FILE}"; }; then
-        sed -i '/^INFLUXDB_TOKEN=/d' "${RUNTIME_ENV_FILE}"
-        echo "INFLUXDB_TOKEN=${write_token}" >> "${RUNTIME_ENV_FILE}"
+        if ! { sed -i '/^INFLUXDB_TOKEN=/d' "${RUNTIME_ENV_FILE}" \
+            && echo "INFLUXDB_TOKEN=${write_token}" >> "${RUNTIME_ENV_FILE}"; }; then
+            log_warn "observability: could not write ${RUNTIME_ENV_FILE}"
+            return 1
+        fi
         log_ok "observability: runtime write token set in ${RUNTIME_ENV_FILE}"
     fi
 
     # Fill the telemetry-export read token if the service is installed inert.
     if [[ -f "${TELEMETRY_ENV_FILE}" && -n "${read_token}" ]] && grep -qE '^ANOLIS_EXPORT_INFLUX_TOKEN=$' "${TELEMETRY_ENV_FILE}"; then
         # The script goes to sed on stdin: its arguments show in `ps` (#96).
-        sed -i -f - "${TELEMETRY_ENV_FILE}" <<< "s|^ANOLIS_EXPORT_INFLUX_TOKEN=$|ANOLIS_EXPORT_INFLUX_TOKEN=${read_token}|"
+        if ! sed -i -f - "${TELEMETRY_ENV_FILE}" <<< "s|^ANOLIS_EXPORT_INFLUX_TOKEN=$|ANOLIS_EXPORT_INFLUX_TOKEN=${read_token}|"; then
+            log_warn "observability: could not write ${TELEMETRY_ENV_FILE}"
+            return 1
+        fi
         log_ok "observability: telemetry-export read token filled in ${TELEMETRY_ENV_FILE}"
     fi
 }

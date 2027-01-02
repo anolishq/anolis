@@ -724,6 +724,7 @@ _stamps() {
     grep -E '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=' "${OBSERVABILITY_ENV_FILE}" >"${INFLUX_SETUP_FILE}"
     sync() { return 1; }
     _install
+    [ "$status" -ne 0 ]
     [ -s "${INFLUX_SETUP_FILE}" ]
 }
 
@@ -752,7 +753,7 @@ _stamps() {
 
 # Killed after observability.env is in place, while the files of Grafana and
 # the runtime have the tokens of an InfluxDB that is gone.
-@test "1246: an install that stopped before the wiring is finished with the recorded tokens" {
+_stopped_before_the_wiring() {
     _earlier_credentials
     : >"${GRAFANA_DB}"
     echo 'INFLUX_TOKEN=dead' >"${GRAFANA_ENV_FILE}"
@@ -766,6 +767,12 @@ _stamps() {
     cp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
     install() { _real_install "$@"; }
     : >"${CALLS}"
+}
+
+@test "1246: an install that stopped before the wiring is finished with the recorded tokens" {
+    _stopped_before_the_wiring
+    # And with a CLI config that a failed write left empty.
+    : >"${INFLUX_CLI_CONFIG}"
     _install
     _is_finished
     cmp "${OBSERVABILITY_ENV_FILE}" "${T}/before"
@@ -773,6 +780,52 @@ _stamps() {
     if grep dead "${GRAFANA_ENV_FILE}" "${RUNTIME_ENV_FILE}"; then return 1; fi
     [ "$(grep -c '^INFLUXDB_TOKEN=' "${RUNTIME_ENV_FILE}")" -eq 1 ]
     grep -qx 'GF_SECURITY_ADMIN_PASSWORD=booted-with-this' "${GRAFANA_ENV_FILE}"
+}
+
+@test "1246: recorded tokens replace nothing while InfluxDB does not accept the admin token" {
+    _stopped_before_the_wiring
+    # Someone else's InfluxDB by now, with tokens that work.
+    echo other >"${IDB}/token"
+    echo 'INFLUX_TOKEN=works' >"${GRAFANA_ENV_FILE}"
+    printf 'ANOLIS_API_TOKEN=x\nINFLUXDB_TOKEN=works\n' >"${RUNTIME_ENV_FILE}"
+    cp "${GRAFANA_ENV_FILE}" "${T}/grafana"
+    cp "${RUNTIME_ENV_FILE}" "${T}/runtime"
+    for ME in ok 503; do
+        echo "answer: ${ME}"
+        _install
+        cmp "${GRAFANA_ENV_FILE}" "${T}/grafana"
+        cmp "${RUNTIME_ENV_FILE}" "${T}/runtime"
+        [ -s "${INFLUX_SETUP_FILE}" ]
+    done
+    [ "$status" -ne 0 ]
+    [[ "${output}" == *"did not say whether it accepts the admin token"* ]]
+}
+
+@test "1246: a runtime.env that cannot be written keeps the credentials file" {
+    echo 'INFLUXDB_TOKEN=dead' >>"${RUNTIME_ENV_FILE}"
+    _posts ok
+    sed() { [[ "$1 ${!#}" != "-i ${RUNTIME_ENV_FILE}" ]] || return 4; command sed "$@"; }
+    _install
+    [ "$status" -ne 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [[ "${output}" == *"could not write ${RUNTIME_ENV_FILE}"* ]]
+    [[ "${output}" != *"bootstrapped"* ]]
+    # The old token is out, and the new one does not fit.
+    sed() { command sed "$@"; }
+    echo() { [[ "$1" != INFLUXDB_TOKEN=* ]] || return 1; builtin echo "$@"; }
+    _install
+    [ "$status" -ne 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    echo() { builtin echo "$@"; }
+    # Nor telemetry-export's file, which has a blank to fill.
+    sed() { [[ "$1 ${!#}" != "-i ${TELEMETRY_ENV_FILE}" ]] || return 4; command sed "$@"; }
+    _install
+    [ "$status" -ne 0 ]
+    [ -s "${INFLUX_SETUP_FILE}" ]
+    [[ "${output}" == *"could not write ${TELEMETRY_ENV_FILE}"* ]]
+    sed() { command sed "$@"; }
+    _install
+    _is_finished
 }
 
 @test "1246: a Grafana file that cannot be written keeps the credentials file" {
@@ -787,14 +840,23 @@ _stamps() {
 }
 
 # As an install.sh before the file was moved into place could leave it.
-@test "1246: recorded credentials that are not whole are not taken for finished" {
+_recorded_with() {
     _posts ok
     INFLUX_FAILS=1
     _install
     grep -E '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=' "${INFLUX_SETUP_FILE}" >"${OBSERVABILITY_ENV_FILE}"
+    echo "$1" >>"${OBSERVABILITY_ENV_FILE}"
     INFLUX_FAILS=0
     _install
     _is_finished
+}
+
+@test "1246: recorded credentials without a read token are not taken for finished" {
+    _recorded_with 'INFLUXDB_WRITE_TOKEN=w'
+}
+
+@test "1246: recorded credentials without a write token are not taken for finished" {
+    _recorded_with 'INFLUXDB_READ_TOKEN=r'
 }
 
 @test "1246: the setup ends, also when every request hangs" {
