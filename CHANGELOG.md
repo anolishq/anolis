@@ -73,9 +73,11 @@ commit messages only.
   org and bucket, only when the install got that far.
 - `install.sh --with-observability` no longer waits for good for an InfluxDB that does
   not start, or for an `influx` CLI call or a request to Grafana's health page that hangs
-  (#1246). It waits up to 10 minutes for InfluxDB to start, then warns and goes on
-  without the step. Each CLI call now has a limit of 30 s and each request to Grafana one
-  of 5 s. The request that sets InfluxDB up still has none.
+  (#1246). It waits up to 10 minutes for InfluxDB to start, then shows what InfluxDB last
+  wrote and goes on without the step. InfluxDB itself goes on starting, and the next
+  install no longer restarts one that already listens on loopback only. Each CLI call now
+  has a limit of 30 s and each request to Grafana one of 5 s. The request that sets
+  InfluxDB up still has none.
 
 ## [0.21.0] - 2026-12-30
 

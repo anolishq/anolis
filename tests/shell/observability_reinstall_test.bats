@@ -83,7 +83,12 @@ STUB
         esac
     }
     local name
-    for name in rmdir systemctl mv chown chmod sleep influx _observability_data_dirs; do
+    # influx is a program, because timeout(1) runs it.
+    export CALLS
+    printf '#!/bin/sh\necho "influx $*" >>"${CALLS}"\n' >"${BATS_TEST_TMPDIR}/bin/influx"
+    command chmod +x "${BATS_TEST_TMPDIR}/bin/influx"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+    for name in rmdir systemctl mv chown chmod sleep _observability_data_dirs; do
         eval "${name}() { printf '%s\n' \"${name} \$*\" >>\"\${CALLS}\"; }"
     done
     _obs_provisioned() { return 0; }
@@ -92,7 +97,7 @@ STUB
 }
 
 teardown() {
-    unset -f rm install curl rmdir systemctl mv chown chmod sleep influx
+    unset -f rm install curl rmdir systemctl mv chown chmod sleep
 }
 
 # What a fresh --with-observability install leaves in /etc/anolis.
@@ -180,23 +185,26 @@ _fresh_install_files() {
 MINT_WRITE="fake-minted-write-not-a-secret"
 MINT_READ="fake-minted-read-not-a-secret"
 _minting_influx() {
-    influx() {
-        printf 'influx %s\n' "$*" >>"${CALLS}"
-        case "$1 $2" in
-            "bucket list") printf 'b0cket1d\tanolis\t720h0m0s\n' ;;
-            "auth create")
-                if [[ "${AUTH_FAIL:-0}" == 1 ]]; then
-                    echo "Error: failed to create authorization (token fake-leak-not-a-secret)" >&2
-                    return 1
-                fi
-                if [[ "$*" == *--write-bucket* ]]; then
-                    printf '{\n\t"id": "0a1b",\n\t"token": "%s",\n\t"status": "active"\n}\n' "${MINT_WRITE}"
-                else
-                    printf '{\n\t"id": "0a1c",\n\t"token": "%s",\n\t"status": "active"\n}\n' "${MINT_READ}"
-                fi
-                ;;
-        esac
-    }
+    export AUTH_FAIL="${AUTH_FAIL:-0}" MINT_WRITE MINT_READ
+    cat >"${BATS_TEST_TMPDIR}/bin/influx" <<'STUB'
+#!/usr/bin/env bash
+printf 'influx %s\n' "$*" >>"${CALLS}"
+case "$1 $2" in
+    "bucket list") printf 'b0cket1d\tanolis\t720h0m0s\n' ;;
+    "auth create")
+        if [[ "${AUTH_FAIL:-0}" == 1 ]]; then
+            echo "Error: failed to create authorization (token fake-leak-not-a-secret)" >&2
+            exit 1
+        fi
+        if [[ "$*" == *--write-bucket* ]]; then
+            printf '{\n\t"id": "0a1b",\n\t"token": "%s",\n\t"status": "active"\n}\n' "${MINT_WRITE}"
+        else
+            printf '{\n\t"id": "0a1c",\n\t"token": "%s",\n\t"status": "active"\n}\n' "${MINT_READ}"
+        fi
+        ;;
+esac
+STUB
+    command chmod +x "${BATS_TEST_TMPDIR}/bin/influx"
 }
 
 _stripped_host() {

@@ -231,10 +231,13 @@ progress?"): `apt-get update` is tried 3 times, 15 s and then 45 s apart, and
 the warning then names the failing step and apt's first error.
 
 It waits up to 10 minutes for InfluxDB to start, which with a large database on
-a slow card can take a while. After that it warns and skips the rest of the step
-as above, and systemd goes on starting InfluxDB. Re-run with the flag once
-`systemctl is-active influxdb` says `active`: a re-run before that starts
-InfluxDB over (#1246).
+a slow card can take longer. After that it skips the rest of the step as above,
+and shows what InfluxDB last wrote. If it stopped there, fix that, and then run
+`sudo systemctl restart influxdb`: the unit stays `activating` for good, also when
+InfluxDB has ended. If not, it goes on starting. Once
+`systemctl is-active influxdb` says `active`, re-run with the flag. A re-run does
+not restart an InfluxDB that already has the installer's loopback bind, unless the
+run installed packages (#1246).
 
 Raise retention with `OBSERVABILITY_RETENTION`, but read `observability/README.md`
 ("Data Retention") on the trade-offs first.

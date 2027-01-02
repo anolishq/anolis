@@ -92,7 +92,8 @@ STUB
         command install "${args[@]}"
     }
     # What phase_observability does to the host around the InfluxDB setup.
-    systemctl() { echo "systemctl $*" >>"${CALLS}"; }
+    printf '#!/bin/sh\necho "systemctl $*" >>"${CALLS}"\n' >"${T}/bin/systemctl"
+    chmod +x "${T}/bin/systemctl"
     apt-get() { return 1; }
     dpkg() { return 0; }
     _obs_apt_repos() { return 0; }
@@ -105,7 +106,7 @@ STUB
 }
 
 teardown() {
-    unset -f sleep install systemctl apt-get dpkg
+    unset -f sleep install apt-get dpkg
 }
 
 _answers() { printf '%s\n' "$@" >"${ANSWERS}"; }

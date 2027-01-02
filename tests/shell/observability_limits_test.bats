@@ -5,6 +5,7 @@
 #
 # The limits are cut to 1 s here. What hangs is a real process that would run
 # for 30 s, and that writes its pid, so a test also sees whether it was ended.
+# systemctl, journalctl and influx are programs, because timeout(1) runs them.
 
 INSTALL_SH="${BATS_TEST_DIRNAME}/../../tools/install.sh"
 
@@ -37,13 +38,27 @@ STUB
     for name in curl apt-get dpkg sleep _obs_apt_repos _obs_write_influx_dropin _obs_setup_influx _obs_provision_grafana; do
         eval "${name}() { printf '%s\n' \"${name} \$*\" >>\"\${CALLS}\"; }"
     done
-    systemctl() {
-        echo "systemctl $*" >>"${CALLS}"
-        [[ "$*" == "restart influxdb" ]] || return 0
-        # exec: in the place of the function, as the real systemctl would be.
-        [[ "${RESTART:-}" != hang ]] || exec hang
-        "${RESTART:-true}"
-    }
+    # START says what a start or restart does; MAIN_PID, CONTROL_PID and
+    # INVOCATION are what the unit has.
+    export START=true MAIN_PID=0 CONTROL_PID=0 INVOCATION=""
+    cat >"${T}/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "systemctl $*" >>"${CALLS}"
+case "$*" in
+    "show -p MainPID "*) echo "${MAIN_PID}" ;;
+    "show -p ControlPID "*) echo "${CONTROL_PID}" ;;
+    "show -p InvocationID "*) echo "${INVOCATION}" ;;
+    "start influxdb" | "restart influxdb") exec ${START} ;;
+esac
+STUB
+    cat >"${T}/bin/journalctl" <<'STUB'
+#!/usr/bin/env bash
+echo "journalctl $*" >>"${CALLS}"
+[[ "$*" == *"_SYSTEMD_INVOCATION_ID=${INVOCATION}"* ]] || exit 0
+echo "Error: open influxd.bolt: permission denied"
+for i in $(seq 1 600); do echo "InfluxDB API at http://127.0.0.1:8086/ready unavailable after ${i} attempts..."; done
+STUB
+    chmod +x "${T}/bin/systemctl" "${T}/bin/journalctl"
     WITH_OBSERVABILITY=1
 }
 
@@ -66,41 +81,37 @@ _hung_and_ended() {
     done <"${PIDS}"
 }
 
-@test "1246: a command within its limit keeps its output, its status and its environment" {
-    say() { echo "out ${WHO}"; echo "err" >&2; return 3; }
-    WHO=me run _with_limit 10 say
-    [ "$status" -eq 3 ]
-    [[ "${output}" == *"out me"* && "${output}" == *"err"* ]]
-    [ "$(WHO=me _with_limit 10 say 2>/dev/null)" = "out me" ]
-    run _with_limit 10 true
-    [ "$status" -eq 0 ]
-    [ -z "${output}" ]
-}
-
-@test "1246: a command over its limit is ended, with status 124" {
-    SECONDS=0
-    run _with_limit 1 hang
-    [ "$status" -eq 124 ]
-    [ "${SECONDS}" -lt 10 ]
-    _hung_and_ended
+@test "1246: the limits are 10 minutes for the start and 30 s for a CLI call" {
+    grep -qx 'readonly INFLUX_START_LIMIT=600' "${INSTALL_SH}"
+    grep -qx 'readonly INFLUX_CLI_LIMIT=30' "${INSTALL_SH}"
 }
 
 @test "1246: an InfluxDB that never gets ready does not hold up the install, and it says so" {
-    RESTART=hang
+    export START=hang INVOCATION=0123456789abcdef0123456789abcdef
     SECONDS=0
     run phase_observability
     echo "${output}"
     [ "$status" -eq 0 ]
     [ "${SECONDS}" -lt 10 ]
     [[ "${output}" == *"influxdb was not ready after"* ]]
-    [[ "${output}" == *"journalctl -u influxdb"* ]]
-    [[ "${output}" == *"run this install again with --with-observability"* ]]
+    # What influxd said, and not what its start script says every second.
+    [[ "${output}" == *"open influxd.bolt: permission denied"* ]]
+    [[ "${output}" != *" attempts..."* ]]
+    [[ "${output}" == *"sudo systemctl restart influxdb"*"run this install again with --with-observability"* ]]
     if grep -E '^(_obs_setup_influx|_obs_provision_grafana|systemctl .*grafana)' "${CALLS}"; then return 1; fi
     _hung_and_ended
 }
 
+@test "1246: without that start's log the warning says how to read it" {
+    export START=hang
+    run phase_observability
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"journalctl -u influxdb --no-pager | grep -v 'unavailable after'"* ]]
+    if grep '^journalctl' "${CALLS}"; then return 1; fi
+}
+
 @test "1246: an InfluxDB that refuses to start is not called slow" {
-    RESTART=false
+    export START=false
     run phase_observability
     [ "$status" -eq 0 ]
     [[ "${output}" == *"failed to start influxdb"* ]]
@@ -109,12 +120,80 @@ _hung_and_ended() {
 }
 
 @test "1246: an InfluxDB that gets ready within the limit is set up" {
-    slow() { command sleep 0.3; }
-    RESTART=slow
+    export START="sleep 0.3"
     run phase_observability
     [ "$status" -eq 0 ]
     grep -q '^_obs_setup_influx' "${CALLS}"
     grep -q '^_obs_provision_grafana' "${CALLS}"
+}
+
+# A process with the environment that systemd gave influxd, or its start script.
+# Sets PID, and is ended with the others.
+_influxd_with() {
+    env "$@" sleep 30 3>&- &
+    PID=$!
+    echo "${PID}" >>"${PIDS}"
+    # Until env has made way for sleep, its own environment is still there.
+    until [[ "$(cat "/proc/${PID}/comm")" == sleep ]]; do command sleep 0.01; done
+}
+
+_started_with() { grep -oE '^systemctl (re)?start influxdb' "${CALLS}"; }
+
+@test "1246: an InfluxDB that runs, or starts, with the drop-in is not started over" {
+    _influxd_with INFLUXD_HTTP_BIND_ADDRESS=127.0.0.1:8086
+    export MAIN_PID="${PID}"
+    run phase_observability
+    [ "$(_started_with)" = "systemctl start influxdb" ]
+    grep -q '^_obs_setup_influx' "${CALLS}"
+    # Still starting: only the start script runs, and the start takes too long.
+    : >"${CALLS}"
+    export MAIN_PID=0 CONTROL_PID="${PID}" START=hang
+    run phase_observability
+    [ "$(_started_with)" = "systemctl start influxdb" ]
+    [[ "${output}" == *"influxdb was not ready after"* ]]
+    kill -0 "${PID}"
+    # And the next install finds it ready.
+    : >"${CALLS}"
+    export MAIN_PID="${PID}" CONTROL_PID=0 START=true
+    run phase_observability
+    [ "$(_started_with)" = "systemctl start influxdb" ]
+    grep -q '^_obs_setup_influx' "${CALLS}"
+}
+
+@test "1246: an InfluxDB without the drop-in is restarted, so that :8086 does not stay open" {
+    local setting
+    for setting in A=b INFLUXD_HTTP_BIND_ADDRESS=:8086 INFLUXD_HTTP_BIND_ADDRESS=127.0.0.1:80860 XINFLUXD_HTTP_BIND_ADDRESS=127.0.0.1:8086; do
+        echo "setting: ${setting}"
+        _influxd_with "${setting}"
+        : >"${CALLS}"
+        export MAIN_PID="${PID}"
+        run phase_observability
+        [ "$(_started_with)" = "systemctl restart influxdb" ]
+        : >"${CALLS}"
+        export MAIN_PID=0 CONTROL_PID="${PID}"
+        run phase_observability
+        [ "$(_started_with)" = "systemctl restart influxdb" ]
+        CONTROL_PID=0
+    done
+}
+
+@test "1246: an InfluxDB whose environment cannot be read is restarted" {
+    local pid
+    # Not running, no such process, and no answer from systemctl.
+    for pid in 0 999999999 ""; do
+        : >"${CALLS}"
+        export MAIN_PID="${pid}"
+        run phase_observability
+        [ "$(_started_with)" = "systemctl restart influxdb" ]
+    done
+}
+
+@test "1246: an InfluxDB from before this run's package install is restarted" {
+    _influxd_with INFLUXD_HTTP_BIND_ADDRESS=127.0.0.1:8086
+    export MAIN_PID="${PID}"
+    dpkg() { return 1; }
+    run phase_observability
+    [ "$(_started_with)" = "systemctl restart influxdb" ]
 }
 
 @test "1246: each request to Grafana's health page has a limit" {
@@ -171,7 +250,60 @@ STUB
         run _obs_setup_influx
         [ "$status" -ne 0 ]
         [ "${SECONDS}" -lt 10 ]
+        [[ "${output}" == *"took longer than 1 s and was ended"* ]]
         [ ! -e "${OBSERVABILITY_ENV_FILE}" ]
         _hung_and_ended
     done
+}
+
+@test "1246: a CLI call gets the token in its environment, and nothing else does" {
+    cat >"${T}/bin/influx" <<'STUB'
+#!/usr/bin/env bash
+echo "token=${INFLUX_TOKEN:-none} args=$*"
+exit 3
+STUB
+    chmod +x "${T}/bin/influx"
+    local rc=0 out
+    out=$(INFLUX_TOKEN=fake-token _obs_influx bucket list) || rc=$?
+    [ "${rc}" -eq 3 ]
+    [ "${out}" = "token=fake-token args=bucket list" ]
+    INFLUX_TOKEN=fake-token _obs_influx bucket list >/dev/null || true
+    [ -z "${INFLUX_TOKEN:-}" ]
+    if env | grep -q fake-token; then return 1; fi
+}
+
+# Runs $3 as an installer of its own, sends it signal $1 once the command
+# hangs, to its process "group" as a terminal does or to its "pid" alone ($2),
+# and waits for it to end.
+_signalled() {
+    : >"${PIDS}"
+    printf '%s\n' '#!/usr/bin/env bash' "source '${T}/install.sh'" "$3" 'echo CONTINUED' >"${T}/run.sh"
+    env --default-signal setsid bash "${T}/run.sh" >"${T}/out" 2>&1 3>&- &
+    local pid=$!
+    until [[ -s "${PIDS}" ]]; do command sleep 0.05; done
+    [[ "$2" == pid ]] || pid="-${pid}"
+    kill -s "$1" -- "${pid}"
+    wait "${pid#-}" || true
+    cat "${T}/out"
+    if grep CONTINUED "${T}/out"; then return 1; fi
+}
+
+@test "1246: a signal that ends the install ends the command it waits for" {
+    sed -E "s|^readonly INFLUX_CLI_LIMIT=.*|readonly INFLUX_CLI_LIMIT=\${CLI_LIMIT:-30}|" "${INSTALL_SH}" >"${T}/install.sh"
+    ln -s hang "${T}/bin/influx"
+    local signal command
+    for signal in INT TERM HUP; do
+        for command in '_obs_influx bucket list' \
+            'x=$(INFLUX_TOKEN=q _obs_influx bucket list | cat)' \
+            'WITH_OBSERVABILITY=1; dpkg() { :; }; curl() { :; }; _obs_apt_repos() { :; }; _obs_write_influx_dropin() { :; }; phase_observability'; do
+            echo "${signal}: ${command}"
+            START=hang _signalled "${signal}" group "${command}"
+            _hung_and_ended
+        done
+    done
+    # One sent to the installer alone does not reach the command: its limit ends it.
+    export CLI_LIMIT=2
+    _signalled TERM pid '_obs_influx bucket list'
+    command sleep 2
+    _hung_and_ended
 }
