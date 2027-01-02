@@ -2,13 +2,14 @@
  * @file framed_stdio_client.cpp
  * @brief Cross-platform framed stdio transport used for runtime-to-provider RPCs.
  *
- * This transport is intentionally simple: one blocking reader, one blocking
- * writer, length-prefixed frames, and explicit timeout/error reporting for the
- * higher-level provider client.
+ * This transport is intentionally simple: one reader, one writer, length-prefixed
+ * frames, and explicit timeout/error reporting for the higher-level provider
+ * client. Writes do not block, since a provider that hangs leaves the pipe full.
  */
 
 #include "framed_stdio_client.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -18,6 +19,7 @@
 #include <windows.h>
 #else
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
@@ -40,9 +42,24 @@ FramedStdioClient::~FramedStdioClient() {
     // Note: Handles closed by ProviderProcess, not here
 }
 
-void FramedStdioClient::set_handles(PipeHandle stdin_write, PipeHandle stdout_read) {
+bool FramedStdioClient::set_handles(PipeHandle stdin_write, PipeHandle stdout_read) {
     stdin_write_ = stdin_write;
     stdout_read_ = stdout_read;
+    // Only this end of the pipe: the provider's reads still block.
+#ifdef _WIN32
+    DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+    if (!SetNamedPipeHandleState(stdin_write_, &mode, NULL, NULL)) {
+        error_ = "Cannot make the stdin pipe non-blocking: " + std::to_string(GetLastError());
+        return false;
+    }
+#else
+    const int flags = fcntl(stdin_write_, F_GETFL);
+    if (flags < 0 || fcntl(stdin_write_, F_SETFL, flags | O_NONBLOCK) < 0) {
+        error_ = "Cannot make the stdin pipe non-blocking: " + std::string(strerror(errno));
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool FramedStdioClient::write_frame(const uint8_t *data, size_t len, int timeout_ms) {
@@ -60,14 +77,19 @@ bool FramedStdioClient::write_frame(const uint8_t *data, size_t len, int timeout
     len_buf[2] = (len32 >> 16) & 0xFF;
     len_buf[3] = (len32 >> 24) & 0xFF;
 
+    Deadline deadline;
+    if (timeout_ms >= 0) {
+        deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    }
+
     // Write length prefix using write_exact
-    if (!write_exact(len_buf, 4, timeout_ms)) {
+    if (!write_exact(len_buf, 4, deadline)) {
         return false;
     }
 
     // Write payload using write_exact
     if (len > 0) {
-        if (!write_exact(data, len, timeout_ms)) {
+        if (!write_exact(data, len, deadline)) {
             return false;
         }
     }
@@ -172,31 +194,28 @@ bool FramedStdioClient::wait_for_data(int timeout_ms) {
 #endif
 }
 
-bool FramedStdioClient::write_exact(const uint8_t *buf, size_t n, int timeout_ms) {
+bool FramedStdioClient::write_exact(const uint8_t *buf, size_t n, const Deadline &deadline) {
     size_t total = 0;
-    auto start_time = std::chrono::steady_clock::now();
 
     while (total < n) {
-        // Timeouts apply to the whole frame write, not to each partial chunk.
-        if (timeout_ms >= 0) {
-            auto elapsed = std::chrono::steady_clock::now() - start_time;
-            auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-            if (elapsed_ms >= timeout_ms) {
-                error_ = "Timeout writing frame";
-                return false;
-            }
+        if (deadline && std::chrono::steady_clock::now() >= *deadline) {
+            error_ = "Timeout writing frame";
+            return false;
         }
 
 #ifdef _WIN32
+        // A write that does not fit may take nothing at all, so a large frame
+        // goes in pieces that fit once the provider has read.
+        constexpr size_t kPiece = 4096;
         DWORD written = 0;
-        if (!WriteFile(stdin_write_, buf + total, static_cast<DWORD>(n - total), &written, NULL)) {
+        if (!WriteFile(stdin_write_, buf + total, static_cast<DWORD>((std::min)(n - total, kPiece)), &written, NULL)) {
             error_ = "Write failed: " + std::to_string(GetLastError());
             return false;
         }
         if (written == 0) {
-            // Unexpected: pipe closed?
-            error_ = "Write returned 0 bytes";
-            return false;
+            // The pipe is full, and nothing can wait for room in it.
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
         }
         total += written;
 #else
@@ -207,9 +226,19 @@ bool FramedStdioClient::write_exact(const uint8_t *buf, size_t n, int timeout_ms
                 continue;
             }
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                // Pipes are expected to be blocking, but retry defensively if
-                // the platform reports a transient would-block condition.
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                // The pipe is full. Whatever ends the wait, the next turn of the
+                // loop finds out: the deadline, room, or a provider that is gone.
+                struct pollfd pfd = {stdin_write_, POLLOUT, 0};
+                int wait_ms = -1;
+                if (deadline) {
+                    const auto left =
+                        std::chrono::ceil<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
+                    wait_ms = static_cast<int>(std::max<std::chrono::milliseconds::rep>(left.count(), 0));
+                }
+                if (poll(&pfd, 1, wait_ms) < 0 && errno != EINTR) {
+                    error_ = "poll failed: " + std::string(strerror(errno));
+                    return false;
+                }
                 continue;
             }
             if (errno == EPIPE) {

@@ -83,7 +83,10 @@ Behavior:
    calls (#986). While a software stop, a re-assert of the safe state or a mode
    change's hooks send their calls, and until startup has run its safe state,
    one is enough: the other providers' calls wait for it. One is also enough in
-   discovery. A device whose reading got no answer is unavailable until the next
+   discovery, and when the provider has not taken in the whole request within
+   `timeout_ms`, whether it hangs or reads slowly (#1232). That takes a request
+   larger than the room left in the pipe to it, which holds 64 KiB. The provider
+   has not acted on that one. A device whose reading got no answer is unavailable until the next
    good one. That is not a device loss, but a device that carries
    `safety.stop_chain.status` makes the stop chain `unknown`. A reply that comes
    late is discarded, and does not start the count again. A call that timed out
