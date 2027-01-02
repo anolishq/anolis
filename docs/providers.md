@@ -82,8 +82,9 @@ Behavior:
    have gone unanswered, over all its devices or for one device's reads or its
    calls (#986). While a software stop, a re-assert of the safe state or a mode
    change's hooks send their calls, and until startup has run its safe state,
-   one is enough: the other providers' calls wait for it. One is also enough in
-   discovery, and when the provider has not taken in the whole request within
+   one is enough: the other providers' calls wait for it. The calls to devices that a
+   stop has set aside because they may not answer do not count (#1221). One is also
+   enough in discovery, and when the provider has not taken in the whole request within
    `timeout_ms`, whether it hangs or reads slowly (#1232). That takes a request
    larger than the room left in the pipe to it, which holds 64 KiB. The provider
    has not acted on that one. A device whose reading got no answer is unavailable until the next

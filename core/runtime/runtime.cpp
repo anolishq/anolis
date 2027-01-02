@@ -213,6 +213,12 @@ bool Runtime::initialize(std::string &error) {
         return false;
     }
 
+    // Before HTTP, as a press leaves calls to this thread (#1221), and after the hold
+    // for a stop found at startup, which makes none (#1197).
+    safe_state_controller_->start_background_calls(
+        [this](const std::string &handle) { return stop_chain_->in_scope(handle); },
+        [this] { return stop_chain_->snapshot().state == control::StopChainState::InForce; });
+
     if (!init_http(error)) {
         return false;
     }
@@ -1394,12 +1400,6 @@ void Runtime::run() {
     // The loop below holds for an observed stop, and must not wait for the
     // disk while the latch is written (#910).
     safe_state_controller_->start_latch_writer();
-    // Nor for the calls of that stop (#1197).
-    if (stop_chain_ && stop_chain_->configured()) {
-        safe_state_controller_->start_background_calls(
-            [this](const std::string &handle) { return stop_chain_->in_scope(handle); },
-            [this] { return stop_chain_->snapshot().state == control::StopChainState::InForce; });
-    }
 
     // Start BT tick loop if automation enabled
 #if ANOLIS_ENABLE_AUTOMATION

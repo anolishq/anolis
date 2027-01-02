@@ -244,6 +244,19 @@ Notes:
    OK; that confirms the command was accepted, not that the device was seen
    in the commanded state. The same verdict is logged when a returning
    device's safe state is re-asserted.
+
+   A device that may not answer is called only after the reply: one that is held as lost
+   (#1221), and one in `safety.stop_chain.devices` while the emergency stop is in force
+   (#1231), which may have no power then. `called_later`
+   lists those devices, and is absent when there are none. Their calls are in `actions` as
+   not made, with `may_have_run: false`, so `safe_state_achieved` is `false`. It stays so
+   when they succeed later. Calls that only a `FAULT` hook makes are in `failed_actions`, in the
+   same way, and leave `safe_state_achieved` as it is.
+   `estop.background_calls` in `GET /v0/runtime/status` has the outcome (note 4), and is
+   there when the reply comes. So do not press until `safe_state_achieved` is `true`. Another
+   press and a `POST /v0/estop/clear` wait for all calls to the device being called, which can
+   take many times `timeout_ms`, and the clear cancels those to the others
+   ([safety.md](safety.md#devices-that-may-not-answer)).
 2. While latched, actuating `POST /v0/call` requests are refused with `409`
    (fail-closed: a function without an explicit read-only category counts as
    actuating). Read-only calls are unaffected. A request that arrived before the
@@ -308,16 +321,21 @@ Notes:
    `POST /v0/estop` waits for its own write does not wait for it.
 
    Such a stop makes its calls in the background
-   ([safety.md](safety.md#a-stop-that-the-runtime-observes)), and
-   `estop.background_calls` in `GET /v0/runtime/status` tells of them (#1197):
-   `of`, whose calls they are, `observed_stop`; `state`, which is `running`,
-   `done`, `taken_over`, or `dropped` when not all were made, because of a
-   shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those
+   ([safety.md](safety.md#a-stop-that-the-runtime-observes)). So does a
+   `POST /v0/estop` those to the devices in its `called_later`.
+   `estop.background_calls` in `GET /v0/runtime/status` tells of them (#1197, #1221):
+   `of`, whose calls they are, `observed_stop` or `pressed_stop`; `state`, which is
+   `running`, `done`, `taken_over`, or `dropped` when not all were made, because of a
+   clear, a shutdown or an internal error; `started_epoch_ms`; `skipped_devices`, those
    not called because the emergency stop cuts them off; and `failed_actions`,
    in the shape of the `/v0/estop` actions, for the safe state and the `FAULT`
    hooks alike. `failed_actions` fills in when the devices outside
-   `safety.stop_chain.devices` are done, and again at the end;
-   `skipped_devices` only at the end. An output that nothing in the config
+   `safety.stop_chain.devices` are done, again at the end, and after each device that is
+   called last; `skipped_devices` only at the end. A call to such a device that was not
+   made is in `failed_actions` too, with the reason in `error`. Its `may_have_run` is `false`, or
+   `true` when an earlier call to the same function went out in the same stop.
+   `left_to_reassert` is there when a device came back before its turn: its return has sent
+   the safe state's calls, and only the log says whether they worked. An output that nothing in the config
    drives is not a failed call: `uncovered_functions` names it. `taken_over`
    means that a `POST /v0/estop` has come since, during these calls or after
    them: look at its reply. Both lists are empty then. `done` with an empty

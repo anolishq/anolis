@@ -209,7 +209,7 @@ send is covered by tests, not by this.
 
 | Lock | Held for | Taken |
 | --- | --- | --- |
-| Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never waits for it: the calls of an observed stop take it later, on a thread of their own, and leave the rest to a press that comes meanwhile (#1197) | first |
+| Stop, a turn too | the calls of one stop, from its save to its FAULT entry, in the order the stops came. A hold never waits for it: the calls of an observed stop take it later, on a thread of their own, and leave the rest to a press that comes meanwhile (#1197). That thread also calls the devices that a stop has set aside because they may not answer, after FAULT and one turn for each (#1221) | first |
 | Latch | reading or changing the latch, its time, the count of stops and who has the stop turn; for a clear or a hold also queueing its erase or save (#910) | for a moment, before or inside the stop turn, and never while waiting for it. Never across an exchange or a mode transition, nor across a write to disk once the thread for the saves runs |
 | Turn, one per provider id | one exchange, or a publish or withdraw | second |
 | State | reading or changing the kernel's own state | last, and never across an exchange |
@@ -219,7 +219,11 @@ No thread starts a stop, a mode transition or a re-assert while it holds a turn
 (#427). A clear asks the stop chain as it arrives, then waits for earlier saves
 and until no stop has calls left to make, and asks again. It is refused if a stop
 came in between, and answers once its erase has finished (#910). That wait is
-what keeps a clear from restoring permission halfway through a stop (K3). A call
+what keeps a clear from restoring permission halfway through a stop (K3). Devices that
+were set aside and not begun are not waited for: while a clear waits none begins, and
+the clear drops them as it releases the latch, under the same lock (#1221). Once a
+hook's call may have reached a device, all of the plan's calls for it follow before that
+turn ends, whoever waits and whatever is answered. A call
 and the read that follows it are two turns, because controller-loss has to put a
 stop between them.
 
@@ -237,9 +241,10 @@ The kernel starts no thread. The host runs five things:
 - the latch's saves and erases, in order and apart from the stop-chain check, so
   a slow disk cannot hide a stop (#910). At shutdown the host finishes them;
 - the calls of an observed stop, apart from the stop-chain check, so a provider
-  that does not answer cannot hide the next change (#1197). At shutdown the host
-  finishes those to devices that the stop does not cut off, as far as their
-  providers still run.
+  that does not answer cannot hide the next change (#1197), and those to the devices
+  that any stop has set aside (#1221). At shutdown the host drops those
+  set aside and not yet begun, and finishes those of an observed stop to devices
+  that it does not cut off, as far as their providers still run.
 
 A host with one thread cannot keep them apart. For it, a polling pass can be run
 one exchange at a time, with the stop-chain check between them. That adds up to

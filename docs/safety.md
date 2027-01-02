@@ -496,12 +496,13 @@ is the thing that has failed.
    see note 2 on `POST /v0/estop` in the [HTTP API](http-api.md).
    It requires the runtime, the providers, and the bus to be working. A device
    the device-loss latch holds for a transport loss (it could not answer and
-   has not come back) is not called: its entry is reported not driven
-   ("is unreachable; its return re-asserts the safe state"), so
+   has not come back) is called only after `FAULT` and the reply (#1221): its entry is
+   reported not driven ("is unreachable; its return re-asserts the safe state"), so
    `safe_state_achieved` is `false`, and the stop does not wait out a timeout
-   per call on a bus that is down (#679). When a read of the device succeeds
-   again, its safe state is re-asserted; until then a reply that does not
-   decode leaves it skipped. Every other device is called, including one
+   per call on a bus that is down (#679). See
+   [Devices that may not answer](#devices-that-may-not-answer). When a read of the
+   device succeeds again, its safe state is re-asserted too. Every other device is
+   called at once, including one
    whose last read failed with an answer (a reply that did not decode). The
    startup run (`safety.on_startup: safe_state`) calls every device.
 3. **Runtime misbehaving and unresponsive →** terminate the runtime process. On
@@ -535,8 +536,9 @@ that is under way, so each output gets the stop's call last.
   back, a second press sends the calls to it.
 - **The calls have to be safe to repeat.** A hook that opens a valve for a moment or
   doses does so on every press.
-- **A device held as lost is called too, last of all**, unlike by a declared safe state:
-  its return does not make the hooks' calls again.
+- **A device held as lost is called too, after `FAULT` and the reply**
+  ([below](#devices-that-may-not-answer)). Its return does not make the hooks' calls
+  again.
 - **Give a hook that turns outputs off `to: FAULT`.** A stop makes the calls of every
   hook that matches `to: FAULT`, whatever its `from`: one with `from: AUTO` counts in
   `MANUAL` too.
@@ -559,7 +561,8 @@ that is under way, so each output gets the stop's call last.
 - **A press takes as long as its calls**, in whatever mode it comes, with about one
   `timeout_ms` for each provider that does not answer. A provider that answers late
   for every device is not given up, so its times add up (#679). Presses queue: a second
-  one starts when the first has ended.
+  one starts when the first has ended, and then one device that
+  [may not answer](#devices-that-may-not-answer) has had its calls.
 - **Until its last call is made, a press shows little.** The latch holds from the start,
   but `GET /v0/mode` still gives the mode from before, unless the tree goes to `FAULT`
   itself or an emergency stop is observed meanwhile. `GET /v0/runtime/status` says at once
@@ -572,7 +575,9 @@ The reply lists the calls that did not succeed in `failed_actions` (#1193): an o
 such a call turns off may still be on, so check it on the machine and cut its power if
 it is. `may_have_run` says whether the call may have reached the device. A call that
 ends in an internal error is listed too, with `may_have_run: true`, and the stop goes on
-with the next one and enters `FAULT`. **An empty list does not show that the outputs are
+with the next one and enters `FAULT`. The calls to
+[devices that are called after the reply](#devices-that-may-not-answer) are in it as not
+called yet. **An empty list does not show that the outputs are
 off.** It is empty when the calls worked, and also when no hook matched. The reply is
 the same in both cases, so check the outputs.
 
@@ -606,22 +611,30 @@ the `-> FAULT` hooks. What differs:
   `expect: reports_estop` gets no calls either while the stop is in force, for now, although
   its controller keeps its power. A device that the stop does not reach, for example a pump
   on another supply, belongs outside the list.
-- **A change of the status does not repeat the calls**, until the clear. The one exception
-  is a device in `devices` whose turn comes while the status changes: it can get its calls
-  twice. A press makes all calls again, to the devices in `devices` too. When it comes
-  before the others are done, it takes over: they end after the call in progress.
+- **A change of the status does not repeat the calls**, until the clear. The exception is
+  `devices`: when one of them was left out because the stop was in force, and the signal is
+  lost after that, all devices in `devices` get their calls, those too that had them before.
+  So a hook that doses there can dose twice. A press makes all calls again, to the devices in `devices` too, but to those
+  [after `FAULT`](#devices-that-may-not-answer) while the stop is in force. When it comes
+  before the others are done, it takes over: they end after the call in progress, or after the
+  safe state's calls that follow a hook's. A device held as lost that is being called gets
+  [all its calls](#devices-that-may-not-answer) first.
 - **A call that failed is not tried again.** When the provider is back, press the stop.
 - **Nobody gets a reply.** `estop.background_calls` in `GET /v0/runtime/status` says how
   far they are, which devices were left out and which calls failed. An output that such a
   call turns off may still be on. The list of failed calls fills in when the devices
   outside `devices` are done, and again at the end. A press empties it: look at its
   reply then.
-- **A clear waits for them**, as for those of a press.
+- **Devices held as lost come after all others**, as with a press
+  ([below](#devices-that-may-not-answer)).
+- **A clear waits for them**, as for those of a press. Of the devices held as lost it waits
+  only for the one being called, and cancels the others.
 - **A stop that is found at startup makes none until its status changes.** Until then
   [`safety.on_startup`](#outputs-at-startup) has decided about the outputs. After the
   first change, from `in_force` to `unknown` for example, the calls are made as above, also
   with `on_startup: leave`, and also when the latch is still held from before the restart.
 - **A shutdown waits for the calls to the devices outside `devices`** and drops the others.
+  Those to devices held as lost it [drops too](#devices-that-may-not-answer).
   It waits about one `timeout_ms` for each provider that does not answer. One that answers
   late for every call is not given up, so its times add up. The runtime has no limit of its
   own for this; systemd ends it after 90 s, unless the unit says otherwise.
@@ -631,10 +644,111 @@ the `-> FAULT` hooks. What differs:
   [controller-loss RFC](rfcs/controller-loss.md#the-problem) has what each does, and plans
   to change the unit. Do not count on a shutdown to turn an output off.
 
+### Devices that may not answer
+
+A call to a device without power can take a `timeout_ms`, and a stop with seven such
+devices once took 33 s to enter `FAULT` (#679). So a stop sets aside:
+
+- **each device that is held as lost**, whether the stop is pressed or observed (#1221). Only
+  its reads may fail, as with a broken sensor, and then a call still turns its outputs off;
+- **with a press while the emergency stop is in force: each device in
+  `safety.stop_chain.devices`** (#1231). The stop may have cut its power. If it has not, the
+  press turns it off. With the status `unknown` a press calls them at once, with all others,
+  as they may well have power.
+
+The stop makes all its other calls, enters `FAULT` and answers. Then it calls the devices that
+it set aside in the background, one after the other, lost ones last. This has a price:
+
+- **An output on a lost device can go off later than in the versions up to 0.21.0**, behind
+  boards that take long. Behind three that answer after 1 s it was after 6 s instead
+  of 3 s.
+- **It does not go off at all when a clear or a shutdown comes before its turn.**
+- **Do not press in a loop until `safe_state_achieved` is `true`.** While the safe state has
+  such a device, it is not, until the device is back or the emergency stop is released. Wait until `estop.background_calls` in `GET /v0/runtime/status`
+  is no longer `running`, and look at its `failed_actions`.
+
+How it works:
+
+- **They get the same calls in the same order**: the safe state's, and where a `FAULT` hook
+  does something else, the hook's and then the safe state's again.
+- **A device is given up at its first call that is not answered**, that is, one that fails
+  with `UNAVAILABLE` or `DEADLINE_EXCEEDED`. After any other failure its next call is still
+  made. anolis-provider-bread also answers `UNAVAILABLE` when only the board's acknowledgement,
+  or the reading of it before the call, failed. So a bread board whose reads fail gets one
+  try, which bread does not send when the reading before it failed, and none of the calls for
+  its other outputs.
+- **Once a hook's call may have reached a device, all of the safe state's calls for it
+  follow**, whether or not it answers them. So a hook's value does not stay on any of its
+  outputs.
+- **A device that is being called gets all its calls**, unless it is given up or the runtime
+  shuts down, or the emergency stop comes in force and the calls are an observed stop's to a
+  device in `safety.stop_chain.devices`. A press, a clear and the calls of an observed stop
+  wait for that. **A press calls no other device before, also none with power.** With a
+  `timeout_ms` of 1500 the wait was:
+
+  | The device being called | Press or clear |
+  | --- | --- |
+  | does not answer | 1.5 s |
+  | answers each of four calls after 0.4 s | 1.6 s |
+  | stops answering at a hook's call, three safe-state calls follow | 6.0 s |
+  | the same, with ten other clients waiting | 8.0 s |
+  | answers each of four calls at once, and each reading after 1.4 s | 8.4 s |
+  | answers each of four calls and each reading after 1.4 s | 14.0 s |
+
+  After each call that works the runtime reads the device, and then lets one other request
+  through, a poll or a client's. Each of the three can take a `timeout_ms`. The calls are the
+  safe state's, and where a hook adds something, the hook's and the safe state's again.
+- **After each press one of these devices has its turn before the next press**, also when
+  presses overlap. So each gets its calls, however fast somebody presses. Once all of them
+  have failed to answer, that stops: they get their next turn when no press waits any more. A
+  press waits for the presses before it, and for one device after each of them. So does a
+  clear. Once no press waits, a clear that does comes before the devices that are left. Of ten
+  presses 0.05 s apart, with two such devices, the last took:
+
+  | The two devices | The last press |
+  | --- | --- |
+  | do not answer, and fail after 1 s | 2.6 s |
+  | answer, with three calls of 0.3 s each | 8.7 s |
+
+- **The outcome is in the status, not in the reply.** The reply names these devices in
+  `called_later`, and their calls in `actions` and `failed_actions` as not called yet.
+  `safe_state_achieved` is `false` if the safe state has one of them, also when its calls
+  work a moment later, and says nothing of one that only a hook names. So **a press while the
+  emergency stop is in force no longer answers `safe_state_achieved: true`** on a machine
+  whose safe state has a device in `safety.stop_chain.devices`. `estop.background_calls` in
+  `GET /v0/runtime/status` says how far they are and which calls failed or were not made.
+- **These calls give way to the polls.** They go ahead of the other requests that wait, but
+  let one of those through after a call and the reading that follows it, and between two
+  devices the runtime pauses for as long as the calls to the first took. One that is not
+  answered does not count towards the end of its provider's session, which the polls still
+  notice.
+- **Slow calls to one device can make the emergency stop's signal stale** when both are on the
+  same provider. The signal's limit is three poll intervals, at least a second. One call that
+  takes longer does it, and so do several that take longer together, as each holds up a poll
+  and the pause comes only between two devices: four calls of 0.45 s did it with a limit of
+  1 s in some runs. The status reads `unknown` then, and the devices in `safety.stop_chain.devices` get
+  their calls although the stop is in force. When the emergency stop is not pressed, a press of
+  the software stop can do it too, and a clear is refused until the signal is read again. Any
+  other slow calls do the same. Put the signal on a provider that has no such devices.
+- **A clear cancels the calls to the devices whose turn has not come, those in
+  `safety.stop_chain.devices` included.** An output on them stays as it is, also if the device
+  has power. A clear is refused while the emergency stop is in force, so for a listed device
+  that takes a release and a clear before its turn. The status then says `dropped` and names
+  the calls, and the log names the devices. So look at the status before you clear a stop whose
+  reply has `called_later`. A clear that is refused cancels nothing.
+- **A second press starts again**, with the devices that have not had a turn since the latch
+  engaged, and then with the one whose turn was the longest ago. Those that did not answer
+  come last: while somebody goes on pressing, such a device may get no further try, also when
+  it works again.
+- **A device that comes back before its turn** gets the safe state's calls from its return,
+  and here only what a hook does besides. `estop.background_calls` names it in
+  `left_to_reassert`. Whether its calls worked is only in the log.
+- **A shutdown cancels them too**, and the rest of the calls to the device being called. It
+  waits for the call in progress, and if a hook's went out, for the safe state's after it.
+
 ### A safe state and FAULT hooks
 
-A stop does at least what a change to `FAULT` does (#1198), with one exception: a lost
-device that the safe state covers. On an automation machine
+A stop does at least what a change to `FAULT` does (#1198). On an automation machine
 whose `safety.safe_state` drives outputs, it makes its calls in this order:
 
 1. **The safe state's calls**, all of them. No hook delays them or keeps one from being
@@ -644,9 +758,9 @@ whose `safety.safe_state` drives outputs, it makes its calls in this order:
    that a hook sets before an output stays before it, and the safe state has the last
    word.
 3. **The hook calls for devices that only hooks name.**
-4. **The same for devices held as lost**, last, as each call to one can take a timeout.
-   The safe state's calls follow the hooks' here too: a device whose reads alone fail can
-   carry out a call, and never return.
+4. **All of this for devices held as lost**, after `FAULT` and the reply
+   ([above](#devices-that-may-not-answer)). The safe state's calls follow the hooks' here
+   too: a device whose reads alone fail can carry out a call, and never return.
 
 Which hooks count is the same as [above](#a-stop-without-a-declared-safe-state), and so
 is all that is said there about a press. **The stop keeps the hooks' order within a
@@ -681,17 +795,9 @@ nothing else to do.
   turns it off again. If a call to that provider is not answered before the safe state
   is sent again, the provider is given up and the device stays as the hook left it.
   `safe_state_achieved` is `false` then.
-- **A lost device that the safe state covers is not called** (#679). Its return sends the
-  safe state. If only its reads fail, its calls can still work, and an output on it stays
-  on: a change to `FAULT` turns that off and a stop does not. The reply names the device as
-  "not called", so check it on the machine.
-- **A device that is really gone makes a press longer**, if a hook does something else
-  on it than the safe state. A safe state alone does not call a lost device (#679), but
-  the hooks' calls and the safe state's after them are tried. With boards that answered
-  "no ack" after 1 s, two hook calls and one safe-state call each, a press took 3 s for
-  one board and 9 s for three, and so did the next press. `FAULT` is entered after that.
-  The latch holds from the start, and all reachable devices get their calls first. A
-  change to `FAULT` makes the hooks' calls too, which took 2 s and 6 s.
+- **A change to `FAULT` still waits for a device that is really gone.** It makes the hooks'
+  calls to it, and with boards that answered "no ack" after 1 s and two hook calls each
+  that took 2 s for one board and 6 s for three. A stop does not wait for them.
 - **The safe state's calls have to be safe to repeat** here, within one press.
 - **`safe_state_achieved` speaks for the safe state only.** It is `false` when its call
   could not be repeated after a hook's, since the hook's value may be on the output. The

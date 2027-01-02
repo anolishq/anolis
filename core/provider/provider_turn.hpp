@@ -5,7 +5,8 @@
  * @brief One provider's turn: who may make the next exchange (kernel RFC, D6; #1117).
  *
  * Held for one exchange. A software stop's own requests go ahead of every other
- * waiter (#986), and a heartbeat ahead of the rest (#987); an exchange in
+ * waiter (#986), and a heartbeat ahead of the rest (#987); so do its calls to devices that may
+ * not answer, but two in a row at most (#1221). An exchange in
  * progress is not interrupted. Otherwise first come, first served: waiters are served in the order they arrived, so
  * polling cannot starve a call.
  *
@@ -67,10 +68,29 @@ private:
     std::atomic<int> scopes_{0};
 };
 
+/**
+ * @brief While it lives, the requests of this thread are those of a stop to devices that
+ *        may not answer (#1221).
+ *
+ * One that gets no answer does not count towards the end of its provider's session: a
+ * board without power is no sign that the provider hangs, which its polls still notice.
+ * And they wait for the turn as Priority::Late.
+ */
+class LateCalls {
+public:
+    LateCalls();
+    ~LateCalls();
+    LateCalls(const LateCalls &) = delete;
+    LateCalls &operator=(const LateCalls &) = delete;
+
+    static bool on_this_thread();
+};
+
 /** @brief Who goes first among those that wait for a provider's turn, the first named first (#986). */
 enum class Priority {
     Stop,       // a software stop's own calls, and the read after each, which the stop waits for
     Heartbeat,  // so that polling cannot starve it (#987)
+    Late,       // see LateCalls: ahead of the rest, as a second stop may wait for one, but two in a row at most
     Rest,
 };
 
@@ -136,7 +156,7 @@ private:
     // Joins the queue. Under mutex_.
     Ticket join(Priority priority);
     // Whether `ticket` is served now. Under mutex_.
-    bool is_next(const Ticket &ticket) const { return !held_ && *waiting_.begin() == ticket; }
+    bool is_next(const Ticket &ticket) const;
     // Leaves the queue as the holder. Under mutex_.
     void hold(const Ticket &ticket);
     void give_back();
@@ -153,6 +173,7 @@ private:
     std::uint64_t next_ticket_ = 0;
     std::set<Ticket> waiting_;  // in the order they are served
     bool held_ = false;
+    int late_in_a_row_ = 0;  // served last
     std::uint64_t taken_ = 0;
     // The address ThreadSanitizer knows the turn by: not mutex_'s, which it
     // already tracks, so that a timed wait that fails is not seen as a double

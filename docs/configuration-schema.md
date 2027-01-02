@@ -393,7 +393,9 @@ Loading fails when the status signal or a device names a provider that is not in
    while the status is `in_force`; with `unknown` those come last. For a stop
    found at startup it does so only once the status changes
    ([safety.md](safety.md#a-stop-that-the-runtime-observes)). List a device
-   only if the stop makes it safe.
+   only if the stop makes it safe. A `POST /v0/estop` while the status is
+   `in_force` calls the devices in `devices` too, but only after its reply
+   ([safety.md](safety.md#devices-that-may-not-answer)).
 
    **As soon as the stop's signal cannot be read, the machine stops, and
    every output that the safe state or a hook turns off goes off, those in

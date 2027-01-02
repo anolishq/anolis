@@ -23,6 +23,49 @@ commit messages only.
   that supports it; `providers[].controller_loss.policy: disabled` turns it off, and
   `heartbeat_timeout_ms` and `progress_timeout_ms` beside it set the times.
 
+### Changed
+
+- **Breaking:** `POST /v0/estop` calls a device held as lost only after `FAULT` and the reply
+  (#1221). Until now it made no safe-state call to one at all, so an output stayed on when
+  only the reads of its device failed. And when a `FAULT` hook does something there that
+  the safe state does not, it made both calls before `FAULT`: with boards that
+  answer "no ack" after 1 s a press took 3 s for one board and 9 s for three. An observed
+  emergency stop does the same now. What to know:
+  - The reply names these devices in the new field `called_later`, and lists their calls in
+    `actions` and `failed_actions` as not called yet. `safe_state_achieved` is `false` if the
+    safe state names one of them, also where it was `true` because a hook's call and the
+    repeat after it worked.
+  - Whether the calls worked is in `estop.background_calls` of `GET /v0/runtime/status`, not in
+    the reply. A device that came back before its turn is there in `left_to_reassert`, also
+    new: its return has sent it the safe state.
+  - **An output on a lost device can go off later than before**, as the devices get their calls
+    one after the other: behind three boards that answer after 1 s after 6 s instead of 3 s.
+  - **It does not go off at all when a clear or a shutdown comes before its turn.**
+  - A device is given up at its first call that is not answered, so its other outputs can stay
+    on. Until now all of a hook's calls were tried. While somebody goes on pressing, it may
+    get no further try, also when it works again.
+  - **A second press and a clear wait until the device being called has had all its calls.** The
+    press calls no other device before that, also none with power: behind nine calls of 0.4 s
+    a pump went off after 3.5 s instead of at once. Devices that answer slowly can make it
+    much longer, and so can several presses in quick succession.
+  - Do not press until `safe_state_achieved` is `true`: with such a device in the safe state it
+    is not, until the device is back or the emergency stop is released. Look at
+    `estop.background_calls`.
+  - Slow calls on the provider that reads the emergency stop's signal can make its status
+    `unknown`, also after a press alone.
+  - A client that validates replies against an older copy of the OpenAPI file refuses one with
+    `called_later`, and a status with `left_to_reassert`.
+
+  [safety.md](docs/safety.md#devices-that-may-not-answer) has the rest.
+- **Breaking:** `POST /v0/estop` while the emergency stop is in force calls the devices in
+  `safety.stop_chain.devices` only after `FAULT` and the reply (#1231). The emergency stop
+  may have cut their power, and the press waited for each: with two boards that answer "no
+  ack" after 1 s and three calls each, 6 s. **So `safe_state_achieved` is `false`
+  in that reply when the safe state has one of them, also where it was `true` because they
+  had power.** `called_later` names them, and `estop.background_calls` has their outcome.
+  A clear sent before their turn cancels their calls. With the status `unknown` they are
+  called at once, as before.
+
 ### Fixed
 
 - An emergency stop that the runtime observes (`safety.stop_chain`) now turns off the

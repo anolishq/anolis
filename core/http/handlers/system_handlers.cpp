@@ -59,6 +59,19 @@ nlohmann::json encode_failed_hook_calls(const std::vector<automation::FailedHook
     return encoded;
 }
 
+// The calls of a stop that no reply waits for (#1197, #1221).
+nlohmann::json encode_background_calls(const control::BackgroundCalls &calls) {
+    nlohmann::json encoded = {{"of", calls.of},
+                              {"state", control::background_state_to_string(calls.state)},
+                              {"started_epoch_ms", calls.started_epoch_ms},
+                              {"skipped_devices", calls.skipped_devices},
+                              {"failed_actions", encode_actions(calls.failed_actions)}};
+    if (!calls.left_to_reassert.empty()) {
+        encoded["left_to_reassert"] = calls.left_to_reassert;
+    }
+    return encoded;
+}
+
 }  // namespace
 
 //=============================================================================
@@ -128,12 +141,7 @@ void HttpServer::handle_get_runtime_status(const httplib::Request &, httplib::Re
             estop["restored_reason"] = *cap.restored_reason;
         }
         if (cap.background_calls.has_value()) {
-            const auto &calls = *cap.background_calls;
-            estop["background_calls"] = {{"of", calls.of},
-                                         {"state", control::background_state_to_string(calls.state)},
-                                         {"started_epoch_ms", calls.started_epoch_ms},
-                                         {"skipped_devices", calls.skipped_devices},
-                                         {"failed_actions", encode_actions(calls.failed_actions)}};
+            estop["background_calls"] = encode_background_calls(*cap.background_calls);
         }
         response["estop"] = estop;
 
@@ -324,6 +332,9 @@ void HttpServer::handle_post_estop(const httplib::Request &req, httplib::Respons
                                {"actions", encode_actions(result.actions)},
                                {"safe_state_achieved", result.safe_state_achieved},
                                {"failed_actions", encode_failed_hook_calls(result.failed_hook_calls)}};
+    if (!result.called_later.empty()) {
+        response["called_later"] = result.called_later;
+    }
     if (const auto warning = control::warning_for(result)) {
         response["warning"] = *warning;
     }

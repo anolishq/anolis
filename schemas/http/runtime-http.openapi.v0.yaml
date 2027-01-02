@@ -1078,23 +1078,25 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        The calls of a stop that nobody waits for a reply of. An observed
+        The calls of a stop that no reply waits for. An observed
         emergency stop makes the calls of a POST /v0/estop, except to devices
-        it cuts off. Absent until there were some, and then kept, also after a
-        clear, until the next ones.
+        it cuts off. And any stop calls the devices that may not answer only once
+        it has entered FAULT, one after the other. Absent until there were some,
+        and then kept, also after a clear, until the next ones.
       required: [of, state, started_epoch_ms, skipped_devices, failed_actions]
       properties:
         of:
           type: string
           description: >-
-            Whose calls: "observed_stop". Accept a value you do not know.
+            Whose calls: "observed_stop", or "pressed_stop" for the devices in
+            called_later of a POST /v0/estop. Accept a value you do not know.
         state:
           type: string
           description: >-
             "running"; "done"; "taken_over", when a POST /v0/estop has come
             since: look at its reply; or "dropped", when not all were made,
-            because of a shutdown or an internal error. Accept a value you do
-            not know.
+            because of a clear, a shutdown or an internal error. Accept a value
+            you do not know.
         started_epoch_ms:
           type: integer
           description: Epoch milliseconds when the first of them was due.
@@ -1110,11 +1112,23 @@ components:
           description: >-
             The calls that did not succeed, of the safe state and of the FAULT
             hooks. An output that one turns off may still be on. Filled in when
-            the devices outside safety.stop_chain.devices are done, and at the
-            end; empty when taken over. An empty list does not show that the
-            outputs are off.
+            the devices outside safety.stop_chain.devices are done, at the
+            end, and after each device that may not answer; empty when taken over.
+            A call that was not made is listed too, with the reason in error: the
+            device did not answer the one before, or a clear or a shutdown came
+            first. Its may_have_run is true when an earlier call to the same
+            function went out in the same stop. An empty list does not show that
+            the outputs are off.
           items:
             $ref: '#/components/schemas/EstopAction'
+        left_to_reassert:
+          type: array
+          description: >-
+            Present when there are some. Devices held as lost that came back
+            before they were called. Their return sends the safe state's calls,
+            whose outcome is only in the log.
+          items:
+            type: string
     StartupSafeStateStatus:
       type: object
       additionalProperties: false
@@ -1226,7 +1240,8 @@ components:
             too. For a device that a FAULT hook drives as well, the calls are
             sent again after the hook's. There is still one entry for each, and
             it says how the output was left: success false if the second call
-            did not succeed, whatever the first did.
+            did not succeed, whatever the first did. A call to a device in
+            called_later is listed as not made.
           items:
             $ref: '#/components/schemas/EstopAction'
         safe_state_achieved:
@@ -1242,7 +1257,8 @@ components:
             command was accepted, not that the device was seen in the
             commanded state. The per-call outcomes, and the outputs not
             driven, are in actions. The calls in failed_actions are no part of
-            it.
+            it. False too when a device of the safe state is in called_later, as
+            its calls had not been made yet; it stays false if they succeed.
         failed_actions:
           type: array
           description: >-
@@ -1253,7 +1269,8 @@ components:
             that the plan makes too is not listed here: its entry is in actions.
             Empty when every call succeeded and when no hook matched. So an
             empty list does not show
-            that the outputs are off. The runtime always sends it; it is not in
+            that the outputs are off. Those to a device in called_later are here
+            as not called yet, with may_have_run false. The runtime always sends it; it is not in
             `required` so that replies recorded before it existed still validate.
           items:
             $ref: '#/components/schemas/FailedHookCall'
@@ -1266,6 +1283,17 @@ components:
         fault_engaged:
           type: boolean
           description: Present on automation machines; whether the FAULT transition succeeded.
+        called_later:
+          type: array
+          description: >-
+            Present when there are some. The devices, as "provider/device", that
+            are called only after this reply, because they may not answer: those
+            held as lost, and while the emergency stop is in force those in
+            safety.stop_chain.devices. Their calls are in actions and
+            failed_actions as not called yet. The outcome is in
+            estop.background_calls of GET /v0/runtime/status.
+          items:
+            type: string
     EstopClearResponse:
       type: object
       additionalProperties: false
