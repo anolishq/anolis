@@ -384,3 +384,106 @@ SH
     [[ "${output}" == *"health: runtime responding (v0.1.99)"* ]]
     [[ "${output}" != *"not checked"* ]]
 }
+
+# #1244: the request for the startup safe state was made once, and nothing was
+# said when it failed, so an install that had to fail passed. Here each request
+# for /v0/runtime/status takes the next line of ANSWERS, and the last line
+# repeats: a body, or "fail" for a request that fails.
+ACHIEVED='{"version":"0.21.0","startup_safe_state":{"on_startup":"safe_state","ran":true,"software_safe_state":"hooks","safe_state_achieved":true,"failed_actions":[],"skipped_actions":[]}}'
+
+answers() {
+    ANSWERS="${BATS_TEST_TMPDIR}/answers"
+    ASKED="${BATS_TEST_TMPDIR}/asked"
+    SLEPT="${BATS_TEST_TMPDIR}/slept"
+    printf '%s\n' "$@" >"${ANSWERS}"
+    : >"${ASKED}"
+    : >"${SLEPT}"
+    sleep() { echo "$1" >>"${SLEPT}"; }
+    _runtime_curl() {
+        echo "${!#}" >>"${ASKED}"
+        local answer
+        answer=$(head -n 1 "${ANSWERS}")
+        [[ $(wc -l <"${ANSWERS}") -le 1 ]] || { tail -n +2 "${ANSWERS}" >"${ANSWERS}.new" && mv "${ANSWERS}.new" "${ANSWERS}"; }
+        [[ "${answer}" != fail ]] || return 28
+        printf '%s' "${answer}"
+    }
+}
+
+@test "1244: a request for the startup safe state that fails first gives the same report in the end" {
+    local first
+    for first in fail '' '<html>' '{"version":' 'null' '[]'; do
+        echo "first answer: '${first}'"
+        answers "${first}" "${ACHIEVED}"
+        run report
+        [ "${output}" == "✓ health: startup safe state achieved (hooks)" ]
+        [ "$(wc -l <"${ASKED}")" -eq 2 ]
+    done
+    answers fail fail fail fail "${ACHIEVED}"
+    run report
+    [ "${output}" == "✓ health: startup safe state achieved (hooks)" ]
+}
+
+@test "1244: an answer that can be read is asked for once" {
+    answers "${ACHIEVED}"
+    run report
+    [ "$(wc -l <"${ASKED}")" -eq 1 ]
+    answers '{"version":"0.1.44","mode":"MANUAL"}'
+    run report
+    [ -z "${output}" ]
+    [ "$(wc -l <"${ASKED}")" -eq 1 ]
+}
+
+@test "1244: a safe state that cannot run fails the install, also when the first requests fail" {
+    health_with '{}'
+    # The health check asks twice before, for the answer and for the version.
+    answers '{"version":"0.21.0"}' '{"version":"0.21.0"}' fail '<html>' fail "${UNPLANNABLE}"
+    phase_health >"${BATS_TEST_TMPDIR}/out"
+    cat "${BATS_TEST_TMPDIR}/out"
+    [ "${SAFE_STATE_UNPLANNABLE}" -eq 1 ]
+    _install_failed
+    ! grep -q 'not checked' "${BATS_TEST_TMPDIR}/out" || return 1
+}
+
+@test "1244: without an answer the install warns, names the way to read it, and does not fail" {
+    health_with '{}'
+    answers '{"version":"0.21.0"}' '{"version":"0.21.0"}' fail
+    phase_health >"${BATS_TEST_TMPDIR}/out"
+    plain=$(sed 's/\x1b\[[0-9;]*m//g' "${BATS_TEST_TMPDIR}/out")
+    echo "${plain}"
+    [[ "${plain}" == *"⚠ health: startup safe state not checked (GET /v0/runtime/status did not answer)"* ]]
+    [[ "${plain}" == *"startup_safe_state"*"curl -s -H @- http://"*"/v0/runtime/status"* ]]
+    [ "$(wc -l <"${ASKED}")" -eq 7 ]
+    [ "$(awk '{ s += $1 } END { print s }' "${SLEPT}")" -eq 8 ]
+    [ "${SAFE_STATE_UNPLANNABLE}" -eq 0 ]
+    ! _install_failed
+}
+
+@test "1244: an answer that cannot be read is not called no answer" {
+    answers '<html>'
+    run_both_parsers
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"⚠ health: startup safe state not checked (GET /v0/runtime/status answered, but the body was unreadable)"* ]]
+    [[ "${output}" != *"did not answer"* ]]
+}
+
+@test "1244: without a JSON parser it stays silent, and does not ask" {
+    answers fail
+    command() { [[ "$1" == -v && ( "$2" == jq || "$2" == python3 ) ]] && return 1; builtin command "$@"; }
+    run report
+    unset -f command
+    [ "${status}" -eq 0 ]
+    [ -z "${output}" ]
+    [ ! -s "${ASKED}" ]
+}
+
+@test "1244: a run registry that did not answer is not reported as one that does not record" {
+    health_with '{"version":"0.21.0"}'
+    _run_registry_available() { return 2; }
+    run phase_health
+    [[ "${output}" == *"health: run registry not checked (GET /v0/runs did not answer)"* ]]
+    [[ "${output}" != *"NOT available"* && "${output}" != *"not being recorded"* ]]
+    _run_registry_available() { return 1; }
+    run phase_health
+    [[ "${output}" == *"run registry NOT available"*"runs are not being recorded"* ]]
+    [[ "${output}" != *"run registry not checked"* ]]
+}
